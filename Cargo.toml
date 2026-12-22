@@ -1,0 +1,48 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+core3d = { path = "crates/core" }
+gpu = { path = "crates/gpu" }
+world = { path = "crates/world" }
+sim = { path = "crates/sim" }
+models = { path = "crates/models" }
+gfx = { path = "crates/gfx" }
+fx = { path = "crates/fx" }
+audio = { path = "crates/audio" }
+ui = { path = "crates/ui" }
+glam = { version = "0.34", features = ["bytemuck"] }
+bytemuck = { version = "1.25", features = ["derive"] }
+rayon = "1.12"
+png = "0.18"
+objc2 = "0.6.5"
+objc2-foundation = "0.3.2"
+objc2-metal = "0.3.2"
+objc2-metal-fx = "0.3.2"
+objc2-quartz-core = "0.3.2"
+block2 = "0.6.2"
+dispatch2 = "0.3.1"
+
+# Генераторы мира и моделей и физика должны быть быстрыми и в dev-сборке.
+[profile.dev]
+opt-level = 2
+debug = "line-tables-only"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.fast]
+inherits = "release"
+lto = false
+codegen-units = 16
+strip = false

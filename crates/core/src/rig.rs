@@ -1,0 +1,92 @@
+//! Скелет райдера: общий для физики/анимации (sim) и модели (models).
+//!
+//! Локальная система доски: +Z нос доски, +Y вверх, -X носки (toe side), +X пятки.
+//! Стойка regular: передняя (F) нога и рука ближе к носу, грудь смотрит в -X.
+//! В bind-позе у всех костей поворот единичный, а `BIND[i]` это точка сустава.
+//! Скиннинг: `world = Σ w_i * bones[i] * (v - BIND[i])`, где `bones[i]` мировая матрица кости.
+use glam::{Mat4, Vec3};
+
+macro_rules! bones { ($($n:ident $p:expr, $par:ident;)*) => {
+    #[repr(u8)] #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub enum Bone { $($n),* }
+    impl Bone { pub const ALL: &'static [Bone] = &[$(Bone::$n),*]; }
+    /// Суставы bind-позы, метры, начало координат в центре верхней плоскости доски.
+    pub const BIND: [Vec3; BONES] = [$(Vec3::new($p.0, $p.1, $p.2)),*];
+    /// Родитель кости; у корней родитель это сама кость.
+    pub const PARENT: [Bone; BONES] = [$(Bone::$par),*];
+}}
+pub const BONES: usize = 36;
+bones! {
+    Board     (0.0, 0.0, 0.0), Board;
+    BoardNose (0.0, 0.0, 0.42), Board;
+    BoardTail (0.0, 0.0, -0.42), Board;
+    FootF     (0.03, 0.115, 0.27), Board;
+    FootB     (0.03, 0.115, -0.27), Board;
+    Pelvis    (0.05, 0.84, 0.0), Pelvis;
+    Spine     (0.045, 0.98, 0.0), Pelvis;
+    Chest     (0.03, 1.14, 0.0), Spine;
+    Neck      (0.03, 1.39, 0.0), Chest;
+    Head      (0.02, 1.47, 0.0), Neck;
+    ThighF    (0.05, 0.82, 0.10), Pelvis;
+    ShinF     (-0.06, 0.46, 0.22), ThighF;
+    ThighB    (0.05, 0.82, -0.10), Pelvis;
+    ShinB     (-0.06, 0.46, -0.22), ThighB;
+    ShoulderF (0.03, 1.31, 0.09), Chest;
+    UpperArmF (0.03, 1.31, 0.185), ShoulderF;
+    ForeArmF  (0.0, 1.08, 0.33), UpperArmF;
+    HandF     (-0.09, 0.90, 0.45), ForeArmF;
+    ShoulderB (0.03, 1.31, -0.09), Chest;
+    UpperArmB (0.03, 1.31, -0.185), ShoulderB;
+    ForeArmB  (0.0, 1.08, -0.33), UpperArmB;
+    HandB     (-0.09, 0.90, -0.45), ForeArmB;
+    Pack      (0.17, 1.16, 0.0), Chest;
+    Lantern   (0.30, 1.00, -0.10), Pack;
+    Pom       (0.03, 1.69, 0.0), Head;
+    Scarf0    (0.10, 1.40, -0.05), Neck;
+    Scarf1    (0.13, 1.38, -0.15), Scarf0;
+    Scarf2    (0.15, 1.36, -0.25), Scarf1;
+    Scarf3    (0.17, 1.34, -0.35), Scarf2;
+    Scarf4    (0.19, 1.32, -0.45), Scarf3;
+    Scarf5    (0.21, 1.30, -0.55), Scarf4;
+    Scarf6    (0.23, 1.28, -0.65), Scarf5;
+    BackHem   (0.12, 0.90, 0.0), Pelvis;
+    HoodTip   (0.14, 1.40, 0.0), Chest;
+    FingersF  (-0.13, 0.84, 0.49), HandF;
+    FingersB  (-0.13, 0.84, -0.49), HandB;
+}
+/// Габариты доски: длина 1.56 м, талия 0.252 м, крепления на z = ±0.27.
+pub const BOARD_LENGTH: f32 = 1.56;
+pub const BOARD_WAIST: f32 = 0.252;
+pub const BOARD_TIP_WIDTH: f32 = 0.296;
+pub const BOARD_SIDECUT_RADIUS: f32 = 7.6;
+
+#[derive(Clone, Copy, Debug)]
+pub struct RiderPose {
+    /// Мировые матрицы костей (жёсткие, без масштаба).
+    pub bones: [Mat4; BONES],
+}
+impl RiderPose {
+    /// Bind-поза, поставленная матрицей `root` (система доски -> мир).
+    pub fn bind(root: Mat4) -> Self {
+        Self { bones: std::array::from_fn(|i| root * Mat4::from_translation(BIND[i])) }
+    }
+    pub fn pos(&self, b: Bone) -> Vec3 {
+        self.bones[b as usize].w_axis.truncate()
+    }
+    /// Матрицы для шейдера: `skin[i] * v_bind`.
+    pub fn skin_matrices(&self) -> [Mat4; BONES] {
+        std::array::from_fn(|i| self.bones[i] * Mat4::from_translation(-BIND[i]))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn bind_pose_skins_to_identity() {
+        assert_eq!(Bone::ALL.len(), BONES);
+        for m in RiderPose::bind(Mat4::IDENTITY).skin_matrices() {
+            assert!((m.transform_point3(Vec3::ONE) - Vec3::ONE).length() < 1e-5);
+        }
+    }
+}

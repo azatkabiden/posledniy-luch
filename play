@@ -1,0 +1,3 @@
+#!/bin/sh
+# Собрать (если нужно) и запустить игру.
+cd "$(dirname "$0")" && ./x build --release -q -p app && exec ./target/release/luch "$@"

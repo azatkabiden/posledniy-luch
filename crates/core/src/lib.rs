@@ -1,0 +1,12 @@
+//! Общие типы и контракты. Правила координат: метры, Y вверх, склон спускается в +Z,
+//! правая система координат (если смотреть вниз по склону, экранное «вправо» = -X).
+pub mod atmosphere;
+pub mod frame;
+pub mod grid;
+pub mod image;
+pub mod mesh;
+pub mod noise;
+pub mod rig;
+pub mod scene;
+
+pub use glam;
