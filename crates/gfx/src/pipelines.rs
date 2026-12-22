@@ -1,0 +1,241 @@
+//! Сборка шейдеров и состояний конвейера. Всё собирается параллельно: это самая долгая часть запуска.
+use gpu::{mtl::*, *};
+use objc2_foundation::NSString;
+use rayon::prelude::*;
+use std::{ffi::c_void, ptr::NonNull};
+
+const SCENE: &str = include_str!("../shaders/scene.metal");
+const SOURCES: [(&str, &str); 6] = [
+    ("terrain.metal", include_str!("../shaders/terrain.metal")),
+    ("mesh.metal", include_str!("../shaders/mesh.metal")),
+    ("sky.metal", include_str!("../shaders/sky.metal")),
+    ("volume.metal", include_str!("../shaders/volume.metal")),
+    ("post.metal", include_str!("../shaders/post.metal")),
+    ("bake.metal", include_str!("../shaders/bake.metal")),
+];
+const TERRAIN: usize = 0;
+const MESH: usize = 1;
+const SKY: usize = 2;
+const VOLUME: usize = 3;
+const POST: usize = 4;
+pub const BAKE: usize = 5;
+
+/// Куда рисует конвейер.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Pass {
+    /// Основной проход, непрозрачное.
+    Main,
+    /// Основной проход, только цвет с подмешиванием; true = прибавление.
+    Blend { add: bool, motion: bool },
+    /// Полноэкранная дымка: сама читает и пишет цвет.
+    Fog,
+    Shadow,
+    Impostor,
+    Horizon,
+    Output,
+}
+
+#[derive(Clone, Copy)]
+struct Spec {
+    lib: usize,
+    vs: &'static str,
+    fs: Option<&'static str>,
+    consts: [bool; 5],
+    pass: Pass,
+}
+
+pub struct Libraries(pub Vec<Library>);
+
+pub fn libraries(gpu: &Gpu) -> Libraries {
+    Libraries(SOURCES.par_iter().map(|(n, s)| gpu.library(n, &format!("{SCENE}\n#line 1 \"{n}\"\n{s}"))).collect())
+}
+
+pub fn specialized(lib: &Library, name: &str, consts: &[bool]) -> Function {
+    let v = MTLFunctionConstantValues::new();
+    for (i, c) in consts.iter().enumerate() {
+        let b = *c as u8;
+        unsafe { v.setConstantValue_type_atIndex(NonNull::from(&b).cast::<c_void>(), MTLDataType::Bool, i) };
+    }
+    lib.newFunctionWithName_constantValues_error(&NSString::from_str(name), &v).unwrap_or_else(|e| panic!("функция {name}: {}", e.localizedDescription()))
+}
+
+pub fn render(gpu: &Gpu, libs: &Libraries, lib: usize, vs: &str, fs: Option<&str>, consts: &[bool], pass: Pass) -> RenderPso {
+    let l = &libs.0[lib];
+    let d = MTLRenderPipelineDescriptor::new();
+    d.setLabel(Some(&NSString::from_str(vs)));
+    d.setVertexFunction(Some(&specialized(l, vs, consts)));
+    if let Some(fs) = fs {
+        d.setFragmentFunction(Some(&specialized(l, fs, consts)));
+    }
+    let ca = |i: usize| unsafe { d.colorAttachments().objectAtIndexedSubscript(i) };
+    match pass {
+        Pass::Main | Pass::Blend { .. } | Pass::Fog => {
+            ca(0).setPixelFormat(targets::COLOR);
+            ca(1).setPixelFormat(targets::MOTION);
+            ca(2).setPixelFormat(targets::LINEAR_DEPTH);
+            d.setDepthAttachmentPixelFormat(targets::DEPTH);
+            if pass == Pass::Fog {
+                ca(1).setWriteMask(MTLColorWriteMask::None);
+                ca(2).setWriteMask(MTLColorWriteMask::None);
+            }
+            if let Pass::Blend { add, motion } = pass {
+                let c = ca(0);
+                c.setBlendingEnabled(true);
+                c.setSourceRGBBlendFactor(if add { MTLBlendFactor::One } else { MTLBlendFactor::SourceAlpha });
+                c.setDestinationRGBBlendFactor(if add { MTLBlendFactor::One } else { MTLBlendFactor::OneMinusSourceAlpha });
+                if !motion {
+                    ca(1).setWriteMask(MTLColorWriteMask::None);
+                }
+                ca(2).setWriteMask(MTLColorWriteMask::None);
+            }
+        }
+        Pass::Shadow => d.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth16Unorm),
+        Pass::Impostor => {
+            ca(0).setPixelFormat(MTLPixelFormat::RGBA8Unorm);
+            ca(1).setPixelFormat(MTLPixelFormat::RGBA8Unorm);
+            d.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
+            d.setRasterSampleCount(4);
+        }
+        Pass::Horizon => {
+            let c = ca(0);
+            c.setPixelFormat(MTLPixelFormat::R16Float);
+            c.setBlendingEnabled(true);
+            c.setRgbBlendOperation(MTLBlendOperation::Max);
+            c.setSourceRGBBlendFactor(MTLBlendFactor::One);
+            c.setDestinationRGBBlendFactor(MTLBlendFactor::One);
+        }
+        Pass::Output => ca(0).setPixelFormat(MTLPixelFormat::BGRA8Unorm),
+    }
+    gpu.render_pipeline(&d)
+}
+
+/// Варианты по освещению: солнце, солнце с лампами, только лампы.
+pub const LIGHTS: [(bool, bool); 3] = [(true, false), (true, true), (false, true)];
+
+pub struct Pipelines {
+    pub near: [RenderPso; 3],
+    pub far: [RenderPso; 2],
+    /// [карточки хвои][переход][свет]
+    pub mesh: [[[RenderPso; 3]; 2]; 2],
+    pub rider: [RenderPso; 3],
+    pub impostor: [[RenderPso; 3]; 2],
+    pub fartree: [RenderPso; 2],
+    pub bulb: RenderPso,
+    pub sky: [RenderPso; 2],
+    pub fog: [RenderPso; 2],
+    pub halo: RenderPso,
+    pub cable: RenderPso,
+    pub spark: RenderPso,
+    pub shadow: RenderPso,
+    pub shadow_alpha: RenderPso,
+    pub shadow_rider: RenderPso,
+    /// [кадр из собственного апскейла]
+    pub output: [RenderPso; 2],
+    pub vol_scatter: ComputePso,
+    pub vol_integrate: ComputePso,
+    pub bloom_down: [ComputePso; 2],
+    pub bloom_up: ComputePso,
+    pub taa: ComputePso,
+    pub ds_write: DepthState,
+    pub ds_sky: DepthState,
+    pub ds_fog: DepthState,
+    pub ds_test: DepthState,
+    pub ds_shadow: DepthState,
+}
+
+fn depth_state(gpu: &Gpu, f: MTLCompareFunction, write: bool) -> DepthState {
+    let d = MTLDepthStencilDescriptor::new();
+    d.setDepthCompareFunction(f);
+    d.setDepthWriteEnabled(write);
+    gpu.device.newDepthStencilStateWithDescriptor(&d).unwrap()
+}
+
+impl Pipelines {
+    pub fn new(gpu: &Gpu, libs: &Libraries) -> Self {
+        let mut s: Vec<Spec> = vec![];
+        let mut add = |lib, vs, fs, consts: &[bool], pass| {
+            let mut c = [false; 5];
+            c[..consts.len()].copy_from_slice(consts);
+            s.push(Spec { lib, vs, fs, consts: c, pass });
+        };
+        for (sun, lamps) in LIGHTS {
+            add(TERRAIN, "terrain_vs", Some("terrain_fs"), &[false, lamps, sun], Pass::Main);
+        }
+        for sun in [true, false] {
+            add(TERRAIN, "terrain_vs", Some("terrain_fs"), &[true, false, sun], Pass::Main);
+        }
+        for alpha in [false, true] {
+            for dither in [false, true] {
+                for (sun, lamps) in LIGHTS {
+                    add(MESH, "mesh_vs", Some("mesh_fs"), &[alpha, dither, lamps, sun, false], Pass::Main);
+                }
+            }
+        }
+        for (sun, lamps) in LIGHTS {
+            add(MESH, "rider_vs", Some("mesh_fs"), &[false, false, lamps, sun, true], Pass::Main);
+        }
+        for dither in [false, true] {
+            for (sun, lamps) in LIGHTS {
+                add(MESH, "impostor_vs", Some("impostor_fs"), &[false, dither, lamps, sun, false], Pass::Main);
+            }
+        }
+        for sun in [true, false] {
+            add(MESH, "fartree_vs", Some("impostor_fs"), &[false, false, false, sun, false], Pass::Main);
+        }
+        add(MESH, "bulb_vs", Some("bulb_fs"), &[false; 5], Pass::Main);
+        for vol in [false, true] {
+            add(SKY, "full_vs", Some("sky_fs"), &[vol], Pass::Main);
+        }
+        for vol in [false, true] {
+            add(SKY, "full_vs", Some("fog_fs"), &[vol], Pass::Fog);
+        }
+        add(SKY, "halo_vs", Some("halo_fs"), &[false], Pass::Blend { add: true, motion: false });
+        add(SKY, "cable_vs", Some("cable_fs"), &[false], Pass::Blend { add: false, motion: true });
+        add(SKY, "spark_vs", Some("spark_fs"), &[false], Pass::Blend { add: true, motion: false });
+        add(MESH, "mesh_shadow_vs", None, &[false; 5], Pass::Shadow);
+        add(MESH, "mesh_shadow_vs", Some("shadow_alpha_fs"), &[false; 5], Pass::Shadow);
+        add(MESH, "rider_shadow_vs", None, &[false; 5], Pass::Shadow);
+        for own in [false, true] {
+            add(POST, "full_vs", Some("final_fs"), &[own], Pass::Output);
+        }
+
+        let kernels = [(VOLUME, "vol_scatter"), (VOLUME, "vol_integrate"), (POST, "bloom_up"), (POST, "taa")];
+        let (r, k) = rayon::join(
+            || s.par_iter().map(|p| render(gpu, libs, p.lib, p.vs, p.fs, &p.consts, p.pass)).collect::<Vec<_>>(),
+            || kernels.par_iter().map(|(l, n)| gpu.compute(&libs.0[*l], n)).collect::<Vec<_>>(),
+        );
+        let mut r = r.into_iter();
+        let mut k = k.into_iter();
+        let bloom_down = [false, true].map(|own| gpu.device.newComputePipelineStateWithFunction_error(&specialized(&libs.0[POST], "bloom_down", &[own])).unwrap());
+        let mut n = || r.next().unwrap();
+        let mut c = || k.next().unwrap();
+        Self {
+            near: [n(), n(), n()],
+            far: [n(), n()],
+            mesh: [[[n(), n(), n()], [n(), n(), n()]], [[n(), n(), n()], [n(), n(), n()]]],
+            rider: [n(), n(), n()],
+            impostor: [[n(), n(), n()], [n(), n(), n()]],
+            fartree: [n(), n()],
+            bulb: n(),
+            sky: [n(), n()],
+            fog: [n(), n()],
+            halo: n(),
+            cable: n(),
+            spark: n(),
+            shadow: n(),
+            shadow_alpha: n(),
+            shadow_rider: n(),
+            output: [n(), n()],
+            vol_scatter: c(),
+            vol_integrate: c(),
+            bloom_down,
+            bloom_up: c(),
+            taa: c(),
+            ds_write: depth_state(gpu, MTLCompareFunction::Greater, true),
+            ds_sky: depth_state(gpu, MTLCompareFunction::GreaterEqual, false),
+            ds_fog: depth_state(gpu, MTLCompareFunction::Less, false),
+            ds_test: depth_state(gpu, MTLCompareFunction::GreaterEqual, false),
+            ds_shadow: depth_state(gpu, MTLCompareFunction::LessEqual, true),
+        }
+    }
+}

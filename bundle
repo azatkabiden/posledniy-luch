@@ -1,0 +1,22 @@
+#!/bin/sh
+# Собрать «Последний луч.app» здесь же, в папке проекта.
+set -e
+cd "$(dirname "$0")"
+app="Последний луч.app"
+./x build --release -q -p app
+bin="${CARGO_TARGET_DIR:-target}/release/luch"
+
+# Сборка идёт рядом и подменяет готовое приложение только целиком.
+new="cache/bundle.app"
+rm -rf "$new"
+mkdir -p "$new/Contents/MacOS" "$new/Contents/Resources"
+cp "$bin" "$new/Contents/MacOS/luch"
+cp crates/app/Info.plist "$new/Contents/Info.plist"
+"$bin" --icon "$new/Contents/Resources/AppIcon.icns"
+printf 'APPL????' > "$new/Contents/PkgInfo"
+plutil -lint -s "$new/Contents/Info.plist"
+codesign --force --sign - "$new"
+rm -rf "$app"
+mv "$new" "$app"
+touch "$app"
+echo "Готово: $PWD/$app"

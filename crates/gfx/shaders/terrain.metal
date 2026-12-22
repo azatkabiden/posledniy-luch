@@ -1,0 +1,253 @@
+// Рельеф: CDLOD (квадродерево с морфингом), снег, скалы, дальние горы.
+constant bool FAR [[function_constant(0)]];
+constant bool LAMPS [[function_constant(1)]];
+constant bool SUN [[function_constant(2)]];
+constant float MOUNT_T = 1100., MOUNT_A = 95.; // период и размах мелкого рельефа дальних гор, м
+
+struct TV {
+    float4 pos [[position]];
+    float3 w;
+    float2 grad;
+    float4 cur, prev;
+    float near_edge;
+};
+
+vertex TV terrain_vs(uint vid [[vertex_id]], uint iid [[instance_id]], constant Frame &f [[buffer(1)]], constant Scene &s [[buffer(2)]],
+    const device float4 *nodes [[buffer(3)]], texture2d<float> hn [[texture(0)]], texture2d<float> hf [[texture(1)]],
+    texture2d<float> tr0 [[texture(9)]], texture2d<float> tr1 [[texture(10)]], texture2d<float> mount [[texture(19)]]) {
+    float4 n = nodes[iid]; float2 g = float2(vid % 33, vid / 33), p = n.xy + g * n.z;
+    // Расстояние до глаза или райдера: вокруг обоих сетка плотная.
+    float2 a = p - f.eye.xz, b = p - s.focus.xz;
+    float d = min(sqrt(dot(a, a) + sq(s.focus.w)), length(b) + 2.5);
+    float r = (FAR ? s.lod.y : s.lod.x) * exp2(n.w), k = saturate((d - r * .82) / (r * .15));
+    p -= fract(g * .5) * 2. * n.z * k;
+    TV o; float3 h; o.near_edge = 1.;
+    if (FAR) {
+        h = bspline(hf, s.far_grid, p);
+        // Под играбельной горой дальняя сетка опущена, чтобы не проступать сквозь неё.
+        float2 lo = s.near_grid.xy, hi = lo + (s.near_size.xy - 1.) * s.near_grid.w, e = min(p - lo, hi - p);
+        float in_ = min(e.x, e.y); h.x -= .6 * smoothstep(2., 12., in_) + 14. * smoothstep(30., 90., in_);
+        // Мелкие гребни: силуэт дальних гор не должен выглядеть сглаженным.
+        float3 nn = normalize(float3(-h.y, 1., -h.z)); float steep = smoothstep(.90, .60, nn.y);
+        float hd = mount.sample(s_rep0, p / MOUNT_T, level(2.)).b;
+        h.x += steep * (hd - .5) * MOUNT_A * smoothstep(20., 260., -in_);
+    } else {
+        float2 lo = s.near_grid.xy, hi = lo + (s.near_size.xy - 1.) * s.near_grid.w;
+        p = clamp(p, lo, hi);
+        h = bspline(hn, s.near_grid, p);
+        float2 e2 = min(p - lo, hi - p); float e = min(e2.x, e2.y);
+        o.near_edge = e;
+        if (s.lod.w > 0. && n.z < .6) { float2 w = trail_w(f, p); h.x += trail_h(trail_at(tr0, tr1, w, p)); }
+    }
+    o.w = float3(p.x, h.x, p.y); o.grad = h.yz;
+    o.pos = f.view_proj * float4(o.w, 1);
+    o.cur = f.view_proj_nj * float4(o.w, 1); o.prev = f.prev_view_proj_nj * float4(o.w, 1);
+    return o;
+}
+
+// Искры: ячейка размером около пикселя, внутри один кристалл с мягким пятном.
+// Два соседних масштаба смешиваются, поэтому при движении ничего не перескакивает.
+inline float glint_layer(float2 p, float cs, float3 v, float3 l, float px) {
+    float2 g = p / cs; float4 h = hash24(g);
+    if (h.x < .80) return 0.;
+    float2 d = (fract(g) - .5 - (h.yz - .5) * .5) * cs; float r = max(px * .95, cs * .24);
+    float spot = exp(-dot(d, d) / (r * r));
+    float4 q = hash24(g + 711.);
+    float3 fn = normalize(float3(q.x * 2. - 1., q.y * 1.4 + .15, q.z * 2. - 1.)), hv = normalize(v + l);
+    float a = max(dot(fn, hv), 0.); a *= a; a *= a; a *= a; a *= a; a *= a; // ^32
+    return spot * a * a * (.4 + 1.6 * q.w * q.w);
+}
+inline float glints(float2 p, float3 v, float3 l, float t) {
+    float px = t * .0011, e = log2(max(px, .0012) * 2.6), lv = floor(e), k = e - lv;
+    return glint_layer(p, exp2(lv), v, l, px) * (1. - k) + glint_layer(p + 37.7, exp2(lv + 1.), v, l, px) * k;
+}
+
+struct Maps {
+    depth2d_array<float> shadow [[texture(2)]];
+    texture2d<float> detail [[texture(3)]];
+    texture2d<float> noise [[texture(4)]];
+    texture2d<float> near_grad [[texture(5)]];
+    texture2d<float> surface [[texture(6)]];
+    texture2d<float> sun_h [[texture(7)]];
+    texture2d<float> tree_h [[texture(8)]];
+    texture2d<float> tr0 [[texture(9)]];
+    texture2d<float> tr1 [[texture(10)]];
+    texture2d<float> lamp_map [[texture(11)]];
+    texture2d<float> lamp_dir [[texture(12)]];
+    texture2d<float> far_grad [[texture(13)]];
+    texture2d<float> far_sun [[texture(14)]];
+    texture2d<float> cover [[texture(15)]];
+    texture2d<float> mount [[texture(19)]];
+    texture2d<float> blue [[texture(20)]];
+};
+
+// Наклон из плитки: r, g хранятся со сдвигом (см. tile_grad).
+inline float4 unpack(float4 t, float range) { return float4((t.rg - 512. / 1023.) * (2. * range), t.b, 0.); }
+
+inline float3 rock_albedo(Maps m, float3 p, float bias_) {
+    float2 q = float2(dot(p.xz, float2(.8, .6)), p.y);
+    float st = m.noise.sample(s_two, float2(q.x * .010, q.y * .055), bias(bias_)).r;
+    float cr = m.noise.sample(s_two, q * .11, bias(bias_)).b;
+    return mix(float3(.13, .105, .11), float3(.27, .215, .20), saturate(st * 1.5 - .25)) * (.62 + .7 * cr);
+}
+
+// Мягкая тень райдера от фонарей: лучи к лампам проверяются на три капсулы.
+inline float caps_occ(float3 p, float3 d, float len, float3 a, float3 b, float r) {
+    // Ближайшее расстояние между лучом и отрезком тела.
+    float3 u = d, v = b - a, w = p - a; float bb = dot(u, v), c = dot(v, v), dd = dot(u, w), e = dot(v, w), D = c - bb * bb;
+    float tc = clamp(D > 1e-4 ? (e - bb * dd) / D : 0., 0., 1.), sc = clamp(dot(a + v * tc - p, u), 0., len);
+    float dist = length(p + u * sc - (a + v * tc)); float pen = .03 + sc * .05;
+    return smoothstep(r - pen, r + pen, dist);
+}
+
+fragment GOut terrain_fs(TV in [[stage_in]], constant Frame &f [[buffer(1)]], constant Scene &s [[buffer(2)]], constant float4 *body [[buffer(4)]], const device float2 *groom [[buffer(5)]], Maps m) {
+    float3 p = in.w, ev = f.eye.xyz - p; float t = length(ev); float3 v = ev / t;
+    float noise = blue(m.blue, in.pos.xy, f.jitter.z), mb = s.lod.z;
+    float3 rad; float alt = p.y - s.valley.x;
+    if (FAR) {
+        float2 uv = grid_uv(s.far_grid, s.far_size, p.xz);
+        float2 g = m.far_grad.sample(s_cl, uv, bias(mb)).rg;
+        float steep = smoothstep(.90, .60, rsqrt(1. + dot(g, g)));
+        // Кулуары и рёбра: тот же рельеф, что сдвигает вершины, но с точностью до пикселя.
+        float3 d1 = unpack(m.mount.sample(s_two, p.xz / MOUNT_T, bias(mb)), 32.).rgb, d2 = unpack(m.mount.sample(s_two, p.zx / 230. + .37, bias(mb)), 32.).rgb;
+        g += d1.rg * (MOUNT_A / MOUNT_T) * (.12 + .88 * steep) + float2(d2.g, d2.r) * (14. / 230.) * (.20 + .80 * steep);
+        float3 n = normalize(float3(-g.x, 1., -g.y));
+        float nz = m.noise.sample(s_two, p.xz * .0016, bias(mb)).r, nz2 = m.noise.sample(s_two, p.zx * .0075, bias(mb)).r;
+        float rk = smoothstep(.70, .55, n.y + .20 * (nz - .5) + .16 * (nz2 - .5));
+        Surf u; u.albedo = float3(.9, .925, .96); u.sss = .35 * (1. - rk); u.rough = .62; u.sheen = 0.; u.ao = 1.; u.emissive = 0.; u.snow = 1. - rk;
+        if (rk > .01) u.albedo = mix(u.albedo, rock_albedo(m, p * .12, mb), rk);
+        // Лес: рядом его рисуют карточки деревьев, вдали он переходит в тон склона с узором крон.
+        float cov = m.cover.sample(s_cl, uv).r * smoothstep(900., 2100., t);
+        if (cov > .01) {
+            float2 c = p.xz / 13.; float4 h = hash24(c); float fw = max(length(fwidth(c)), 1e-3);
+            float dotp = smoothstep(.55, .18, length((fract(c) - .5 - (h.yz - .5) * .4) * float2(1., .55)));
+            float tr = mix(step(h.x, cov) * dotp, cov * .62, saturate(fw * 1.3 - .25));
+            u.albedo = mix(u.albedo, float3(.075, .085, .10), tr * .92); u.sss *= 1. - tr;
+        }
+        float fh = m.far_sun.sample(s_cl0, grid_uv(s.fsun_grid, s.fsun_size, p.xz)).r;
+        float3 irr = sky_irr(s, n);
+        rad = u.albedo * irr;
+        float lift = s.alpen.w * sqrt(max(alt, 0.));
+        float vis = horizon_vis(f.sun_dir.w + lift * .35, fh, .02);
+        if (SUN) rad += sun_light(f, u, n, v, vis);
+        // Альпенглоу: вершины ещё видят солнце, когда долина уже в тени.
+        float nl = max((dot(n, normalize(float3(f.sun_dir.x, .10, f.sun_dir.z))) + .25) / 1.25, 0.);
+        rad += u.albedo * s.alpen.rgb * nl * smoothstep(-.02, .03, f.sun_dir.w + lift - max(fh, -.02)) * smoothstep(250., 1000., alt);
+    } else {
+        float2 uv = grid_uv(s.near_grid, s.near_size, p.xz);
+        float2 g = mix(in.grad, m.near_grad.sample(s_cl, uv, bias(mb)).rg, smoothstep(12., 30., t));
+        float4 sf = m.surface.sample(s_cl, uv);
+        float groomed = smoothstep(.25, .75, sf.r), rock = sf.b, sky = sf.a;
+        float nyb = rsqrt(1. + dot(g, g));
+        // Микрорельеф: два поворота одной плитки с несоизмеримыми масштабами и маской, повтор не читается.
+        float2 a1 = float2x2(float2(.9, -.42), float2(.42, .9)) * p.xz, a2 = float2x2(float2(.73, .68), float2(-.68, .73)) * p.xz;
+        float mask = m.noise.sample(s_two, p.xz * .0065).r;
+        float4 da = unpack(m.detail.sample(s_rep, a1 * .080, bias(mb)), 2.), db = unpack(m.detail.sample(s_two, a2 * .0233, bias(mb)), 2.), dc = unpack(m.detail.sample(s_two, a1.yx * .0041 + .3, bias(mb)), 2.);
+        float2 dg = float2(.9 * da.r + .42 * -da.g, .42 * da.r + .9 * da.g) * mix(1.7, 1.0, mask);
+        dg += float2(.73 * db.r + .68 * db.g, .73 * db.g - .68 * db.r) * .19 * mix(.4, 1.2, mask);
+        float2 dbig = dc.gr * .12;
+        float rough = .6, cav = 1. - .12 * saturate(.5 - da.b);
+        // Вельвет: гребни вдоль трассы. Амплитуда гаснет, когда полоса тоньше пикселя.
+        if (groomed > .01) {
+            float gz = clamp((p.z - s.groom.x) * s.groom.y, 0., s.groom.z - 1.01); uint gi = uint(gz); float2 ga = mix(groom[gi], groom[gi + 1], gz - float(gi));
+            float cs = rsqrt(1. + ga.y * ga.y); float c = (p.x - ga.x) * cs;
+            float lane = c / 5.2 + .013 * sin(p.z * .21), li = floor(lane), lf = lane - li;
+            float cc = c + .035 * sin(p.z * .37 + li * 2.1) + li * .07;
+            float ph = cc * (6.2831853 / .17), fw = length(float2(dfdx(ph), dfdy(ph)));
+            float am = exp(-sq(fw * .42)) * (.75 + .5 * da.b);
+            float sl = .50 * am * (cos(ph) + .28 * cos(2. * ph));
+            float seam = (exp(-sq((lf - .03) / .012)) - exp(-sq((lf - .055) / .012))) * .28 * (1. - smoothstep(20., 70., t));
+            dg = mix(dg, dg * .30, groomed); dbig *= 1. - .6 * groomed;
+            dg += float2(cs, -cs * ga.y) * (sl + seam) * groomed;
+            // В канавках вельвета меньше неба: без этого под рассеянным светом он пропадает.
+            cav = 1. - (.22 - .22 * sin(ph)) * am * groomed;
+        }
+        float2 tw = trail_w(f, p.xz); float ts = 1., tao = 1., fresh = 0.; float4 tc = 0.;
+        if (s.lod.w > 0. && tw.y > 0. && t < 120.) {
+            tc = trail_at(m.tr0, m.tr1, tw, p.xz); fresh = tc.a;
+            float e = tw.x > .5 ? .04 : .16;
+            float hx = trail_h(trail_at(m.tr0, m.tr1, tw, p.xz + float2(e, 0))) - trail_h(trail_at(m.tr0, m.tr1, tw, p.xz - float2(e, 0)));
+            float hz = trail_h(trail_at(m.tr0, m.tr1, tw, p.xz + float2(0, e))) - trail_h(trail_at(m.tr0, m.tr1, tw, p.xz - float2(0, e)));
+            float2 tg = clamp(float2(hx, hz) / (2. * e), -1.6, 1.6);
+            float used = saturate(tc.r * 6. + tc.g * 3.);
+            // Внутри колеи снег смят доской, по краям комья.
+            dg = mix(dg, dg * .35, saturate(tc.r * 5.));
+            float2 lump = unpack(m.detail.sample(s_two, p.xz * .43, bias(mb)), 2.).rg;
+            dg += tg + lump * tc.b * 2.6;
+            tao = 1. - .62 * smoothstep(.05, .60, tc.r);
+            // Самозатенение борозды: короткий марш по высоте следа в сторону солнца.
+            if (SUN && used + tw.x > .02 && t < 60.) {
+                float2 az = normalize(f.sun_dir.xz); float rel = f.sun_dir.w - dot(g, az), h0 = trail_h(tc) + .004; float occ = 0.;
+                for (int i = 0; i < 5; i++) { float q = (float(i) + noise) * .075 + .02; float hq = trail_h(trail_at(m.tr0, m.tr1, tw, p.xz + az * q)); occ = max(occ, (hq - h0 - rel * q) / (.012 + .05 * q)); }
+                ts = 1. - saturate(occ);
+            }
+        }
+        float2 gd = g + dbig + dg;
+        // Скалы: открытая порода по карте мира и на крутизне.
+        float rn = m.noise.sample(s_two, p.xz * .071, bias(mb)).r, rn2 = m.noise.sample(s_two, p.zx * .31, bias(mb)).b;
+        float rk = saturate(smoothstep(.30, .55, rock + .55 * (rn - .5) + .20 * (rn2 - .5)) + smoothstep(.66, .52, nyb + .16 * (rn - .5) + .10 * (rn2 - .5)));
+        rk *= 1. - smoothstep(.35, .75, da.b * .6 + rn * .5) * .55 * smoothstep(.45, .8, nyb);
+        if (rk > .01) { float2 r2 = unpack(m.detail.sample(s_two, float2(p.x + p.z, p.y * 1.7) * .11, bias(mb)), 2.).rg; gd = mix(gd, g * 1.05 + r2 * 2.4, rk); }
+        float3 n = normalize(float3(-gd.x, 1., -gd.y)), ng = normalize(float3(-g.x, 1., -g.y));
+        // Наклонённые от взгляда микрограни не видны: иначе на касательных углах снег чернеет.
+        float nv = dot(n, v); if (nv < .04) n = normalize(n + v * (.04 - nv));
+        Surf u; u.albedo = float3(.9, .925, .96); u.rough = rough; u.sss = .35; u.sheen = 0.; u.emissive = 0.; u.snow = 1.; u.ao = sky;
+        u.albedo = mix(u.albedo, float3(.87, .90, .95), saturate(fresh * tc.b));
+        if (rk > .01) { u.albedo = mix(u.albedo, rock_albedo(m, p, mb), rk); u.sss *= 1. - rk; u.rough = mix(u.rough, .8, rk); u.snow = 1. - rk; }
+
+        // Контактная тень райдера от неба.
+        float3 rd = p - f.rider.xyz; float ao = u.ao * tao * cav; float r2 = dot(rd.xz, rd.xz);
+        if (r2 < 9.) { float hgt = max(-rd.y - .55, 0.); ao *= 1. - .55 * exp(-r2 / (.10 + .22 * hgt * hgt + .12)) / (1. + 1.6 * hgt * hgt); }
+        float3 irr = sky_irr(s, n);
+        rad = u.albedo * irr * ao * mix(float3(1.), mix(float3(.95, .99, 1.05), float3(.86, 1.01, 1.12), saturate(f.sun_color.r * .25)), u.snow);
+        float vis = 0.;
+        if (SUN) {
+            float hz = m.sun_h.sample(s_cl0, grid_uv(s.sunh_grid, s.sunh_size, p.xz)).r;
+            vis = horizon_vis(f.sun_dir.w, hz, .014);
+            if (vis > .003) {
+                float4 q = cascade_pos(f, s, p, ng, noise);
+                float far_t = 1.;
+                if (q.w < 0. || q.w > 1.5) { // за каскадами тени деревьев берутся из запечённой карты
+                    float th = m.tree_h.sample(s_cl0, grid_uv(s.tree_grid, s.tree_size, p.xz)).r;
+                    far_t = horizon_vis(f.sun_dir.w, th, .018);
+                    if (q.w > 1.5) far_t = mix(1., far_t, smoothstep(.36, .46, max(abs(q.x - .5), abs(q.y - .5))));
+                }
+                vis *= far_t * (q.w < 0. ? 1. : shadow_soft(s, m.shadow, q, noise, 5)) * ts;
+            }
+            // Склоны мира круче, чем в референсе, и стоят почти к солнцу лицом: без поправки снег выгорает.
+            rad += sun_light(f, u, n, v, vis) * mix(1., .80, u.snow);
+            // Свет, прошедший сквозь верхний слой: тень на снегу мягко теплеет у границы.
+            if (t < 90. && vis > .01) rad += f.sun_color.rgb * vis * u.snow * (1. - .6 * saturate(tc.r * 4.)) * glints(p.xz, v, f.sun_dir.xyz, t) * s.extra.y * (1. - smoothstep(45., 90., t)) * 3.;
+        }
+        if (LAMPS && s.lamp_color.w > 0.) {
+            float2 lu = grid_uv(s.lamp_grid, s.lamp_size, p.xz);
+            if (all(lu > 0.) && all(lu < 1.)) {
+                float e = m.lamp_map.sample(s_cl0, lu).r; float4 ld = m.lamp_dir.sample(s_cl0, lu);
+                e *= lamp_wave(f, ld.w);
+                if (e > .002) {
+                    float3 dir = normalize(ld.xyz + float3(0, 1e-3, 0)); float k0 = max((dot(ng, dir) + .12) / 1.12, .05), k1 = max((dot(n, dir) + .12) / 1.12, 0.);
+                    float ratio = mix(1., min(k1 / k0, 2.6), saturate(length(ld.xyz) * 1.15));
+                    // Тень райдера от ближайших фонарей.
+                    if (r2 < 100.) {
+                        float ws = 0., wv = 0.; int cnt = min(int(f.wind.w), 5);
+                        for (int i = 1; i < cnt; i++) {
+                            float3 dl = f.near_lamps[i].pos.xyz - p; float d2 = dot(dl, dl), L = sqrt(d2); dl /= L; float w = f.near_lamps[i].pos.w * max(dot(ng, dl), 0.) / d2;
+                            float o = min(caps_occ(p + ng * .02, dl, L, body[0].xyz, body[1].xyz, body[0].w), min(caps_occ(p + ng * .02, dl, L, body[2].xyz, body[3].xyz, body[2].w), caps_occ(p + ng * .02, dl, L, body[4].xyz, body[5].xyz, body[4].w)));
+                            ws += w; wv += w * o;
+                        }
+                        if (ws > 0.) ratio *= mix(1., wv / ws, saturate(ws / max(e, 1e-3)));
+                    }
+                    float3 E = s.lamp_color.rgb * e * ratio;
+                    rad += u.albedo * E / 3.14159265 * tao * mix(1., cav, .7);
+                    if (t < 40.) rad += E * u.snow * glints(p.xz, v, dir, t) * .9;
+                }
+            }
+        }
+        // Фонарик на рюкзаке.
+        {
+            float3 d = f.near_lamps[0].pos.xyz - p; float d2 = dot(d, d) + .02;
+            if (d2 < 60.) { float nl = dot(n, d) * rsqrt(d2); nl = max((nl + .12) / 1.12, 0.); rad += u.albedo * f.near_lamps[0].color.rgb * f.near_lamps[0].pos.w * nl / d2 * (1. - smoothstep(30., 60., d2)) / 3.14159265 * mix(.35, 1., smoothstep(.2, 1.4, sqrt(r2))); }
+        }
+    }
+    GOut o; o.color = float4(rad, 1); o.motion = motion_px(f, in.cur, in.prev); o.depth = 1. / in.pos.w; return o;
+}

@@ -1,0 +1,111 @@
+//! Все экраны поверх референсов в `shots/ui/`: `./x run -p ui --example screens [часть имени]`
+use gpu::{Gpu, Texture, mtl::*};
+use ui::*;
+use core3d::glam::{Vec3, vec2};
+
+fn load(path: &str) -> (usize, usize, Vec<u8>) {
+    let d = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(path).unwrap()));
+    let mut r = d.read_info().unwrap();
+    let mut b = vec![0; r.output_buffer_size().unwrap()];
+    let i = r.next_frame(&mut b).unwrap();
+    let n = i.color_type.samples();
+    let mut out = Vec::with_capacity(i.width as usize * i.height as usize * 4);
+    b[..i.buffer_size()].chunks(n).for_each(|p| out.extend([p[0], p[1], p[2], 255]));
+    (i.width as usize, i.height as usize, out)
+}
+/// Картинка, обрезанная и растянутая под размер кадра.
+fn cover((iw, ih, src): &(usize, usize, Vec<u8>), w: usize, h: usize) -> Vec<u8> {
+    let k = (*iw as f32 / w as f32).min(*ih as f32 / h as f32);
+    let (ox, oy) = ((*iw as f32 - w as f32 * k) * 0.5, (*ih as f32 - h as f32 * k) * 0.5);
+    let mut o = Vec::with_capacity(w * h * 4);
+    for y in 0..h {
+        for x in 0..w {
+            let (fx, fy) = (ox + x as f32 * k, oy + y as f32 * k);
+            let i = (fy as usize).min(ih - 1) * iw + (fx as usize).min(iw - 1);
+            o.extend([src[i * 4 + 2], src[i * 4 + 1], src[i * 4], 255]);
+        }
+    }
+    o
+}
+
+fn render(gpu: &Gpu, ui: &mut Ui, target: &Texture, bg: &[u8]) -> Vec<u8> {
+    let (w, h) = (target.width(), target.height());
+    gpu::upload(target, w, h, 4, bg);
+    let rp = MTLRenderPassDescriptor::new();
+    let c = unsafe { rp.colorAttachments().objectAtIndexedSubscript(0) };
+    c.setTexture(Some(target));
+    c.setLoadAction(MTLLoadAction::Load);
+    c.setStoreAction(MTLStoreAction::Store);
+    let cb = gpu.queue.commandBuffer().unwrap();
+    let e = cb.renderCommandEncoderWithDescriptor(&rp).unwrap();
+    ui.draw(&e);
+    e.endEncoding();
+    cb.commit();
+    cb.waitUntilCompleted();
+    gpu.read_rgba8(target)
+}
+
+fn main() {
+    let only = std::env::args().nth(1).unwrap_or_default();
+    let gpu = Gpu::new();
+    let refs = ["0-0", "1-0", "2-0"].map(|n| load(&format!("references/img/{n}.png")));
+    let sizes = [("1280", 1280, 800, 1.0), ("3024", 3024, 1964, 2.0), ("narrow", 700, 1000, 1.0), ("small", 640, 480, 1.0)];
+    for (tag, w, h, scale) in sizes {
+        let target = gpu.texture(MTLPixelFormat::BGRA8Unorm, w, h, MTLTextureUsage::RenderTarget, MTLStorageMode::Shared, false);
+        let mut ui = Ui::new(&gpu, Settings::default());
+        let shot = |name: &str, bg: usize, ui: &mut Ui| {
+            if !format!("{name}-{tag}").contains(&only) {
+                return;
+            }
+            for _ in 0..60 {
+                ui.frame(0.02, vec2(w as f32, h as f32), scale);
+            }
+            let bg = cover(&refs[bg], w, h);
+            let px = render(&gpu, ui, &target, &bg);
+            core3d::image::save_rgba8(format!("shots/ui/{name}-{tag}.png"), w as u32, h as u32, &px).unwrap();
+            if name != "loading" {
+                println!("{name}-{tag}: худший контраст текста {:.2}", contrast(&gpu, ui, &target, &bg, &px));
+            }
+        };
+        ui.menu.progress = 0.55;
+        shot("loading", 0, &mut ui);
+        ui.menu.open(Screen::Title);
+        shot("title", 0, &mut ui);
+        ui.menu.open(Screen::Ride);
+        let l = [core3d::scene::Landmark { pos: Vec3::ZERO, radius: 9.0, name: "Тихая просека" }];
+        ui.hud.ride(5.0, &RideInfo { speed: 9.0, ..Default::default() }, &l, &mut 0);
+        shot("ride", 0, &mut ui);
+        ui.hud.restart();
+        ui.hud.say("Снимок сохранён в папку «Снимки»");
+        shot("saved", 1, &mut ui);
+        ui.menu.open(Screen::Pause);
+        shot("pause", 1, &mut ui);
+        ui.menu.open(Screen::Settings);
+        for _ in 0..3 {
+            ui.menu.nav(Nav::Down);
+        }
+        shot("settings", 0, &mut ui);
+        ui.menu.open(Screen::Controls);
+        shot("controls", 0, &mut ui);
+        ui.menu.open(Screen::Photo);
+        ui.hud.restart();
+        ui.hud.show(Hint::Photo);
+        shot("photo", 2, &mut ui);
+        ui.menu.open(Screen::Finish);
+        shot("finish", 2, &mut ui);
+    }
+}
+
+/// Наименьший контраст: сравнивает почти сплошные пиксели текста с тем, что лежит под ними.
+fn contrast(gpu: &Gpu, ui: &mut Ui, target: &Texture, bg: &[u8], with: &[u8]) -> f32 {
+    ui.paint.backing_only = true;
+    ui.frame(0.0, vec2(target.width() as f32, target.height() as f32), if target.width() == 3024 { 2.0 } else { 1.0 });
+    let back = render(gpu, ui, target, bg);
+    ui.paint.backing_only = false;
+    let lum = |p: &[u8]| {
+        let l = |v: u8| (v as f32 / 255.0).powf(2.2);
+        0.2126 * l(p[0]) + 0.7152 * l(p[1]) + 0.0722 * l(p[2])
+    };
+    // Самые светлые кремовые и янтарные пиксели это сердцевина штрихов.
+    with.chunks(4).zip(back.chunks(4)).filter(|(a, _)| a[0] > 224 && a[1] > 200 && a[2] > 120).map(|(a, b)| (lum(a) + 0.05) / (lum(b) + 0.05)).filter(|c| *c > 1.02).fold(99.0, f32::min)
+}

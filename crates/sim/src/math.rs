@@ -1,0 +1,106 @@
+//! Пружины и повороты. Пружины неявные: устойчивы при любой жёсткости и шаге.
+use core3d::glam::{Mat3, Quat, Vec2, Vec3};
+
+pub fn smooth(x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
+pub fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+/// Доля пути к цели за шаг для экспоненциального сглаживания.
+pub fn ease(rate: f32, dt: f32) -> f32 {
+    1.0 - (-rate * dt).exp()
+}
+/// Гладкий минимум двух положительных величин.
+pub fn soft_min(a: f32, b: f32) -> f32 {
+    let (a, b) = (a.max(1e-4), b.max(1e-4));
+    let r = a.min(b) / a.max(b);
+    a.min(b) / (1.0 + r * r * r * r).powf(0.25)
+}
+pub fn xz(p: Vec3) -> Vec2 {
+    Vec2::new(p.x, p.z)
+}
+pub fn norm_or(v: Vec3, or: Vec3) -> Vec3 {
+    let l = v.length();
+    if l > 1e-5 { v / l } else { or }
+}
+/// Часть `v`, перпендикулярная единичному `n`, нормированная.
+pub fn ortho(v: Vec3, n: Vec3) -> Vec3 {
+    norm_or(v - n * v.dot(n), n.any_orthonormal_vector())
+}
+/// Ортонормированная система: Y = up, Z ближе всего к `fwd`.
+pub fn frame(up: Vec3, fwd: Vec3) -> Quat {
+    let z = ortho(fwd, up);
+    Quat::from_mat3(&Mat3::from_cols(up.cross(z), up, z)).normalize()
+}
+/// Система по направлению `d` и подсказке `a` (для костей).
+pub fn basis(d: Vec3, a: Vec3) -> Mat3 {
+    let a = ortho(a, d);
+    Mat3::from_cols(d, a, d.cross(a))
+}
+pub fn shortest(q: Quat) -> Quat {
+    if q.w < 0.0 { -q } else { q }
+}
+/// Ограничить поворот углом `max`.
+pub fn limit_angle(q: Quat, max: f32) -> Quat {
+    let v = shortest(q).to_scaled_axis();
+    let l = v.length();
+    if l > max { Quat::from_scaled_axis(v * (max / l)) } else { shortest(q) }
+}
+
+/// Мягкий предел: до 60% линейно, дальше плавно прижимается к `max` и никогда его не достигает.
+pub fn soft_limit_angle(q: Quat, max: f32) -> Quat {
+    let v = shortest(q).to_scaled_axis();
+    let l = v.length();
+    let k = 0.6 * max;
+    if l <= k {
+        return shortest(q);
+    }
+    let r = max - k;
+    Quat::from_scaled_axis(v * ((k + r * (1.0 - (-(l - k) / r).exp())) / l))
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct S1 {
+    pub x: f32,
+    pub v: f32,
+}
+impl S1 {
+    pub fn at(x: f32) -> Self {
+        Self { x, v: 0.0 }
+    }
+    pub fn step(&mut self, target: f32, omega: f32, zeta: f32, dt: f32) -> f32 {
+        let k = omega * omega * dt;
+        self.v = (self.v + k * (target - self.x)) / (1.0 + 2.0 * zeta * omega * dt + k * dt);
+        self.x += self.v * dt;
+        self.x
+    }
+}
+#[derive(Clone, Copy, Debug, Default)]
+pub struct S3 {
+    pub x: Vec3,
+    pub v: Vec3,
+}
+impl S3 {
+    pub fn at(x: Vec3) -> Self {
+        Self { x, v: Vec3::ZERO }
+    }
+    pub fn step(&mut self, target: Vec3, omega: f32, zeta: f32, dt: f32) -> Vec3 {
+        let k = omega * omega * dt;
+        self.v = (self.v + (target - self.x) * k) / (1.0 + 2.0 * zeta * omega * dt + k * dt);
+        self.x += self.v * dt;
+        self.x
+    }
+}
+
+/// Детерминированный плавный шум -1..1 (сумма несоизмеримых синусов).
+pub fn wobble(t: f32, seed: f32) -> f32 {
+    ((t * 1.0 + seed * 1.7).sin() + (t * 1.63 + seed * 3.1).sin() * 0.7 + (t * 2.71 + seed * 5.3).sin() * 0.4) / 2.1
+}
+
+/// Плавно прижать к пределу: до `from` без изменений, дальше асимптота `to` (в любую сторону).
+pub fn soft_cap(x: f32, from: f32, to: f32) -> f32 {
+    let r = to - from;
+    if (x - from) * r <= 0.0 { x } else { from + r * (1.0 - (-(x - from) / r).exp()) }
+}

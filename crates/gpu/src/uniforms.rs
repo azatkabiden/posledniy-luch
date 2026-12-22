@@ -118,17 +118,20 @@ impl Frame {
         let dark = core3d::atmosphere::smooth((s.tod - 0.15) / 0.6);
         let mut near_lamps = [GpuLamp { pos: Vec4::ZERO, color: Vec4::ZERO }; NEAR_LAMPS];
         near_lamps[0] = GpuLamp { pos: lantern.extend(0.35 + 2.85 * dark), color: LANTERN_COLOR.extend(0.0) };
+        // Ближайшие лампы вставками в массив на стеке: в кадре не должно быть выделений памяти.
+        let mut dist = [f32::MAX; NEAR_LAMPS];
         let mut n = 1;
-        let mut order: Vec<(f32, &Lamp)> = lamps
-            .iter()
-            .filter(|l| s.tod > l.on_at)
-            .map(|l| (l.pos.distance_squared(c.eye + c.dir * 6.0), l))
-            .filter(|(d, _)| *d < 90.0 * 90.0)
-            .collect();
-        order.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
-        for (_, l) in order.into_iter().take(NEAR_LAMPS - 1) {
-            near_lamps[n] = GpuLamp { pos: l.pos.extend(l.intensity * lamp_level(s.tod, l.on_at)), color: l.color.extend(0.0) };
-            n += 1;
+        for l in lamps.iter().filter(|l| s.tod > l.on_at) {
+            let d = l.pos.distance_squared(c.eye + c.dir * 6.0);
+            if d >= 90.0 * 90.0 || d >= dist[NEAR_LAMPS - 1] {
+                continue;
+            }
+            let at = 1 + dist[1..n].partition_point(|x| *x <= d);
+            n = (n + 1).min(NEAR_LAMPS);
+            dist[at..n].rotate_right(1);
+            near_lamps[at..n].rotate_right(1);
+            dist[at] = d;
+            near_lamps[at] = GpuLamp { pos: l.pos.extend(l.intensity * lamp_level(s.tod, l.on_at)), color: l.color.extend(0.0) };
         }
         let lamp_on = core3d::atmosphere::smooth((s.tod - 0.6) / 0.2);
         Self {

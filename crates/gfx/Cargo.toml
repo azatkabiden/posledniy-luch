@@ -13,5 +13,10 @@ objc2.workspace = true
 objc2-foundation.workspace = true
 objc2-metal.workspace = true
 objc2-metal-fx.workspace = true
-objc2-quartz-core.workspace = true
+block2.workspace = true
 rayon.workspace = true
+
+[dev-dependencies]
+world.workspace = true
+models.workspace = true
+fx.workspace = true

@@ -1,0 +1,81 @@
+// Весь интерфейс одним вызовом: каждый экземпляр это глиф, фигура по полю расстояний или подложка.
+// Цвет кадра читается прямо из тайла ([[color(0)]]), поэтому смешивание делает сам шейдер,
+// а подложка под текстом не затемняет картинку вслепую, а только ограничивает яркость.
+struct UiInst {
+    float4 rect;       // x y ширина высота, пиксели
+    float4 a;          // параметры вида
+    uchar4 c0, c1;     // верх и низ градиента, прямая альфа, гамма экрана
+    uint kind;
+    float extra;
+};
+struct UiV { float4 pos [[position]]; float2 p; uint id [[flat]]; };
+
+vertex UiV ui_vs(uint v [[vertex_id]], uint i [[instance_id]], device const UiInst *inst [[buffer(0)]], constant float2 &screen [[buffer(1)]]) {
+    device const UiInst &s = inst[i];
+    float2 c = float2(v & 1, v >> 1);
+    UiV o;
+    o.p = c * s.rect.zw;
+    o.pos = float4((s.rect.xy + o.p) / screen * float2(2, -2) + float2(-1, 1), 0, 1);
+    o.id = i;
+    return o;
+}
+
+inline float ui_box(float2 p, float2 half_size, float r) {
+    float2 q = abs(p) - half_size + r;
+    return length(max(q, 0.)) + min(max(q.x, q.y), 0.) - r;
+}
+
+// Яркость не выше c.a. Светлое при этом уходит в сливовый c.rgb, а не в серый; самое яркое (лампы, солнце)
+// тянется к углям: иначе рядом с красноватым фоном оно кажется бирюзовым.
+inline float3 ui_dim(float3 bg, float4 c, float tint) {
+    float3 lin = pow(bg, 2.2);
+    float l = dot(lin, float3(.2126, .7152, .0722)) + 1e-5;
+    float3 k = pow(lin * (c.a * (1. - exp(-l / c.a)) / l), 1. / 2.2);
+    return mix(k, mix(c.rgb, c.rgb * float3(1.42, 1.28, .80), smoothstep(.25, .9, l)), tint);
+}
+
+fragment float4 ui_fs(UiV v [[stage_in]], float4 dst [[color(0)]], device const UiInst *inst [[buffer(0)]], texture2d<float> atlas [[texture(0)]]) {
+    device const UiInst &s = inst[v.id];
+    float4 c0 = float4(s.c0) / 255., c1 = float4(s.c1) / 255.;
+    float4 c = c0;
+    float3 bg = dst.rgb;
+    float noise = (ign(v.pos.xy, 0.) - .5) / 255.;
+    switch (s.kind) {
+    case 0: { // глиф
+        c.a *= atlas.read(uint2(s.a.xy + v.p)).r;
+        break;
+    }
+    case 1: { // скруглённый прямоугольник: a = радиус, мягкость, поля, толщина обводки
+        float2 h = s.rect.zw * .5;
+        float d = ui_box(v.p - h, h - s.a.z, s.a.x);
+        if (s.a.w > 0.) d = abs(d + s.a.w * .5) - s.a.w * .5;
+        c = mix(c0, c1, saturate(v.p.y / s.rect.w));
+        c.a *= s.a.y > 0. ? smoothstep(s.a.y, -s.a.y, d) : saturate(.5 - d);
+        c.rgb += noise;
+        break;
+    }
+    case 2: { // подложка: яркость фона не выше c0.a, цвет чуть уходит к c0.rgb
+        float2 h = s.rect.zw * .5;
+        float d = ui_box(v.p - h, h - s.a.z, s.a.x);
+        float m = saturate(d / max(s.a.y, 1e-3));
+        // Колокол вместо линейного спада: край подложки не читается как пятно.
+        m = (exp(-3.2 * m * m) - .0408) / .9592 * s.a.w;
+        return float4(mix(bg, ui_dim(bg, c0, s.extra), m) + noise * m, 1.);
+    }
+    case 5: { // то же ограничение яркости, но спад слева направо: a = x начала спада, ширина спада, -, сила
+        float m = smoothstep(0., 1., 1. - saturate((v.p.x - s.a.x) / s.a.y)) * s.a.w;
+        return float4(mix(bg, ui_dim(bg, c0, s.extra), m) + noise * m, 1.);
+    }
+    case 3: { // свечение: складывается со светом кадра
+        float r = length(v.p / s.rect.zw * 2. - 1.);
+        float g = saturate(1. - r); g = g * g * (.35 + .65 * g);
+        return float4(bg + (1. - bg) * c0.rgb * (g * c0.a) + noise * g, 1.);
+    }
+    default: { // отрезок a.xy -> a.zw толщиной extra
+        float2 p = v.p + s.rect.xy, e = s.a.zw - s.a.xy, w = p - s.a.xy;
+        float d = length(w - e * saturate(dot(w, e) / max(dot(e, e), 1e-6))) - s.extra * .5;
+        c.a *= saturate(.5 - d);
+    }
+    }
+    return float4(mix(bg, c.rgb, c.a), 1.);
+}

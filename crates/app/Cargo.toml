@@ -9,17 +9,25 @@ core3d.workspace = true
 glam.workspace = true
 bytemuck.workspace = true
 gpu.workspace = true
+ui.workspace = true
 world.workspace = true
 sim.workspace = true
 models.workspace = true
 gfx.workspace = true
 fx.workspace = true
 audio.workspace = true
-ui.workspace = true
+png.workspace = true
+libc = "0.2"
 objc2.workspace = true
 objc2-foundation.workspace = true
 objc2-metal.workspace = true
 objc2-quartz-core.workspace = true
+objc2-core-foundation = "0.3.2"
+objc2-core-graphics = "0.3.2"
+objc2-app-kit = "0.3.2"
+objc2-game-controller = "0.3.2"
+objc2-core-haptics = "0.3.2"
+block2.workspace = true
 
 [[bin]]
 name = "luch"

@@ -4,3 +4,5 @@
 /cache
 /shots
 .DS_Store
+*.app
+/Снимки
