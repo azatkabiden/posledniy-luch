@@ -1,6 +1,6 @@
 //! Камера: пружинная, сзади и чуть выше, смотрит туда, куда райдер едет.
 use crate::math::*;
-use crate::obstacles::{Hazards, contact};
+use crate::obstacles::{Hazards, contact, foliage};
 use core3d::frame::Camera;
 use core3d::glam::{Quat, Vec2, Vec3};
 use core3d::scene::World;
@@ -18,6 +18,8 @@ pub struct Subject {
     pub airborne: bool,
     /// Кувыркается: ноги с доской раскинуты, камере нужно чуть больше места.
     pub fallen: bool,
+    /// Лыжи длиннее доски: насколько дальше держаться, чтобы не обрезать пятки, м.
+    pub long: f32,
     /// 1 стоит, 2 сидит: камера ближе и ниже.
     pub calm: f32,
 }
@@ -138,6 +140,9 @@ pub struct Chase {
     height: S1,
     /// Сдвиг камеры наружу дуги: райдер уходит из центра кадра туда, куда поворачивает.
     drift: S1,
+    /// Обход крон вокруг райдера, рад, и куда он стремится.
+    round: S1,
+    way: f32,
     hand: Hand,
     prev_v: Vec3,
     /// Где камера была и как быстро едет: стволы она огибает заранее.
@@ -161,6 +166,8 @@ impl Chase {
             roll: S1::default(),
             height: S1::at(1.0),
             drift: S1::default(),
+            round: S1::default(),
+            way: 0.0,
             hand: Hand { net: Vec2::ZERO, gross: 0.0, want: Vec2::ZERO, idle: 10.0, yaw: S1::default(), tilt: S1::default() },
             prev_v: s.vel,
             eye: None,
@@ -171,6 +178,45 @@ impl Chase {
     /// Приращение ручного обзора за кадр, рад.
     pub fn turn(&mut self, look: Vec2, dt: f32) {
         self.hand.push(look, dt);
+    }
+
+    /// Куда повернуть камеру вокруг райдера, чтобы хвоя его не закрывала сейчас и через полсекунды,
+    /// и насколько закрыт даже лучший путь (0..1).
+    fn around(&self, world: &World, sight: &Hazards, pivot: Vec3, flow: Vec3, eye: impl Fn(f32) -> Vec3) -> (f32, f32) {
+        const TURNS: i32 = 5;
+        let hidden = |turn: f32| {
+            let arm = eye(turn);
+            let mut sum = 0.0f32;
+            for (t, share) in [(0.0, 1.0f32), (0.15, 1.0), (0.3, 0.9), (0.45, 0.7), (0.6, 0.4)] {
+                let p = pivot + flow * t;
+                let p = p + Vec3::Y * (world.height(p.x, p.z) - world.height(pivot.x, pivot.z));
+                let mut worst = 0.0f32;
+                for k in [0.25, 0.45, 0.65, 0.85, 1.0] {
+                    let q = p + arm * k;
+                    for o in sight.near(q) {
+                        worst = worst.max(((foliage(o, q) + 0.35) / 0.6).clamp(0.0, 1.0));
+                    }
+                }
+                sum = sum.max(worst * share);
+            }
+            sum
+        };
+        let straight = hidden(0.0);
+        let mut best = (straight + 0.10 * self.way.abs(), 0.0, straight);
+        if straight > 0.0 || self.way.abs() > 0.02 {
+            for i in 1..=TURNS {
+                for side in [-1.0, 1.0] {
+                    let turn = side * i as f32 * 0.13;
+                    let h = hidden(turn);
+                    // Лучше меньший поворот и та сторона, куда уже идёт.
+                    let cost = h + 0.30 * turn.abs() + 0.35 * (turn - self.way).abs();
+                    if cost < best.0 {
+                        best = (cost, turn, h);
+                    }
+                }
+            }
+        }
+        (best.1, best.2)
     }
 
     pub fn step(&mut self, world: &World, solid: &Hazards, sight: &Hazards, s: &Subject, dt: f32) -> View {
@@ -201,7 +247,7 @@ impl Chase {
         pivot.y = pivot.y.max(world.height(pivot.x, pivot.z) + 0.62);
 
         // На скорости кадр шире, а сама камера почти не отстаёт: земля летит быстрее, райдер не мельчает.
-        let far = 4.05 + 0.085 * speed.min(26.0);
+        let far = 4.05 + s.long + 0.085 * speed.min(26.0);
         let dist = self.dist.step(lerp(far, 5.0, calm) - 0.9 * (s.calm - 1.0).max(0.0) + if s.fallen { 1.1 } else if s.airborne { 0.8 } else { 0.0 }, 1.6, 1.0, dt);
         let height = self.height.step(lerp(0.86 + 0.006 * speed, 0.72, calm), 1.6, 1.0, dt);
         let out = free * self.drift.step(-1.15 * (s.lean * 1.5).tanh() * smooth(speed / 8.0) * (1.0 - calm), 2.4, 1.0, dt);
@@ -212,21 +258,26 @@ impl Chase {
             let up = (height.atan2(dist) + tilt).clamp(-0.1, 0.95);
             pivot + (Quat::from_rotation_y(-yaw) * -dir * up.cos() + Vec3::Y * up.sin()) * arm
         };
+        let flow = Vec3::new(s.vel.x, 0.0, s.vel.z);
+        let (way, shut) = self.around(world, sight, pivot, flow, |turn| place(yaw + turn, tilt, arm) - pivot);
+        self.way += (way * free - self.way) * ease(8.0, dt);
+        self.round.step(self.way, 3.6, 1.0, dt);
+        let yaw = yaw + self.round.x;
         let back = Quat::from_rotation_y(-yaw) * -dir;
         let across = back.cross(Vec3::Y);
 
         // Вбок от трассы лес гуще: при обзоре камера подъезжает ближе, чтобы ветви не закрыли райдера.
         let whole = place(yaw, tilt, arm);
         // Ближе 3.8 м райдер с доской уже не помещается в кадр.
-        let room = self.room.step(if s.fallen { 4.7 } else if s.airborne { 4.8 } else { 4.15 }, 7.0, 1.0, dt);
+        let room = self.room.step(if s.fallen { 4.7 } else if s.airborne { 4.8 } else { 4.15 } + s.long, 7.0, 1.0, dt);
         let least = (room / arm).clamp(0.6, 1.0);
-        let mut open = 1.0f32;
+        let mut open = lerp(1.0, least, shut);
         if free < 1.0 {
             for i in 0..8 {
                 let k = 0.62 + i as f32 * 0.055;
                 let q = pivot.lerp(whole, k);
                 if sight.near(q).any(|o| contact(o, q, 0.35).is_some()) {
-                    open = lerp(k - 0.03, 1.0, free).max(least);
+                    open = lerp(k - 0.03, 1.0, free).clamp(least, open);
                     break;
                 }
             }

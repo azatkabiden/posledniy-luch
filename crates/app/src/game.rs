@@ -101,6 +101,7 @@ pub struct Game {
     /// Оттолкнуться после старта: сам райдер на вершине стоит.
     push: f32,
     paused: bool,
+    frozen: bool,
     /// Название трюка, если он только что закончился.
     trick: Option<Line>,
     /// Время кадра по частям; забирает и обнуляет тот, кто рисует.
@@ -200,6 +201,7 @@ impl Game {
             calm: Actors::default(),
             push: 0.0,
             paused: false,
+            frozen: false,
             trick: None,
             cost: Cost::default(),
         };
@@ -376,6 +378,17 @@ impl Game {
             self.paused = paused;
             if let Some(a) = &mut self.audio {
                 a.set_paused(paused);
+            }
+        }
+    }
+    /// Мир замер под настройками, открытыми не из паузы: шорох ещё катящегося райдера не должен тянуться.
+    pub fn freeze(&mut self, frozen: bool) {
+        if self.frozen != frozen {
+            self.frozen = frozen;
+            if frozen && self.state.velocity.length() > 0.5
+                && let Some(a) = &mut self.audio
+            {
+                a.leave();
             }
         }
     }

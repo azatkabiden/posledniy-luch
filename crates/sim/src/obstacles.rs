@@ -66,7 +66,7 @@ impl Obstacles {
         v.extend(world.trees.iter().map(|t| Collider::Cylinder {
             base: t.pos,
             radius: (t.height * 0.17).clamp(0.4, 2.4),
-            height: t.height * 0.85,
+            height: t.height * CROWN,
         }));
         Self::new(v)
     }
@@ -81,6 +81,21 @@ impl Obstacles {
             0..0
         };
         self.refs[r].iter().map(|&i| &self.items[i as usize])
+    }
+}
+
+/// Доля высоты ели, на которую поднят цилиндр кроны в `for_camera`.
+const CROWN: f32 = 0.85;
+
+/// Насколько точка в густой хвое, м: настоящая крона сужается кверху, цилиндр годится лишь для поиска.
+pub fn foliage(c: &Collider, p: Vec3) -> f32 {
+    match *c {
+        Collider::Cylinder { base, radius, height } if radius >= 0.4 => {
+            let h = height / CROWN;
+            let f = ((p.y - base.y) / h).clamp(0.0, 1.0);
+            0.155 * (1.0 - f).powf(0.8) * h - (xz(p) - xz(base)).length()
+        }
+        _ => -9.0,
     }
 }
 

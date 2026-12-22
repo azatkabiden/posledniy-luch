@@ -32,7 +32,7 @@ const fn st(flex: f32, hand: [f32; 3], pole: [f32; 3]) -> Style {
 const RIDE: Style = st(0.34, [0.15, -0.21, 0.29], [0.16, -0.62, -0.76]);
 const CARVE: Style = st(0.40, [0.19, -0.19, 0.30], [0.26, -0.55, -0.79]);
 const TUCK: Style = st(1.00, [-0.05, -0.13, 0.36], [0.10, -0.06, -0.99]);
-const LOAD: Style = st(0.78, [0.15, -0.36, 0.00], [0.16, -0.24, -0.95]);
+const LOAD: Style = st(0.78, [0.19, -0.36, 0.00], [0.34, -0.18, -0.92]);
 const POP: Style = st(0.08, [0.17, 0.05, 0.37], [0.22, -0.78, -0.58]);
 const AIR: Style = st(0.48, [0.25, -0.15, 0.25], [0.30, -0.56, -0.77]);
 const LAND: Style = st(0.58, [0.22, -0.18, 0.30], [0.28, -0.52, -0.80]);
@@ -78,7 +78,7 @@ impl Grab {
     /// Наклон лыжи носком вверх и сгиб корпуса.
     fn tweak(self) -> (f32, f32) {
         match self {
-            Grab::Safety => (0.10, 1.42),
+            Grab::Safety => (0.10, 1.60),
             Grab::Nose => (0.42, 1.48),
             Grab::Tail => (-0.66, 1.44),
         }
@@ -331,6 +331,14 @@ impl Skier {
             s.flex += 0.5 * tilt.clamp(-0.6, 0.6) * across * ride.fwd.dot(ride.heading.cross(ride.base)).signum();
         }
 
+        // К лыже тянется всем боком: плечо опускается, и таз не проваливается к поднятой ступне.
+        let reach = match self.grab_kind {
+            Grab::Safety => 0.75,
+            Grab::Nose => 0.0,
+            Grab::Tail => 0.20,
+        };
+        let reach = reach * grab * (1.0 - ball) * if self.grab_side == 0 { 1.0 } else { -1.0 };
+
         // --- разделение верха и низа ---
         let body = frame(ride.up, ride.fwd) * Quat::from_rotation_y(FRAC_PI_2);
         let hold = if fl.is_some() { 0.0 } else { 1.0 };
@@ -355,15 +363,17 @@ impl Skier {
         high = lerp(high, 0.86 + 0.006 * breath, idle * (1.0 - low));
         high -= skating.2;
         let tight = grab.max(ball);
-        high = soft_cap(soft_cap(high, 0.80, 0.872), lerp(0.58, 0.48, tight), lerp(0.50, 0.40, tight));
+        // Одна лыжа в грэбе уже поднята к рукам: таз садится меньше, иначе колену некуда деться.
+        let room = if self.grab_kind == Grab::Nose { 0.0 } else { 0.045 } * grab * (1.0 - ball);
+        high = soft_cap(soft_cap(high, 0.80, 0.872), lerp(0.58, 0.48, ball) + room, lerp(0.50, 0.40, ball) + room);
         let high = self.leg.step(high, 48.0, 1.0, dt);
         let squat = (0.82 - high).max(0.0);
         let flex = self.flex.step(s.flex + 0.85 * squat * (1.0 - 0.8 * tight), 10.0, 0.85, dt);
         let side = self.side.step(lean_side, 8.0, 0.8, dt);
         // Ангуляция: ноги лежат в дуге, корпус ближе к вертикали.
         let counter = self.counter.step(roll * lerp(0.42, 0.0, air), 9.0, 0.9, dt);
-        let q_hips = body * Quat::from_rotation_x(counter * 0.3) * Quat::from_rotation_y(hips) * Quat::from_rotation_z(flex * 0.45) * Quat::from_rotation_x(side * 0.35);
-        let mut q_chest = body * Quat::from_rotation_x(counter) * Quat::from_rotation_y(chest) * Quat::from_rotation_z(flex) * Quat::from_rotation_x(side);
+        let q_hips = body * Quat::from_rotation_x(counter * 0.3) * Quat::from_rotation_y(hips) * Quat::from_rotation_z(flex * (0.45 - 0.09 * tight)) * Quat::from_rotation_x(side * 0.35);
+        let mut q_chest = body * Quat::from_rotation_x(counter) * Quat::from_rotation_y(chest) * Quat::from_rotation_z(flex) * Quat::from_rotation_x(side + reach);
 
         // Голень наклонена вперёд, как позволяет ботинок; отсюда известно, куда садится таз.
         let shin = lerp(0.24, 0.52, smooth((0.88 - high) / 0.36));
@@ -399,7 +409,7 @@ impl Skier {
                 floor = floor.clamp(-0.22, 0.22);
             }
             let free = 0.020 * wobble(t * 2.3, 13.0 + 4.0 * i as f32) * air;
-            let to = if ride.slide.is_some() { 0.0 } else if snowy { floor + bow } else { free + if i == grab_ski { 0.15 * grab } else { 0.0 } };
+            let to = if ride.slide.is_some() { 0.0 } else if snowy { floor + bow } else { free + if i == grab_ski { lerp(0.15, 0.135, ball) * grab } else { 0.0 } };
             let mut h = ski.high.step(to, if snowy { 60.0 } else if ride.slide.is_some() { 34.0 } else { 16.0 }, 1.0, dt);
             // Снег не пускает лыжу ниже себя; вниз головой и далеко от него это правило не действует.
             let floor = if snowy { floor } else { floor.min(0.15) - 2.0 * (1.0 - smooth((ride.base.y - 0.5) / 0.3)) };
@@ -621,7 +631,11 @@ impl Skier {
             let lean_on = w.idle * (1.0 - w.cheer.min(1.0));
             self.stand_tip[i] = if lean_on > 0.6 {
                 Some(self.stand_tip[i].unwrap_or_else(|| {
-                    let p = ride.pos + left * (sh * 0.47) + ride.fwd * 0.26;
+                    // От плеч, а не от лыж: после остановки боком корпус смотрит в сторону, и рука ушла бы в куртку.
+                    let d = follow * Vec3::new(-0.26, 0.0, 0.47 * sh);
+                    // Но не на лыжу.
+                    let side = (d.dot(left) * sh).max(0.30) * sh;
+                    let p = ride.pos + left * side + ride.fwd * d.dot(ride.fwd);
                     surface(world, p.x, p.z).0
                 }))
             } else {

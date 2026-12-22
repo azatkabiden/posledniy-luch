@@ -82,7 +82,7 @@ impl Poles {
             pole.dir.step(to, omega, zeta, dt);
             pole.dir.v = pole.dir.v.clamp_length_max(26.0);
             let free = norm_or(pole.dir.x, want);
-            let d = keep_out(world, s, hold, free, aim.tip.is_some());
+            let d = keep_out(world, s, i, hold, free, aim.tip.is_some());
             // Обход ноги с другой стороны занимает время, палка через неё не перескакивает.
             let d = swing(pole.last, d, if d == free { QUICK } else { 1.2 * QUICK } * dt);
             pole.last = d;
@@ -128,6 +128,9 @@ impl Poles {
             let deep = world.height(end.x, end.z) + if aim.tip.is_some() { -0.05 } else { 0.005 } - end.y;
             let up = have.cross(Vec3::Y);
             let lift = norm_or(up, Vec3::X) * (deep.max(0.0) / REACH / up.length().max(0.25)).min(0.9);
+            // И если на пути нога или куртка: доворачивается в кулаке на то, чего не хватило кисти.
+            let clear = keep_out(world, s, i, at, have, true);
+            let lift = (lift + shortest(Quat::from_rotation_arc(have, clear)).to_scaled_axis()).clamp_length_max(0.9);
             // Стоящая отвесно палка может уступить в любую сторону, выбор не должен прыгать.
             pole.lift.step(lift, 40.0, 1.0, dt);
             pole.lift.v = pole.lift.v.clamp_length_max(6.0);
@@ -143,27 +146,32 @@ fn swing(a: Vec3, b: Vec3, most: f32) -> Vec3 {
 }
 
 /// Отвести палку от ног, корпуса, рюкзака и снега.
-fn keep_out(world: &World, s: &Skel, at: Vec3, mut d: Vec3, planted: bool) -> Vec3 {
+fn keep_out(world: &World, s: &Skel, hand: usize, at: Vec3, mut d: Vec3, planted: bool) -> Vec3 {
     let point = |b: Bone, x: f32, y: f32, z: f32| s.point(b, Vec3::new(x, y, z));
     let body = [
         (point(Bone::Pelvis, 0.048, 0.82, 0.0), point(Bone::Chest, 0.04, 1.24, 0.0), 0.205),
         (point(Bone::Pelvis, 0.048, 0.81, -0.075), point(Bone::Pelvis, 0.048, 0.81, 0.075), 0.185),
         (point(Bone::Pack, 0.25, 1.03, -0.07), point(Bone::Pack, 0.25, 1.38, -0.07), 0.125),
         (point(Bone::Pack, 0.25, 1.03, 0.07), point(Bone::Pack, 0.25, 1.38, 0.07), 0.125),
+        // Плечи обеих рук: запрокинутая палка не проходит сквозь рукав.
+        (s.p(ARMS[0].upper), s.p(ARMS[0].fore), 0.085),
+        (s.p(ARMS[1].upper), s.p(ARMS[1].fore), 0.085),
     ];
     let legs: [[(Vec3, Vec3, f32); 2]; 2] = std::array::from_fn(|i| {
         let (thigh, shin, foot) = LEGS[i];
         let low = s.p(foot) - s.q(foot) * Vec3::Y * 0.05;
         [(s.p(thigh), s.p(shin), 0.150), (s.p(shin), low, 0.125)]
     });
+    // От корпуса палка уходит наружу, в сторону своей руки: вверх она переехала бы через рюкзак и голову.
+    let (tall, out) = (s.q(Bone::Chest) * Vec3::Y, s.q(Bone::Chest) * Vec3::Z * if hand == 0 { 1.0 } else { -1.0 });
     for _ in 0..4 {
         let mut push = Vec3::ZERO;
-        for &(a, b, r) in body.iter().chain(legs.iter().flatten()) {
+        for (k, &(a, b, r)) in body.iter().chain(legs.iter().flatten()).enumerate() {
             let (p, q) = nearest(at + d * 0.10, at + d * REACH, a, b);
             let e = p - q;
             let deep = r - e.length();
             if deep > 0.0 {
-                let n = norm_or(e, Vec3::Y);
+                let n = norm_or(if k < 4 { e - tall * e.dot(tall).max(0.0) + out * (0.6 * deep) } else { e + out * deep }, out);
                 push += (n - d * n.dot(d)) * (deep / (p - at).length().max(0.25));
             }
         }

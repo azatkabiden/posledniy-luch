@@ -492,6 +492,10 @@ impl Session {
             self.swap(s);
         }
         self.arrive();
+        if let Some(saved) = crate::photo::outcome() {
+            self.ui.hud.say(if saved { "Снимок сохранён в папку «Снимки»" } else { "Снимок не записался. Проверь место на диске" });
+            self.dirty = true;
+        }
         let screen = self.ui.menu.screen();
         let live = screen.is_live() || swap.is_some();
         let moving = live || matches!(screen, Screen::Photo | Screen::Loading) || self.veil.busy() || self.ui.animating() || self.turning();
@@ -510,6 +514,7 @@ impl Session {
         let resting = self.ui.menu.resting();
         if let Some(g) = &mut self.game {
             g.set_paused(resting);
+            g.freeze(!live && !resting);
             if live && g.level().is_some() {
                 if screen != Screen::Ride {
                     g.wait(dt);
@@ -663,7 +668,6 @@ impl Session {
             let t = gpu.texture(MTLPixelFormat::BGRA8Unorm, w, h, MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead, MTLStorageMode::Shared, false);
             g.render(cb, v, None, &t);
             self.shutter = Some(Photo { texture: t, path: self.paths.next_photo() });
-            self.ui.hud.say("Снимок сохранён в папку «Снимки»");
         }
         g.render(cb, v, Some(&mut self.ui), target);
     }

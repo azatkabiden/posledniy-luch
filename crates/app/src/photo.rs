@@ -5,10 +5,20 @@ use gpu::{CommandBuffer, Gpu, mtl::*};
 use objc2::runtime::ProtocolObject;
 use std::{
     ptr::NonNull,
-    sync::atomic::{AtomicUsize, Ordering::*},
+    sync::atomic::{AtomicU8, AtomicUsize, Ordering::*},
 };
 
 static PENDING: AtomicUsize = AtomicUsize::new(0);
+/// Чем закончилась последняя запись: 1 записан, 2 нет. 0 означает, что новостей нет.
+static RESULT: AtomicU8 = AtomicU8::new(0);
+
+/// Итог записи снимка, один раз на снимок.
+pub fn outcome() -> Option<bool> {
+    match RESULT.swap(0, AcqRel) {
+        0 => None,
+        r => Some(r == 1),
+    }
+}
 
 /// Текстуры Metal можно читать с любого потока, а запись в эту уже закончена к моменту передачи.
 struct Ready(Gpu, Photo);
@@ -22,7 +32,9 @@ pub fn save_when_ready(gpu: &Gpu, cb: &CommandBuffer, photo: Photo) {
         std::thread::spawn(move || {
             let Ready(gpu, p) = { ready };
             let px = gpu.read_rgba8(&p.texture);
-            if let Err(e) = core3d::image::save_rgba8(&p.path, p.texture.width() as u32, p.texture.height() as u32, &px) {
+            let saved = core3d::image::save_rgba8(&p.path, p.texture.width() as u32, p.texture.height() as u32, &px);
+            RESULT.store(if saved.is_ok() { 1 } else { 2 }, Release);
+            if let Err(e) = saved {
                 eprintln!("снимок {} не записан: {e}", p.path.display());
             }
             PENDING.fetch_sub(1, AcqRel);

@@ -235,6 +235,16 @@ impl<const N: usize> Ribbon<N> {
             }
             last = deep;
         }
+        // Палка может прижать ленту к рюкзаку: последнее слово за телом, а не за ней.
+        for i in (1..N).filter(|&i| !loose[i]) {
+            let Some(firm) = body.firm(&near[i]) else { continue };
+            for e in 0..2 {
+                let t = body.touch(&firm, self.p[i][e]);
+                if t.d < thick(i) {
+                    self.p[i][e] += t.n * ((thick(i) - t.d) * t.gain);
+                }
+            }
+        }
         // Зажатую ленту выдавливает не рывком, а за несколько шагов.
         for i in 1..N {
             for e in 0..2 {

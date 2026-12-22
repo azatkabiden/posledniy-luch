@@ -199,6 +199,17 @@ impl Shapes {
         }
         o
     }
+    /// Те же формы без палок, если палки среди них есть.
+    pub fn firm(&self, near: &Near) -> Option<Near> {
+        let pole = |i: &&u8| **i as usize >= COUNT;
+        near.ids[..near.n].iter().find(pole)?;
+        let mut o = Near { ids: [0; MOST], n: 0, sides: near.sides };
+        for &i in near.ids[..near.n].iter().filter(|&&i| (i as usize) < COUNT) {
+            o.ids[o.n] = i;
+            o.n += 1;
+        }
+        Some(o)
+    }
     /// Запомнить стороны перепонок. Пока ткань рядом, сторона не меняется: оба края ленты и соседние
     /// шаги толкает в одну сторону, даже если рука прошла сквозь неё.
     pub fn side(&self, near: &mut Near, p: Vec3, was: &mut Sides) {

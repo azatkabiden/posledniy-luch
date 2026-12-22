@@ -854,13 +854,15 @@ fn roof(l: bool) -> MeshData {
 }
 
 // ---------- салон ----------
-const WHEEL: Vec3 = v(0.0, 1.735, 0.66);
+const WHEEL: Vec3 = v(0.0, 1.765, 0.64);
 /// Ось руля: наклонена к водителю.
-const COLUMN: Vec3 = v(0.0, 0.80, -0.60);
+const COLUMN: Vec3 = v(0.0, 0.423, -0.906);
+/// Верх руля: он стоит круто, иначе запястье на нём не бывает прямым.
+const WHEEL_UP: Vec3 = v(0.0, 0.906, 0.423);
 const WHEEL_R2: f32 = 0.165;
 const STICK: Vec3 = v(-0.365, 1.735, 0.50);
 fn rim(a: f32) -> Vec3 {
-    WHEEL + (Vec3::X * a.cos() + v(0.0, 0.60, 0.80) * a.sin()) * WHEEL_R2
+    WHEEL + (Vec3::X * a.cos() + WHEEL_UP * a.sin()) * WHEEL_R2
 }
 fn salon(l: bool) -> MeshData {
     let mut k = Kit::new(l as u8);
@@ -929,7 +931,7 @@ fn salon(l: bool) -> MeshData {
     k.g.tube(&[v(0.0, 1.05, 1.10), v(0.0, 1.38, 0.93), WHEEL - COLUMN * 0.03], &[0.045, 0.038, 0.030], 10, BLACK);
     let loop_: Vec<Vec3> = (0..18).map(|i| rim(i as f32 / 18.0 * TAU)).collect();
     ring(&mut k.g, &loop_, 0.0150, 6, Material::new(0.030, 0.028, 0.028, 0.60));
-    for a in [0.35, PI - 0.35, 1.5 * PI] {
+    for a in [0.55, PI - 0.55, 1.5 * PI] {
         k.beam(WHEEL, rim(a), Vec2::new(0.016, 0.006), COLUMN, GREY);
     }
     spot(&mut k, stand(WHEEL, COLUMN), |k| k.g.lathe(&[Vec2::new(0.0, -0.02), Vec2::new(0.044, -0.02), Vec2::new(0.044, 0.010), Vec2::new(0.034, 0.020), Vec2::new(0.0, 0.022)], 12, BLACK));
@@ -1057,7 +1059,7 @@ impl Hand {
         let q = v(q.dot(self.d), q.dot(self.a), q.dot(self.n));
         let r = self.r + 0.011;
         let palm = rbox(q - v(-0.030, 0.0, -r - 0.012), v(0.044, 0.043, 0.0165), 0.015);
-        let mut d = smin(palm, cap(q, v(-0.060, 0.0, -r - 0.014), v(-0.120, 0.0, -r - 0.016), 0.028, 0.034), 0.020);
+        let mut d = smin(palm, cap(q, v(-0.060, 0.0, -r - 0.014), v(-0.094, 0.0, -r - 0.015), 0.027, 0.025), 0.020);
         for i in 0..4 {
             let y = (i as f32 - 1.5) * 0.0225;
             let on = |t: f32| v(r * t.sin(), y * (1.0 - 0.05 * t), -r * t.cos());
@@ -1070,18 +1072,39 @@ impl Hand {
         smin(d, thumb, 0.012)
     }
 }
+/// Плечо и предплечье водителя, м.
+const UPPER: f32 = 0.31;
+const FORE: f32 = 0.275;
+/// Рука от плеча `s` к оси `a` в точке `g`. Кисть продолжает предплечье, поэтому сгиб запястья получается сам,
+/// а локоть встаёт туда, куда позволяют длины костей: в сторону `out`. `side`: куда от ладони лежит ось.
+fn arm_to(s: Vec3, g: Vec3, a: Vec3, side: Vec3, out: Vec3, r: f32) -> (Vec3, Vec3, Hand) {
+    let mut e = s.lerp(g, 0.5) + out.normalize() * 0.15;
+    let mut h = Hand::new(g, a, side, e, 1.0, r);
+    for _ in 0..24 {
+        let a = a.normalize();
+        let d = (g - e - a * (g - e).dot(a)).normalize();
+        let n = a.cross(d);
+        h = Hand::new(g, a, if n.dot(side) < 0.0 { -n } else { n }, e, 1.0, r);
+        let w = h.wrist() - s;
+        let l = w.length().min(UPPER + FORE - 0.002);
+        let axis = w.normalize();
+        let k = (UPPER * UPPER - FORE * FORE + l * l) / (2.0 * l);
+        e = s + axis * k + (out - axis * out.dot(axis)).normalize() * (UPPER * UPPER - k * k).max(0.0).sqrt();
+    }
+    (s, e, h)
+}
+/// Левая рука на руле «на девяти часах», правая на джойстике.
+fn driver_arms() -> [(Vec3, Vec3, Hand); 2] {
+    [
+        arm_to(v(0.205, 1.955, 0.150), rim(0.0), WHEEL_UP, -Vec3::X, v(1.0, -0.8, 0.0), 0.0150),
+        arm_to(v(-0.205, 1.950, 0.140), STICK, v(0.0, 1.0, 0.10), Vec3::X, v(-0.45, -1.0, -0.30), 0.0225),
+    ]
+}
 fn driver(l: bool) -> MeshData {
     if l {
         return MeshData::default();
     }
-    // Левая рука на руле «на десяти часах», правая на джойстике.
-    let (sl, sr) = (v(0.205, 1.955, 0.150), v(-0.205, 1.950, 0.140));
-    let (el, er) = (v(0.335, 1.690, 0.330), v(-0.365, 1.668, 0.190));
-    let a = 0.62f32;
-    let tangent = -Vec3::X * a.sin() + v(0.0, 0.60, 0.80) * a.cos();
-    let inward = (WHEEL - rim(a)).normalize();
-    let left = Hand::new(rim(a), tangent, -COLUMN * 0.8 + inward * 0.5, el, 1.0, 0.0150);
-    let right = Hand::new(STICK, v(0.0, 1.0, 0.10), v(1.0, -0.15, 0.10), er, 1.0, 0.0225);
+    let [(sl, el, left), (sr, er, right)] = driver_arms();
     let hf = head_frame();
     let jobs: Vec<Box<dyn Fn() -> MeshData + Send + Sync>> = vec![
         // Лицо.
@@ -1529,6 +1552,17 @@ fn snow(l: bool) -> MeshData {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Руки водителя не сломаны: кости своей длины, локоть согнут в меру, запястье почти прямое.
+    #[test]
+    fn driver_arms_are_human() {
+        for (s, e, h) in driver_arms() {
+            let (up, fore) = (e - s, h.wrist() - e);
+            let (elbow, wrist) = (180.0 - up.angle_between(fore).to_degrees(), fore.angle_between(h.d).to_degrees());
+            println!("плечо {:.3}, предплечье {:.3}, локоть {elbow:.0}°, запястье {wrist:.0}°, локоть в {e:.2}", up.length(), fore.length());
+            assert!((up.length() - UPPER).abs() < 0.005 && (fore.length() - FORE).abs() < 0.005);
+            assert!((60.0..165.0).contains(&elbow) && wrist < 35.0);
+        }
+    }
     /// Сколько треугольников уходит на каждую часть.
     /// Изнанка: `cargo test -p models groomer -- --ignored --nocapture`.
     #[test]

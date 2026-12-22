@@ -39,55 +39,51 @@ struct Trip {
     /// Рывок камеры, рад/с и рад/с².
     turn: f32,
     jerk: f32,
+    jolt: f32,
     /// Ближе всего к борту ратрака, м.
     gap: f32,
 }
 
-fn trip(l: &Level, who: Character, cruise: f32) -> Trip {
+fn trip(l: &Level, who: Character, cruise: f32, sweep: f32) -> Trip {
     let (w, dt) = (&l.world, 1.0 / 60.0);
     let mut sim = sim::Sim::with(w, who);
     sim.set_level(&l.data);
     let (mut pilot, mut q) = (sim::Autopilot::new(w), Quest::new(l, who));
-    pilot.cruise = cruise;
+    (pilot.cruise, pilot.sweep) = (cruise, sweep);
     let mut f = sim.update(w, &sim::Input::default(), dt);
     let mut o = Trip { gap: 99.0, ..Trip::default() };
-    let (mut down, mut run, mut last, mut rate) = (false, 0.0f32, f.camera.dir, 0.0f32);
-    let mut hist: Vec<String> = vec![];
+    let (mut cut, mut down, mut run, mut last, mut rate) = (false, false, 0.0f32, f.camera.dir, 0.0f32);
+    let mut up = 0.0;
     for i in 0..60 * 400 {
         o.time = i as f32 * dt;
         pilot.watch(w, q.actors());
         sim.set_actors(q.actors());
-        let inp = pilot.input(w, &f);
-        let (jumping, steering) = (inp.jump, inp.steer);
-        f = sim.update(w, &inp, dt);
+        let input = pilot.input(w, &f);
+        f = sim.update(w, &input, dt);
         let facts = RideFacts { air: sim.air_time(), down: sim.down(), progress: sim.progress(w), ..Default::default() };
         q.update(l, &f, &facts, dt);
-        let me = f.pose.pos(Bone::Board);
-        let near = q.actors().colliders.iter().map(|c| match *c { core3d::scene::Collider::Cylinder { base, .. } => base, core3d::scene::Collider::Box { center, .. } | core3d::scene::Collider::Sphere { center, .. } => center }).min_by(|a, b| a.distance(me).total_cmp(&b.distance(me))).map(|c| c - me).unwrap_or(Vec3::NAN);
-        hist.push(format!("t{:.2} v{:.1} возд {:.2} присед {} руль {:.2} до ствола {:.1?} над {:.2} spin {:?}", o.time, f.velocity.length(), sim.air_time(), jumping, steering, near, me.y - w.height(me.x, me.z), q.actors().trees.iter().map(|t| (t.spin * 100.0) as i32).collect::<Vec<_>>()));
         if f.tumbling && !down {
-            if cruise == 15.5 { hist.iter().rev().step_by(4).take(22).for_each(|h| println!("       H {h}")); }
             o.falls += 1;
-            println!("    {who:?} {cruise} {:.1} с упал на {:.3}, удар {:.1}", o.time, facts.progress, f.contact.crash);
-            let p = f.pose.pos(Bone::Board);
-            let far = |c: &core3d::scene::Collider| match *c { core3d::scene::Collider::Cylinder { base, .. } => base, core3d::scene::Collider::Box { center, .. } | core3d::scene::Collider::Sphere { center, .. } => center };
-            for c in w.colliders.iter().filter(|c| far(c).distance(p) < 4.0) { println!("       DBG мир {:?} {:?}", far(c) - p, c); }
-            for c in q.actors().colliders.iter().filter(|c| far(c).distance(p) < 4.0) { println!("       DBG живое {:?} {:?}", far(c) - p, c); }
-            for t in q.actors().trees.iter().filter(|t| (t.transform.w_axis.truncate()-p).length()<25.0) { println!("       DBG сосна {:?} вверх {:?} spin {}", t.transform.w_axis.truncate()-p, t.transform.y_axis.truncate(), t.spin); }
-            println!("       DBG v {:?}", f.velocity);
+            println!("    {who:?} {cruise}: {:.1} с, упал на {:.3}, удар {:.1} м/с", o.time, facts.progress, f.contact.crash);
         }
         down = f.tumbling;
-        run = if hidden(w, &f) { run + dt } else { 0.0 };
+        // Лежащего под ёлкой ветки закрыть могут.
+        up = if f.tumbling { 0.0 } else { up + dt };
+        run = if up > 1.0 && hidden(w, &f) { run + dt } else { 0.0 };
         o.lost += if run > 0.0 { dt } else { 0.0 };
         if run > o.longest {
             (o.longest, o.when) = (run, o.time);
         }
         let now = f.camera.dir.angle_between(last) / dt;
-        if !f.camera.cut && o.time > 0.5 {
+        if !f.camera.cut && !cut && o.time > 0.5 {
             o.turn = o.turn.max(now);
-            o.jerk = o.jerk.max((now - rate).abs() / dt);
+            let jerk = (now - rate).abs() / dt;
+            if jerk > o.jerk { (o.jerk, o.jolt) = (jerk, o.time); }
         }
-        (last, rate) = (f.camera.dir, now);
+        // Склейка: направление скачет, скорость поворота считается заново.
+        rate = if f.camera.cut || cut { f32::NAN } else { now };
+        last = f.camera.dir;
+        cut = f.camera.cut;
         for m in q.actors().moving.iter().filter(|m| m.prop == StageProp::Groomer) {
             // Модель: 2.18 м в стороны, от -4.0 до 4.1 вдоль хода.
             for b in [Bone::Pelvis, Bone::Chest, Bone::FootF, Bone::FootB] {
@@ -101,7 +97,7 @@ fn trip(l: &Level, who: Character, cruise: f32) -> Trip {
                 Order::ReturnTo(c, _) => {
                     o.caught += 1;
                     sim.teleport(w, c.progress, 5.0);
-                    last = f.camera.dir;
+                    cut = true;
                 }
                 Order::Finished(_) => return o,
                 _ => {}
@@ -116,10 +112,10 @@ fn tour(who: Character) {
     for id in STORY.into_iter().filter(|_| std::env::var("LEVEL").is_err()).chain(std::env::var("LEVEL").ok().map(|v| STORY[v.parse::<usize>().unwrap() - 1])) {
         let l = world::load_level(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../cache"), id);
         for cruise in [15.5, 12.0] {
-            let t = trip(&l, who, cruise);
+            let t = trip(&l, who, cruise, 6.0);
             println!(
-                "{who:?} {:18} круиз {cruise:4}: {:5.1} с, падений {}, возвратов {}; за хвоей {:.2} с, подряд {:.2} с (к {:.1} с); камера {:.2} рад/с, {:.0} рад/с²; до ратрака {:.2} м",
-                id.title(), t.time, t.falls, t.caught, t.lost, t.longest, t.when, t.turn, t.jerk, t.gap
+                "{who:?} {:18} круиз {cruise:4}: {:5.1} с, падений {}, возвратов {}; за хвоей {:.2} с, подряд {:.2} с (к {:.1} с); камера {:.2} рад/с, {:.0} рад/с² (в {:.1} с); до ратрака {:.2} м",
+                id.title(), t.time, t.falls, t.caught, t.lost, t.longest, t.when, t.turn, t.jerk, t.jolt, t.gap
             );
             if t.falls > 1 || t.caught > 0 || t.longest > 0.12 || t.gap < 0.3 || t.jerk > 80.0 {
                 bad.push(format!("{} круиз {cruise}", id.title()));
@@ -135,4 +131,18 @@ fn snowboarder_rides_the_whole_story() {
 #[test]
 fn skier_rides_the_whole_story() {
     tour(Character::Skier);
+}
+/// Игрок часто съезжает в лес сам. Широкие дуги уводят туда же: столкновения здесь не важны, важно, что героя видно.
+#[test]
+fn the_camera_follows_through_the_woods() {
+    let l = world::load_level(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../cache"), STORY[1]);
+    let mut bad = false;
+    for who in [Character::Snowboarder, Character::Skier] {
+        for sweep in [10.0, 14.0, 18.0] {
+            let t = trip(&l, who, 14.0, sweep);
+            println!("{who:?} лес, дуги {sweep}: за хвоей {:.2} с, подряд {:.2} с (к {:.1} с); камера {:.2} рад/с, {:.0} рад/с² (в {:.1} с)", t.lost, t.longest, t.when, t.turn, t.jerk, t.jolt);
+            bad |= t.longest > 0.355 || t.lost > 1.2 || t.jerk > 90.0;
+        }
+    }
+    assert!(!bad);
 }

@@ -742,6 +742,7 @@ fn subject(ride: &Ride, skel: &Skel, route: Vec3, calm: f32) -> Subject {
         path_rate: ride.path_rate,
         lean: ride.up.dot(norm_or(ride.heading.cross(Vec3::Y), Vec3::X)),
         airborne: ride.flight.is_some(),
+        long: if ride.ski { 0.3 } else { 0.0 },
         fallen: false,
         calm,
     }
