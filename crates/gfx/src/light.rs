@@ -39,6 +39,12 @@ impl Cascades {
     pub fn invalidate(&mut self) {
         self.c.iter_mut().for_each(|c| c.valid = false);
     }
+    /// Попросить перерисовать каскад `i`, если ему не меньше `age` кадров: в нём что-то сдвинулось.
+    pub fn touch(&mut self, i: usize, age: u32) {
+        if self.c[i].age >= age {
+            self.c[i].valid = false;
+        }
+    }
     /// Обновить матрицы. Возвращает, какие каскады надо перерисовать.
     pub fn update(&mut self, eye: Vec3, dir: Vec3, rider: Vec3, sun: Vec3, texels: usize) -> [bool; 3] {
         let flat = Vec3::new(dir.x, 0.0, dir.z).normalize_or(Vec3::Z);

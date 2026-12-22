@@ -54,11 +54,13 @@ fn glyph(c: char) -> &'static [&'static [(f32, f32)]] {
         'В' => &[&[(0.0, 0.0), (0.0, 1.0), (0.38, 1.0), (0.52, 0.88), (0.52, 0.66), (0.38, 0.54), (0.0, 0.54)], &[(0.38, 0.54), (0.58, 0.40), (0.58, 0.14), (0.42, 0.0), (0.0, 0.0)]],
         'Д' => &[&[(0.0, -0.16), (0.0, 0.06), (0.62, 0.06), (0.62, -0.16)], &[(0.08, 0.06), (0.20, 1.0), (0.52, 1.0), (0.52, 0.06)]],
         'Е' => &[&[(0.55, 1.0), (0.0, 1.0), (0.0, 0.0), (0.55, 0.0)], &[(0.0, 0.52), (0.46, 0.52)]],
+        'И' => &[&[(0.0, 1.0), (0.0, 0.0), (0.56, 1.0), (0.56, 0.0)]],
         'К' => &[&[(0.0, 0.0), (0.0, 1.0)], &[(0.56, 1.0), (0.04, 0.48), (0.58, 0.0)]],
         'Л' => &[&[(0.0, 0.0), (0.10, 0.12), (0.18, 1.0), (0.56, 1.0), (0.56, 0.0)]],
         'М' => &[&[(0.0, 0.0), (0.04, 1.0), (0.34, 0.36), (0.64, 1.0), (0.68, 0.0)]],
         'Н' => &[&[(0.0, 0.0), (0.0, 1.0)], &[(0.56, 0.0), (0.56, 1.0)], &[(0.0, 0.52), (0.56, 0.52)]],
-        'О' => &[&[(0.16, 0.0), (0.0, 0.18), (0.0, 0.82), (0.16, 1.0), (0.44, 1.0), (0.60, 0.82), (0.60, 0.18), (0.44, 0.0), (0.16, 0.0)]],
+        '7' => &[&[(0.0, 1.0), (0.58, 1.0), (0.22, 0.0)]],
+        'О' | '0' => &[&[(0.16, 0.0), (0.0, 0.18), (0.0, 0.82), (0.16, 1.0), (0.44, 1.0), (0.60, 0.82), (0.60, 0.18), (0.44, 0.0), (0.16, 0.0)]],
         'П' => &[&[(0.0, 0.0), (0.0, 1.0), (0.56, 1.0), (0.56, 0.0)]],
         'Р' => &[&[(0.0, 0.0), (0.0, 1.0), (0.40, 1.0), (0.56, 0.86), (0.56, 0.58), (0.40, 0.45), (0.0, 0.45)]],
         'С' => &[&[(0.58, 0.84), (0.44, 1.0), (0.16, 1.0), (0.0, 0.82), (0.0, 0.18), (0.16, 0.0), (0.44, 0.0), (0.58, 0.16)]],
@@ -80,7 +82,7 @@ pub fn text(k: &mut Kit, s: &str, c: Vec3, h: f32, m: Material) {
                 let (a, b) = (p(e[0]), p(e[1]));
                 let d = (b - a).normalize() * w;
                 let (a, b, s) = (a - d * 0.4, b + d * 0.4, d.perp());
-                k.g.poly(&[a - s, b - s, b + s, a + s].map(|q| v(c.x - q.x, c.y + q.y, c.z)), m);
+                k.g.both(|g| g.poly(&[a - s, b - s, b + s, a + s].map(|q| v(c.x - q.x, c.y + q.y, c.z)), m));
             }
         }
     }
@@ -98,9 +100,9 @@ fn lamp_post(lod: u8) -> MeshData {
     // Железный башмак и хомуты.
     k.g.at(turn(v(px, 0.0, 0.0), 0.0));
     let n = k.pick(12, 5);
-    k.g.lathe(&[Vec2::new(0.092, 0.0), Vec2::new(0.086, 0.20), Vec2::new(0.070, 0.225), Vec2::new(0.056, 0.225)], n, IRON);
+    k.g.both(|g| g.lathe(&[Vec2::new(0.092, 0.0), Vec2::new(0.086, 0.20), Vec2::new(0.070, 0.225), Vec2::new(0.056, 0.225)], n, IRON));
     for y in [gy + 0.14, gy + 0.385] {
-        k.g.lathe(&[Vec2::new(0.045, y - 0.022), Vec2::new(0.064, y - 0.020), Vec2::new(0.064, y + 0.020), Vec2::new(0.045, y + 0.022)], n, IRON);
+        k.g.both(|g| g.lathe(&[Vec2::new(0.045, y - 0.022), Vec2::new(0.064, y - 0.020), Vec2::new(0.064, y + 0.020), Vec2::new(0.045, y + 0.022)], n, IRON));
     }
     k.g.home();
     // Кронштейн с подкосом и завитком.
@@ -124,7 +126,7 @@ fn lamp_post(lod: u8) -> MeshData {
         // Стекло ярче у пламени: четыре грани с вершинами по центру.
         for f in 0..4 {
             k.g.at(turn(v(0.0, gy, 0.0), f as f32 * FRAC_PI_2));
-            k.g.grid(4, 3, |a, b| v((b * 2.0 - 1.0) * 0.092, (a * 2.0 - 1.0) * 0.145, -0.092), |_, _, p| glass(0.55 + 0.75 * (-(p.x * p.x * 90.0 + (p.y + 0.02).powi(2) * 60.0)).exp()));
+            k.g.both(|g| g.grid(4, 3, |a, b| v((b * 2.0 - 1.0) * 0.092, (a * 2.0 - 1.0) * 0.145, -0.092), |_, _, p| glass(0.55 + 0.75 * (-(p.x * p.x * 90.0 + (p.y + 0.02).powi(2) * 60.0)).exp())));
         }
         k.g.at(turn(v(0.0, gy, 0.0), 0.0));
     } else {
@@ -311,13 +313,13 @@ fn chair(lod: u8) -> MeshData {
 }
 
 /// Глыба скалы: почти отвесные бока, скошенный верх и сколотые углы.
-struct Crag {
+pub(crate) struct Crag {
     c: Vec3,
     planes: [(Vec3, f32); 11],
 }
 impl Crag {
     /// `r` радиус в плане, `h` высота верха, `lay` нормаль слоёв.
-    fn new(c: Vec3, r: f32, h: f32, lay: Vec3, seed: f32) -> Self {
+    pub fn new(c: Vec3, r: f32, h: f32, lay: Vec3, seed: f32) -> Self {
         let k = |i: usize, q: f32| hash1(seed + i as f32 * 1.37 + q);
         let planes = std::array::from_fn(|i| match i {
             0 => ((lay + v(k(0, 0.2) - 0.5, 0.0, k(0, 0.6) - 0.5) * 0.30).normalize(), h),
@@ -334,7 +336,7 @@ impl Crag {
         });
         Self { c, planes }
     }
-    fn dist(&self, p: Vec3, round: f32) -> f32 {
+    pub fn dist(&self, p: Vec3, round: f32) -> f32 {
         let q = p - self.c;
         self.planes.iter().fold(-9.0, |d, &(n, h)| if round > 0.0 { smax(d, q.dot(n) - h, round) } else { d.max(q.dot(n) - h) })
     }
@@ -380,7 +382,7 @@ fn rock(kind: u8, lod: u8) -> MeshData {
         Paint::new(Material::new(0.078, 0.074, 0.082, 0.9), Material::new(0.205, 0.190, 0.192, 0.9), v(4.0, 9.0, 4.0)),
         Paint::new(Material::new(0.095, 0.084, 0.080, 0.9), Material::new(0.250, 0.215, 0.195, 0.9), v(4.0, 9.0, 4.0)),
     ][kind as usize];
-    let (cell, a, b) = k.pick((0.040, 2100, 1000), (0.080, 300, 180));
+    let (cell, a, b) = k.pick((0.040, 2060, 1000), (0.080, 310, 180));
     let raw = simplify(&polygonize(&shape, lo, hi, cell, true), a);
     k.g.facets(&raw, 0.80, |p, n| {
         let mut m = grit.seed(seed).at(p);
@@ -393,7 +395,7 @@ fn rock(kind: u8, lod: u8) -> MeshData {
     k.done(0.7, true)
 }
 
-fn bark_paint(seed: f32) -> Paint {
+pub(crate) fn bark_paint(seed: f32) -> Paint {
     Paint::new(Material::new(0.065, 0.040, 0.028, 0.9), Material::new(0.205, 0.135, 0.095, 0.9), v(9.0, 24.0, 24.0)).seed(seed)
 }
 fn fallen_log(lod: u8) -> MeshData {
@@ -701,7 +703,7 @@ fn wood_pile(lod: u8) -> MeshData {
                     for e in 0..3 {
                         let (p0, p1) = (tri[e], tri[(e + 1) % 3]);
                         let d = Vec3::Z * 0.25;
-                        k.g.poly(&[p0, p1, p1 + d, p0 + d], if e == 0 { paint } else { CUT.seed(seed + 1.0) });
+                        k.g.both(|g| g.poly(&[p0, p1, p1 + d, p0 + d], if e == 0 { paint } else { CUT.seed(seed + 1.0) }));
                     }
                 } else {
                     k.drum(c + Vec3::Z * 0.25, c, q, 8, paint);
@@ -748,7 +750,7 @@ fn wood_pile(lod: u8) -> MeshData {
     k.done(0.5, true)
 }
 
-fn pebble(k: &mut Kit, c: Vec3, r: Vec3, seed: f32, paint: Paint) {
+pub(crate) fn pebble(k: &mut Kit, c: Vec3, r: Vec3, seed: f32, paint: Paint) {
     let n = k.pick(10, 5);
     let m = k.pick(7, 4);
     k.g.grid(
@@ -841,11 +843,14 @@ fn ski(k: &mut Kit, foot: Vec3, lean: Quat, len: f32, w: f32, top: Paint, stripe
     let th = 0.009;
     // Скользяк сзади, верх спереди (−Z), канты по бокам.
     let base = Material::new(0.035, 0.035, 0.042, 0.35);
-    k.g.grid(n, 3, |t, s| { let (c, w) = at(t); c + v((s * 2.0 - 1.0) * w, 0.0, -th) }, |t, s, p| if (s - 0.5).abs() < 0.2 && t > 0.05 && t < 0.72 { stripe } else { top.at(p) });
-    k.g.grid(n, 1, |t, s| { let (c, w) = at(t); c + v((1.0 - s * 2.0) * w, 0.0, th) }, |_, _, _| base);
-    for e in [-1.0f32, 1.0] {
-        k.g.grid(n, 1, |t, s| { let (c, w) = at(t); c + v(e * w, 0.0, (s * 2.0 - 1.0) * th * e) }, |_, _, _| Material::new(0.22, 0.22, 0.23, 0.35));
-    }
+    // Носок и пятка сходятся в тонкую щель, поэтому листы двусторонние.
+    k.both(|k| {
+        k.g.grid(n, 3, |t, s| { let (c, w) = at(t); c + v((s * 2.0 - 1.0) * w, 0.0, -th) }, |t, s, p| if (s - 0.5).abs() < 0.2 && t > 0.05 && t < 0.72 { stripe } else { top.at(p) });
+        k.g.grid(n, 1, |t, s| { let (c, w) = at(t); c + v((1.0 - s * 2.0) * w, 0.0, th) }, |_, _, _| base);
+        for e in [-1.0f32, 1.0] {
+            k.g.grid(n, 1, |t, s| { let (c, w) = at(t); c + v(e * w, 0.0, (s * 2.0 - 1.0) * th * e) }, |_, _, _| Material::new(0.22, 0.22, 0.23, 0.35));
+        }
+    });
     if k.near() {
         // Крепление.
         k.slat(v(0.0, len * 0.40, -0.028), v(w * 0.62, 0.050, 0.022), IRON);
@@ -897,17 +902,19 @@ fn ski_rack(lod: u8) -> MeshData {
         let a = if moon < 0.055 { v(0.72, 0.50, 0.22) } else if t < hill { v(0.52, 0.17, 0.045) } else if t < far { v(0.24, 0.085, 0.10) } else { night.lerp(v(0.16, 0.07, 0.20), 1.6 * (0.95 - t).max(0.0)) };
         Material { albedo: a, ..c(0.0, 0.0, 0.0) }
     };
-    k.g.grid(n, k.pick(8, 2), |t, s| { let (c, w) = at(t); c + v((s * 2.0 - 1.0) * w, 0.0, -0.009) }, |t, s, _| art(0.5 - 0.5 * (t * PI).cos(), s * 2.0 - 1.0));
-    k.g.grid(n, 1, |t, s| { let (c, w) = at(t); c + v((1.0 - s * 2.0) * w, 0.0, 0.009) }, |_, _, _| c(0.42, 0.12, 0.03));
-    for e in [-1.0f32, 1.0] {
-        k.g.grid(n, 1, |t, s| { let (c, w) = at(t); c + v(e * w, 0.0, (s * 2.0 - 1.0) * 0.009 * e) }, |_, _, _| c(0.10, 0.10, 0.10));
-    }
+    // Доска: тонкий лист, у носков видна и изнанка.
+    k.both(|k| {
+        k.g.grid(n, k.pick(8, 2), |t, s| { let (c, w) = at(t); c + v((s * 2.0 - 1.0) * w, 0.0, -0.009) }, |t, s, _| art(0.5 - 0.5 * (t * PI).cos(), s * 2.0 - 1.0));
+        k.g.grid(n, 1, |t, s| { let (c, w) = at(t); c + v((1.0 - s * 2.0) * w, 0.0, 0.009) }, |_, _, _| c(0.42, 0.12, 0.03));
+        for e in [-1.0f32, 1.0] {
+            k.g.grid(n, 1, |t, s| { let (c, w) = at(t); c + v(e * w, 0.0, (s * 2.0 - 1.0) * 0.009 * e) }, |_, _, _| c(0.10, 0.10, 0.10));
+        }
+    });
     if near {
         for t in [0.34, 0.66] {
             let y = t * len;
             k.board(v(0.0, y, -0.020), v(0.105, 0.052, 0.010), IRON);
-            k.g.grid(8, 1, |a, b| { let a = a * PI; v(0.095 * a.cos(), y - 0.020 + 0.045 * b, -0.030 - 0.085 * a.sin()) }, |_, _, _| Material::new(0.10, 0.055, 0.035, 0.6));
-            k.g.grid(8, 1, |a, b| { let a = a * PI; v(0.0938 * a.cos(), y + 0.025 - 0.045 * b, -0.030 - 0.0838 * a.sin()) }, |_, _, _| DARK);
+            k.g.both(|g| g.grid(8, 1, |a, b| { let a = a * PI; v(0.095 * a.cos(), y - 0.020 + 0.045 * b, -0.030 - 0.085 * a.sin()) }, |_, _, _| Material::new(0.10, 0.055, 0.035, 0.6)));
         }
         k.g.home();
         // Палки.
@@ -1054,14 +1061,13 @@ fn barrel(lod: u8) -> MeshData {
         k.g.lathe(&[Vec2::new(rad(y - w) - 0.004, y - w), Vec2::new(rad(y - w) + 0.006, y - w), Vec2::new(rad(y + w) + 0.006, y + w), Vec2::new(rad(y + w) - 0.004, y + w)], n, IRON);
     }
     // Утор, лёд внутри и снег поверх.
-    k.g.lathe(&[Vec2::new(rad(h), h), Vec2::new(rad(h) - 0.024, h), Vec2::new(rad(h) - 0.028, h - 0.10)], n, PLANK.seed(5.0));
+    k.g.both(|g| g.lathe(&[Vec2::new(rad(h), h), Vec2::new(rad(h) - 0.024, h), Vec2::new(rad(h) - 0.028, h - 0.10)], n, PLANK.seed(5.0)));
     k.g.lathe(&[Vec2::new(rad(h) - 0.027, h - 0.055), Vec2::new(0.0, h - 0.055)], n, ICE);
     k.hat(v(0.022, h - 0.060, 0.022), 0.205, 0.15);
     if k.near() {
         // Ковш на краю и кран снизу.
         k.g.at(place(v(-0.17, h + 0.015, -0.17), Quat::from_rotation_y(0.8) * Quat::from_rotation_z(0.25)));
-        k.g.lathe(&[Vec2::new(0.0, -0.05), Vec2::new(0.045, -0.05), Vec2::new(0.060, 0.03)], 12, BRASS);
-        k.g.lathe(&[Vec2::new(0.057, 0.03), Vec2::new(0.042, -0.045), Vec2::new(0.0, -0.045)], 12, BRASS);
+        k.g.lathe(&[Vec2::new(0.0, -0.05), Vec2::new(0.045, -0.05), Vec2::new(0.060, 0.03), Vec2::new(0.057, 0.03), Vec2::new(0.042, -0.045), Vec2::new(0.0, -0.045)], 12, BRASS);
         k.rod(v(-0.055, 0.025, 0.0), v(-0.27, 0.07, 0.0), 0.009, 5, BRASS);
         k.g.home();
         k.rod(v(0.0, 0.18, -0.27), v(0.0, 0.18, -0.36), 0.016, 7, BRASS);
@@ -1143,7 +1149,7 @@ fn bridge(lod: u8) -> MeshData {
         // Снег на настиле у перил, середина протоптана.
         let m = k.pick(30, 8);
         let path: Vec<Vec3> = (0..=m).map(|i| { let x = z * (half - 0.05) * (-1.0 + 2.0 * i as f32 / m as f32); v(x, deck + arch(x) + 0.01, z * (w + 0.02)) }).collect();
-        k.g.grid(
+        k.both(|k| k.g.grid(
             m,
             k.pick(6, 3),
             |u, t| {
@@ -1155,12 +1161,12 @@ fn bridge(lod: u8) -> MeshData {
                 p + v(0.0, y * h, -z * out * (0.6 + 0.8 * noise3(p * 0.9 + 11.0)))
             },
             |_, _, _| SNOW,
-        );
+        ));
         k.icicles(v(-half + 0.8, deck + 0.02, z * (w - 0.01)), v(half - 0.8, deck + 0.02, z * (w - 0.01)), 34, 0.34);
     }
     // Съезды: снег поднимается к настилу с берегов.
     for s in [-1.0f32, 1.0] {
-        k.g.grid(
+        k.both(|k| k.g.grid(
             k.pick(6, 2),
             k.pick(10, 4),
             |a, b| {
@@ -1171,7 +1177,7 @@ fn bridge(lod: u8) -> MeshData {
                 v(s * (half - 0.35 + 1.75 * u), h + 0.03 * (noise3(v(u * 4.0, s, zz * 4.0)) - 0.5) * (1.0 - u), zz * 1.75)
             },
             |_, _, _| SNOW,
-        );
+        ));
     }
     k.done(0.9, false)
 }

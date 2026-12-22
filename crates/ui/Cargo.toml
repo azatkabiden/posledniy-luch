@@ -9,6 +9,7 @@ core3d.workspace = true
 glam.workspace = true
 bytemuck.workspace = true
 gpu.workspace = true
+quest.workspace = true
 objc2.workspace = true
 objc2-foundation.workspace = true
 objc2-metal.workspace = true

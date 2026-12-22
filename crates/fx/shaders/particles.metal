@@ -8,8 +8,10 @@ struct Particle {        // 64 байта
     uint seed;
     float sun, sky;      // сколько солнца и неба доходит сквозь соседние клубы
     float r0;            // радиус при рождении: по нему падает плотность
-    uint kind;           // 0 снег, 1 дыхание, 2 снег с дерева
+    uint kind;           // см. SNOW..BARK
 };
+// Роли частиц, совпадают с `kind` в spray.rs.
+constant uint BREATH = 1, EVENT = 3, CHIP = 4, NEEDLE = 5, SPARK = 6, ICE = 7, BARK = 8;
 struct Emitter {
     float4 a0, b0, a1, b1; // линия канта (хвост, нос) в прошлом и этом кадре; a0.w смещение к хвосту, b0.w разброс точки
     float4 base;           // xyz общая скорость, w случайная добавка
@@ -29,7 +31,8 @@ struct FxU {
     float4 drift;     // снос падающего снега, w сила снегопада
     float4 drift_prev;// w dt
     float4 ground;    // снос позёмки xyz, w сила
-    float4 breath;    // запас
+    float4 board0;    // хвост доски, w запас
+    float4 board1;    // нос доски, w запас
 };
 
 constant int3 GRID = int3(64, 20, 64);
@@ -86,6 +89,12 @@ inline float2 occlusion(const device atomic_uint *g, float4 org, float3 p, float
     return float2(.62 * exp(-s * 1.0) + .38 * exp(-s * .22), .65 * exp(-k * .8) + .35);
 }
 
+// Событие может случиться далеко от решётки, где тени никто не считает: клубы разной яркости держат объём облака.
+inline float2 self_shade(uint kind, uint seed, float t, float2 o) {
+    if (kind != EVENT && kind != 2u) return o; float h = float((seed >> 4) & 255u) / 255.; t *= t;
+    return min(o, float2(mix(mix(.10, .58, h * h), .75, t), mix(mix(.50, 1., h), 1., t)));
+}
+
 // ---- рождение ----
 kernel void fx_emit(uint id [[thread_position_in_grid]], uint n [[threads_per_grid]], constant Emitter &e [[buffer(2)]], constant FxU &u [[buffer(3)]],
                     constant Frame &f [[buffer(1)]], device Particle *ps [[buffer(4)]], const device atomic_uint *grid [[buffer(5)]]) {
@@ -103,9 +112,9 @@ kernel void fx_emit(uint id [[thread_position_in_grid]], uint n [[threads_per_gr
     else p += rv * e.b0.w * .6;
     float3 v = e.base.xyz + (o * cos(th) + e.up.xyz * sin(th)) * sp + rv * e.base.w;
     float dt = (1. - when) * u.drift_prev.w; float rr = rnd(s);
-    Particle q; q.age = dt; q.pos = p + v * dt; q.vel = v; q.size = mix(e.angle.z, e.angle.w, rr * rr); q.r0 = q.size;
+    Particle q; q.age = dt; q.pos = p + v * dt; q.vel = v; q.size = mix(e.angle.z, e.angle.w, e.angle.w < .02 && e.kind < EVENT ? pow(rr, 6.) : rr * rr); /* комочек редок */ q.r0 = q.size;
     q.life = mix(e.life.x, e.life.y, rnd(s)); q.mass = e.life.z * (.6 + .8 * rnd(s)); q.grow = e.life.w * (.6 + .8 * rnd(s)); q.seed = s; q.kind = e.kind;
-    float2 oc = occlusion(grid, u.grid_prev, p, f.sun_dir.xyz, rnd(s)); q.sun = oc.x; q.sky = oc.y;
+    float2 oc = self_shade(e.kind, q.seed, 0., occlusion(grid, u.grid_prev, p, f.sun_dir.xyz, rnd(s))); q.sun = oc.x; q.sky = oc.y;
     ps[seq & e.mask] = q;
 }
 
@@ -114,7 +123,7 @@ struct Span { uint first, mask; };
 // Свет меняется медленно: каждая частица обновляет его раз в `every` кадров, по очереди.
 inline void relight(thread Particle &p, uint id, uint every, float3 x, float dt, constant Frame &f, constant FxU &u, const device atomic_uint *grid) {
     if ((p.seed + uint(f.jitter.z)) % every) return;
-    uint s = p.seed + uint(f.jitter.z) * 31u; float2 o = occlusion(grid, u.grid_prev, x, f.sun_dir.xyz, rnd(s));
+    uint s = p.seed + uint(f.jitter.z) * 31u; float2 o = self_shade(p.kind, p.seed, p.age / p.life, occlusion(grid, u.grid_prev, x, f.sun_dir.xyz, rnd(s)));
     float m = 1. - exp(-dt * 13. * float(every)); p.sun = mix(p.sun, o.x, m); p.sky = mix(p.sky, o.y, m);
 }
 
@@ -140,32 +149,34 @@ kernel void fx_dust(uint id [[thread_position_in_grid]], constant Span &r [[buff
     relight(p, id, 2u, x, dt, f, u, prev);
     p.pos = x; p.vel = v; d = p;
     float t = p.age / p.life; float a = p.mass * min(1., pow(p.r0 / p.size, 1.1)) * (1. - t);
-    grid_add(cur, (x - u.grid_cur.xyz) / u.grid_cur.w - .5, a * 3.1 * p.size * p.size / (u.grid_cur.w * u.grid_cur.w));
+    grid_add(cur, (x - u.grid_cur.xyz) / u.grid_cur.w - .5, a * 3.1 * min(p.size * p.size, .16) / (u.grid_cur.w * u.grid_cur.w));
 }
 
 // ---- крупинки ----
 kernel void fx_grain(uint id [[thread_position_in_grid]], constant Span &r [[buffer(2)]], constant FxU &u [[buffer(3)]], constant Frame &f [[buffer(1)]],
-                     device Particle *ps [[buffer(4)]], const device atomic_uint *prev [[buffer(5)]], texture2d<float> hm [[texture(0)]], texture3d<float> curl [[texture(1)]]) {
+                     device Particle *ps [[buffer(4)]], const device atomic_uint *prev [[buffer(5)]], texture2d<float> hm [[texture(0)]], texture3d<float> curl [[texture(1)]], texture2d<float> tr [[texture(2)]]) {
     device Particle &d = ps[(r.first + id) & r.mask]; Particle p = d; if (p.age >= p.life) return;
     float dt = u.drift_prev.w; float3 x = p.pos, v = p.vel; p.age += dt;
     if (p.grow >= 0.) { // ещё летит (у осевших grow < 0)
         // Мелочь тормозится воздухом почти как пыль, комочки летят по баллистике.
-        float k = mix(3.2, .35, smoothstep(.0012, .009, p.size));
+        float k = p.kind == SPARK ? 1.1 : p.kind == NEEDLE ? 4.5 : p.kind == CHIP || p.kind == BARK ? 1.3 : mix(3.2, .35, smoothstep(.0012, .009, p.size));
         float3 air = u.wind.xyz * .7 + curl.sample(rep, x * .55 + u.wind.w * .05).xyz * 1.4;
         float ex = exp(-k * dt); v = air + (v - air) * ex; v.y -= 9.81 * (1. - ex) / k;
         x += v * dt;
         float2 g; float hf = height_fast(u, hm, x.xz);
         if (x.y < hf + .25) {
-            float h = height_at(u, hm, x.xz, g);
+            float h = height_at(u, hm, x.xz, g); float4 t = tr.sample(rep, x.xz / 40.96, level(0)); h += .20 * t.g - .35 * t.r; // падает на дно колеи, а не на воздух над ней
             if (x.y < h) {
                 float3 n = normalize(float3(-g.x, 1., -g.y)); float vn = dot(v, n);
                 x.y = h + p.size * .4;
-                if (vn > -1.6 || p.size < .004) { p.grow = -1.; p.life = min(p.life, p.age + .18 + .5 * p.size / .01); v = 0.; }
+                if (p.kind == SPARK) { v = (v - n * vn) * .6 - n * vn * .35; p.life = min(p.life, p.age + .35); }
+                else if (p.kind == CHIP || p.kind == NEEDLE || p.kind == BARK) { if (vn > -1.2) { p.grow = -1.; p.life = min(p.life, p.age + 1.6); v = 0.; } else v = (v - n * vn) * .4 - n * vn * .2; }
+                else if (vn > -1.6 || p.size < .004) { p.grow = -1.; p.life = min(p.life, p.age + .05 + .30 * p.size / .01); p.sun *= 1. - .8 * saturate(t.r * 4.); v = 0.; }
                 else { float3 vt = v - n * vn; v = vt * .45 - n * vn * .22; }
             }
         }
     }
-    relight(p, id, 4u, x, dt, f, u, prev);
+    if (p.grow >= 0.) relight(p, id, 4u, x, dt, f, u, prev);
     p.pos = x; p.vel = v; d = p;
 }
 
@@ -185,6 +196,14 @@ inline float2 ghost_px(constant Frame &f, float3 p, half2 m) {
     float3 far = f.eye.xyz + (p - f.eye.xyz) * 1e4; return float2(m - motion_px(f, f.view_proj_nj * float4(far, 1), far));
 }
 constant float4 DEAD = float4(0, 0, -1, 0);
+// Просвет у доски: первые дециметры струя прозрачна, а перед доской и голенями клубы редеют, чтобы они читались.
+inline float clearing(constant Frame &f, constant FxU &u, float3 c, float size) {
+    float3 a = u.board0.xyz, d = u.board1.xyz - a; float3 q = a + d * saturate(dot(c - a, d) / max(dot(d, d), 1e-4));
+    float near = smoothstep(.10, .55 + size * .5, distance(c, q));
+    float3 m = a + d * .5 + float3(0, .22, 0), s = m - f.eye.xyz; float L = length(s); s /= L; float3 e = c - f.eye.xyz; float along = dot(e, s);
+    float off = length((e - s * along) * float3(1., 1.25, 1.)); float front = (1. - smoothstep(.30, .95 + size, off)) * smoothstep(-.35, .25, L - along);
+    return mix(.16, 1., near) * (1. - .80 * front);
+}
 
 struct DustV {
     float4 pos [[position]];
@@ -198,6 +217,7 @@ struct DustV {
     half3 wx, wy;         // веса света: (x,y,z) для первой и второй текстур
     half3 haze; half fog;
     half2 motion; half erode;
+    half3 low;            // темнее этого клуб не бывает: цвет снега в тени рядом
 };
 struct DrawU { uint first; int step; uint mask; uint count; };
 
@@ -211,7 +231,9 @@ vertex DustV dust_vs(uint vid [[vertex_id]], constant Frame &f [[buffer(1)]], co
     float t = p.age / p.life;
     float a = p.mass * min(1., pow(p.r0 / p.size, 1.1)) * smoothstep(0., .05, p.age) * (1. - t) * (1. - t * t);
     // Вблизи камеры облако гасим: огромные прозрачные квадраты и слепят, и стоят дороже всего.
-    a *= smoothstep(.6, 2.4, z) * (1. - smoothstep(130., 330., px)); if (a < .012) return o;
+    // Меряем расстояние, а не глубину: языки лавины по бокам кадра остаются плотными.
+    a *= smoothstep(1.1, 2.7, length(e)) * smoothstep(.35, .9, z) * (p.kind == EVENT ? 1. - smoothstep(170., 520., px) : 1. - smoothstep(100., 270., px)); if (a < .012) return o;
+    if (p.kind == 0u) a *= clearing(f, u, c, p.size); if (a < .012) return o;
     float dist = length(e); float3 rd = e / dist;
     float3 sx = normalize(cross(rd, f.up.xyz)), sy = cross(sx, rd);
     // Свежая струя вытянута вдоль полёта, потом клуб расплывается и лениво вращается.
@@ -236,10 +258,11 @@ vertex DustV dust_vs(uint vid [[vertex_id]], constant Frame &f [[buffer(1)]], co
     o.wx = half3(max(ww, 0.)); o.wy = half3(max(-ww, 0.));
     float vis = sun_visible(f, u, hz, c);
     o.sun = half3(f.sun_color.rgb * sun_phase(f, rd) * vis * p.sun * 3.5);
-    float3 am = cloud_ambient(f) * 1.2, lam = lamps_volume(f, c) * .26;
+    float3 am = cloud_ambient(f) * 1.2, lam = min(lamps_volume(f, c), 9.) * .42;
     o.amb = half4(half3(am * p.sky + lam), half(a)); o.ambdn = half3((f.amb_down.rgb * .9 + am * .25) * p.sky + lam * .8);
     o.fog = half(fog_amount(f, rd, dist)); o.haze = half3(fog_color(f, rd));
     float4 cn = f.view_proj_nj * float4(w, 1); o.motion = motion_px(f, cn, w - v * u.drift_prev.w);
+    o.low = half3(f.amb_up.rgb * .62 + lam * .5);
     if (p.kind == 1u) o.soft = 8.;
     return o;
 }
@@ -256,11 +279,16 @@ fragment Out dust_fs(DustV v [[stage_in]], Geo g, texture2d<half> A [[texture(0)
     half sun = dot(a.rgb, v.wx) + dot(b, v.wy);
     half top = a.g, bot = b.g;
     half3 c = v.sun * sun * (.8h + .4h * n.b) + v.amb.rgb * (.35h + .75h * top) + v.ambdn * bot * .35h;
+    c = max(c, v.low * (.80h + .40h * top));
     c = mix(c, v.haze, v.fog);
     Out o; o.color = half4(c * al, al); o.motion = half4(v.motion * al, 0, al); return o;
 }
 
-struct GrainV { float4 pos [[position]]; float2 q; half4 c; half asp; };
+struct GrainV {
+    float4 pos [[position]]; float2 q; half4 c; half asp;
+    half4 shape; // фаза и сила неровности края, мягкость края, сила светотени
+    half3 light; // направление на свет в осях квадрата, z к зрителю
+};
 // Крупинка мельче пикселя для временного апскейла невидима как предмет: на прошлом её месте остался бы призрак.
 // Поэтому квадрат тянется до прошлого положения и велит забыть там историю: вектор движения ведёт за экран.
 constant half FORGET = 20000.h;
@@ -279,23 +307,61 @@ vertex GrainV grain_vs(uint vid [[vertex_id]], constant Frame &f [[buffer(1)]], 
     float t = p.age / p.life; float s = (p.grow < 0. ? 1. - t : 1.) ;
     float rp = p.size * s / (cn.w * f.up.w) * f.viewport.y * .5;   // радиус в пикселях
     half2 m = motion_px(f, cn, c - float3(p.vel) * u.drift_prev.w);
-    // Вытягивание за выдержку 1/250 с, от частоты кадров не зависит.
-    float2 st = float2(m) * min(.004 / max(u.drift_prev.w, 1e-4), 1.); float R = max(rp, .62); float sl = length(st); st *= min(1., 5. * R / max(sl, 1e-3)); sl = min(sl, 5. * R);
+    // Вытягивание за выдержку 1/250 с только от собственного полёта: снег под камерой тоже не смазан.
+    float4 pn = f.view_proj_nj * float4(c - float3(p.vel) * u.drift_prev.w, 1); float2 own = (cn.xy / cn.w - pn.xy / max(pn.w, .1)) * float2(.5, -.5) * f.viewport.xy;
+    float2 st = own * min(.004 / max(u.drift_prev.w, 1e-4), 1.); float R = max(rp, .62); bool spark = p.kind == SPARK; if (spark) { R = max(rp, .8); st *= 3.5; } float sl = min(length(st), (spark ? 12. : 2.2) * R);
     float cov = min(rp * rp / (R * R), 1.); float hl = R + sl * .5; cov *= R / hl * .5 + .5 * sqrt(R / hl);
-    float a = p.mass * cov * smoothstep(0., .02, p.age) * (p.grow < 0. ? 1. : 1. - smoothstep(.7, 1., t)) * smoothstep(.3, 1.1, cn.w);
+    float a = p.mass * cov * smoothstep(0., .02, p.age) * (p.grow < 0. ? 1. : 1. - smoothstep(.7, 1., t)) * smoothstep(1., 3.4, cn.w) * (p.kind >= CHIP ? 1. : 1. - .85 * smoothstep(2., 4.5, rp));
     if (a < .01) return o;
-    float2 gh = ghost_px(f, c, m); float back = length(gh); capsule(o, vid, f.view_proj * float4(c, 1), back > .01 ? gh / back : float2(1, 0), hl, R, back, f);
+    float2 gh = ghost_px(f, c, m); float back = length(gh); float2 dir = back > .01 ? gh / back : float2(1, 0); capsule(o, vid, f.view_proj * float4(c, 1), dir, hl, R, back, f);
     float3 e = c - f.eye.xyz; float dist = length(e); float3 rd = e / dist;
     float vis = sun_visible(f, u, hz, c); uint sd = p.seed;
     // Грани кристаллов: редкая крупинка вспыхивает, поворачиваясь к солнцу.
     float tw = fract(float(sd >> 8) * 1.7e-5 + p.age * (2. + 5. * float(sd & 255u) / 255.)); float gl = pow(1. - abs(tw * 2. - 1.), 14.);
     float ph = sun_phase(f, rd);
-    float3 col = f.sun_color.rgb * vis * p.sun * (ph * 1.75 + .02 + gl * .8 * ph) + cloud_ambient(f) * 1.35 * p.sky + lamps_volume(f, c) * (.26 + .5 * gl);
+    float3 col = f.sun_color.rgb * vis * p.sun * (ph * 1.45 + .02 + gl * .9 * ph) + cloud_ambient(f) * 1.35 * p.sky + lamps_volume(f, c) * (.26 + .5 * gl);
+    if (p.kind == CHIP) col *= float3(.62, .38, .18); else if (p.kind == NEEDLE) col *= float3(.055, .10, .045); else if (p.kind == BARK) col *= float3(.13, .07, .04); else if (p.kind == ICE) col = col * 1.25 + lamps_volume(f, c) * gl;
     col = mix(col, fog_color(f, rd), fog_amount(f, rd, dist));
-    o.c = half4(half3(col), half(min(a, 1.))); return o;
+    if (spark) { float hot = (1. - t) * (1. - t); col = mix(float3(6., 1.1, .10), float3(18., 10., 4.), hot); a *= 1. - t * t; }
+    o.c = half4(half3(col), half(min(a, 1.)));
+    float3 L = f.sun_color.r * vis * p.sun > .05 ? f.sun_dir.xyz : float3(0, 1, 0); float2 lp = float2(dot(L, f.right.xyz), -dot(L, f.up.xyz));
+    o.light = half3(half(dot(lp, dir)), half(dot(lp, float2(-dir.y, dir.x))), half(-dot(L, rd)));
+    float big = smoothstep(.9, 2.4, rp); o.shape = half4(half(float(sd & 1023u) * .0061), half((spark ? 0. : .75) * big), 0.h, half(big)); return o;
 }
 fragment Out grain_fs(GrainV v [[stage_in]]) {
-    float2 q = v.q; float k = max(abs(q.x) - (float(v.asp) - 1.), 0.); float r = length(float2(k, q.y));
-    half a = v.c.a * half(1. - smoothstep(.45, 1., r));
-    Out o; o.color = half4(v.c.rgb * a, a); o.motion = half4(FORGET, FORGET, 0, 1); return o;
+    float2 q = v.q; float k = max(abs(q.x) - (float(v.asp) - 1.), 0.); float2 p = float2(k * sign(q.x), q.y); float r = length(p); half3 c = v.c.rgb;
+    if (v.shape.y > .02h) { // комочек: слипшиеся зёрна с освещённой и теневой стороной
+        float th = atan2(p.y, p.x); float ph = float(v.shape.x);
+        r /= 1. - float(v.shape.y) * (.26 + .15 * sin(2. * th + ph) + .11 * sin(3. * th - ph * 2.7) + .07 * sin(7. * th + ph * 5.));
+        half3 n = half3(half2(p), half(sqrt(max(1. - r * r, 0.)))); half lit = dot(n, v.light) + .22h * half(sin(p.x * 5. + ph * 3.) * sin(p.y * 6. - ph));
+        c *= mix(1.h, .42h + 1.0h * saturate(lit * .62h + .45h), v.shape.w);
+    }
+    half a = v.c.a * half(1. - smoothstep(.45 - .45 * float(v.shape.z), 1., r));
+    Out o; o.color = half4(c * a, a); o.motion = half4(FORGET, FORGET, 0, 1); return o;
+}
+
+// ---- тень облака на снегу ----
+// Карта 64x64 над решёткой плотности: сколько солнца съедает облако по пути к каждой точке снега.
+kernel void fx_shade(uint2 id [[thread_position_in_grid]], constant Frame &f [[buffer(1)]], constant FxU &u [[buffer(3)]], const device atomic_uint *cur [[buffer(6)]],
+                     texture2d<float> hm [[texture(0)]], texture2d<float, access::write> o [[texture(3)]]) {
+    float3 p; p.xz = u.grid_cur.xz + (float2(id) + .5) * u.grid_cur.w; p.y = height_fast(u, hm, p.xz) + .05;
+    float3 q = (p - u.grid_cur.xyz) / u.grid_cur.w - .5, d = f.sun_dir.xyz; float s = 0., t = .4 + .5 * hash21(float2(id)), dt = .8;
+    if (f.sun_color.r > .01) for (int i = 0; i < 12; i++) { float3 x = q + d * t; if (x.y > float(GRID.y) || any(x.xz < 0.) || any(x.xz > float2(GRID.xz))) break; s += grid_read(cur, x) * dt; t += dt; dt *= 1.16; }
+    float2 e = abs(float2(id) / 63. - .5); o.write(float4((1. - exp(-s * .55)) * (1. - smoothstep(.40, .49, max(e.x, e.y)))), id);
+}
+struct ShadeV { float4 pos [[position]]; float3 ray; float2 ew; float z; float a; };
+// Сетка 32x32 по снегу лишь очерчивает пиксели: сама точка берётся из глубины кадра.
+vertex ShadeV shade_vs(uint vid [[vertex_id]], constant Frame &f [[buffer(1)]], constant FxU &u [[buffer(3)]], texture2d<float> hz [[texture(0)]], texture2d<float> hm [[texture(1)]], texture2d<float> sh [[texture(2)]]) {
+    ShadeV o = {}; o.pos = DEAD; uint i = vid >> 2; int2 c = int2(i & 31u, i >> 5) * 2; float m = 0.;
+    for (int y = -1; y < 3; y++) for (int x = -1; x < 3; x++) m = max(m, sh.read(uint2(clamp(c + int2(x, y), 0, 63))).r);
+    if (m < .07) return o;
+    float2 g = float2(c) + float2(vid & 1u, (vid >> 1) & 1u) * 2.; float3 w; w.xz = u.grid_cur.xz + g * u.grid_cur.w; w.y = height_fast(u, hm, w.xz);
+    o.a = sun_visible(f, u, hz, w); o.ray = w - f.eye.xyz; o.z = dot(o.ray, f.fwd.xyz); if (o.z < .3) { o.pos = DEAD; return o; }
+    o.pos = f.view_proj * float4(w, 1); return o;
+}
+fragment Out shade_fs(ShadeV v [[stage_in]], constant Frame &f [[buffer(1)]], constant FxU &u [[buffer(3)]], Geo g, texture2d<float> sh [[texture(3)]]) {
+    Out o; o.color = 0.h; o.motion = 0.h; if (g.ld <= 0. || abs(g.ld - v.z) > .5 + .06 * v.z) return o;
+    float2 p = f.eye.xz + v.ray.xz * (g.ld / v.z); float a = sh.sample(lin, (p - u.grid_cur.xz) / (64. * u.grid_cur.w)).r; a = max(a - .06, 0.) * v.a * .53;
+    // Тень не чёрная: её заливает небо.
+    o.color = half4(half3(f.amb_up.rgb * .55 * a), half(a)); return o;
 }

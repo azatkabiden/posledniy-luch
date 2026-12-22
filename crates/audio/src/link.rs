@@ -56,7 +56,22 @@ pub enum UiSound {
     Close,
 }
 
-/// Разовое событие. `s` сила 0..1, `pan` -1..1.
+/// Событие спуска, которое знает только игра.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cue {
+    /// Контрольная точка пройдена.
+    Checkpoint,
+    /// Необязательная цель выполнена.
+    Goal,
+    /// Огонёк собран. `Actors::light_picked` слышен и без этого вызова, двойного звука не будет.
+    Light,
+    /// Погоня догнала: удар и тишина до контрольной точки.
+    Caught,
+    /// Финиш уровня.
+    Finish,
+}
+
+/// Разовое событие. `s` сила 0..1, `pan` -1..1, `at` откуда слышно.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Event {
     None,
@@ -64,11 +79,33 @@ pub enum Event {
     Jump { s: f32 },
     Wood { s: f32, pan: f32 },
     Fall { s: f32 },
+    /// Мягкий удар о снег посреди кувырка.
+    Bump { s: f32 },
     Tinkle { s: f32 },
     Ui(UiSound),
+    Cue(Cue),
+    /// Лапа медведя: 0 и 1 передние, 2 и 3 задние.
+    Step { paw: u8, s: f32, at: Source },
+    Roar { s: f32, at: Source },
+    /// Короткий рык перед рывком.
+    Snarl { s: f32 },
+    /// Ствол затрещал.
+    Crack { at: Source },
+    /// Сосна легла.
+    Timber { s: f32, at: Source },
+    /// Лавина сорвалась.
+    Slab { at: Source },
+    /// Бревно ударилось о бревно или о снег.
+    Log { s: f32, at: Source },
+    /// Фейерверк: выстрел (`up`) или разрыв; `kind` 0 пион, 1 с треском, 2 большой.
+    Shell { up: bool, kind: u8, at: Source },
+    /// Доска легла на перила или сошла с них.
+    Rail { on: bool, kind: u8, s: f32 },
+    /// Укол палкой.
+    Pole { s: f32, pan: f32 },
 }
 
-const RING: usize = 64;
+const RING: usize = 128;
 /// Очередь событий: один писатель, один читатель. Если звук стоит, лишние события теряются.
 pub struct Ring {
     slots: [UnsafeCell<Event>; RING],
@@ -104,7 +141,7 @@ impl Ring {
 }
 
 /// Источник в мире относительно слушателя.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Source {
     pub gain: f32,
     /// -1 слева .. 1 справа.
@@ -121,9 +158,19 @@ pub const LAMP_B: usize = 4;
 pub const LIFT_A: usize = 5;
 pub const LIFT_B: usize = 6;
 pub const HUM: usize = 7;
-pub const DOG: usize = 8;
-pub const BROOK: usize = 9;
-pub const SOURCES: usize = 10;
+pub const BROOK: usize = 8;
+/// Источники уровней истории: неподвижные и живые.
+pub const SAW: usize = 9;
+pub const BRIDGE: usize = 10;
+pub const SNOWGUN: usize = 11;
+pub const GROOMER: usize = 12;
+pub const SLEIGH: usize = 13;
+pub const BEAR: usize = 14;
+/// Падающих сосен слышно две: 15 и 16.
+pub const PINE_A: usize = 15;
+pub const SLIDE: usize = 17;
+pub const LOGS: usize = 18;
+pub const SOURCES: usize = 19;
 
 /// Снимок состояния игры, сведённый к тому, что слышно.
 #[derive(Clone, Copy, Debug)]
@@ -155,12 +202,44 @@ pub struct Controls {
     pub body: f32,
     pub village: f32,
     pub src: [Source; SOURCES],
+    /// `LevelId` числом: у каждого уровня своя музыка.
+    pub level: u8,
+    /// Две лыжи вместо доски.
+    pub ski: bool,
+    /// Сколько длится полёт, с (на перилах 0).
+    pub flight: f32,
+    pub bear: bool,
+    pub bear_threat: f32,
+    pub bear_speed: f32,
+    /// Рост снежного облака 0..1; ноль значит, что лавины нет.
+    pub slide: f32,
+    pub slide_threat: f32,
+    pub slide_speed: f32,
+    /// Две ближайшие падающие сосны: скорость макушки, м/с, и наклон 0..1.
+    pub tip: [f32; 2],
+    pub lean_over: [f32; 2],
+    /// Сколько катится брёвен и как быстро, м/с.
+    pub logs: f32,
+    pub log_speed: f32,
+    pub groomer_speed: f32,
+    pub sleigh_speed: f32,
+    /// Скольжение по перилам: вид (`RailKind` числом), скорость, длина, пройденная доля, поворот поперёк.
+    pub grind: bool,
+    pub rail: u8,
+    pub rail_speed: f32,
+    pub rail_len: f32,
+    pub rail_at: f32,
+    pub rail_side: f32,
+    /// Идёт фейерверк.
+    pub show: bool,
 }
 impl Default for Controls {
     fn default() -> Self {
         Self {
             tod: 0.0, speed: 0.0, ground: 1.0, edge: 0.0, lean: 0.0, skid: 0.0, depth: 0.1, load: 1.0, groomed: 0.0, powder: 0.6, tumble: 0.0,
             air: 0.0, air_side: 0.0, height: 0.0, forest: 0.0, near_l: 0.0, near_r: 0.0, body: 0.0, village: 0.0, src: [Source::default(); SOURCES],
+            level: 0, ski: false, flight: 0.0, bear: false, bear_threat: 0.0, bear_speed: 0.0, slide: 0.0, slide_threat: 0.0, slide_speed: 0.0, tip: [0.0; 2], lean_over: [0.0; 2],
+            logs: 0.0, log_speed: 0.0, groomer_speed: 0.0, sleigh_speed: 0.0, grind: false, rail: 0, rail_speed: 0.0, rail_len: 8.0, rail_at: 0.0, rail_side: 0.0, show: false,
         }
     }
 }
@@ -225,7 +304,7 @@ mod tests {
         let r = Ring::new();
         // SAFETY: один поток.
         unsafe {
-            for i in 0..100 {
+            for i in 0..RING * 2 {
                 r.push(Event::Jump { s: i as f32 });
             }
             for i in 0..RING {

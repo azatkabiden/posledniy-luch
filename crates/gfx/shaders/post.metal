@@ -15,10 +15,28 @@ kernel void bloom_up(uint2 id [[thread_position_in_grid]], texture2d<half> low [
     out.write(half4(c / 12.h * half(k.y) + cur.sample(s_cl0, uv).rgb * half(k.x), 1.h), id);
 }
 
+// Лучи сквозь кроны: просветы неба размазываются от солнца по экрану. Объёмная сетка такие тонкие полосы не разрешает:
+// у неё ячейка на расстоянии ёлок в несколько метров. Два прохода по 8 выборок равны одному с 64.
+struct RayU { float2 sun, uv_scale; float aspect, reach, pad0, pad1; };
+kernel void rays_near(uint2 id [[thread_position_in_grid]], constant RayU &u [[buffer(0)]], depth2d<float> dep [[texture(0)]], texture2d<half, access::write> out [[texture(1)]]) {
+    float2 uv = (float2(id) + .5) / float2(out.get_width(), out.get_height()), d = (u.sun - uv) * (u.reach / 64.); float s = 0.;
+    for (int i = 0; i < 8; i++) {
+        float2 q = uv + d * float(i); if (any(q < 0.) || any(q > 1.)) break;
+        float2 e = (q - u.sun) * float2(u.aspect, 1.); s += dot(step(dep.gather(s_cl0, q * u.uv_scale), float4(1e-7)), .25) * exp(-dot(e, e) * 3.);
+    }
+    out.write(half4(half(s / 8.)), id);
+}
+kernel void rays_far(uint2 id [[thread_position_in_grid]], constant RayU &u [[buffer(0)]], texture2d<half> in [[texture(0)]], texture2d<half, access::write> out [[texture(1)]]) {
+    float2 uv = (float2(id) + .5) / float2(out.get_width(), out.get_height()), d = (u.sun - uv) * (u.reach / 8.); half s = 0.h;
+    for (int i = 0; i < 8; i++) { float2 q = uv + d * float(i); if (any(q < 0.) || any(q > 1.)) break; s += in.sample(s_cl0, q).r * (1.h - .115h * half(i)); }
+    // Квадрат оставляет от ровного свечения только полосы.
+    s /= 4.78h; out.write(half4(s * s * 1.5h), id);
+}
+
 struct FV { float4 pos [[position]]; };
 vertex FV full_vs(uint v [[vertex_id]]) { float2 p = float2((v << 1) & 2, v & 2); return { float4(p * 2. - 1., 0, 1) }; }
-struct PostU { float exposure, bloom, vignette, grain; float2 size, uv_scale; float frame, pad0, pad1, pad2; };
-fragment float4 final_fs(FV in [[stage_in]], constant PostU &u [[buffer(0)]], texture2d<half> src [[texture(0)]], texture2d<half> bloom [[texture(1)]]) {
+struct PostU { float exposure, bloom, vignette, grain; float2 size, uv_scale; float frame; packed_float3 rays; float4 blur, hero; };
+fragment float4 final_fs(FV in [[stage_in]], constant PostU &u [[buffer(0)]], texture2d<half> src [[texture(0)]], texture2d<half> bloom [[texture(1)]], texture2d<half> rays [[texture(2)]], texture2d<float> bn [[texture(3)]]) {
     float2 uv = in.pos.xy / u.size; half3 e = src.read(uint2(in.pos.xy)).rgb;
     // Собственный апскейл мягче MetalFX: на ходу историю размывает билинейная выборка. Резкость возвращается здесь, в сжатом цвете, где яркие точки не дают ореолов.
     if (ENCODED) {
@@ -27,20 +45,47 @@ fragment float4 final_fs(FV in [[stage_in]], constant PostU &u [[buffer(0)]], te
         // Не дальше соседей: по силуэтам иначе бежит светлая кайма.
         e = clamp(e + sign(d) * max(abs(d) - .003h, 0.h) * .9h, min(lo, e) - .004h, max(hi, e) + .004h); e = max(e, 0.h);
     }
+    // Скорость: к краям кадр растягивается от точки, куда едет райдер. Середина и сам райдер остаются резкими.
+    float edge = 0.;
+    if (u.blur.z > 0.) {
+        float2 o = (uv - mix(float2(.5), u.blur.xy, .35)) * float2(u.blur.w, 1.), hd = (uv - u.hero.xy) * u.hero.zw; edge = smoothstep(.38, 1.0, length(o)) * u.blur.z;
+        float m = edge * smoothstep(1., 1.7, dot(hd, hd));
+        if (m > .025) {
+            float2 d = (uv - u.blur.xy) * .032 * m; float j = blue(bn, in.pos.xy, u.frame); half3 a = 0.h, w = 0.h;
+            for (int i = 0; i < 6; i++) {
+                float k = (float(i) + j) / 6.; float2 q = uv - d * (k - .35), h = (q - u.hero.xy) * u.hero.zw;
+                // Выборка, попавшая на райдера, не считается: иначе он размазывался бы по снегу. Красный тянется дальше синего.
+                half g = half(smoothstep(.9, 1.2, dot(h, h))) + .001h, t = half(k - .5) * half(saturate(m * 1.6 - .5)) * 1.1h; half3 v = half3(1.h + t, 1.h, 1.h - t) * g; a += src.sample(s_cl0, q).rgb * v; w += v;
+            }
+            e = mix(e, a / w, half(saturate(m * 6. - .15)));
+        }
+    }
     float3 c = float3(decode(e)), b = float3(bloom.sample(s_cl0, uv).rgb);
-    c = mix(c, b, u.bloom); float2 q = uv - .5; c *= 1. - dot(q, q) * u.vignette; c = grade(c * u.exposure);
+    // Лучи ложатся на тёмное: небо у солнца и так яркое, добавка там дала бы только белёсое пятно.
+    if (u.rays.x > 0.) { float r = rays.sample(s_cl0, uv).r; c += float3(u.rays) * r / (1. + 1.6 * max(c.r, max(c.g, c.b))); }
+    c = mix(c, b, u.bloom); float2 q = uv - .5; c *= 1. - dot(q, q) * (u.vignette + .32 * edge); c = grade(c * u.exposure);
     // Зерно заодно прячет ступени 8-битного вывода.
-    float2 px = in.pos.xy + 5.588238 * fmod(u.frame, 61.); float g = fract(52.9829189 * fract(dot(px, float2(.06711056, .00583715)))) - .5 + (hash21(px * 1.) - .5);
-    return float4(saturate(c + g * u.grain * .5 + g / 255.), 1);
+    // Два независимых отсчёта синего шума: у градиентного шума есть решётка, и на ровных тёмных скалах она читалась как мелкие точки.
+    float g = blue(bn, in.pos.xy, u.frame) + blue(bn, in.pos.yx + float2(23., 41.), u.frame + 37.) - 1.;
+    return float4(saturate(c + g * u.grain * .35 + g / 255.), 1);
 }
 
 // Собственный временной апскейл. История лежит в RGB10A2 как корень из сжатого цвета: вдвое меньше памяти,
 // чем RGBA16F, а ступени незаметны. Соседи берутся крестом, пропущенный угол нужен только для восстановления.
-struct TaaU { float2 in_size, out_size, jitter, uv_scale; float reset, pad0, pad1, pad2; };
+struct TaaU { float2 in_size, out_size, jitter, uv_scale; float reset, frame, pad1, pad2; float4x4 back; }; // back: место на экране с глубиной -> то же место неподвижного мира в прошлом кадре
 inline half3 squash(half3 c) { return c / (1.h + max(c.r, max(c.g, c.b))); }
 inline half3 ycc(half3 c) { return half3(dot(c, half3(.25h, .5h, .25h)), c.r - c.b, c.g - .5h * (c.r + c.b)); }
 inline half3 icc(half3 y) { half t = y.x - .5h * y.z; return half3(t + .5h * y.y, t + y.z, t - .5h * y.y); }
-kernel void taa(uint2 id [[thread_position_in_grid]], constant TaaU &u [[buffer(0)]], texture2d<half> cur [[texture(0)]], texture2d<float> mot [[texture(1)]], texture2d<half> hist [[texture(2)]], depth2d<float> dep [[texture(3)]], texture2d<half, access::write> out [[texture(4)]]) {
+// История читается кубически (Кэтмулл-Ром, пять билинейных выборок вместо девяти): билинейная на ходу мылит всё, что движется по экрану.
+inline half4 hist_cubic(texture2d<half> t, float2 uv, float2 size) {
+    float2 p = uv * size, c = floor(p - .5) + .5, f = p - c, w0 = f * (-.5 + f * (1. - .5 * f)), w1 = 1. + f * f * (-2.5 + 1.5 * f), w2 = f * (.5 + f * (2. - 1.5 * f)), w3 = f * f * (-.5 + .5 * f), w12 = w1 + w2;
+    float2 k = 1. / size, a = (c - 1.) * k, b = (c + w2 / w12) * k, d = (c + 2.) * k; float x0 = w0.x * w12.y, x1 = w12.x * w0.y, x2 = w12.x * w12.y, x3 = w3.x * w12.y, x4 = w12.x * w3.y;
+    half4 mid = t.sample(s_cl0, b); half3 s0 = t.sample(s_cl0, float2(a.x, b.y)).rgb, s1 = t.sample(s_cl0, float2(b.x, a.y)).rgb, s2 = mid.rgb, s3 = t.sample(s_cl0, float2(d.x, b.y)).rgb, s4 = t.sample(s_cl0, float2(b.x, d.y)).rgb;
+    half3 s = (s0 * half(x0) + s1 * half(x1) + s2 * half(x2) + s3 * half(x3) + s4 * half(x4)) / half(x0 + x1 + x2 + x3 + x4);
+    // Отрицательные веса рисуют вокруг искр тёмные колечки: результат не выходит за пределы самих выборок.
+    return half4(clamp(s, min(min(min(s0, s1), min(s3, s4)), s2), max(max(max(s0, s1), max(s3, s4)), s2)), mid.a);
+}
+kernel void taa(uint2 id [[thread_position_in_grid]], constant TaaU &u [[buffer(0)]], texture2d<half> cur [[texture(0)]], texture2d<float> mot [[texture(1)]], texture2d<half> hist [[texture(2)]], depth2d<float> dep [[texture(3)]], texture2d<half, access::write> out [[texture(4)]], texture2d<float> bn [[texture(5)]]) {
     float2 uv = (float2(id) + .5) / u.out_size, sp = uv * u.in_size + u.jitter; int2 c = int2(floor(sp)), hi = int2(u.in_size) - 1;
     float2 fr = sp - float2(c) - .5; int2 sg = select(int2(-1), int2(1), fr >= 0.);
     const int2 of[6] = { int2(0), int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1), sg };
@@ -55,11 +100,22 @@ kernel void taa(uint2 id [[thread_position_in_grid]], constant TaaU &u [[buffer(
     const int2 go[4] = { int2(0, 1), int2(1, 1), int2(1, 0), int2(0, 0) }; float best = -1.; int2 q = c; float2 ds = 1. / float2(dep.get_width(), dep.get_height());
     for (int j = 0; j < 2; j++) { int2 g = j ? -sg : sg; float4 z = dep.gather(s_cl0, (float2(c) + .5 + float2(g) * .5) * ds); for (int i = 0; i < 4; i++) if (z[i] > best) { best = z[i]; q = c + min(g, int2(0)) + go[i]; } }
     q = clamp(q, int2(0), hi); float2 hu_ = uv + mot.read(uint2(q)).rg / u.in_size;
-    half3 r = acc;
-    if (u.reset < .5 && all(hu_ > 0.) && all(hu_ < 1.)) { half3 h = hist.sample(s_cl0, hu_).rgb; h = ycc(h * h); half3 hc = clamp(h, m1 - sd, m1 + sd);
-        // История заметно темнее соседей: отсюда только что ушёл райдер или ствол, копить её незачем.
-        // В обратную сторону правило не работает нарочно, иначе искры снега гасли бы через кадр.
-        half off = smoothstep(.015h, .09h, hc.x - h.x); r = mix(hc, acc, mix(mix(.03h, .16h, wc), .75h, off)); }
-    // Дизер шириной в ступень формата: без него история застревает в округлении.
-    out.write(half4(sqrt(max(icc(r), 0.h)) + half(ign(float2(id), float(id.y & 7u) + u.pad0) - .5) / 1023.h, 1.h), id);
+    // Снежинка велит забыть историю на всём своём пути за кадр (вектор далеко за экраном). Если послушаться буквально, за ней остаётся
+    // сырой кадр с дизером дымки, и по ровному тёмному камню тянутся дорожки точек. Фон за снежинкой неподвижен: его прошлое место
+    // известно по глубине, а заново начинается только сама снежинка.
+    bool flake = hu_.x > 4.;
+    if (flake) { float4 b = u.back * float4((uv * 2. - 1.) * float2(1., -1.), best, 1.); hu_ = b.xy / b.w * float2(.5, -.5) + .5; }
+    half3 r = acc; half age = 0.h;
+    if (u.reset < .5 && all(hu_ > 0.) && all(hu_ < 1.)) { half4 past = hist_cubic(hist, hu_, u.out_size); half3 h = ycc(past.rgb * past.rgb); half3 hc = clamp(h, m1 - sd, m1 + sd);
+        // Там, откуда пришла история, стоит что-то заметно ближе: фон только что открылся, копить чужой цвет незачем.
+        // Проверка по глубине, а не по яркости: яркие кромки окон и ламп иначе каждый кадр теряли историю и рассыпались в пунктир.
+        float zp = dep.read(uint2(clamp(int2(hu_ * u.in_size), int2(0), hi))); half off = zp > best * 1.3 + 1e-6 ? 1.h : 0.h;
+        // Открывшемуся месту достаётся сглаженный по соседям цвет: один дрожащий отсчёт оставлял бы вокруг райдера концентрические полосы.
+        // В двух битах альфы лежит возраст истории. Молодая копится быстро и по соседям: с обычным весом первый дрожащий отсчёт жил бы десятки кадров.
+        half n = round(past.a * 3.h), fresh = n > 2.5h ? 0.h : n > 1.5h ? .30h : n > .5h ? .50h : 1.h, core = flake ? smoothstep(.006h, .025h, acc.x - h.x) : 0.h;
+        r = mix(hc, mix(acc, m1, max(off, step(.01h, fresh)) * .7h), max(mix(mix(.03h, .16h, wc), .55h, off), fresh)); r = mix(r, acc, core);
+        age = core > .5h ? 0.h : off > 0.h ? 1.h : min(n + 1.h, 3.h); }
+    // Дизер шириной в ступень формата: без него история застревает в округлении. Порог обязан меняться каждый кадр:
+    // постоянный складывается сам с собой, за тридцать кадров истории вырастает в десятки ступеней и проступает точками.
+    out.write(half4(sqrt(max(icc(r), 0.h)) + half(blue(bn, float2(id), u.frame) - .5) / 1023.h, age / 3.h), id);
 }

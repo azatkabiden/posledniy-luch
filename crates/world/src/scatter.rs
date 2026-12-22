@@ -1,12 +1,14 @@
 //! Деревья, пропсы, лампы и то, во что можно врезаться.
 use crate::curve::{bell, mix, smooth};
 use crate::dims::*;
-use crate::layout::{FINISH_Z, LAMP_SIDE, LAMP_STEP, LAMPS_Z, Layout};
+use crate::layout::Layout;
 use crate::relief::{vn, zones};
+use core3d::atmosphere::sun_azimuth;
 use core3d::grid::Grid;
 use core3d::noise::{Rng, hu};
 use core3d::scene::*;
 use glam::{Vec2, Vec3, vec2, vec3};
+use rayon::prelude::*;
 use std::f32::consts::{PI, TAU};
 
 #[derive(Default)]
@@ -25,11 +27,94 @@ pub fn rotate(yaw: f32, q: Vec3) -> Vec3 {
     vec3(c * q.x + s * q.z, q.y, -s * q.x + c * q.z)
 }
 
-struct Build<'a> {
-    l: &'a Layout,
-    near: &'a Grid<f32>,
-    out: Scatter,
-    r: Rng,
+/// Правила леса для одной горы.
+pub trait Woods: Sync {
+    /// Метры от края ближайшей просеки, внутри меньше нуля.
+    fn corridor(&self, p: Vec2) -> f32;
+    fn density(&self, p: Vec2, c: f32) -> f32;
+    /// Высота дерева или отказ от места.
+    fn height(&self, near: &Grid<f32>, p: Vec2, c: f32, r: &mut Rng) -> Option<f32>;
+    fn snow(&self, z: f32) -> f32;
+    fn tree(&self, pos: Vec3, tall: f32, r: &mut Rng) -> TreeInstance {
+        let p = vec2(pos.x, pos.z);
+        let snow = self.snow(p.y) + 0.22 * (vn(p, 45.0, 241) - 0.5) + 0.16 * (r.f() - 0.5);
+        let variant = ((vn(p, 21.0, 251) * 1.2 - 0.1 + 0.55 * (r.f() - 0.5)).clamp(0.0, 0.999) * TREE_VARIANTS as f32) as u8;
+        TreeInstance { pos: pos - Vec3::Y * 0.02, yaw: r.f() * TAU, height: tall, variant, snow: snow.clamp(0.0, 1.0), lamp_dir: Vec3::Y, lamp: 0.0 }
+    }
+}
+
+/// Окна в стене леса по азимуту солнца. Солнце низкое и светит вдоль трассы: там, где тень падает на тропу,
+/// просветы пропускают на снег полосы света. Возвращает множитель густоты.
+pub fn sun_lanes(p: Vec2, c: f32, corridor: impl Fn(Vec2) -> f32) -> f32 {
+    if c < 46.0 {
+        let az = sun_azimuth();
+        let az = vec2(az.x, az.z);
+        if [9.0, 18.0, 27.0, 36.0].iter().any(|d| corridor(p - az * *d) < 0.0) {
+            let q = p.perp_dot(az) / 27.0 + 0.8 * vn(p, 70.0, 226);
+            let lane = (q - q.floor() - 0.5).abs() * 2.0;
+            return mix(0.10, 1.0, smooth(0.26, 0.40, lane));
+        }
+    }
+    1.0
+}
+
+impl Woods for Layout {
+    fn corridor(&self, p: Vec2) -> f32 {
+        Layout::corridor(self, p)
+    }
+    /// Вероятность дерева на ячейку посева. `c` метры от края ближайшей просеки.
+    fn density(&self, p: Vec2, c: f32) -> f32 {
+        let l = self;
+        let z = p.y;
+        let u = (p.x - l.route.x.at(z)).abs();
+        let zn = zones(z);
+        let grove = 0.62 * vn(p, 34.0, 221) + 0.38 * vn(p, 92.0, 222);
+        // Верхняя граница: одиночки по гребню, потом рощицы, к опушке стена.
+        let up = z + 70.0 * (vn(p, 120.0, 223) - 0.5);
+        let t = mix(0.62, 0.38, smooth(800.0, 1060.0, up));
+        let lone = 0.022 * smooth(780.0, 870.0, up) + 0.55 * smooth(t, t + 0.10, grove) * smooth(790.0, 930.0, up);
+        // Стена вдоль просеки: плотные группы и узкие просветы между ними.
+        let clump = 0.62 * vn(p, 17.0, 224) + 0.38 * vn(p, 44.0, 225);
+        let mut wall = 0.92 * mix(0.12, 1.0, smooth(0.30, 0.40, clump));
+        wall *= sun_lanes(p, c, |q| self.corridor(q));
+        // Глубже леса с трасс не видно: там реже, а у бортов остаются отдельные рощи.
+        let deep = mix(0.08, 0.40, smooth(0.40, 0.54, grove)) * mix(1.0, 0.50, smooth(55.0, 130.0, c)) * mix(1.0, 0.45, smooth(230.0, 390.0, p.x.abs()));
+        let forest = mix(wall, deep, smooth(15.0, 34.0, c));
+        let out = smooth(140.0, 390.0, p.x.abs());
+        let t = mix(0.52, mix(0.30, 0.57, out), smooth(48.0, 120.0, u));
+        let village = 0.42 * smooth(t, t + 0.17, grove);
+        let wood = smooth(960.0, 1130.0, up);
+        mix(mix(lone, forest, wood), village, zn.village)
+    }
+
+    fn height(&self, near: &Grid<f32>, p: Vec2, c: f32, r: &mut Rng) -> Option<f32> {
+        let house = self.houses.iter().map(|h| h.distance(p)).fold(f32::MAX, f32::min);
+        if p.y < 60.0 || house < 3.2 || self.lift_distance(p) < 6.5 || (p - self.finish()).length() < 31.0 || near.bspline(p).1.length() > 0.95 {
+            return None;
+        }
+        // У просеки стоят взрослые ели 9–16 м, под ними подрост; в глубине и у домов лес пониже.
+        let zn = zones(p.y);
+        let age = 0.45 * vn(p, 26.0, 231) + 0.55 * r.f();
+        let wall = (1.0 - smooth(10.0, 40.0, c)) * (1.0 - zn.village);
+        let edge = smooth(0.0, 24.0, c.min(house * 1.5));
+        let mut tall = mix(mix(3.6, 6.6, edge) + mix(5.0, 8.5, edge) * age * age.sqrt(), 8.6 + 8.2 * age * age.sqrt(), wall);
+        if r.f() < 0.16 {
+            tall *= r.range(0.22, 0.5);
+        }
+        // На верхней границе ветер держит деревья низкими.
+        tall *= mix(0.50, 1.0, smooth(820.0, 1130.0, p.y));
+        Some(tall.clamp(1.6, 15.9))
+    }
+    fn snow(&self, z: f32) -> f32 {
+        mix(0.95, 0.62, smooth(900.0, 3000.0, z))
+    }
+}
+
+pub struct Build<'a> {
+    pub l: &'a Layout,
+    pub near: &'a Grid<f32>,
+    pub out: Scatter,
+    pub r: Rng,
 }
 
 pub fn build(l: &Layout, near: &Grid<f32>) -> Scatter {
@@ -41,48 +126,51 @@ pub fn build(l: &Layout, near: &Grid<f32>) -> Scatter {
     b.stream();
     b.signs();
     b.rocks();
-    b.trees();
+    b.trees(l, near.origin);
     b.logs();
     b.out
 }
 
 impl Build<'_> {
-    fn ground(&self, p: Vec2) -> Vec3 {
+    pub fn ground(&self, p: Vec2) -> Vec3 {
         vec3(p.x, self.near.bspline(p).0, p.y)
     }
-    fn prop(&mut self, kind: PropKind, p: Vec2, yaw: f32, scale: f32) -> Vec3 {
+    pub fn prop(&mut self, kind: PropKind, p: Vec2, yaw: f32, scale: f32) -> Vec3 {
         let pos = self.ground(p);
         self.out.props.push(PropInstance { kind, pos, yaw, scale, lamp_dir: Vec3::Y, lamp: 0.0 });
         pos
     }
-    fn cylinder(&mut self, base: Vec3, radius: f32, height: f32) {
+    pub fn cylinder(&mut self, base: Vec3, radius: f32, height: f32) {
         self.out.colliders.push(Collider::Cylinder { base, radius, height });
     }
-    fn lamp(&mut self, pos: Vec3, color: Vec3, intensity: f32) {
+    pub fn lamp(&mut self, pos: Vec3, color: Vec3, intensity: f32) {
         // Лампа загорается, когда до неё ещё метров сто: видно, как свет бежит вниз по улице.
-        let t = ((pos.z - LAMPS_Z.0) / (FINISH_Z + 60.0 - LAMPS_Z.0)).clamp(0.0, 1.0);
-        self.out.lamps.push(Lamp { pos, color, intensity, on_at: mix(0.62, 0.92, t) });
+        let s = &self.l.street;
+        let t = ((pos.z - s.lamps.0) / (s.finish + 60.0 - s.lamps.0)).clamp(0.0, 1.0);
+        self.out.lamps.push(Lamp { pos, color, intensity, on_at: mix(s.on_at.0, s.on_at.1, t) });
     }
     /// Свободно ли место для мелкого пропса: не на вельвете, не в доме, не на другом пропсе.
-    fn free(&self, p: Vec2, rad: f32) -> bool {
-        let side = if zones(p.y).village > 0.5 && p.y < FINISH_Z - 30.0 { LAMP_SIDE + 1.2 } else { 4.0 };
+    pub fn free(&self, p: Vec2, rad: f32) -> bool {
+        let s = &self.l.street;
+        let side = if p.y > s.yard.0 && p.y < s.yard.1 { s.side + 1.2 } else { 4.0 };
         self.l.route.project(p.x, p.y).0.abs() > side + rad
             && self.l.houses.iter().all(|h| h.distance(p) > rad + 0.2)
             && self.out.props.iter().all(|o| (vec2(o.pos.x, o.pos.z) - p).length() > rad + 0.6)
     }
 
-    fn street(&mut self) {
+    pub fn street(&mut self) {
         let l = self.l;
+        let road = l.street;
         for side in [1.0f32, -1.0] {
             let mut last: Option<Vec3> = None;
-            let mut z = LAMPS_Z.0 + if side < 0.0 { LAMP_STEP * 0.5 } else { 0.0 };
-            while z < LAMPS_Z.1 {
+            let mut z = road.lamps.0 + if side < 0.0 { road.step * 0.5 } else { 0.0 };
+            while z < road.lamps.1 {
                 let s = l.route.x.slope(z);
                 let k = 1.0 / (1.0 + s * s).sqrt();
                 // Наружная нормаль к оси; столб снаружи, стекло висит над краем вельвета.
                 let n = vec2(k, -s * k) * side;
                 let yaw = (-n.y).atan2(n.x);
-                let pole = vec2(l.route.x.at(z), z) + n * LAMP_SIDE;
+                let pole = vec2(l.route.x.at(z), z) + n * road.side;
                 let glass = pole - n * LAMP_POLE_OFFSET;
                 let base = self.prop(PropKind::LampPost, glass, yaw, 1.0);
                 let g = base + Vec3::Y * LAMP_GLASS_HEIGHT;
@@ -91,15 +179,15 @@ impl Build<'_> {
                 self.cylinder(foot, POST_RADIUS + 0.02, 3.2);
                 let hook = g + rotate(yaw, GARLAND_ANCHOR);
                 if let Some(a) = last {
-                    self.out.garlands.push(Garland { a, b: hook, sag: 1.05, bulbs: 13 });
+                    self.out.garlands.push(Garland { a, b: hook, sag: 1.05, bulbs: (13.0 * road.step / 11.0) as u16 });
                 }
                 last = Some(hook);
-                z += LAMP_STEP * k;
+                z += road.step * k;
             }
         }
     }
 
-    fn houses(&mut self) {
+    pub fn houses(&mut self) {
         for h in self.l.houses.clone() {
             let pos = self.prop(h.kind, h.pos, h.yaw, 1.0);
             let (half, chimney) = match h.kind {
@@ -173,7 +261,7 @@ impl Build<'_> {
         }
     }
 
-    fn plaza(&mut self) {
+    pub fn plaza(&mut self) {
         let fin = self.l.finish();
         let fire = fin + vec2(-8.0, 10.0);
         let at = self.prop(PropKind::FirePit, fire, 0.0, 1.0);
@@ -220,7 +308,7 @@ impl Build<'_> {
         }
     }
 
-    fn lift(&mut self) {
+    pub fn lift(&mut self) {
         let (a, b) = self.l.lift;
         let dir = (b - a).normalize();
         // Станции по концам: фасад нижней смотрит на площадь, верхней вниз по линии.
@@ -300,7 +388,7 @@ impl Build<'_> {
         }
     }
 
-    fn rock(&mut self, p: Vec2, size: f32) {
+    pub fn rock(&mut self, p: Vec2, size: f32) {
         let which = (self.r.f() * 3.0) as usize % 3;
         let kind = [PropKind::RockA, PropKind::RockB, PropKind::RockC][which];
         let yaw = self.r.f() * TAU;
@@ -380,84 +468,55 @@ impl Build<'_> {
         }
     }
 
-    /// Густота леса 0..1 без учёта троп.
-    fn density(&self, p: Vec2) -> f32 {
-        let z = p.y;
-        let u = (p.x - self.l.route.x.at(z)).abs();
-        let zn = zones(z);
-        let grove = 0.62 * vn(p, 34.0, 221) + 0.38 * vn(p, 92.0, 222);
-        // Верхняя граница леса: первые ёлки по дну чаш, к опушке смыкаются.
-        let climb = smooth(560.0, 1160.0, z + 90.0 * (vn(p, 120.0, 223) - 0.5));
-        let ridge = climb * smooth(0.60 - 0.20 * climb, 0.76 - 0.18 * climb, grove) * 0.8;
-        // К бортам лес распадается на отдельные рощи: дальше его продолжает рельеф, и край сетки не читается строчкой.
-        let out = smooth(140.0, 390.0, p.x.abs());
-        let t = 0.33 + 0.25 * out;
-        let forest = mix(0.10, 0.025, out) + 0.90 * smooth(t, t + 0.17, grove);
-        let t = mix(0.52, mix(0.30, 0.57, out), smooth(48.0, 120.0, u));
-        let village = 0.90 * smooth(t, t + 0.17, grove);
-        (zn.ridge * ridge + zn.forest * forest + zn.village * village).min(0.92)
-    }
-
-    fn trees(&mut self) {
-        const STEP: f32 = 6.3;
-        let l = self.l;
+    /// Посев леса. Ячейки нумеруются от `base`, общего для всей горы, поэтому соседние окна видят одни и те же деревья.
+    pub fn trees(&mut self, wood: &dyn Woods, base: Vec2) {
+        const STEP: f32 = 4.4;
         let near = self.near;
         let (w, h) = ((near.size().x / STEP) as i32, (near.size().y / STEP) as i32);
-        let mut cells: Vec<Option<(Vec2, f32)>> = vec![None; (w * h) as usize];
-        let fin = l.finish();
-        for j in 0..h {
-            for i in 0..w {
-                let mut r = Rng(hu((i as u32).wrapping_mul(0x9e37_79b1) ^ hu(j as u32 + 0x7157)));
-                let p = near.origin + (vec2(i as f32, j as f32) + vec2(r.range(0.06, 0.94), r.range(0.06, 0.94))) * STEP;
-                let dens = self.density(p);
+        let first = ((near.origin - base) / STEP).round();
+        let (i0, j0) = (first.x as i32, first.y as i32);
+        // Отбор места не зависит от соседей, поэтому идёт параллельно; теснота проверяется потом по порядку.
+        let seeds: Vec<(i32, i32, Vec2, f32, Rng)> = (0..w * h)
+            .into_par_iter()
+            .filter_map(|k| {
+                let (i, j) = (k % w, k / w);
+                let mut r = Rng(hu(((i + i0) as u32).wrapping_mul(0x9e37_79b1) ^ hu((j + j0) as u32 + 0x7157)));
+                let p = base + (vec2((i + i0) as f32, (j + j0) as f32) + vec2(r.range(0.04, 0.96), r.range(0.04, 0.96))) * STEP;
                 let pick = r.f();
-                if pick > dens {
+                if pick > 0.93 || !near.contains(p) {
+                    return None;
+                }
+                let c = wood.corridor(p);
+                if c < 0.0 || pick > wood.density(p, c) {
+                    return None;
+                }
+                let tall = wood.height(near, p, c, &mut r)?;
+                // Крупная крона не должна висеть над колеёй.
+                (c > 0.075 * tall - 0.3).then_some((i, j, p, tall, r))
+            })
+            .collect();
+        let mut cells: Vec<Option<(Vec2, f32)>> = vec![None; (w * h) as usize];
+        for (i, j, p, tall, mut r) in seeds {
+            let rad = 0.115 * tall;
+            let mut ok = true;
+            for (a, b) in (-2..=0).flat_map(|b| (-2..=2).map(move |a| (a, b))) {
+                let (x, y) = (i + a, j + b);
+                if x < 0 || y < 0 || x >= w || (b == 0 && a >= 0) {
                     continue;
                 }
-                let c = l.corridor(p);
-                if c < 0.8 || p.y < 60.0 {
-                    continue;
+                if let Some((q, s)) = cells[(y * w + x) as usize] {
+                    // Кроны заходят друг в друга, как в живой группе.
+                    ok &= (q - p).length() > rad + s + 0.5;
                 }
-                let house = l.houses.iter().map(|h| h.distance(p)).fold(f32::MAX, f32::min);
-                if house < 3.2 || l.lift_distance(p) < 6.5 || (p - fin).length() < 31.0 {
-                    continue;
-                }
-                let g = near.bspline(p).1.length();
-                if g > 0.95 {
-                    continue;
-                }
-                // Рост: у опушек и на верхней границе ниже, в глубине леса до 15 м; рядом стоят ровесники.
-                let deep = smooth(0.0, 24.0, c.min(house * 1.5));
-                let zn = zones(p.y);
-                let age = 0.55 * vn(p, 26.0, 231) + 0.45 * r.f();
-                let mut tall = mix(3.2, 7.0, deep) + mix(5.0, 9.0, deep) * age * age.sqrt();
-                if r.f() < 0.13 {
-                    tall *= r.range(0.35, 0.6);
-                }
-                tall *= 1.0 - 0.42 * zn.ridge * (1.0 - smooth(700.0, 1150.0, p.y));
-                let tall = tall.clamp(1.6, 15.5);
-                let rad = 0.13 * tall;
-                let mut ok = true;
-                for (a, b) in (-2..=0).flat_map(|b| (-2..=2).map(move |a| (a, b))) {
-                    let (x, y) = (i + a, j + b);
-                    if x < 0 || y < 0 || x >= w || (b == 0 && a >= 0) {
-                        continue;
-                    }
-                    if let Some((q, s)) = cells[(y * w + x) as usize] {
-                        // Кроны могут слегка заходить друг в друга, как в живой группе.
-                        ok &= (q - p).length() > (rad + s) * 1.05 + 0.5;
-                    }
-                }
-                let pos = self.ground(p);
-                if !ok || self.blocked(p, rad) {
-                    continue;
-                }
-                cells[(j * w + i) as usize] = Some((p, rad));
-                let snow = mix(0.95, 0.62, smooth(900.0, 3000.0, p.y)) + 0.22 * (vn(p, 45.0, 241) - 0.5) + 0.16 * (r.f() - 0.5);
-                let variant = ((vn(p, 21.0, 251) * 1.2 - 0.1 + 0.55 * (r.f() - 0.5)).clamp(0.0, 0.999) * TREE_VARIANTS as f32) as u8;
-                self.out.trees.push(TreeInstance { pos: pos - Vec3::Y * 0.02, yaw: r.f() * TAU, height: tall, variant, snow: snow.clamp(0.0, 1.0), lamp_dir: Vec3::Y, lamp: 0.0 });
-                self.cylinder(pos, (0.021 * tall).max(0.07), tall * 0.8);
             }
+            if !ok || self.blocked(p, rad) {
+                continue;
+            }
+            cells[(j * w + i) as usize] = Some((p, rad));
+            let pos = self.ground(p);
+            let t = wood.tree(pos, tall, &mut r);
+            self.cylinder(pos, (0.021 * tall).max(0.07), tall * 0.8);
+            self.out.trees.push(t);
         }
     }
     fn blocked(&self, p: Vec2, rad: f32) -> bool {

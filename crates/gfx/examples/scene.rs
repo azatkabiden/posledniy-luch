@@ -2,11 +2,15 @@
 //!
 //! scene shot <вид|все> [w h]        снимок в shots/gfx/<вид>.png
 //! scene bench <вид> [кадров] [w h]  время GPU по проходам, камера едет вниз
+//! story=1..5 настоящий уровень истории, p=0.3 место на нём; level=1 предметы и события истории на стенде: bear=1 slide=12 (м до лавины) taken=маска огоньков
+//! scene tour                        смена всех уровней подряд: время и память
+//! near=SawmillHall встать у ближайшего к трассе такого предмета на ходу, ahead=-3 (м вдоль трассы от него)
 //! Общие ключи: tod=0.9 at=x,z yaw=0.3 eye=.. q=quiet|balanced|beautiful scale=0.6 fx=0 metalfx=1 run=14 name=..
 #[path = "scene/stand.rs"]
 mod stand;
 
 use core3d::{
+    level::{LevelId, STORY},
     frame::{BoardContact, Camera, FrameState},
     scene::World,
 };
@@ -48,7 +52,10 @@ fn main() {
     let ints: Vec<usize> = pos.iter().skip(2).filter_map(|s| s.parse().ok()).collect();
 
     let t = Instant::now();
-    let world = world::load(Path::new("cache"));
+    let id = STORY.get((num("story", 0.0) as usize).wrapping_sub(1)).copied().unwrap_or_default();
+    let core3d::level::Level { world, data: real } = world::load_level(Path::new("cache"), id);
+    let place = key("p").and_then(|v| v.parse::<f32>().ok()).map(|p| world.route[((world.route.len() - 1) as f32 * p) as usize].z);
+    let tod_at = |v: &View| num("tod", place.map_or(v.tod, |_| id.tod().0 + (id.tod().1 - id.tod().0) * num("p", 0.0)));
     println!("мир {:.2} с: деревьев {}, предметов {}, ламп {}", t.elapsed().as_secs_f32(), world.trees.len(), world.props.len(), world.lamps.len());
     let gpu = Gpu::new();
     let t = Instant::now();
@@ -62,26 +69,78 @@ fn main() {
     cfg.scale = num("scale", cfg.scale);
     cfg.target_ms = num("target", 0.0);
     cfg.lod = num("lod", cfg.lod);
+    cfg.speed_blur = num("blur", cfg.speed_blur);
     cfg.metalfx = key("metalfx").map_or(cfg.metalfx, |v| v == "1");
     let t = Instant::now();
     let mut r = Renderer::new(&gpu, &world, assets, cfg);
     println!("рендер {:.2} с, MetalFX: {}", t.elapsed().as_secs_f32(), r.uses_metalfx());
+    let story = num("level", 0.0) > 0.0;
     let mut fx = fx::Fx::new(&gpu, &world);
     let use_fx = num("fx", 1.0) > 0.0;
+    r.set_flash(vec3(1.0, 0.5, 0.35) * num("flash", 0.0));
+    if num("skier", 0.0) > 0.0 {
+        r.set_rider(core3d::level::Character::Skier);
+    }
 
+    if mode == "tour" {
+        drop((world, real, fx));
+        let out = gpu.texture(MTLPixelFormat::BGRA8Unorm, 3024, 1964, MTLTextureUsage::RenderTarget, MTLStorageMode::Private, false);
+        for id in STORY.into_iter().chain([LevelId::Free]) {
+            // Как в игре: память старого уровня отпускается до загрузки нового.
+            r.clear_level();
+            let low = gpu.device.currentAllocatedSize() >> 20;
+            let core3d::level::Level { world, data } = world::load_level(Path::new("cache"), id);
+            let t = Instant::now();
+            r.set_level(&world, &data);
+            let ms = t.elapsed().as_secs_f32() * 1000.0;
+            let mut fx = fx::Fx::new(&gpu, &world);
+            let mut worst = 0.0f32;
+            for i in 0..30 {
+                let mut s = state(&world, &VIEWS[0], world.route[world.route.len() / 2].z, 0.0, id.tod().0, i as f32 / 60.0);
+                s.camera.cut = i == 0;
+                let t = Instant::now();
+                let cb = gpu.queue.commandBuffer().unwrap();
+                r.render(&cb, &s, Some(&mut fx), None, &out);
+                cb.commit();
+                worst = worst.max(t.elapsed().as_secs_f32() * 1000.0);
+                cb.waitUntilCompleted();
+            }
+            println!("{id:?}: смена {ms:.0} мс, худший кадр CPU {worst:.1} мс, видеопамять без уровня {low} МБ, с уровнем {} МБ", gpu.device.currentAllocatedSize() >> 20);
+        }
+        std::thread::sleep(std::time::Duration::from_secs(num("hold", 0.0) as u64));
+        return;
+    }
     if mode == "bench" {
+        let cast = |home: Vec3, time: f32| {
+            let mut a = stand::actors(&world, if story { &[] } else { &real.loose_trees }, home, time, num("bear", 0.0) > 0.0, key("slide").and_then(|v| v.parse().ok()));
+            a.moving.clear();
+            a
+        };
+        if id != LevelId::Free {
+            r.set_level(&world, &real);
+        }
         let frames = ints.first().copied().unwrap_or(240);
         let (w, h) = (ints.get(1).copied().unwrap_or(3024), ints.get(2).copied().unwrap_or(1964));
         for v in VIEWS.iter().filter(|v| v.name == which || (which == "all" && ["ridge", "forest", "village"].contains(&v.name))) {
-            bench(&gpu, &world, &mut r, &mut fx, v, frames, w, h, num("speed", 14.0));
+            let v = &View { z: num("z", place.unwrap_or(v.z)), tod: tod_at(v), ..*v };
+            bench(&gpu, &world, &mut r, &mut fx, v, frames, w, h, num("speed", 14.0), &cast);
         }
         return;
     }
     let (w, h) = (ints.first().copied().unwrap_or(1920), ints.get(1).copied().unwrap_or(1080));
     let warm = num("warm", 100.0) as usize;
     for v in VIEWS.iter().filter(|v| which.split(',').any(|w| w == v.name) || which == "all") {
-        let tod = num("tod", v.tod);
-        let mut s = state(&world, v, num("z", v.z), num("side", v.side), tod, 0.0);
+        let tod = tod_at(v);
+        let z0 = num("z", place.unwrap_or(v.z));
+        let mut spot = (z0, num("side", v.side));
+        if let Some(i) = key("near").and_then(|n| real.stage.iter().filter(|i| format!("{:?}", i.kind) == n).min_by_key(|i| world.route.iter().map(|p| i.pos.distance(*p) as u32).min())) {
+            let k = world.route.partition_point(|p| p.z < i.pos.z).min(world.route.len() - 1);
+            spot = (i.pos.z + num("ahead", 0.0), i.pos.x - world.route[k].x);
+            let part = (i.pos.z - world.route[0].z) / (world.route[world.route.len() - 1].z - world.route[0].z);
+            println!("{:?} в {:?}, доля пути {part:.2}, ближняя лампа (включение, м) {:?}", i.kind, i.pos, world.lamps.iter().min_by(|a, b| a.pos.distance(i.pos).total_cmp(&b.pos.distance(i.pos))).map(|l| (l.on_at, l.pos.distance(i.pos))));
+        }
+        let (z0, side) = spot;
+        let mut s = state(&world, v, z0, side, tod, 0.0);
         if let Some(e) = key("eye") {
             let n: Vec<f32> = e.split(',').filter_map(|v| v.parse().ok()).collect();
             let base = s.pose.pos(core3d::rig::Bone::Board);
@@ -89,6 +148,13 @@ fn main() {
             s.camera.dir = (base + vec3(n[3], n[4], n[5]) - s.camera.eye).normalize();
         }
         fx.reset();
+        let home = s.pose.pos(core3d::rig::Bone::Board);
+        let data = if story { stand::level(&world, home) } else { real.clone() };
+        if story || id != LevelId::Free {
+            let t = Instant::now();
+            r.set_level(&world, &data);
+            println!("смена уровня {:.0} мс", t.elapsed().as_secs_f32() * 1000.0);
+        }
         let out = gpu.texture(MTLPixelFormat::BGRA8Unorm, w, h, MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead, MTLStorageMode::Shared, false);
         // Камера немного едет: так видно, что история и векторы движения согласованы.
         let drift = num("drift", 0.0);
@@ -96,10 +162,16 @@ fn main() {
         let mut queue = VecDeque::new();
         for i in 0..warm {
             // Кадры сняты на ходу, последний приходится на исходную точку: так виден и след, и работа сглаживания.
-            let mut q = if run > 0.0 { state(&world, v, num("z", v.z) - run * (warm - 1 - i) as f32 / 60.0, num("side", v.side), tod, 0.0) } else { s };
+            let mut q = if run > 0.0 { state(&world, v, z0 - run * (warm - 1 - i) as f32 / 60.0, side, tod, 0.0) } else { s };
             q.time = i as f32 / 60.0;
             q.dt = 1.0 / 60.0;
             q.camera.cut = i == 0;
+            if story || key("bear").is_some() || key("slide").is_some() {
+                let mut a = stand::actors(&world, if story { &data.loose_trees } else { &[] }, home, q.time, num("bear", 0.0) > 0.0, key("slide").and_then(|v| v.parse().ok()));
+                a.lights_taken = num("taken", 0.0) as u64;
+                r.set_actors(&a);
+            }
+            q.velocity = q.velocity.normalize() * num("v", 14.0);
             q.camera.eye.x += drift * (i as f32 - warm as f32) / 60.0;
             let cb = gpu.queue.commandBuffer().unwrap();
             r.render(&cb, &q, use_fx.then_some(&mut fx as &mut dyn SceneEffects), None, &out);
@@ -148,11 +220,11 @@ fn state(world: &World, v: &View, z: f32, side: f32, tod: f32, time: f32) -> Fra
 /// Доска скребёт снег пяточным кантом, как в референсах.
 fn contact(root: &Mat4) -> BoardContact {
     let at = |z: f32| root.transform_point3(vec3(0.10, 0.0, z));
-    BoardContact { grounded: true, tail: at(-0.70), nose: at(0.70), edge: 0.45, skid: 5.0, speed: 14.0, depth: 0.10, load: 1.3, impact: 0.0, groomed: 0.0, powder: 0.7 }
+    BoardContact { grounded: true, tail: at(-0.70), nose: at(0.70), edge: 0.45, skid: 5.0, speed: 14.0, depth: 0.10, load: 1.3, impact: 0.0, groomed: 0.0, powder: 0.7, crash: 0.0 }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn bench(gpu: &Gpu, world: &World, r: &mut Renderer, fx: &mut fx::Fx, v: &View, frames: usize, w: usize, h: usize, speed: f32) {
+fn bench(gpu: &Gpu, world: &World, r: &mut Renderer, fx: &mut fx::Fx, v: &View, frames: usize, w: usize, h: usize, speed: f32, cast: &dyn Fn(Vec3, f32) -> core3d::actors::Actors) {
     let out = gpu.texture(MTLPixelFormat::BGRA8Unorm, w, h, MTLTextureUsage::RenderTarget, MTLStorageMode::Private, false);
     fx.reset();
     let mut all: Vec<Stats> = vec![];
@@ -163,6 +235,8 @@ fn bench(gpu: &Gpu, world: &World, r: &mut Renderer, fx: &mut fx::Fx, v: &View, 
         let mut s = state(world, v, v.z + time * speed, v.side, v.tod, time);
         s.dt = 1.0 / 120.0;
         s.camera.cut = i == 0;
+        s.velocity = s.velocity.normalize() * speed;
+        r.set_actors(&cast(s.pose.pos(core3d::rig::Bone::Board), time));
         let t = Instant::now();
         let cb = gpu.queue.commandBuffer().unwrap();
         r.render(&cb, &s, Some(&mut *fx), None, &out);

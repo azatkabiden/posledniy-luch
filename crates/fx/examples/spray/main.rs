@@ -1,12 +1,12 @@
 //! Полигон эффектов: снежный склон, капсула-райдер и сценарии катания.
 //! `./x run --profile fast -p fx --example spray -- [сценарий ...] [--strip] [--bench]`
+mod events;
 mod ride;
 mod scene;
 
 use core3d::glam::{Mat4, UVec2, Vec2};
 use fx::Fx;
 use gpu::{Frame, Gpu, Ring, SceneEffects, mtl::*};
-use ride::Ride;
 use scene::Stage;
 
 const SIZE: UVec2 = UVec2::new(1814, 1178);
@@ -21,11 +21,12 @@ fn main() {
     let dt = value("--fps=").map_or(DT, |v| 1.0 / v.parse::<f32>().unwrap());
     let gpu = Gpu::new();
     let world = scene::world();
-    let stage = Stage::new(&gpu, &world, SIZE);
+    let mut stage = Stage::new(&gpu, &world, SIZE);
     let t1 = std::time::Instant::now();
     let mut fx = Fx::new(&gpu, &world);
     println!("Fx::new {:.0} мс", t1.elapsed().as_secs_f64() * 1e3);
     fx.quality = quality;
+    fx.level(&events::level(&world));
     fx.parts = value("--parts=").map_or(!0, |v| v.parse().unwrap());
     if flag("--atlas") {
         for (i, t) in fx.atlas().into_iter().enumerate() {
@@ -54,19 +55,19 @@ fn main() {
         }
         return;
     }
-    for name in ride::ALL {
+    for (name, mut ride) in events::all(&world) {
         if !named.is_empty() && !named.iter().any(|n| *n == name) {
             continue;
         }
         fx.reset();
-        let mut ride = Ride::new(name, &world);
         let ring = Ring::new(&gpu, size_of::<Frame>());
         let (mut prev, mut index) = (None::<Mat4>, 0u32);
         let (mut cpu, mut g_compute, mut g_with, mut g_without) = (vec![], vec![], vec![], vec![]);
         let (shots, strip) = (ride.shots(), flag("--strip"));
         let frames = (ride.length() / dt) as usize;
         for i in 0..frames {
-            let s = ride.step(&world, dt);
+            let mut s = ride.step(&world, dt);
+            stage.extra = events::direct(name, s.time, dt, &world, &mut s, &mut fx);
             let mut frame = Frame::new(&s, SIZE.as_vec2(), Vec2::ZERO, index, prev, &world.lamps);
             frame.rider.w = 1.3;
             let fb = ring.write(index as usize, &[frame]).clone();
@@ -81,8 +82,14 @@ fn main() {
             if flag("--bench") {
                 cb.waitUntilCompleted();
                 g_compute.push((cb.GPUEndTime() - cb.GPUStartTime()) * 1e3);
-                g_without.push(stage.render(&gpu, &s, &fb, &mut fx, false));
-                g_with.push(stage.render(&gpu, &s, &fb, &mut fx, true));
+                // Видеокарту делят другие программы: один и тот же кадр рисуем несколько раз и берём лучший.
+                let (mut without, mut with) = (f64::MAX, f64::MAX);
+                for _ in 0..6 {
+                    without = without.min(stage.render(&gpu, &s, &fb, &mut fx, false));
+                    with = with.min(stage.render(&gpu, &s, &fb, &mut fx, true));
+                }
+                g_without.push(without);
+                g_with.push(with);
             } else if shot.is_some() || in_strip {
                 stage.render(&gpu, &s, &fb, &mut fx, true);
                 let px = stage.finish(&gpu, &fb);

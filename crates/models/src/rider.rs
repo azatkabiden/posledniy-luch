@@ -7,9 +7,10 @@ use crate::{
     sdf::*,
 };
 use core3d::{
-    mesh::{Material, MeshData, SkinWeights, SkinnedMesh},
+    level::Character,
+    mesh::{Material, MeshData, SkinWeights, SkinnedMesh, Vertex},
     noise::noise3,
-    rig::{BIND, BOARD_LENGTH, BOARD_TIP_WIDTH, BOARD_WAIST, Bone},
+    rig::{BIND, BOARD_LENGTH, BOARD_TIP_WIDTH, BOARD_WAIST, Bone, POLE_DOWN, SKIS},
 };
 use glam::{Affine3A, Quat, Vec2, Vec3};
 use rayon::prelude::*;
@@ -134,8 +135,8 @@ fn hood(p: Vec3) -> f32 {
     let r = Vec2::new(q.x, q.z * 0.92).length();
     // Спереди ворот низкий, его место занимает шарф.
     let back = smoothstep(-0.05, 0.08, q.x);
-    let roll = Vec2::new(r - mix(0.088, 0.103, back), (q.y - mix(-0.055, 0.010, back)) * 0.86).length() - mix(0.026, 0.038, back);
-    let bag = ellipsoid(p - v(0.125, 1.330, 0.0), v(0.055, 0.085, 0.105));
+    let roll = Vec2::new(r - mix(0.088, 0.096, back), (q.y - mix(-0.055, 0.006, back)) * 0.86).length() - mix(0.026, 0.031, back);
+    let bag = ellipsoid(p - v(0.108, 1.328, 0.0), v(0.046, 0.080, 0.082));
     let d = smin(roll, bag, 0.05);
     smax(d, -ellipsoid(p - v(0.085, 1.425, 0.0), v(0.085, 0.045, 0.07)), 0.03)
 }
@@ -200,11 +201,10 @@ fn jacket_w(p: Vec3) -> W {
     if p.y > 1.3 {
         w = W::one(Chest).mix(W::one(Neck), 0.45 * smoothstep(1.36, 1.44, p.y));
     }
-    // Подол: сзади своя кость, спереди немного тянется за бёдрами, чтобы они не протыкали куртку в приседе.
-    let low = smoothstep(0.96, 0.82, p.y);
-    let front = smoothstep(0.10, -0.03, p.x);
-    let thigh = W::one(ThighB).mix(W::one(ThighF), smoothstep(-0.05, 0.05, p.z));
-    w = w.mix(thigh, 0.86 * low.powf(1.5) * front * smoothstep(-0.02, 0.05, q.z)).mix(W::one(BackHem), 0.75 * low * (1.0 - front) * smoothstep(0.05, 0.12, p.x));
+    // Подол на своих костях: сзади его отдувает, спереди половины ложатся на бёдра в приседе.
+    let front = smoothstep(0.10, -0.02, p.x);
+    let lap = W::one(HemB).mix(W::one(HemF), smoothstep(-0.06, 0.06, p.z));
+    w = w.mix(lap, smoothstep(0.965, 0.87, p.y) * front).mix(W::one(BackHem), 0.75 * smoothstep(0.96, 0.82, p.y) * (1.0 - front) * smoothstep(0.05, 0.12, p.x));
     w = w.mix(W::one(HoodTip), 0.6 * hood_w(p));
     // Плечо: сначала ключица, затем сама рука там, где поверхность ближе к рукаву, чем к груди.
     let sh = 0.75 * smoothstep(0.05, 0.16, q.z) * smoothstep(1.12, 1.27, p.y) * (1.0 - hood_w(p));
@@ -215,12 +215,32 @@ fn jacket_w(p: Vec3) -> W {
     w.mix(arm_w(p, w), own * smoothstep(-0.07, 0.085, along))
 }
 
+/// Штаны лыжника шире внизу: они надеты поверх голенища жёсткого ботинка.
+fn over_boot(p: Vec3) -> f32 {
+    let q = flip(p) - joint(Bone::SkiL);
+    // Ось голенища в тех же координатах, что у самого ботинка: вперёд это −X.
+    let axis = Vec2::new(-mix(-0.050, 0.030, (q.y - 0.10) / 0.28), 0.0);
+    let r = Vec2::new(q.x, q.z).distance(axis);
+    smax(r - mix(0.101, 0.094, smoothstep(0.20, 0.42, q.y)), (q.y - 0.44).max(0.10 - q.y), 0.03)
+}
+fn pants_ski(p: Vec3) -> f32 {
+    let mut d = smin(pants(p), over_boot(p) + fold(p) * 0.8, 0.03);
+    d -= crumple(p.y - 0.225, p, 0.05, 0.008);
+    d = smax(d, 0.158 - p.y, 0.010);
+    // Внутри пусто: там ботинок.
+    if p.y < 0.40 {
+        d = smax(d, -smax(over_boot(p) + fold(p).max(0.0) * 0.8 + 0.0095, p.y - 0.345, 0.01), 0.004);
+    }
+    d
+}
+
 fn pants_smooth(p: Vec3) -> f32 {
     let q = flip(p);
     let (h, k, f) = (joint(Bone::ThighF), joint(Bone::ShinF), joint(Bone::FootF));
     let a = v(f.x - 0.012, 0.175, f.z - 0.004);
     let leg = smin(cap(q, h + v(0.0, 0.0, -0.012), k, 0.120, 0.090), cap(q, k, a, 0.090, 0.086), 0.05);
-    smin(leg, cap(p, v(0.05, 0.86, -0.06), v(0.05, 0.86, 0.06), 0.128, 0.128), 0.06)
+    // Под курткой штаны уже: в приседе бедро не должно выпирать сквозь неё.
+    smin(leg, cap(p, v(0.05, 0.86, -0.06), v(0.05, 0.86, 0.06), 0.128, 0.128), 0.06) + 0.034 * smoothstep(0.69, 0.84, p.y)
 }
 const THIGH_POCKET: Vec3 = v(-0.005, 0.655, 0.262);
 fn thigh_pocket(p: Vec3) -> f32 {
@@ -419,12 +439,42 @@ fn glove(h: &Hand, p: Vec3) -> f32 {
     let th = cap(l, v(0.020, 0.030, 0.006), v(0.052, 0.060, 0.016), 0.0195, 0.0168).min(cap(l, v(0.052, 0.060, 0.016), v(0.080, 0.066, 0.024), 0.0168, 0.0145));
     d = smin(d, th, 0.014);
     d += 0.0035 * (noise3(p * 55.0) - 0.5);
-    // Крага поверх рукава, с ремешком на запястье.
+    smin(d, gauntlet(l), 0.012)
+}
+
+/// Перчатка, сжатая в кулак вокруг рукоятки палки. Рукоятка идёт вдоль большого пальца.
+const GRIP: Vec2 = Vec2::new(0.066, 0.040);
+fn fist(h: &Hand, p: Vec3) -> f32 {
+    let q = flip(p);
+    let c = q - h.o;
+    let l = v(c.dot(h.t), c.dot(h.thumb), c.dot(h.palm));
+    if l.length() > 0.32 {
+        return l.length() - 0.2;
+    }
+    // Поперёк рукоятки: угол вокруг неё, 0 к костяшкам.
+    let at = |a: f32, r: f32, y: f32| v(GRIP.x + r * a.cos(), y, GRIP.y + r * a.sin());
+    let mut d = rbox(l - v(0.036, 0.0, -0.002), v(0.046, 0.043, 0.0225), 0.020);
+    for i in 0..4 {
+        let y = (i as f32 - 1.5) * 0.0212;
+        let r = 0.0325 - 0.0010 * (i as f32 - 1.6).abs();
+        // Три фаланги: от костяшек вокруг рукоятки обратно к ладони.
+        let k = [at(-0.95, r + 0.004, y), at(-0.05, r + 0.004, y), at(1.15, r + 0.001, y), at(2.45, r - 0.002, y)];
+        let f = cap(l, k[0], k[1], 0.0150, 0.0142).min(cap(l, k[1], k[2], 0.0142, 0.0134)).min(cap(l, k[2], k[3], 0.0134, 0.0122));
+        d = smin(d, f, 0.006);
+        d += 0.0015 * smoothstep(0.005, 0.0, (l - k[1]).length() - 0.012) * smoothstep(0.02, 0.0, f.abs());
+    }
+    // Большой палец перекрывает указательный сверху.
+    let th = cap(l, v(0.016, 0.034, 0.010), at(2.35, 0.030, 0.050), 0.0190, 0.0165).min(cap(l, at(2.35, 0.030, 0.050), at(0.95, 0.031, 0.046), 0.0165, 0.0140));
+    d = smin(d, th, 0.010);
+    d += 0.0035 * (noise3(p * 55.0) - 0.5);
+    smin(d, gauntlet(l), 0.012)
+}
+/// Крага поверх рукава, с ремешком на запястье.
+fn gauntlet(l: Vec3) -> f32 {
     let w = -l.x;
     let cuff = Vec2::new(l.y, l.z).length() - mix(0.047, 0.068, smoothstep(0.0, 0.065, w));
     let cuff = smax(cuff - 0.0035 * smoothstep(0.012, 0.008, (w - 0.012).abs()) - 0.004 * smoothstep(0.066, 0.070, w), (w - 0.032).abs() - 0.046, 0.006);
-    let cuff = smax(cuff, -smax(Vec2::new(l.y, l.z).length() - mix(0.040, 0.061, smoothstep(0.0, 0.065, w)), 0.050 - w, 0.004), 0.004);
-    smin(d, cuff, 0.012)
+    smax(cuff, -smax(Vec2::new(l.y, l.z).length() - mix(0.040, 0.061, smoothstep(0.0, 0.065, w)), 0.050 - w, 0.004), 0.004)
 }
 
 // ---------- голова ----------
@@ -524,41 +574,73 @@ fn scarf_ring(p: Vec3) -> f32 {
         c.length() - t - 0.0022 * (psi * 10.0 + 1.5 * (a * 3.0).sin()).sin() - 0.008 * (noise3(v(a * 2.2, psi * 1.1, ph)) - 0.5)
     };
     let d = smin(wrap(-0.020, 0.097, 0.037, 0.4), wrap(0.030, 0.087, 0.031, 2.6), 0.010);
-    let k = p - v(0.098, 1.395, -0.062);
-    smin(d, ellipsoid(k, v(0.034, 0.042, 0.036)) - 0.002 * (k.y * 420.0 + k.z * 160.0).sin(), 0.012)
+    let k = p - KNOT;
+    smin(d, ellipsoid(k, v(0.036, 0.040, 0.034)) - 0.002 * (k.y * 420.0 + k.x * 160.0).sin(), 0.014)
 }
-const TAIL: f32 = 6.6;
-fn tail_center(s: f32) -> Vec3 {
-    let k = (s.floor() as usize).min(5);
-    let b = |i: usize| BIND[Bone::Scarf0 as usize + i];
-    b(k) + (b(k + 1) - b(k)) * (s - k as f32)
+/// Узел сбоку на шее, над задним плечом: оттуда хвостам не мешает рюкзак.
+const KNOT: Vec3 = v(-0.036, 1.398, -0.100);
+/// Свисающий конец шарфа: лента вдоль цепочки костей.
+#[derive(Clone, Copy)]
+struct Tail {
+    first: usize,
+    bones: usize,
+    /// Длина ленты в звеньях, без бахромы.
+    len: f32,
+    /// Ось ширины в bind-позе и полуширина у узла и у конца.
+    wide: Vec3,
+    half: (f32, f32),
 }
-fn tail_point(u: f32, t: f32) -> Vec3 {
-    let s = t * TAIL;
-    let c = tail_center(s);
-    let dir = (tail_center(s + 0.4) - tail_center((s - 0.4).max(0.0))).normalize();
-    let up = (Vec3::Y - dir * dir.y).normalize();
-    let out = up.cross(dir);
-    let half = mix(0.050, 0.074, smoothstep(0.0, 0.8, t)) * smoothstep(-0.25, 0.12, t);
-    // Сечение: плоская лента со скруглёнными краями и рубчиком вязки.
-    let (sn, cs) = (u * TAU).sin_cos();
-    let w = cs.signum() * cs.abs().powf(0.55);
-    let th = 0.0065 * sn.signum() * sn.abs().powf(0.5) * (1.0 + 0.32 * (w * 22.0).cos());
-    let sway = 0.011 * (s * 1.7).sin() * smoothstep(0.3, 2.0, s) + 0.007 * (w * 2.6 + s * 1.1).sin();
-    c + up * (w * half - 0.004 * (s * 2.1).cos()) + out * (th + sway)
-}
-fn tail_s(p: Vec3) -> f32 {
-    ((p - BIND[Bone::Scarf0 as usize]).dot((BIND[Bone::Scarf6 as usize] - BIND[Bone::Scarf0 as usize]).normalize()) / 0.1040).clamp(0.0, 7.2)
-}
-fn tail_w(p: Vec3) -> W {
-    let t = (tail_s(p) - 0.5).clamp(0.0, 6.0);
-    let k = (t.floor() as usize).min(5);
-    let b = |i: usize| W::one(Bone::ALL[Bone::Scarf0 as usize + i]);
-    b(k).mix(b(k + 1), smoothstep(0.0, 1.0, t - k as f32)).mix(W::one(Bone::Neck), 0.6 * smoothstep(0.5, 0.0, tail_s(p)))
-}
-fn tail_stripe(p: Vec3) -> f32 {
-    let s = tail_s(p);
-    if s < 0.9 { 0.4 } else { (s * 0.72 + 0.5).rem_euclid(1.0) - 0.5 }
+const TAILS: [Tail; 2] = [
+    Tail { first: Bone::Scarf0 as usize, bones: 9, len: 8.4, wide: Vec3::X, half: (0.042, 0.064) },
+    Tail { first: Bone::ScarfB0 as usize, bones: 5, len: 4.4, wide: v(0.0, 0.0, 1.0), half: (0.036, 0.054) },
+];
+impl Tail {
+    fn joint(&self, i: usize) -> Vec3 {
+        BIND[self.first + i]
+    }
+    fn step(&self) -> Vec3 {
+        self.joint(1) - self.joint(0)
+    }
+    fn out(&self) -> Vec3 {
+        self.wide.cross(self.step()).normalize()
+    }
+    /// Точка ленты: сечение плоское, со скруглёнными краями и рубчиком вязки.
+    fn point(&self, u: f32, t: f32) -> Vec3 {
+        let s = t * self.len;
+        let half = mix(self.half.0, self.half.1, smoothstep(0.0, 0.7, t)) * smoothstep(-0.25, 0.10, t);
+        let (sn, cs) = (u * TAU).sin_cos();
+        let w = cs.signum() * cs.abs().powf(0.55);
+        let th = 0.0062 * sn.signum() * sn.abs().powf(0.5) * (1.0 + 0.30 * (w * 22.0).cos());
+        let sway = 0.0025 * (w * 2.6 + s * 1.1).sin();
+        self.joint(0) + self.step() * s + self.wide * (w * half - 0.003 * (s * 2.1).cos()) + self.out() * (th + sway)
+    }
+    /// Расстояние от узла в звеньях.
+    fn s(&self, p: Vec3) -> f32 {
+        let d = self.step();
+        ((p - self.joint(0)).dot(d) / d.length_squared()).clamp(0.0, self.bones as f32 + 0.5)
+    }
+    fn w(&self, p: Vec3) -> W {
+        let t = (self.s(p) - 0.5).clamp(0.0, self.bones as f32 - 1.0);
+        let k = (t.floor() as usize).min(self.bones - 2);
+        let b = |i: usize| W::one(Bone::ALL[self.first + i]);
+        b(k).mix(b(k + 1), smoothstep(0.0, 1.0, t - k as f32)).mix(W::one(Bone::Neck), 0.6 * smoothstep(0.5, 0.0, self.s(p)))
+    }
+    fn stripe(&self, p: Vec3) -> f32 {
+        let s = self.s(p);
+        if s < 0.7 { 0.4 } else { (s * 0.62 + 0.5).rem_euclid(1.0) - 0.5 }
+    }
+    /// Бахрома на конце.
+    fn fringe(&self, g: &mut Geo) {
+        let n = if self.bones > 6 { 13 } else { 11 };
+        let d = self.step().normalize();
+        for i in 0..n {
+            let k = i as f32 / (n - 1) as f32 * 2.0 - 1.0;
+            let a = self.joint(0) + self.step() * (self.len * 0.992) + self.wide * (k * self.half.1 * 0.93);
+            let e = d + (self.wide * (hash1(i as f32) - 0.5 + k * 0.25) + self.out() * (hash1(i as f32 + 7.0) - 0.5) * 0.4) * 0.30;
+            let q = |t: f32| a + e * t;
+            g.tube(&[q(-0.004), q(0.008), q(0.024), q(0.044)], &[0.0046, 0.0034, 0.0044, 0.0020], 5, if i % 3 == 1 { SCARF_LIGHT } else { SCARF });
+        }
+    }
 }
 
 // ---------- рюкзак ----------
@@ -572,12 +654,12 @@ fn belt(p: Vec3) -> f32 {
 }
 fn pack(p: Vec3) -> f32 {
     let q = p - PK;
-    let d = rbox(v(q.x, q.y, q.z * (1.0 + 0.10 * q.y)), v(0.082, 0.195, 0.143), 0.055) + sag(p);
+    let d = rbox(v(q.x, q.y, q.z * (1.0 + 0.10 * q.y)), v(0.082, 0.195, 0.140), 0.055) + sag(p);
     // Кант по бокам, полотно для подвески снаряжения сзади.
     d - 0.003 * smoothstep(0.004, 0.0, (q.x - 0.030 + 0.1 * q.y).abs()) * smoothstep(0.115, 0.13, q.z.abs())
 }
 fn pack_lid(p: Vec3) -> f32 {
-    let q = p - PK - v(0.006, 0.152, 0.0);
+    let q = p - PK - v(0.013, 0.143, 0.0);
     let d = rbox(q, v(0.092, 0.054, 0.152), 0.040) + sag(p) * 0.8;
     let edge = -0.040 - 0.020 * (q.x / 0.09) - q.y;
     // Край клапана с окантовкой и нависанием над передней стенкой.
@@ -590,7 +672,7 @@ fn pack_pocket(p: Vec3) -> f32 {
     rbox(q, v(0.044, 0.094, 0.102), 0.030) + sag(p) * 0.8 + 0.004 * smoothstep(0.004, 0.0, zip) - if q.y > 0.02 { belt(p) } else { 0.0 }
 }
 fn pack_side(p: Vec3) -> f32 {
-    let q = flip(p) - PK - v(-0.004, -0.112, 0.138);
+    let q = flip(p) - PK - v(0.004, -0.112, 0.128);
     let d = rbox(q, v(0.054, 0.066, 0.032), 0.022) + sag(p) * 0.8;
     // Резинка по верху кармана.
     d - 0.003 * smoothstep(0.010, 0.007, (q.y - 0.052).abs())
@@ -600,13 +682,14 @@ fn strap_v(p: Vec3) -> f32 {
 }
 /// Лямки, стропы и нагрудный ремень: ленты, прижатые к куртке, с пряжками.
 fn straps(l: bool) -> Vec<Built> {
-    let base = |p: Vec3| jacket_smooth(p) + fold(p) * 0.35;
+    // Лямки лежат поверх куртки и капюшона.
+    let base = |p: Vec3| smin(jacket_smooth(p), hood(p), 0.028) + fold(p) * 0.35;
     let skin = |p: Vec3| jacket_w(p).mix(W::one(Bone::Pack), 0.6 * smoothstep(0.08, 0.17, p.x));
     let mut out = Vec::new();
     let tint = |k: f32| move |_: u32, p: Vec3, _: Vec3| { let mut m = PACK; m.albedo *= k; worn(m, p, 0.12) };
     for s in [1.0f32, -1.0] {
         let g = |l: &[[f32; 3]]| { let mut g: Vec<Vec3> = l.iter().map(|q| v(q[0], q[1], q[2] * s)).collect(); if s < 0.0 { g.reverse() } g };
-        let shoulder = g(&[[0.165, 1.25, 0.088], [0.115, 1.36, 0.090], [0.03, 1.40, 0.092], [-0.06, 1.35, 0.093], [-0.12, 1.25, 0.098], [-0.14, 1.15, 0.112], [-0.13, 1.055, 0.138]]);
+        let shoulder = g(&[[0.165, 1.25, 0.096], [0.115, 1.355, 0.112], [0.03, 1.392, 0.126], [-0.06, 1.345, 0.120], [-0.12, 1.25, 0.110], [-0.14, 1.15, 0.114], [-0.13, 1.055, 0.138]]);
         let web = g(&[[-0.13, 1.075, 0.134], [-0.115, 1.030, 0.155], [-0.03, 1.005, 0.19], [0.06, 1.000, 0.20], [0.14, 0.990, 0.16], [0.19, 0.985, 0.10]]);
         let rev = move |t: f32| if s < 0.0 { 1.0 - t } else { t };
         let pad = move |t: f32| 0.0265 - 0.0085 * smoothstep(0.65, 1.0, rev(t));
@@ -641,9 +724,23 @@ fn straps(l: bool) -> Vec<Built> {
     }
     let w: Vec<SkinWeights> = g.m.vertices.iter().map(|q| skin(q.pos.into()).pack()).collect();
     out.push((g.m, w));
+    // Свободные концы строп под регуляторами.
+    for (bone, s) in [(Bone::StropF, 1.0f32), (Bone::StropB, -1.0)] {
+        let n = strop_out(s);
+        let wide = n.cross(Vec3::Y).normalize();
+        let end = |u: f32, t: f32| {
+            let (sn, cs) = (u * TAU).sin_cos();
+            joint(bone) + v(0.0, 0.006 - 0.098 * t, 0.0) + wide * (0.0095 * cs.signum() * cs.abs().powf(0.4)) + n * (0.0012 * sn.signum() * sn.abs().powf(0.4) + 0.004 * smoothstep(0.9, 1.0, t))
+        };
+        out.push(Piece::raw(sleeve(8, 8, |u, t| end(1.0 - u, t)), Normal::Crease(0.4)).mat(tint(0.55)).skin(move |_| W::one(bone)).build(l));
+    }
     out
 }
-const ROLL: Vec3 = v(0.226, 1.408, 0.0);
+/// Куда смотрит грудь там, где висит стропа.
+fn strop_out(s: f32) -> Vec3 {
+    v(-0.72, 0.0, 0.69 * s)
+}
+const ROLL: Vec3 = v(0.266, 1.394, 0.0);
 /// Скатка: труба с перетяжками, торцы закручены спиралью.
 fn roll_point(u: f32, t: f32) -> Vec3 {
     let a = u * TAU;
@@ -652,7 +749,7 @@ fn roll_point(u: f32, t: f32) -> Vec3 {
     let e = ((k.abs() - 0.80) / 0.20).max(0.0);
     let z = k.signum() * (k.abs() / 0.80).min(1.0) * 0.170;
     let tie = smoothstep(0.034, 0.010, (z.abs() - 0.092).abs());
-    let r = 0.061 - 0.006 * tie + 0.005 * (noise3(v(a.cos() * 1.5 + 3.0, a.sin() * 1.5, z * 22.0)) - 0.5) + 0.0020 * (a * 4.0 + 30.0 * z).sin() * (1.0 - tie) - 0.006 * smoothstep(0.155, 0.170, z.abs());
+    let r = 0.058 - 0.006 * tie + 0.005 * (noise3(v(a.cos() * 1.5 + 3.0, a.sin() * 1.5, z * 22.0)) - 0.5) + 0.0020 * (a * 4.0 + 30.0 * z).sin() * (1.0 - tie) - 0.006 * smoothstep(0.155, 0.170, z.abs());
     let turn = 0.004 * (1.0 - (a / TAU));
     let r = if e > 0.0 { (r * (1.0 - e) + turn * (e * 9.0).min(1.0)).max(0.0) } else { r };
     let bulge = if e > 0.0 { 0.005 * ((e * 4.5 + a / TAU).rem_euclid(1.0) * PI).sin().max(0.0) * (1.0 - e * e) + 0.004 * e } else { 0.0 };
@@ -724,7 +821,7 @@ fn board(lod1: bool) -> Built {
     let (nv, l) = (if lod1 { 22 } else { 52 }, lod1);
     let base = |p: Vec3| p.y < rocker(p.z) - THICK + 0.0008;
     let mut b = Piece::raw(sleeve(13, nv, |u, t| board_point(1.0 - u, t)), Normal::Crease(0.86))
-        .target(if lod1 { 0 } else { 5600 })
+        .target(if lod1 { 0 } else { 4900 })
         .fine(move |p| {
             if l { return 1.0 }
             if letters(p) < 0.02 { 0.030 } else if sun(p) < 0.10 && p.z > 0.46 { 0.022 } else if p.z > 0.32 && p.z < 0.51 { 0.026 } else { 0.08 }
@@ -791,7 +888,7 @@ fn trinkets(lod1: bool) -> Vec<Built> {
     };
     let mut out = Vec::new();
     // Фонарик под рюкзаком, как в референсе: латунь и тёплое стекло.
-    let l = v(0.300, 0.900, -0.10);
+    let l = joint(Bone::Lantern) - v(0.0, 0.115, 0.0);
     let mut g = Geo::default();
     g.at(Affine3A::from_translation(l));
     let mut glow = Material::new(1.0, 0.50, 0.16, 0.25);
@@ -816,32 +913,29 @@ fn trinkets(lod1: bool) -> Vec<Built> {
         }
         let arc: Vec<Vec3> = (0..=12).map(|i| { let a = i as f32 / 12.0 * PI; v(0.0, 0.066 + a.sin() * 0.034, a.cos() * 0.030) }).collect();
         g.tube(&arc, &[0.0026], 6, brass);
-        g.tube(&[v(0.0, 0.094, 0.0), v(-0.004, 0.115, 0.0), v(-0.022, 0.135, 0.004)], &[0.0045], 6, STRAP);
+        g.tube(&[v(0.0, 0.094, 0.0), v(0.0, 0.112, 0.0), v(-0.006, 0.128, 0.002)], &[0.0045], 6, STRAP);
     }
     out.push(rigid(g, Bone::Lantern));
     if lod1 {
         return out;
     }
     // Бахрома шарфа.
-    let mut g = Geo::default();
-    for i in 0..15 {
-        let k = i as f32 / 14.0 * 2.0 - 1.0;
-        let a = tail_point(if k >= 0.0 { 0.25 - 0.25 * k.powf(1.8) } else { 0.25 + 0.25 * (-k).powf(1.8) }, 0.992);
-        let a = a.lerp(tail_point(if k >= 0.0 { 0.75 + 0.25 * k.powf(1.8) } else { 0.75 - 0.25 * (-k).powf(1.8) }, 0.992), 0.5);
-        let d = v(0.17, -0.22, -0.95).normalize() + v(hash1(i as f32) - 0.5, k * 0.25, 0.0) * 0.35;
-        let q = |t: f32| a + d * t + v(0.0, -2.0 * t * t, 0.0);
-        g.tube(&[q(-0.004), q(0.008), q(0.026), q(0.052)], &[0.0048, 0.0036, 0.0046, 0.0022], 5, if i % 3 == 1 { SCARF_LIGHT } else { SCARF });
+    let (mut mesh, mut w) = (MeshData::default(), vec![]);
+    for t in TAILS {
+        let mut g = Geo::default();
+        t.fringe(&mut g);
+        w.extend(g.m.vertices.iter().map(|q| t.w(q.pos.into()).pack()));
+        mesh.append(&g.m);
     }
-    let w: Vec<SkinWeights> = g.m.vertices.iter().map(|q| tail_w(q.pos.into()).pack()).collect();
-    out.push((g.m, w));
+    out.push((mesh, w));
     // Фляга в боковом кармане и карабин.
     let mut g = Geo::default();
-    g.at(Affine3A::from_rotation_translation(Quat::from_rotation_x(0.06), PK + v(-0.006, -0.135, 0.146)));
+    g.at(Affine3A::from_rotation_translation(Quat::from_rotation_x(0.06), PK + v(0.004, -0.135, 0.136)));
     let steel = Material::new(0.70, 0.62, 0.48, 0.35);
     g.lathe(&[p(0.0, 0.0), p(0.030, 0.0), p(0.032, 0.01), p(0.032, 0.120), p(0.029, 0.136), p(0.019, 0.148), p(0.019, 0.152), p(0.0, 0.152)], 16, steel);
     g.lathe(&[p(0.0, 0.150), p(0.019, 0.150), p(0.021, 0.152), p(0.021, 0.172), p(0.018, 0.177), p(0.0, 0.178)], 16, Material::new(0.60, 0.145, 0.045, 0.5));
     g.home();
-    let c = PK + v(0.060, 0.02, -0.150);
+    let c = PK + v(0.060, 0.02, -0.147);
     let ring: Vec<Vec3> = (0..=14).map(|i| { let a = i as f32 / 14.0 * TAU; c + v(a.cos() * 0.013, a.sin() * 0.026, 0.0) }).collect();
     g.tube(&ring, &[0.0035], 6, Material::new(0.55, 0.36, 0.12, 0.3));
     out.push(rigid(g, Bone::Pack));
@@ -858,17 +952,68 @@ fn trinkets(lod1: bool) -> Vec<Built> {
     out
 }
 
-fn build(lod1: bool) -> SkinnedMesh {
+/// Куртка лыжника сине-зелёная, под цвет ботинок и лыж: героев видно издалека.
+fn dye(m: Material, ski: bool) -> Material {
+    let c = m.albedo;
+    // Только оранжевое полотно: кокетка, полоса и молнии остаются как были.
+    if ski && c.y < 0.32 * c.x && c.x > 0.2 { Material { albedo: v(0.075, 0.235, 0.275) * (c.x / 0.60), ..m } } else { m }
+}
+/// Снаряжение лыжника, поставленное в bind-позу: каждая вещь на своих костях.
+fn gear(l: bool) -> Vec<(Layer, Built)> {
+    use crate::ski::{SkiPart::*, ski_flex, ski_gear};
+    let turn = Quat::from_rotation_y(-PI * 0.5);
+    let set = ski_gear(l);
+    let hf = hand_frame();
+    let one = |layer, p, at: Affine3A, skin: &dyn Fn(Vec3) -> SkinWeights| {
+        let mut b = SkinnedMesh::default();
+        set.mount(&mut b, p, at, skin);
+        (layer, (b.mesh, b.skin))
+    };
+    let mut out = vec![];
+    for (i, (mid, tip, tail)) in SKIS.into_iter().enumerate() {
+        let at = Affine3A::from_rotation_translation(turn, joint(mid));
+        out.push(one(Layer::Board, [SkiL, SkiR][i], at, &ski_flex(mid as u8, tip as u8, tail as u8)));
+        // Манжета ботинка качается вокруг лодыжки вместе с голенью, скорлупа стоит на лыже.
+        let shin = [Bone::ShinF, Bone::ShinB][i];
+        out.push(one(Layer::Boots, [BootL, BootR][i], at, &move |p| W::one(mid).mix(W::one(shin), cuff_share(p.y)).pack()));
+        let s = [1.0f32, -1.0][i];
+        let m = |a: Vec3| a * v(1.0, 1.0, s);
+        // Рукоятка вдоль большого пальца, выемки под пальцы смотрят наружу из ладони.
+        let (y, z) = (m(-POLE_DOWN).normalize(), m(hf.palm));
+        let z = (z - y * z.dot(y)).normalize();
+        let pole = [Bone::PoleL, Bone::PoleR][i];
+        let at = Affine3A::from_mat3_translation(glam::Mat3::from_cols(y.cross(z), y, z), joint(pole));
+        out.push(one(Layer::Pole, [PoleL, PoleR][i], at, &move |_| W::one(pole).pack()));
+    }
+    let at = Affine3A::from_rotation_translation(turn, joint(Bone::Head) + v(-0.02, 0.045, 0.0));
+    out.push(one(Layer::Head, Helmet, at, &|_| W::one(Bone::Head).pack()));
+    out
+}
+/// Доля голени в весе по высоте над лыжей: одна и та же у ботинка и у штанины, поэтому они не расходятся.
+fn cuff_share(y: f32) -> f32 {
+    smoothstep(0.10, 0.215, y)
+}
+fn leg_ski_w(p: Vec3) -> W {
+    use Bone::*;
+    let y = p.y - joint(SkiL).y;
+    let (f, s) = if p.z >= 0.0 { (SkiL, ShinF) } else { (SkiR, ShinB) };
+    // Ниже края голенища только ботинок, выше обычная нога без доли стопы.
+    let own = W::one(f).mix(W::one(s), cuff_share(y));
+    own.mix(leg_w(p), smoothstep(0.34, 0.44, y))
+}
+
+fn parts(lod1: bool, who: Character) -> Vec<(Layer, Built)> {
+    let ski = who == Character::Skier;
     let hf = hand_frame();
     let hat_inv = hat_frame().inverse();
     let l = lod1;
     let pack_w = |_| W::one(Bone::Pack);
-    let jobs: Vec<Box<dyn Fn() -> Vec<Built> + Sync + Send + '_>> = vec![
-        Box::new(move || vec![board(l)]),
-        Box::new(move || trinkets(l)),
-        Box::new(move || straps(l)),
-        Box::new(move || bindings(l)),
-        Box::new(move || {
+    let jobs: Vec<(Layer, Box<dyn Fn() -> Vec<Built> + Sync + Send + '_>)> = vec![
+        (Layer::Board, Box::new(move || if ski { vec![] } else { vec![board(l)] })),
+        (Layer::Trinket, Box::new(move || trinkets(l))),
+        (Layer::Straps, Box::new(move || straps(l))),
+        (Layer::Board, Box::new(move || if ski { vec![] } else { bindings(l) })),
+        (Layer::Jacket, Box::new(move || {
             vec![
                 Piece::sdf(jacket, v(-0.22, 0.72, -0.56), v(0.27, 1.48, 0.56), 0.0062, 9800, false, l)
                     .band(yoke, 0.018)
@@ -882,21 +1027,21 @@ fn build(lod1: bool) -> SkinnedMesh {
                         let g = yoke(c);
                         if g.abs() < 0.018 { 2 } else if (c.x < 0.0 && c.z.abs() < 0.0042 && c.y < 1.40) || pocket_line(c) < 0.0045 { 4 } else if fore_t(c) > 0.725 || c.y < hem_y(c) + 0.044 { 3 } else if g > 0.0 { 1 } else if c.x < 0.0 && Vec2::new(c.z, c.y).distance(PATCH + Vec2::new(0.0, -0.008)) < 0.0125 { 2 } else { 0 }
                     })
-                    .mat(|r, p, n| {
-                        let mut m = worn([JACKET, YOKE, BAND, JACKET_DARK, Material::new(0.09, 0.05, 0.04, 0.4)][r as usize], p, if r == 2 { 0.05 } else { 0.10 });
+                    .mat(move |r, p, n| {
+                        let mut m = worn(dye([JACKET, YOKE, BAND, JACKET_DARK, Material::new(0.09, 0.05, 0.04, 0.4)][r as usize], ski), p, if r == 2 { 0.05 } else { 0.10 });
                         // Внутренность капюшона темнее: туда не попадает свет.
                         if p.y > 1.37 && p.x > 0.03 && n.y > 0.2 {
-                            m.albedo = m.albedo.lerp(JACKET_DARK.albedo, smoothstep(0.02, -0.015, ellipsoid(p - v(0.085, 1.425, 0.0), v(0.085, 0.045, 0.07))));
+                            m.albedo = m.albedo.lerp(dye(JACKET_DARK, ski).albedo, smoothstep(0.02, -0.015, ellipsoid(p - v(0.085, 1.425, 0.0), v(0.085, 0.045, 0.07))));
                         }
                         m
                     })
                     .skin(jacket_w)
                     .build(l),
             ]
-        }),
-        Box::new(move || {
+        })),
+        (Layer::Pants, Box::new(move || {
             vec![
-                Piece::sdf(pants, v(-0.20, 0.13, -0.42), v(0.22, 1.00, 0.42), 0.0068, 7200, false, l)
+                Piece::sdf(move |p| if ski { pants_ski(p) } else { pants(p) }, v(-0.20, 0.13, -0.42), v(0.22, 1.00, 0.42), 0.0068, 7200, false, l)
                     .cut(thigh_pocket)
                     .cut(|p| if thigh_pocket(p) < 0.0 { (flip(p) - THIGH_POCKET - v(-0.012, 0.045, 0.0)).length() - 0.010 } else { 1.0 })
                     .region(|c| if thigh_pocket(c) < 0.0 { if (flip(c) - THIGH_POCKET - v(-0.012, 0.045, 0.0)).length() < 0.010 { 2 } else { 1 } } else { 0 })
@@ -910,11 +1055,14 @@ fn build(lod1: bool) -> SkinnedMesh {
                         m.albedo *= 1.0 + 0.35 * smoothstep(0.010, -0.004, ellipsoid(q - v(-0.075, 0.0, 0.0), v(0.05, 0.085, 0.066))) - 0.25 * smoothstep(0.23, 0.19, p.y);
                         worn(m, p, 0.12)
                     })
-                    .skin(leg_w)
+                    .skin(move |p| if ski { leg_ski_w(p) } else { leg_w(p) })
                     .build(l),
             ]
-        }),
-        Box::new(move || {
+        })),
+        (Layer::Boots, Box::new(move || {
+            if ski {
+                return vec![];
+            }
             vec![
                 Piece::sdf(boot, v(-0.17, 0.0, -0.36), v(0.13, 0.37, 0.36), 0.0045, 3200, false, l)
                     .cut(|p| p.y - 0.0475)
@@ -930,8 +1078,8 @@ fn build(lod1: bool) -> SkinnedMesh {
                     .skin(foot_w)
                     .build(l),
             ]
-        }),
-        Box::new(move || {
+        })),
+        (Layer::Hands, Box::new(move || {
             let h = hand_frame();
             let along = move |p: Vec3| (flip(p) - h.o).dot(h.t);
             let mut out = Vec::new();
@@ -940,7 +1088,7 @@ fn build(lod1: bool) -> SkinnedMesh {
                 let (lo, hi) = if s > 0.0 { (a, b) } else { (v(a.x, a.y, -b.z), v(b.x, b.y, -a.z)) };
                 let hf = &hf;
                 out.push(
-                    Piece::sdf(move |p| glove(hf, p), lo, hi, 0.0038, 2500, false, l)
+                    Piece::sdf(move |p| if ski { fist(hf, p) } else { glove(hf, p) }, lo, hi, 0.0038, 2500, false, l)
                         .band(move |p| along(p) + 0.012, 0.0095)
                         .cut(move |p| along(p) + 0.066)
                         .region(move |c| if (along(c) + 0.012).abs() < 0.0095 { 1 } else if along(c) < -0.066 { 2 } else { 0 })
@@ -956,6 +1104,9 @@ fn build(lod1: bool) -> SkinnedMesh {
                             use Bone::*;
                             let (fa, ha, fi) = if p.z >= 0.0 { (ForeArmF, HandF, FingersF) } else { (ForeArmB, HandB, FingersB) };
                             let x = along(p);
+                            if ski {
+                                return W::one(fa).mix(W::one(ha), smoothstep(-0.075, 0.0, x));
+                            }
                             let thumb = smoothstep(0.036, 0.052, (flip(p) - hf.o).dot(hf.thumb));
                             W::one(fa).mix(W::one(ha), smoothstep(-0.075, 0.0, x)).mix(W::one(fi), smoothstep(0.060, 0.098, x) * (1.0 - 0.75 * thumb))
                         })
@@ -963,8 +1114,8 @@ fn build(lod1: bool) -> SkinnedMesh {
                 );
             }
             out
-        }),
-        Box::new(move || {
+        })),
+        (Layer::Head, Box::new(move || {
             let skin_w = |p: Vec3| W::one(Bone::Chest).mix(W::one(Bone::Neck), smoothstep(1.32, 1.38, p.y)).mix(W::one(Bone::Head), smoothstep(1.41, 1.46, p.y));
             let head_w = |_| W::one(Bone::Head);
             let lens = |p: Vec3| {
@@ -1014,6 +1165,11 @@ fn build(lod1: bool) -> SkinnedMesh {
                     .skin(head_w)
                     .build(l),
             ];
+            if ski {
+                // Маска, шапка и помпон остаются дома: вместо них шлем.
+                out.truncate(2);
+                return out;
+            }
             out.push(
                 Piece::sdf(pom, POM - 0.07, POM + 0.07, 0.0040, 1700, false, l)
                     .mat(|_, p, _| {
@@ -1059,24 +1215,28 @@ fn build(lod1: bool) -> SkinnedMesh {
                     .build(l),
             );
             out
-        }),
-        Box::new(move || {
-            let ring_w = |p: Vec3| W::one(Bone::Chest).mix(W::one(Bone::Neck), smoothstep(1.35, 1.40, p.y)).mix(W::one(Bone::Head), 0.35 * smoothstep(1.42, 1.47, p.y)).mix(W::one(Bone::Scarf0), 0.5 * smoothstep(0.05, 0.03, p.distance(v(0.098, 1.395, -0.065))));
+        })),
+        (Layer::Scarf, Box::new(move || {
+let ring_w = |p: Vec3| W::one(Bone::Chest).mix(W::one(Bone::Neck), smoothstep(1.35, 1.40, p.y).max(smoothstep(0.06, 0.03, p.distance(KNOT)))).mix(W::one(Bone::Head), 0.35 * smoothstep(1.42, 1.47, p.y));
             let knit = |r: u32, p: Vec3| worn([SCARF, SCARF_LIGHT][r as usize], p, 0.14);
             // Полоса там, где |t| < 0.11; t пробегает [-0.5, 0.5) вдоль шарфа.
             let stripe = |p: Vec3| {
                 let q = p - v(0.018, 0.0, 0.0);
-                if q.x > 0.07 && (q.z + 0.06).abs() < 0.045 { 0.4 } else { (q.z.atan2(q.x) * 1.4324 + (p.y - 1.41) * 2.0).rem_euclid(1.0) - 0.5 }
+                if p.distance(KNOT) < 0.045 { 0.4 } else { (q.z.atan2(q.x) * 1.4324 + (p.y - 1.41) * 2.0).rem_euclid(1.0) - 0.5 }
             };
-            let (nu, nw) = if l { (8, 14) } else { (24, 40) };
-            let mut tail = Piece::raw(sleeve(nu, nw, |u, t| tail_point(1.0 - u, t)), Normal::Crease(-1.0)).target(if l { 0 } else { 2000 }).skin(tail_w).mat(move |r, p, _| knit(r, p));
-            tail = tail.band(tail_stripe, 0.14).region(|c| (tail_stripe(c).abs() < 0.14) as u32);
-            vec![
+            let mut out = vec![
                 Piece::sdf(scarf_ring, v(-0.14, 1.31, -0.16), v(0.18, 1.50, 0.16), 0.0044, 3000, false, l).band(stripe, 0.11).region(move |c| (stripe(c).abs() < 0.11) as u32).mat(move |r, p, _| knit(r, p)).skin(ring_w).build(l),
-                tail.build(l),
-            ]
-        }),
-        Box::new(move || {
+            ];
+            for t in TAILS {
+                let n = t.bones as f32 / 9.0;
+                let (nu, nw) = if l { (8, (16.0 * n) as usize) } else { (24, (46.0 * n) as usize) };
+                // Сечение обходится так, чтобы лицевая сторона смотрела наружу.
+                let ribbon = Piece::raw(sleeve(nu, nw, move |u, x| t.point(1.0 - u, x)), Normal::Crease(-1.0)).target(if l { 0 } else { (2300.0 * n) as usize });
+                out.push(ribbon.skin(move |p| t.w(p)).mat(move |r, p, _| knit(r, p)).band(move |p| t.stripe(p), 0.14).region(move |c| (t.stripe(c).abs() < 0.14) as u32).build(l));
+            }
+            out
+        })),
+        (Layer::Pack, Box::new(move || {
             vec![
                 Piece::sdf(pack, PK + v(-0.11, -0.22, -0.17), PK + v(0.11, 0.22, 0.17), 0.0062, 1500, false, l)
                     .band(|p| if p.x > PK.x { p.z.abs() - 0.125 } else { 1.0 }, 0.006)
@@ -1088,11 +1248,11 @@ fn build(lod1: bool) -> SkinnedMesh {
                     })
                     .skin(pack_w)
                     .build(l),
-                Piece::sdf(pack_lid, PK + v(-0.10, 0.07, -0.17), PK + v(0.12, 0.23, 0.17), 0.0056, 1500, false, l)
+                Piece::sdf(pack_lid, PK + v(-0.10, 0.06, -0.17), PK + v(0.13, 0.22, 0.17), 0.0056, 1500, false, l)
                     .cut(strap_v)
                     .region(|c| (strap_v(c) < 0.0) as u32)
                     .mat(|r, p, _| { let mut m = [PACK, STRAP][r as usize]; if r == 0 { m.albedo *= 0.82 } worn(m, p, 0.14) })
-                    .skin(pack_w)
+                    .skin(|p| W::one(Bone::Pack).mix(W::one(Bone::PackLid), smoothstep(0.27, 0.335, p.x)))
                     .build(l),
                 Piece::sdf(pack_pocket, PK + v(0.03, -0.17, -0.12), PK + v(0.15, 0.05, 0.12), 0.0056, 1300, false, l)
                     .cut(|p| if p.y > PK.y - 0.042 { strap_v(p) } else { 1.0 })
@@ -1122,23 +1282,94 @@ fn build(lod1: bool) -> SkinnedMesh {
                     .skin(pack_w)
                     .build(l),
             ]
-        }),
+        })),
     ];
-    let parts: Vec<Vec<Built>> = jobs.par_iter().map(|j| j()).collect();
-    let mut out = SkinnedMesh::default();
-    for (m, s) in parts.iter().flatten() {
-        out.mesh.append(m);
-        out.skin.extend_from_slice(s);
+    let done: Vec<Vec<Built>> = jobs.par_iter().map(|j| j.1()).collect();
+    // Мелочи: фонарик, бахрома шарфа, фляга на рюкзаке, бегунки молний.
+    let small = [Layer::Lantern, Layer::Scarf, Layer::Pack, Layer::Jacket];
+    let mut out: Vec<_> = jobs.iter().zip(done).flat_map(|(j, l)| l.into_iter().enumerate().map(|(i, b)| (if j.0 == Layer::Trinket { small[i] } else { j.0 }, b))).collect();
+    if ski {
+        out.extend(gear(l));
     }
-    bake_ao(&mut out.mesh, 0.11, false, if l { 16 } else { 40 }, 0.30);
+    out
+}
+/// Слой одежды: по нему проверяется, что вещи не проходят друг сквозь друга.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Layer {
+    Board,
+    Boots,
+    Pants,
+    Jacket,
+    Straps,
+    Pack,
+    Scarf,
+    Head,
+    Hands,
+    Lantern,
+    Trinket,
+    Pole,
+}
+/// Райдер по отдельным замкнутым деталям.
+pub fn rider_parts() -> Vec<(Layer, SkinnedMesh)> {
+    split(Character::Snowboarder)
+}
+/// То же для лыжника; лыжи лежат в слое `Board`, шлем в `Head`.
+pub fn skier_parts() -> Vec<(Layer, SkinnedMesh)> {
+    split(Character::Skier)
+}
+fn split(who: Character) -> Vec<(Layer, SkinnedMesh)> {
+    parts(false, who).into_iter().map(|(l, (mesh, skin))| (l, SkinnedMesh { mesh, skin })).collect()
+}
+/// Свобода ткани для рендера: r размах дрожи вдоль нормали (255 это 2.5 см), b фаза.
+/// Размах меньше зазора до соседнего слоя, у жёстких вещей и под лямками ноль.
+fn loose(layer: Layer, q: &Vertex, w: &SkinWeights) -> [u8; 4] {
+    let (p, n) = (Vec3::from(q.pos), v(q.normal[0] as f32, q.normal[1] as f32, q.normal[2] as f32) / 127.0);
+    // У тонкой ткани лицо и изнанка обязаны ходить вместе: нормали у них встречные, значит и фаза встречная.
+    let (mm, back) = match layer {
+        Layer::Jacket => {
+            let f = flip(p);
+            let sleeve = smoothstep(0.23, 0.29, f.z) * smoothstep(0.74, 0.60, fore_t(p));
+            let out = v(p.x - 0.045, 0.0, p.z - p.z.clamp(-0.075, 0.075));
+            let hem = smoothstep(0.93, 0.79, p.y) * smoothstep(0.25, 0.22, f.z);
+            (3.0 * sleeve + 3.6 * hem * (1.0 - smoothstep(0.23, 0.29, f.z)), hem > 0.0 && n.dot(out) < 0.0)
+        }
+        Layer::Pants => {
+            let leg = smoothstep(0.23, 0.34, p.y) * smoothstep(0.76, 0.66, p.y);
+            let calf = mix(0.02, -0.03, smoothstep(0.7, 0.3, p.y));
+            (leg * mix(0.8, 3.6, smoothstep(-0.06, 0.05, p.x - calf)), false)
+        }
+        Layer::Scarf => match TAILS.iter().find(|t| (t.first..t.first + t.bones).contains(&(w.joints[0] as usize))) {
+            Some(t) => (mix(0.4, 4.0, smoothstep(1.5, t.bones as f32, t.s(p))) * n.dot(t.out()).abs(), n.dot(t.out()) < 0.0),
+            None => (0.0, false),
+        },
+        _ => (0.0, false),
+    };
+    [(mm / 25.0 * 255.0) as u8, 0, if back { 128 } else { 0 }, 0]
+}
+fn build(lod1: bool, who: Character) -> SkinnedMesh {
+    let mut out = SkinnedMesh::default();
+    for (layer, (mut m, s)) in parts(lod1, who) {
+        m.vertices.iter_mut().zip(&s).for_each(|(q, w)| q.wind = loose(layer, q, w));
+        out.mesh.append(&m);
+        out.skin.extend_from_slice(&s);
+    }
+    bake_ao(&mut out.mesh, 0.11, false, if lod1 { 16 } else { 40 }, 0.30);
     finish_with(&mut out.mesh, &mut out.skin);
     out
 }
 /// Полный райдер с доской и снаряжением.
 pub fn rider() -> SkinnedMesh {
-    build(false)
+    build(false, Character::Snowboarder)
 }
 /// Упрощённый райдер для карт теней и дальних планов.
 pub fn rider_lod1() -> SkinnedMesh {
-    build(true)
+    build(true, Character::Snowboarder)
+}
+/// Лыжник с двумя лыжами, палками и шлемом на том же скелете.
+pub fn skier() -> SkinnedMesh {
+    build(false, Character::Skier)
+}
+/// Упрощённый лыжник для карт теней.
+pub fn skier_lod1() -> SkinnedMesh {
+    build(true, Character::Skier)
 }

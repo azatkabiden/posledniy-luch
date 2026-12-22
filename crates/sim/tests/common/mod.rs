@@ -1,8 +1,18 @@
 //! Синтетические миры для проверки физики и картинок.
 #![allow(dead_code)]
 use core3d::glam::{Vec2, Vec3};
+use core3d::frame::FrameState;
 use core3d::grid::Grid;
+use core3d::level::{Character, Level, LevelId, Rail, STORY};
+use core3d::rig::Bone;
 use core3d::scene::*;
+use sim::{Input, Sim};
+
+/// Одни и те же проверки собираются дважды: отдельными файлами для сноубордиста и вместе в `ski.rs` для лыжника.
+pub const SKI: bool = matches!(env!("CARGO_CRATE_NAME").as_bytes(), b"ski");
+pub fn hero(w: &World) -> Sim {
+    Sim::with(w, if SKI { Character::Skier } else { Character::Snowboarder })
+}
 
 /// Мир по функции высоты: коридор 400 м шириной, длина `len` вдоль +Z.
 pub fn world(len: f32, groomed: f32, powder: f32, h: impl Fn(f32, f32) -> f32) -> World {
@@ -58,4 +68,99 @@ pub fn rolling(len: f32) -> World {
 pub fn tree(world: &mut World, x: f32, z: f32, r: f32) {
     let base = Vec3::new(x, world.height(x, z), z);
     world.colliders.push(Collider::Cylinder { base, radius: r, height: 8.0 });
+}
+/// Кеш миров: `LUCH_ROOT` уводит проверки в сторону от папки, из которой играют.
+pub fn cache() -> std::path::PathBuf {
+    std::env::var_os("LUCH_ROOT").map_or("../..".into(), std::path::PathBuf::from).join("cache")
+}
+
+/// Шаг, которым проигрываются трюки.
+pub const DT: f32 = 1.0 / 120.0;
+
+pub fn levels() -> impl Iterator<Item = Level> {
+    STORY.into_iter().chain([LevelId::Free]).map(|id| world::load_level(&cache(), id))
+}
+
+#[derive(Clone, Copy)]
+pub struct Trick {
+    pub name: &'static str,
+    pub steer: f32,
+    pub pitch: f32,
+    pub roll: f32,
+    /// Держать клавиши до конца полёта: просит второй оборот.
+    pub hold: bool,
+    pub grab: bool,
+}
+const fn trick(name: &'static str, steer: f32, pitch: f32, roll: f32, hold: bool) -> Trick {
+    Trick { name, steer, pitch, roll, hold, grab: false }
+}
+pub const TRICKS: [Trick; 9] = [
+    trick("сальто назад", 0.0, -1.0, 0.0, false),
+    trick("сальто вперёд", 0.0, 1.0, 0.0, false),
+    trick("бочка вправо", 0.0, 0.0, 1.0, false),
+    trick("бочка влево", 0.0, 0.0, -1.0, false),
+    trick("корк", 0.0, -1.0, 1.0, false),
+    trick("родео с вращением", 1.0, -1.0, -1.0, false),
+    trick("сальто назад + 360", -1.0, -1.0, 0.0, false),
+    trick("двойное назад", 0.0, -1.0, 0.0, true),
+    trick("двойная бочка", 0.0, 0.0, 1.0, true),
+];
+
+/// Разогнаться на трамплин уровня, сделать трюк и приземлиться. `each` видит каждый кадр.
+pub fn stunt(l: &Level, j: &world::Jump, t: Trick, mut each: impl FnMut(&Sim, &FrameState)) {
+    let w = &l.world;
+    let dir = Vec3::new(j.dir.x, 0.0, j.dir.y);
+    let start = w.progress(j.lip) - 34.0 / (8.0 * w.route.len() as f32);
+    let mut s = hero(w);
+    s.set_level(&l.data);
+    s.teleport(w, start.max(0.0), 16.0);
+    let mut f = s.update(w, &Input::default(), DT);
+    let (mut air, mut after) = (0.0f32, 0.0);
+    for _ in 0..(5.0 / DT) as i32 {
+        let left = (j.lip - f.pose.pos(Bone::Board)).dot(dir);
+        let up = s.air_time();
+        let press = left < 5.0 && (up < 0.25 || t.hold);
+        let i = Input {
+            jump: left > 0.0 && left < 12.0 && left > f.contact.speed * 0.11,
+            steer: if press { t.steer } else { 0.0 },
+            pitch: if press && left < 3.0 { t.pitch } else { 0.0 },
+            roll: if press { t.roll } else { 0.0 },
+            grab: t.grab && up > 0.2,
+            ..Default::default()
+        };
+        f = s.update(w, &i, DT);
+        each(&s, &f);
+        air = air.max(s.air_time());
+        // Посадку смотрим до конца приседа.
+        after += if air > 0.6 && s.air_time() == 0.0 { DT } else { 0.0 };
+        if s.down() || after > 0.5 {
+            break;
+        }
+    }
+}
+
+/// Перила на трассе: у самого старта и финиша разогнаться негде.
+pub fn mine(w: &World, r: &Rail) -> bool {
+    (0.02..0.985).contains(&w.progress(r.points[0]))
+}
+/// Заехать на перила со сдвигом и скоростью и проехать. `balance`: ловить равновесие рулём.
+pub fn rail(l: &Level, r: &Rail, (side, speed): (f32, f32), balance: bool, mut each: impl FnMut(&Sim, &FrameState)) {
+    let w = &l.world;
+    let t = r.points[1] - r.points[0];
+    let flat = Vec3::new(t.x, 0.0, t.z).normalize();
+    let mut s = hero(w);
+    s.set_level(&l.data);
+    s.place_at(w, r.points[0] - flat * 15.0 + flat.cross(Vec3::Y) * side, flat, speed);
+    s.update(w, &Input::default(), DT);
+    let mut on = false;
+    for _ in 0..(6.0 / DT) as i32 {
+        let g = s.grind();
+        on |= g.is_some();
+        let steer = if balance { g.map_or(0.0, |g| (-g.lean * 4.0).clamp(-1.0, 1.0)) } else { 0.0 };
+        let f = s.update(w, &Input { steer, ..Default::default() }, DT);
+        each(&s, &f);
+        if s.down() || on && s.grind().is_none() && s.air_time() == 0.0 {
+            break;
+        }
+    }
 }

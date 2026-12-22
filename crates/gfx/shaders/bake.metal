@@ -9,14 +9,18 @@ inline float3 pnd(float2 uv, int per, uint seed) {
 }
 inline float pfbm(float2 uv, int per, int oct, uint seed) { float s = 0., a = .5; for (int i = 0; i < oct; i++) { s += a * pn(uv, int2(per), seed + uint(i)); per *= 2; a *= .5; } return s; }
 
-// Высота ряби и застругов в метрах, плитка 12.5 м (частоты из detail() референса).
+// Профиль заструга: пологий наветренный склон, короткий обрыв с чёткой кромкой.
+inline float scarp(float x) { x = fract(x); return x < .68 ? x / .68 * (1.4 - .4 * x / .68) : 1. - smoothstep(0., 1., (x - .68) / .32); }
+// Высота ряби и застругов в метрах, плитка 12.5 м. Гребни идут вдоль u: ветер дует поперёк, поэтому узор направленный,
+// а не пятнистый. Уклоны держатся около 0.05: при солнце у горизонта каждая сотая уклона уже видна.
 kernel void tile_detail(uint2 id [[thread_position_in_grid]], texture2d<float, access::write> out [[texture(0)]]) {
     float2 uv = (float2(id) + .5) / float2(out.get_width(), out.get_height());
-    float2 q = uv + (float2(pfbm(uv, 5, 3, 40u), pfbm(uv, 5, 3, 50u)) - .45) * .035;
-    float a = pn(q, int2(13, 27), 1u), b = pn(q, int2(46, 78), 2u), c = pn(uv, int2(200, 256), 3u), big = pfbm(q, 4, 4, 9u);
-    // Заструги: у гребней один край круче другого.
-    float sa = 1. - abs(2. * pn(q, int2(5, 17), 21u) - 1.); sa = sa * sa;
-    float h = .040 * (a - .5) + .024 * (b - .5) * (.6 + .8 * big) + .0060 * (c - .5) + .009 * sa * smoothstep(.40, .62, big);
+    float big = pfbm(uv, 4, 4, 9u), w1 = pfbm(uv, 3, 2, 40u) - .37, w2 = pn(uv, int2(11, 17), 50u) - .5, w3 = pn(uv, int2(31, 43), 52u) - .5;
+    // Номер гребня почти не плавает вдоль ветра, иначе заструги превращаются в петли. Обрывает их маска: у каждого гребня она своя, длиной около метра.
+    float r1 = scarp(uv.y * 31. + w1 * 2.2 + w2 * .55 + w3 * .20), m1 = smoothstep(.44, .78, pn(uv, int2(12, 29), 21u) * .8 + big * .28);
+    float r2 = scarp(uv.y * 83. + w1 * 5.0 + w2 * 1.3 + w3 * .9), m2 = smoothstep(.36, .76, pn(uv, int2(31, 71), 23u) * .8 + (1. - big) * .22);
+    float g = pn(uv, int2(170, 256), 3u) * .6 + pn(uv, int2(400, 480), 4u) * .4;
+    float h = .0095 * r1 * m1 + .0040 * r2 * m2 + .0026 * (g - .5) + .012 * (pn(uv, int2(5, 13), 1u) - .5);
     out.write(float4(h, saturate(big * 1.05), 0, 0), id);
 }
 // Рельеф гор: шум с вычитанием уклона даёт рёбра и кулуары (mountains() референса).

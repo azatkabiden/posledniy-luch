@@ -1,6 +1,6 @@
 //! Временной апскейл: MetalFX, а если его нет, собственный вариант в post.metal.
 use crate::{pipelines::Pipelines, uniforms::TaaU};
-use glam::{Vec2, vec2};
+use glam::{Mat4, Vec2, vec2};
 use gpu::{mtl::*, *};
 use objc2::{rc::Retained, runtime::ProtocolObject};
 use objc2_metal_fx::*;
@@ -23,6 +23,21 @@ pub struct Input<'a> {
     pub jitter: Vec2,
     pub reset: bool,
     pub exposure: f32,
+    pub frame: f32,
+    pub blue: &'a Texture,
+    /// Клип-координаты этого кадра -> прошлого для неподвижного мира.
+    pub back: Mat4,
+}
+
+/// Раскладка = RayU в post.metal.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct RayU {
+    pub sun: Vec2,
+    pub uv_scale: Vec2,
+    pub aspect: f32,
+    pub reach: f32,
+    pub pad: [f32; 2],
 }
 
 impl Upscaler {
@@ -98,7 +113,9 @@ impl Upscaler {
             jitter: i.jitter,
             uv_scale: Vec2::ONE,
             reset: i.reset as u32 as f32,
-            pad: [0.0; 3],
+            frame: i.frame,
+            pad: [0.0; 2],
+            back: i.back,
         };
         let e = cb.computeCommandEncoder().unwrap();
         e.setComputePipelineState(&p.taa);
@@ -109,6 +126,7 @@ impl Upscaler {
             e.setTexture_atIndex(Some(&self.out[h]), 2);
             e.setTexture_atIndex(Some(i.depth), 3);
             e.setTexture_atIndex(Some(&self.out[c]), 4);
+            e.setTexture_atIndex(Some(i.blue), 5);
         }
         e.dispatchThreads_threadsPerThreadgroup(size(w, ht, 1), size(8, 8, 1));
         e.endEncoding();

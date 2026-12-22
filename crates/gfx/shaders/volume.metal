@@ -9,16 +9,17 @@ kernel void vol_scatter(uint3 id [[thread_position_in_grid]], constant Frame &f 
     float3 p = cell_pos(f, s, (float3(id) + float3(.5, .5, j)) / sz, rd, z);
     float4 hm = hollow.sample(s_cl0, grid_uv(s.near_grid, s.near_size, p.xz)); // r высота снега, g низина
     float above = p.y - hm.r, dens = 0.;
-    float shafts = f.sun_color.w * exp(-max(above, 0.) * .030);
+    float shafts = f.sun_color.w * exp(-max(above, 0.) * .050); // тот же туман и светится, и гасит: иначе у солнца копится молоко
     if (hm.g > .01 && above < 14.) { float n = noise.sample(s_rep0, p.xz * .012 + f.eye.w * float2(.0011, .0007), level(0)).r; dens = s.extra.z * hm.g * smoothstep(.25, .75, n) * exp(-max(above, 0.) * .30); }
-    float mu = dot(rd, f.sun_dir.xyz); const float g = .76; float ph = (1. - g * g) / (12.566371 * pow(1. + g * g - 2. * g * mu, 1.5));
+    float mu = dot(rd, f.sun_dir.xyz); const float g = .58; float ph = (1. - g * g) / (12.566371 * pow(1. + g * g - 2. * g * mu, 1.5));
     float vis = 0.;
     if (f.sun_color.r > .01 && above > -1.) {
         vis = 1.;
         for (int c = (z < 14. ? 0 : 1); c < 3; c++) { float3 q = (f.shadow[c] * float4(p, 1)).xyz; float2 e = abs(q.xy - .5); if (max(e.x, e.y) < .49) { vis = sm.sample_compare(s_cmp, q.xy, c, q.z); break; } }
     }
-    float3 L = f.sun_color.rgb * vis * (ph * shafts + dens * (ph * .35 + .045)) + dens * (f.fog.rgb * .75 + sky_irr(s, float3(0, 1, 0)) * .35);
-    float4 r = float4(L, dens);
+    ph = min(ph, .24) * 1.25 + .012; float3 amb = f.fog.rgb * .75 + sky_irr(s, float3(0, 1, 0)) * .35;
+    float3 L = f.sun_color.rgb * vis * (ph * shafts + dens * (ph * .35 + .045)) + dens * amb + shafts * amb * .22;
+    float4 r = float4(L, dens + shafts);
     // Временное накопление: каждая ячейка помнит прошлые дрожания.
     float3 rc; float zc; float3 pc = cell_pos(f, s, (float3(id) + .5) / sz, rc, zc); float4 q = f.prev_view_proj_nj * float4(pc, 1);
     float2 uv = q.xy / q.w * float2(.5, -.5) + .5; float w = log(max(q.w, 1e-3) / s.volume.x) / s.volume.z;

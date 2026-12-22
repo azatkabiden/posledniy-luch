@@ -1,4 +1,5 @@
 //! Разбор командной строки.
+use core3d::level::{Character, LevelId, STORY};
 use std::path::PathBuf;
 
 /// Точка спуска: доля маршрута или секунда, на которой там оказывается автопилот.
@@ -12,8 +13,10 @@ pub enum At {
 pub enum Mode {
     Play,
     Shot { out: PathBuf, at: At, ui: Option<ui::Screen> },
-    Film { dir: PathBuf, from: At, to: At, fps: f32 },
-    Bench { seconds: f32 },
+    /// `ui`: со всей игрой вокруг, с надписями, погоней и её камерой.
+    Film { dir: PathBuf, from: At, to: At, fps: f32, ui: bool },
+    /// `all`: по очереди все уровни, `seconds` на каждый.
+    Bench { seconds: f32, all: bool },
     Icon { out: PathBuf },
     Help,
 }
@@ -25,6 +28,8 @@ pub struct Args {
     /// Плотность экрана для интерфейса на снимках.
     pub scale: f32,
     pub tod: Option<f32>,
+    pub level: Option<LevelId>,
+    pub rider: Option<Character>,
     pub quality: Option<ui::Quality>,
     pub windowed: Option<(usize, usize)>,
     pub mute: bool,
@@ -49,9 +54,13 @@ pub const HELP: &str = "\
   --shot кадр.png --at 42s              кадр на 42-й секунде спуска
   --film папка --from 0.2 --to 0.25 --fps 30    последовательность кадров
   --bench 30                            замер по всей трассе, 30 секунд рендера
+  --bench all                           таблица по всем уровням
 
+Уровень и герой (и для игры, и для проверки): --level 1..5|free, --rider board|ski.
 Для всех трёх: --size 1920x1080, --quality quiet|balanced|beautiful.
-Для --shot ещё: --tod 0..1 (время суток), --ui title|ride|pause|settings|controls|photo|finish, --scale 2.
+Для --shot ещё: --tod 0..1 (время суток), --scale 2,
+  --ui title|hero|levels|ride|pause|settings|controls|photo|finish.
+--film с --ui ride снимает игру целиком: с надписями, погоней и взглядом камеры.
 ";
 
 fn size(s: &str) -> Result<(usize, usize), String> {
@@ -78,6 +87,8 @@ fn screen(s: &str) -> Result<ui::Screen, String> {
     Ok(match s {
         "loading" => Loading,
         "title" => Title,
+        "hero" => Hero,
+        "levels" => Levels,
         "ride" => Ride,
         "pause" => Pause,
         "settings" => Settings,
@@ -88,6 +99,14 @@ fn screen(s: &str) -> Result<ui::Screen, String> {
     })
 }
 
+fn level(s: &str) -> Result<LevelId, String> {
+    if s == "free" {
+        return Ok(LevelId::Free);
+    }
+    let i = s.parse::<usize>().ok().and_then(|n| n.checked_sub(1));
+    i.and_then(|i| STORY.get(i).copied()).ok_or_else(|| format!("нет уровня «{s}»: 1..5 или free"))
+}
+
 /// «2:space 3:+right 4.5:-right»: без знака клавиша нажимается и отпускается.
 fn script(s: &str) -> Result<Vec<(f32, u16, bool)>, String> {
     use crate::input::key::*;
@@ -95,7 +114,7 @@ fn script(s: &str) -> Result<Vec<(f32, u16, bool)>, String> {
     for t in s.split_whitespace() {
         let (when, k) = t.split_once(':').ok_or_else(|| format!("«{t}» нужно в виде 2:space"))?;
         let (when, name) = (number(when)?, k.trim_start_matches(['+', '-']));
-        let names = [("space", SPACE), ("enter", ENTER), ("esc", ESC), ("left", LEFT), ("right", RIGHT), ("up", UP), ("down", DOWN), ("w", W), ("a", A), ("s", S), ("d", D), ("r", R), ("f", F)];
+        let names = [("space", SPACE), ("enter", ENTER), ("esc", ESC), ("left", LEFT), ("right", RIGHT), ("up", UP), ("down", DOWN), ("w", W), ("a", A), ("s", S), ("d", D), ("r", R), ("f", F), ("q", Q), ("e", E)];
         let code = names.iter().find(|n| n.0 == name).ok_or_else(|| format!("нет клавиши «{name}»"))?.1;
         if !k.starts_with('-') {
             out.push((when, code, true));
@@ -110,15 +129,28 @@ fn script(s: &str) -> Result<Vec<(f32, u16, bool)>, String> {
 
 impl Args {
     pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Self, String> {
-        let mut a = Self { mode: Mode::Play, size: (1920, 1080), scale: 1.0, tod: None, quality: None, windowed: None, mute: false, auto: false, exit_after: None, script: vec![] };
+        let mut a = Self { mode: Mode::Play, size: (1920, 1080), scale: 1.0, tod: None, level: None, rider: None, quality: None, windowed: None, mute: false, auto: false, exit_after: None, script: vec![] };
         let (mut from, mut to, mut point, mut fps, mut over) = (At::Progress(0.0), At::Progress(1.0), None, 30.0, None);
         let mut it = args.into_iter();
         while let Some(k) = it.next() {
             let mut v = || it.next().ok_or_else(|| format!("после {k} нужно значение"));
             match k.as_str() {
                 "--shot" => a.mode = Mode::Shot { out: v()?.into(), at: At::Progress(0.0), ui: None },
-                "--film" => a.mode = Mode::Film { dir: v()?.into(), from, to, fps },
-                "--bench" => a.mode = Mode::Bench { seconds: number(&v()?)?.clamp(1.0, 3600.0) },
+                "--film" => a.mode = Mode::Film { dir: v()?.into(), from, to, fps, ui: false },
+                "--bench" => {
+                    a.mode = match v()?.as_str() {
+                        "all" => Mode::Bench { seconds: 12.0, all: true },
+                        s => Mode::Bench { seconds: number(s)?.clamp(1.0, 3600.0), all: false },
+                    }
+                }
+                "--level" => a.level = Some(level(&v()?)?),
+                "--rider" => {
+                    a.rider = Some(match v()?.as_str() {
+                        "board" => Character::Snowboarder,
+                        "ski" => Character::Skier,
+                        r => return Err(format!("нет героя «{r}»: board или ski")),
+                    })
+                }
                 "--icon" => a.mode = Mode::Icon { out: v()?.into() },
                 "--at" => point = Some(at(&v()?)?),
                 "--from" => from = at(&v()?)?,
@@ -149,7 +181,7 @@ impl Args {
         }
         match &mut a.mode {
             Mode::Shot { at, ui, .. } => (*at, *ui) = (point.unwrap_or(*at), over),
-            Mode::Film { from: f, to: t, fps: r, .. } => (*f, *t, *r) = (from, to, fps),
+            Mode::Film { from: f, to: t, fps: r, ui, .. } => (*f, *t, *r, *ui) = (from, to, fps, over.is_some()),
             _ => {}
         }
         Ok(a)
@@ -172,15 +204,19 @@ mod tests {
         // Порядок ключей не важен.
         assert_eq!(p("--at 42 --shot a.png").unwrap().mode, Mode::Shot { out: "a.png".into(), at: At::Seconds(42.0), ui: None });
         assert_eq!(p("--shot a.png --at 0.8s").unwrap().mode, Mode::Shot { out: "a.png".into(), at: At::Seconds(0.8), ui: None });
-        assert_eq!(p("--fps 60 --from 10s --film d --to 0.3").unwrap().mode, Mode::Film { dir: "d".into(), from: At::Seconds(10.0), to: At::Progress(0.3), fps: 60.0 });
-        assert_eq!(p("--bench 30").unwrap().mode, Mode::Bench { seconds: 30.0 });
+        assert_eq!(p("--fps 60 --from 10s --film d --to 0.3").unwrap().mode, Mode::Film { dir: "d".into(), from: At::Seconds(10.0), to: At::Progress(0.3), fps: 60.0, ui: false });
+        assert_eq!(p("--bench 30").unwrap().mode, Mode::Bench { seconds: 30.0, all: false });
+        assert!(matches!(p("--bench all").unwrap().mode, Mode::Bench { all: true, .. }));
+        let a = p("--shot a.png --level 3 --rider ski").unwrap();
+        assert_eq!((a.level, a.rider), (Some(LevelId::Avalanche), Some(Character::Skier)));
+        assert_eq!(p("--level free").unwrap().level, Some(LevelId::Free));
         assert_eq!(Args::parse(["--script".into(), "1:+left 2:-left 3:esc".into()]).unwrap().script.len(), 4);
         assert_eq!(p("--windowed 1440x900").unwrap().windowed, Some((1440, 900)));
     }
 
     #[test]
     fn mistakes_are_explained() {
-        for bad in ["--shot", "--size 10", "--size axb", "--size 0x0", "--at -1", "--wat", "--at x", "--ui x", "--tod nan"] {
+        for bad in ["--shot", "--size 10", "--size axb", "--size 0x0", "--at -1", "--wat", "--at x", "--ui x", "--tod nan", "--level 0", "--level 6", "--rider cat", "--bench x"] {
             assert!(p(bad).is_err(), "{bad}");
         }
         assert!(p("-psn_0_12345").is_ok());

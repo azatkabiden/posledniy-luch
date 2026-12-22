@@ -4,11 +4,15 @@ use crate::{
     game::{Game, Progress},
     paths::Paths,
     session::Session,
-    stats::{self, GpuClock, Series, Summary},
+    stats::{self, Cost, Costs, GpuClock, Part, Series, Summary},
     system,
 };
 use block2::RcBlock;
-use core3d::{glam::vec2, rig::Bone};
+use core3d::{
+    glam::vec2,
+    level::{LevelId, STORY},
+    rig::Bone,
+};
 use gpu::{Gpu, Texture, mtl::*};
 use objc2::{rc::autoreleasepool, runtime::ProtocolObject};
 use std::{
@@ -27,8 +31,8 @@ const LIMIT: f32 = 900.0;
 
 fn load(gpu: &Gpu, args: &Args) -> (Game, Settings) {
     let t = Instant::now();
-    let settings = Settings { quality: args.quality.unwrap_or(Settings::default().quality), seen: 255, ..Settings::default() };
-    let g = Game::load(gpu, &Paths::find().cache(), &settings, args.size, true, &Progress::default());
+    let settings = Settings { quality: args.quality.unwrap_or(Settings::default().quality), seen: u16::MAX, ..Settings::default() };
+    let g = Game::load(gpu, &Paths::find().cache(), &settings, args.level.unwrap_or_default(), args.rider.unwrap_or_default(), args.size, true, &Progress::default());
     eprintln!("загрузка: {:.2} с", t.elapsed().as_secs_f32());
     (g, settings)
 }
@@ -39,10 +43,10 @@ fn find(g: &mut Game, at: At) -> f32 {
         At::Seconds(s) => return s,
         At::Progress(p) => p,
     };
-    g.to_top();
+    g.restart();
     let mut t = 0.0;
     while g.progress() < p && !g.at_finish() && t < LIMIT {
-        g.autopilot(DT);
+        g.demo(DT);
         t += DT;
     }
     if g.progress() < p - 0.01 && !g.at_finish() {
@@ -51,9 +55,9 @@ fn find(g: &mut Game, at: At) -> f32 {
     t
 }
 fn skip_to(g: &mut Game, t: f32) {
-    g.to_top();
+    g.restart();
     for _ in 0..(t.max(0.0) / DT).round() as u32 {
-        g.autopilot(DT);
+        g.demo(DT);
     }
     g.reset_fx();
 }
@@ -84,7 +88,7 @@ struct Runner<'a> {
 }
 impl Runner<'_> {
     fn frame(&mut self, dt: f32, t: &Texture) {
-        self.game.autopilot(dt);
+        self.game.demo(dt);
         let mut v = *self.game.state();
         v.tod = self.tod.unwrap_or(v.tod);
         v.camera.cut |= std::mem::take(&mut self.first);
@@ -122,21 +126,15 @@ pub fn shot(gpu: &Gpu, args: &Args, out: &Path, at: At, screen: Option<Screen>) 
 /// Экран меню над настоящей игрой: тем же кодом, что в окне.
 #[allow(clippy::too_many_arguments)]
 fn shot_ui(gpu: &Gpu, args: &Args, out: &Path, at: At, screen: Screen, mut game: Game, settings: Settings, t: &Texture) {
-    if !matches!(screen, Screen::Title | Screen::Loading) {
+    if !matches!(screen, Screen::Title | Screen::Loading | Screen::Hero | Screen::Levels) {
         let when = find(&mut game, if screen == Screen::Finish { At::Progress(1.0) } else { at });
         skip_to(&mut game, when);
         if screen == Screen::Finish {
             (0..600).for_each(|_| game.wait(DT));
         }
     }
-    let (tx, rx) = mpsc::channel();
-    // Настройки снимка не должны попасть в настройки игрока.
-    let paths = Paths { root: std::env::temp_dir().join("luch-shot") };
-    let mut s = Session::new(gpu, paths, Settings { seen: 0, ..settings }, (rx, Arc::default()));
-    s.resize(args.size.0, args.size.1, args.scale);
+    let mut s = session(gpu, args, settings, if screen == Screen::Loading { None } else { Some(game) });
     if screen != Screen::Loading {
-        let _ = tx.send(game);
-        s.tick(DT);
         s.stage(screen);
     }
     for _ in 0..150 {
@@ -147,7 +145,52 @@ fn shot_ui(gpu: &Gpu, args: &Args, out: &Path, at: At, screen: Screen, mut game:
     save(gpu, t, out);
 }
 
-pub fn film(gpu: &Gpu, args: &Args, dir: &Path, from: At, to: At, fps: f32) {
+/// Игра целиком без окна. Её настройки и прогресс живут отдельно от игрока.
+fn session(gpu: &Gpu, args: &Args, settings: Settings, game: Option<Game>) -> Session {
+    let (tx, rx) = mpsc::channel();
+    let paths = Paths { root: std::env::temp_dir().join("luch-shot") };
+    let _ = std::fs::create_dir_all(paths.cache());
+    let _ = std::fs::remove_file(paths.progress());
+    let mut s = Session::new(gpu, paths, Settings { seen: 0, ..settings }, (rx, Arc::default()));
+    s.resize(args.size.0, args.size.1, args.scale);
+    s.ui.menu.begun = true;
+    s.ui.menu.asked = args.level;
+    s.ui.menu.story.character = args.rider.unwrap_or_default();
+    if let Some(g) = game {
+        let _ = tx.send(g);
+        s.tick(DT);
+    }
+    s
+}
+
+/// Как `film`, но едет вся игра: надписи, погоня, затемнения, взгляд назад.
+fn film_game(gpu: &Gpu, args: &Args, dir: &Path, from: At, to: At, fps: f32) {
+    let (mut game, settings) = load(gpu, args);
+    let (a, b) = (find(&mut game, from), find(&mut game, to));
+    skip_to(&mut game, a - WARM);
+    let t = target(gpu, args.size);
+    let mut s = session(gpu, args, settings, Some(game));
+    s.auto = true;
+    s.stage(Screen::Ride);
+    let mut now = (a - WARM).max(0.0);
+    let (mut n, mut next) = (0, a);
+    while now <= b {
+        s.touch();
+        s.tick(DT);
+        draw(gpu, |cb| s.render(gpu, cb, &t));
+        now += DT;
+        if now >= next {
+            save(gpu, &t, &dir.join(format!("{n:05}.png")));
+            (n, next) = (n + 1, next + 1.0 / fps);
+        }
+    }
+    println!("{}: {n} кадров, {a:.1}..{b:.1} с спуска", dir.display());
+}
+
+pub fn film(gpu: &Gpu, args: &Args, dir: &Path, from: At, to: At, fps: f32, ui: bool) {
+    if ui {
+        return film_game(gpu, args, dir, from, to, fps);
+    }
     let (mut game, _) = load(gpu, args);
     let (a, b) = (find(&mut game, from), find(&mut game, to));
     skip_to(&mut game, a - WARM);
@@ -173,37 +216,96 @@ fn zone(z: f32) -> usize {
     if z < 1100.0 { 0 } else { 1 + (z >= 2500.0) as usize }
 }
 
-/// Замер по всей трассе: двенадцать равных отрезков, между ними физика проматывается без рисования.
+/// Что показал один уровень.
+struct Result {
+    total: f32,
+    gpu: Vec<(usize, f32)>,
+    cpu: [Series; 3],
+    costs: Costs,
+    allocs: Summary,
+    busy: f64,
+    spent: system::Work,
+    frames: u32,
+}
+fn gather<'a>(v: impl Iterator<Item = &'a f32>) -> Summary {
+    let mut s = Series::new(600_000);
+    v.for_each(|v| s.push(*v));
+    s.summary()
+}
+
+/// Замер по всей трассе. С `all` по очереди все уровни в одном процессе, со сменой как в игре.
+pub fn bench(gpu: &Gpu, args: &Args, seconds: f32, all: bool) {
+    system::interactive();
+    let started = Instant::now();
+    let first = Args { level: if all { Some(STORY[0]) } else { args.level }, ..args.clone() };
+    let (mut game, settings) = load(gpu, &first);
+    let load_s = started.elapsed().as_secs_f32();
+    if !all {
+        let r = measure(gpu, args, &mut game, settings, seconds);
+        return print(args, &game, &r, load_s);
+    }
+    println!("{}×{}, {seconds:.0} с на уровень", args.size.0, args.size.1);
+    println!("уровень             спуск, с  смена, с    GPU, мс       p95    CPU, мс       p95  выделений  память, МБ");
+    let mut change = load_s;
+    for (i, id) in STORY.into_iter().chain([LevelId::Free]).enumerate() {
+        if i > 0 {
+            let t = Instant::now();
+            // Как в игре: мир прочитан впрок, пока показывают итоги прошлого спуска.
+            game.prepare(id);
+            std::thread::sleep(Duration::from_millis(1500));
+            let t = t + Duration::from_millis(1500);
+            game.leave_for(id);
+            while !game.arrive() {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            change = t.elapsed().as_secs_f32();
+        }
+        let r = measure(gpu, args, &mut game, settings, seconds);
+        let (g, c) = (gather(r.gpu.iter().map(|g| &g.1)), gather(r.cpu.iter().flat_map(|s| s.values())));
+        let name = id.title();
+        println!(
+            "{name:<18}{:>10.0}{change:>10.2}{:>11.2}{:>10.2}{:>11.2}{:>10.2}{:>11.0}{:>12.0}",
+            r.total,
+            g.median,
+            g.p95,
+            c.median,
+            c.p95,
+            r.allocs.max,
+            system::memory_mb().1
+        );
+    }
+    println!("пик памяти за все уровни: {:.0} МБ", system::memory_mb().0);
+}
+
+/// Двенадцать равных отрезков трассы, между ними физика проматывается без рисования.
 /// Кадры подаются с частотой 120 Гц, как в игре: без пауз GPU разгоняется и показывает не те числа.
-pub fn bench(gpu: &Gpu, args: &Args, seconds: f32) {
+fn measure(gpu: &Gpu, args: &Args, game: &mut Game, settings: Settings, seconds: f32) -> Result {
     const PARTS: u32 = 12;
     const STEP: f32 = 1.0 / 120.0;
     /// Первые кадры отрезка: перестраиваются тени и история, в игре такого не бывает.
     const SETTLE: u32 = 24;
-    let started = Instant::now();
-    let (mut game, settings) = load(gpu, args);
-    let load_s = started.elapsed().as_secs_f32();
-    let total = find(&mut game, At::Progress(1.0));
+    let total = find(game, At::Progress(1.0));
     let t = target(gpu, args.size);
     let mut ui = Ui::new(gpu, settings);
     ui.menu.open(Screen::Ride);
-
-    ui.set_places(game.world().landmarks.iter().map(|l| l.name));
+    ui.set_places(game.world().iter().flat_map(|w| &w.landmarks).map(|l| l.name));
     ui.frame(0.0, vec2(args.size.0 as f32, args.size.1 as f32), args.scale);
     while ui.warm() {}
 
     let clock = GpuClock::shared();
     let times = Arc::new(Mutex::new(Vec::<(usize, f32)>::with_capacity(500_000)));
     let mut cpu: [Series; 3] = std::array::from_fn(|_| Series::new(200_000));
+    let mut costs = Costs::new(200_000);
     let (mut allocs, mut frames, mut busy) = (Series::new(200_000), 0u32, 0.0);
     let per = ((seconds / PARTS as f32 / STEP) as u32).max(30);
-    game.to_top();
+    game.restart();
     let mut now = 0.0;
+    let mut spent = system::Work::default();
     for part in 0..PARTS {
         // Последний отрезок заканчивается у самого финиша.
         let start = (total - per as f32 * STEP).max(0.0) * part as f32 / (PARTS - 1) as f32;
         while now < start {
-            game.autopilot(DT);
+            game.demo(DT);
             now += DT;
         }
         game.reset_fx();
@@ -216,18 +318,24 @@ pub fn bench(gpu: &Gpu, args: &Args, seconds: f32) {
             next = (next + Duration::from_secs_f32(STEP)).max(Instant::now());
             std::thread::sleep(next.saturating_duration_since(Instant::now()));
 
-            let (begin, before, used) = (Instant::now(), system::allocations(), system::cpu_seconds());
-            game.autopilot(STEP);
+            game.cost = Cost::default();
+            let (before, used, work) = (system::allocations(), system::cpu_seconds(), system::work());
+            let begin = Instant::now();
+            game.demo(STEP);
             now += STEP;
             let mut v = *game.state();
             v.camera.cut |= i == 0;
             let pos = v.pose.pos(Bone::Board);
             let place = zone(pos.z);
             let info = RideInfo { pos, speed: v.velocity.length(), ..Default::default() };
-            ui.hud.ride(STEP, &info, &game.world().landmarks, &mut ui.menu.settings.seen);
+            ui.hud.ride(STEP, &info, game.world().map_or(&[], |w| &w.landmarks), &mut ui.menu.settings.seen);
+            let building = Instant::now();
             ui.frame(STEP, vec2(args.size.0 as f32, args.size.1 as f32), args.scale);
+            game.cost.add(Part::Ui, building);
             autoreleasepool(|_| {
+                let opening = Instant::now();
                 let cb = gpu.queue.commandBuffer().unwrap();
+                game.cost.add(Part::Commit, opening);
                 game.render(&cb, &v, Some(&mut ui), &t);
                 let (c, times) = (clock.clone(), times.clone());
                 let done = RcBlock::new(move |cb: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
@@ -240,13 +348,18 @@ pub fn bench(gpu: &Gpu, args: &Args, seconds: f32) {
                 });
                 unsafe { cb.addCompletedHandler(RcBlock::as_ptr(&done).cast()) };
                 clock.in_flight.fetch_add(1, AcqRel);
-                cb.commit();
+                game.cost.time(Part::Commit, || cb.commit());
             });
             if measured {
-                cpu[place].push(begin.elapsed().as_secs_f32() * 1e3);
+                let ms = begin.elapsed().as_secs_f32() * 1e3;
+                cpu[place].push(costs.push(&game.cost, ms));
                 allocs.push((system::allocations() - before) as f32);
                 frames += 1;
                 busy += system::cpu_seconds() - used;
+                let w = system::work();
+                spent.instructions += w.instructions - work.instructions;
+                spent.cycles += w.cycles - work.cycles;
+                spent.fast_cycles += w.fast_cycles - work.fast_cycles;
             }
         }
     }
@@ -254,27 +367,37 @@ pub fn bench(gpu: &Gpu, args: &Args, seconds: f32) {
         std::thread::sleep(Duration::from_millis(1));
     }
 
-    let gpu_times = times.lock().unwrap();
-    let on_gpu = |place: Option<usize>| -> Summary {
-        let mut s = Series::new(gpu_times.len().max(1));
-        gpu_times.iter().filter(|g| place.is_none_or(|z| z == g.0)).for_each(|g| s.push(g.1));
-        s.summary()
-    };
-    let mut all = Series::new(600_000);
-    cpu.iter().for_each(|s| s.values().iter().for_each(|v| all.push(*v)));
+    let gpu = std::mem::take(&mut *times.lock().unwrap());
+    Result { total, gpu, cpu, costs, allocs: allocs.summary(), busy, spent, frames }
+}
+
+fn print(args: &Args, game: &Game, r: &Result, load_s: f32) {
+    let on_gpu = |place: Option<usize>| gather(r.gpu.iter().filter(|g| place.is_none_or(|z| z == g.0)).map(|g| &g.1));
+    // Хребет, лес и деревня есть только в свободном спуске.
+    let zones: &[&str] = if args.level.unwrap_or_default() == LevelId::Free { &ZONES } else { &[] };
+    let (total, spent, busy) = (r.total, r.spent, r.busy);
     let st = game.stats();
     println!("{}×{} (рендер {}×{}), спуск {total:.0} с, загрузка {load_s:.2} с", args.size.0, args.size.1, st.render_size.0, st.render_size.1);
     println!("{}", stats::HEADER);
     println!("{}", stats::row("GPU", &on_gpu(None)));
-    for (i, z) in ZONES.iter().enumerate() {
+    for (i, z) in zones.iter().enumerate() {
         println!("{}", stats::row(&format!("  {z}"), &on_gpu(Some(i))));
     }
-    println!("{}", stats::row("CPU, главный поток", &all.summary()));
-    for (i, z) in ZONES.iter().enumerate() {
-        println!("{}", stats::row(&format!("  {z}"), &cpu[i].summary()));
+    println!("{}", stats::row("CPU, главный поток", &gather(r.cpu.iter().flat_map(|s| s.values()))));
+    for (i, z) in zones.iter().enumerate() {
+        println!("{}", stats::row(&format!("  {z}"), &r.cpu[i].summary()));
     }
-    println!("CPU, все потоки: {:.2} мс на кадр", busy * 1e3 / frames.max(1) as f64);
-    let a = allocs.summary();
+    println!("из него по частям:");
+    r.costs.print();
+    let n = r.frames.max(1) as f64;
+    println!(
+        "CPU, все потоки: {:.2} мс на кадр, {:.2} млн инструкций, частота {:.1} ГГц, на быстрых ядрах {:.0}%",
+        busy * 1e3 / n,
+        spent.instructions / n * 1e-6,
+        spent.cycles / busy * 1e-9,
+        spent.fast_cycles / spent.cycles * 100.0
+    );
+    let a = r.allocs;
     println!("выделений памяти в кадре: медиана {:.0}, p99 {:.0}, максимум {:.0}", a.median, a.p99, a.max);
     let (peak, now) = system::memory_mb();
     println!("память: пик {peak:.0} МБ, сейчас {now:.0} МБ");

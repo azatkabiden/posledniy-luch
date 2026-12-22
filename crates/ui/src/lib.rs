@@ -8,11 +8,12 @@ pub mod layout;
 pub mod menu;
 pub mod paint;
 pub mod settings;
+pub mod story;
 pub mod text;
 
 use glam::Vec2;
 use gpu::{Gpu, RenderEncoder};
-pub use hud::{Hint, Hud, RideInfo};
+pub use hud::{Hint, Hud, RideInfo, Threat};
 pub use menu::{Action, Item, Menu, Nav, Pointer, Screen};
 pub use settings::{Quality, Rate, Settings};
 
@@ -21,6 +22,9 @@ pub struct Ui {
     pub hud: Hud,
     /// Затемнение кадра 0..1 (возвращение на маршрут).
     pub veil: f32,
+    /// Имя уровня и доля готовности, пока он грузится в темноте.
+    pub wait: Option<(&'static str, f32)>,
+    waited: f32,
     /// Вспышка затвора 0..1.
     pub flash: f32,
     pub paint: paint::Paint,
@@ -35,12 +39,16 @@ pub struct Ui {
     warmed: usize,
 }
 
+const LETTERS: [&str; 12] = ["абвгде", "ёжзийк", "лмнопр", "стуфхц", "чшщъыь", "эюяАБВ", "ГДЕЖЗИ", "КЛМНОП", "РСТУФХ", "ЦЧШЩЭЮ", "Я01234567", "89+.,:!?«»"];
+
 impl Ui {
     pub fn new(gpu: &Gpu, settings: Settings) -> Self {
         Self {
             menu: Menu::new(settings),
             hud: Hud::default(),
             veil: 0.0,
+            wait: None,
+            waited: 0.0,
             flash: 0.0,
             paint: paint::Paint::new(gpu),
             pass: paint::Pass::new(gpu),
@@ -79,9 +87,17 @@ impl Ui {
             text.warm(name, st.place());
             return true;
         }
-        let Some(h) = Hint::ALL.get(i - self.places.len()) else {
-            self.warmed = i;
-            return false;
+        let i = i - self.places.len();
+        let Some(h) = Hint::ALL.get(i) else {
+            // Трюки, цели и фразы уровня собираются на ходу: им хватит готовых букв.
+            let Some(s) = LETTERS.get(i - Hint::ALL.len()) else {
+                self.warmed -= 1;
+                return false;
+            };
+            for style in [st.place(), st.note()] {
+                text.warm(s, style);
+            }
+            return true;
         };
         for s in [false, true].into_iter().flat_map(|pad| h.segments(pad)) {
             match s {
@@ -108,6 +124,7 @@ impl Ui {
             self.warm();
         }
         self.menu.update(dt);
+        self.waited = if self.wait.is_some() { self.waited + dt } else { 0.0 };
         if self.hud_runs() {
             self.hud.update(dt);
         }
@@ -122,10 +139,11 @@ impl Ui {
 
     fn build(&mut self) {
         let Self { menu, hud, paint, layout, old, size, scale, .. } = self;
+        let menu = &*menu;
         let (size, scale) = (*size, *scale);
         paint.clear();
         let (now, prev, age) = (menu.screen(), menu.previous(), menu.age());
-        let mut lay = |l: &mut layout::Layout, s: Screen| l.build(s, size, scale, &mut |t, st| paint.text.width(t, st));
+        let mut lay = |l: &mut layout::Layout, s: Screen| l.build(menu, s, size, scale, &mut |t, st| paint.text.width(t, st));
         lay(layout, now);
         lay(old, prev);
 
@@ -162,6 +180,10 @@ impl Ui {
             draw::hud(paint, hud, size, scale, menu.reduce_motion);
         }
         draw::veil(paint, size, draw::VEIL, self.veil);
+        // Быстрая загрузка проходит в темноте молча: надпись мелькнула бы зря.
+        if let Some((name, k)) = self.wait {
+            draw::wait(paint, size, scale, name, k, core3d::atmosphere::smooth((self.waited - 0.45) / 0.4));
+        }
         draw::veil(paint, size, paint::Color::rgb(255, 246, 232), self.flash * self.flash * 0.7);
     }
 

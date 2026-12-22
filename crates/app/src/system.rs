@@ -31,6 +31,37 @@ pub fn cpu_seconds() -> f64 {
     }
 }
 
+/// Счётчики процессора за всю жизнь процесса. Инструкции не зависят от частоты ядра, а время зависит:
+/// на свободной машине ядро между короткими кадрами засыпает и считает то же самое медленнее.
+#[derive(Clone, Copy, Default)]
+pub struct Work {
+    pub instructions: f64,
+    pub cycles: f64,
+    /// Такты быстрых ядер.
+    pub fast_cycles: f64,
+}
+/// `rusage_info_v6` из <sys/resource.h>: в libc есть только четвёртая версия.
+#[repr(C)]
+struct RusageV6 {
+    uuid: [u8; 16],
+    v: [u64; 56],
+}
+pub fn work() -> Work {
+    let mut r = RusageV6 { uuid: [0; 16], v: [0; 56] };
+    unsafe { libc::proc_pid_rusage(libc::getpid(), 6, (&raw mut r).cast()) };
+    let at = |i: usize| r.v[i] as f64;
+    Work { instructions: at(29), cycles: at(30), fast_cycles: at(39) }
+}
+/// Приоритет главного потока приложения с окном: без него замер из терминала шёл бы на медленных ядрах.
+pub fn interactive() {
+    unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0) };
+}
+
+/// Работа впрок: система отдаёт такому потоку медленные ядра и только свободное время.
+pub fn background() {
+    unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_BACKGROUND, 0) };
+}
+
 /// Считает выделения памяти: в кадре их быть не должно, и замер это проверяет.
 pub struct Counting;
 static ALLOCS: AtomicU64 = AtomicU64::new(0);

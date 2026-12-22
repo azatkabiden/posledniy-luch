@@ -3,6 +3,7 @@
 use core3d::atmosphere::{Atmosphere, lamp_level, smooth, sun_azimuth};
 use core3d::image::save_rgba8;
 use core3d::noise::{fbm2, hash2i, noise2};
+use core3d::level::{EventKind, LevelData, RailKind, STORY, StageProp};
 use core3d::scene::{PropKind, World};
 use glam::{Vec2, Vec3, vec2, vec3};
 use rayon::prelude::*;
@@ -52,7 +53,14 @@ const LIT: Vec3 = Vec3::new(1.0, 0.90, 0.78);
 const DARK: Vec3 = Vec3::new(0.30, 0.38, 0.62);
 
 /// Вид сверху: Z вправо (вниз по склону), +X вверх. Один пиксель `m` метров.
-fn top(w: &World, z0: f32, z1: f32, m: f32, name: &str) {
+/// Что нарисовать поверх рельефа: тропы, трамплины, содержание уровня.
+struct Marks<'a> {
+    trails: Vec<Vec<Vec2>>,
+    jumps: Vec<world::Jump>,
+    level: Option<&'a LevelData>,
+}
+
+fn top(w: &World, marks: &Marks, z0: f32, z1: f32, m: f32, name: &str) {
     let lo = w.near.origin;
     let (iw, ih) = (((z1 - z0) / m) as usize, (w.near.size().x / m) as usize);
     let to = |p: Vec3| vec2((p.z - z0) / m, (lo.x + w.near.size().x - p.x) / m);
@@ -75,7 +83,7 @@ fn top(w: &World, z0: f32, z1: f32, m: f32, name: &str) {
     for t in &w.trees {
         img.dot(to(t.pos), t.height * 0.13 / m, vec3(0.06, 0.17, 0.12).lerp(vec3(0.25, 0.4, 0.36), t.snow * 0.5));
     }
-    for t in world::side_trails() {
+    for t in &marks.trails {
         for s in t.windows(2) {
             img.line(to(vec3(s[0].x, 0.0, s[0].y)), to(vec3(s[1].x, 0.0, s[1].y)), 0.3, vec3(0.1, 0.5, 0.9));
         }
@@ -83,7 +91,7 @@ fn top(w: &World, z0: f32, z1: f32, m: f32, name: &str) {
     for r in w.route.windows(2) {
         img.line(to(r[0]), to(r[1]), 0.6, vec3(0.9, 0.1, 0.1));
     }
-    for j in world::jumps(w) {
+    for j in &marks.jumps {
         let side = vec3(j.dir.y, 0.0, -j.dir.x) * j.half_width;
         img.line(to(j.lip - side), to(j.lip + side), 1.0, vec3(1.0, 0.0, 0.8));
     }
@@ -104,10 +112,57 @@ fn top(w: &World, z0: f32, z1: f32, m: f32, name: &str) {
         };
         img.dot(to(p.pos), r / m, c);
     }
+    if let Some(l) = marks.level {
+        for p in &l.stage {
+            let (r, c) = match p.kind {
+                StageProp::Gate => (2.5, vec3(1.0, 0.8, 0.0)),
+                StageProp::SawmillHall => (8.0, vec3(0.5, 0.25, 0.1)),
+                StageProp::SawmillShed => (4.5, vec3(0.5, 0.25, 0.1)),
+                StageProp::LogStack => (2.5, vec3(0.7, 0.4, 0.1)),
+                StageProp::IceBlock => (1.6, vec3(0.2, 0.8, 1.0)),
+                StageProp::Beacon => (1.5, vec3(1.0, 0.3, 0.0)),
+                StageProp::Den => (3.6, vec3(0.2, 0.0, 0.0)),
+                StageProp::KickerLip | StageProp::RopeBridge => continue,
+                _ => (1.2, vec3(0.7, 0.0, 0.7)),
+            };
+            img.dot(to(p.pos), r / m, c);
+        }
+        for r in &l.rails {
+            let c = match r.kind {
+                RailKind::Steel => vec3(0.0, 0.2, 1.0),
+                RailKind::Box => vec3(0.5, 0.0, 0.9),
+                RailKind::Log => vec3(0.75, 0.3, 0.0),
+                RailKind::Edge => vec3(0.0, 0.0, 0.0),
+            };
+            for s in r.points.windows(2) {
+                img.line(to(s[0]), to(s[1]), 1.1 / m, c);
+            }
+        }
+        for e in &l.events {
+            match e.kind {
+                EventKind::TreeFall { tree, dir } => {
+                    let t = &l.loose_trees[tree as usize];
+                    let tip = t.pos + vec3(dir.x, 0.0, dir.y) * t.height;
+                    img.line(to(t.pos), to(tip), 0.8 / m, vec3(0.0, 0.6, 0.0));
+                    img.dot(to(t.pos), 1.6 / m, vec3(0.0, 0.8, 0.0));
+                }
+                EventKind::Crossing { from, to: b, .. } => img.line(to(from), to(b), 0.8 / m, vec3(1.0, 0.4, 0.0)),
+                EventKind::LogRoll { from, dir, .. } => img.line(to(from), to(from + vec3(dir.x, 0.0, dir.y) * 40.0), 0.8 / m, vec3(1.0, 0.4, 0.0)),
+                EventKind::BearStart { from, .. } => img.dot(to(from), 2.0 / m, vec3(1.0, 0.0, 0.0)),
+                _ => {}
+            }
+        }
+        for p in &l.lights {
+            img.dot(to(*p), 1.0 / m, vec3(1.0, 1.0, 0.0));
+        }
+        for c in &l.checkpoints {
+            img.dot(to(c.pos), 2.0 / m, vec3(1.0, 0.0, 0.0));
+        }
+    }
     img.save(name);
 }
 
-fn far_map(w: &World) {
+fn far_map(w: &World, name: &str) {
     let g = &w.far;
     let sun = (sun_azimuth() + Vec3::Y * 0.6).normalize();
     let near = &w.near;
@@ -125,7 +180,7 @@ fn far_map(w: &World) {
     for r in w.route.windows(2) {
         img.line(to(r[0]), to(r[1]), 0.5, vec3(0.9, 0.0, 0.0));
     }
-    img.save("shots/world/far.png");
+    img.save(name);
     let top = g.data.iter().copied().fold(f32::MIN, f32::max);
     println!("дальние горы: высшая точка {top:.0} м");
 }
@@ -135,26 +190,27 @@ fn forest(p: Vec2, h: f32, ny: f32) -> f32 {
     smooth((noise2(p / 260.0 + 2.0, 5) - 0.36) / 0.22) * smooth((480.0 + 260.0 * (noise2(p / 700.0, 6) - 0.5) - h) / 160.0) * smooth((ny - 0.74) / 0.12) * smooth((h + 78.0) / 14.0)
 }
 
-fn profile(w: &World) {
+fn profile(w: &World, jumps: &[world::Jump], name: &str) {
     let (iw, ih) = (1800usize, 760usize);
     let mut img = Img::new(iw, ih, |_, _| Vec3::splat(0.97));
-    let end = 3800.0;
-    let x = |z: f32| z / end * iw as f32;
+    let (from, end) = (w.spawn.z, (w.finish.z - w.spawn.z) * 1.05);
+    let x = |z: f32| (z - from) / end * iw as f32;
+    let tall = 720.0 / (w.spawn.y - w.finish.y + 40.0);
     for d in (0..=40).step_by(5) {
         let y = ih as f32 - 20.0 - d as f32 * 9.0;
         img.line(vec2(0.0, y), vec2(iw as f32, y), 0.1, Vec3::splat(if d % 10 == 0 { 0.6 } else { 0.85 }));
     }
-    for j in world::jumps(w).iter().filter(|j| j.on_route) {
+    for j in jumps.iter().filter(|j| j.on_route) {
         img.line(vec2(x(j.lip.z), 0.0), vec2(x(j.lip.z), ih as f32), 0.3, vec3(1.0, 0.6, 0.9));
     }
     let p: Vec<(f32, f32, f32)> = samples(w);
     for s in p.windows(2) {
-        let y = |h: f32| 20.0 + (930.0 - h) * 0.36;
+        let y = |h: f32| 20.0 + (w.spawn.y - h) * tall * 0.48;
         img.line(vec2(x(s[0].0), y(s[0].1)), vec2(x(s[1].0), y(s[1].1)), 1.2, vec3(0.1, 0.2, 0.5));
         let y = |g: f32| ih as f32 - 20.0 - g * 9.0;
         img.line(vec2(x(s[0].0), y(s[0].2)), vec2(x(s[1].0), y(s[1].2)), 0.8, vec3(0.85, 0.2, 0.1));
     }
-    img.save("shots/world/profile.png");
+    img.save(name);
 }
 /// (z, высота, уклон в градусах вдоль пути) через метр.
 fn samples(w: &World) -> Vec<(f32, f32, f32)> {
@@ -216,7 +272,7 @@ fn tod_at(z: f32) -> f32 {
     (k[i].1 + (k[i + 1].1 - k[i].1) * (z - k[i].0) / (k[i + 1].0 - k[i].0)).clamp(0.0, 1.0)
 }
 
-fn pano(w: &World, eye: Vec3, yaw: f32, pitch: f32, tod: f32, name: &str) {
+fn pano(w: &World, level: Option<&LevelData>, eye: Vec3, yaw: f32, pitch: f32, tod: f32, name: &str) {
     let (iw, ih) = (1440usize, 810usize);
     let cam = Cam::new(eye, yaw, pitch, 1.75);
     let a = Atmosphere::at(tod);
@@ -348,6 +404,29 @@ fn pano(w: &World, eye: Vec3, yaw: f32, pitch: f32, tod: f32, name: &str) {
             }
         }
     }
+    let staged = level.into_iter().flat_map(|l| &l.stage).filter_map(|p| {
+        use StageProp::*;
+        let (half, c) = match p.kind {
+            SawmillHall => return None,
+            SawmillShed => (vec3(2.75, 2.1, 4.8), vec3(0.2, 0.1, 0.05)),
+            LogStack => (vec3(2.5, 1.1, 1.6), vec3(0.3, 0.16, 0.08)),
+            IceBlock => (Vec3::splat(1.0) * p.scale, vec3(0.3, 0.6, 0.8)),
+            Den => (vec3(3.1, 1.15, 2.4), vec3(0.1, 0.08, 0.07)),
+            Gate => (vec3(4.5, 0.15, 0.15), vec3(0.3, 0.15, 0.05)),
+            Beacon => (vec3(0.4, 0.7, 0.4), vec3(0.9, 0.3, 0.05)),
+            Groomer => (vec3(2.1, 1.45, 3.4), vec3(0.6, 0.1, 0.05)),
+            _ => (vec3(0.3, 0.5, 0.3), vec3(0.4, 0.1, 0.1)),
+        };
+        let lift = if p.kind == Gate { 4.9 } else { half.y };
+        Some((p.pos + Vec3::Y * lift, p.yaw, half, c))
+    });
+    // Цех проездной, поэтому рисуем его по коллайдерам.
+    let halls = level.into_iter().flat_map(|l| l.stage.iter().filter(|p| p.kind == StageProp::SawmillHall)).flat_map(|p| {
+        w.colliders.iter().filter_map(move |c| match *c {
+            core3d::scene::Collider::Box { center, half, yaw } if center.distance(p.pos) < 11.0 => Some((center, yaw, half, vec3(0.2, 0.1, 0.05))),
+            _ => None,
+        })
+    });
     let boxes: Vec<(Vec3, f32, Vec3, Vec3)> = w
         .props
         .iter()
@@ -368,6 +447,8 @@ fn pano(w: &World, eye: Vec3, yaw: f32, pitch: f32, tod: f32, name: &str) {
             };
             (p.pos.distance(eye) < 700.0).then_some((p.pos + Vec3::Y * half.y, p.yaw, half, c))
         })
+        .chain(staged)
+        .chain(halls)
         .collect();
     let cells: Vec<Option<(f32, Vec3)>> = (0..iw * ih)
         .into_par_iter()
@@ -386,7 +467,7 @@ fn pano(w: &World, eye: Vec3, yaw: f32, pitch: f32, tod: f32, name: &str) {
                     if best.is_none_or(|b| z < b.0) {
                         let n = if lo.y >= t0 { Vec3::Y } else if lo.x >= t0 { vec3(co * -d.x.signum(), 0.0, s * d.x.signum()) } else { vec3(-s * d.z.signum(), 0.0, -co * d.z.signum()) };
                         let col = if n.y > 0.5 { vec3(0.85, 0.9, 0.95) } else { *col };
-                        let mut e = col * (a.sun_color * n.dot(sun).max(0.0) / 3.14 + a.amb_up);
+                        let mut e = col * (a.sun_color * n.dot(sun).max(0.0) / std::f32::consts::PI + a.amb_up);
                         if half.x > 2.0 && half.y > 1.0 && n.y < 0.5 {
                             // Окна: тёплая полоса, чтобы видеть фасады вечером.
                             let q = o + d * t0;
@@ -434,6 +515,18 @@ fn pano(w: &World, eye: Vec3, yaw: f32, pitch: f32, tod: f32, name: &str) {
         let pole = p.pos + vec3(p.yaw.cos(), 0.0, -p.yaw.sin()) * 0.42;
         thread(pole, pole + Vec3::Y * 3.2, 0.0, 0.06, vec3(0.03, 0.015, 0.01), 0);
     }
+    for r in level.into_iter().flat_map(|l| &l.rails) {
+        for s in r.points.windows(2) {
+            thread(s[0], s[1], 0.0, 0.5 * r.width.max(0.1), vec3(0.05, 0.07, 0.12), 0);
+        }
+    }
+    for l in level.into_iter().flat_map(|l| &l.lights) {
+        if let Some((s, z)) = cam.project(*l, iw, ih).filter(|p| p.0.x > 0.0 && p.0.y > 0.0 && p.0.x < iw as f32 && p.0.y < ih as f32) {
+            if depth[s.y as usize * iw + s.x as usize] > z {
+                img.dot(s, (260.0 / z).clamp(1.0, 9.0), vec3(4.0, 3.2, 1.0));
+            }
+        }
+    }
     for l in &w.lamps {
         if let Some((s, z)) = cam.project(l.pos, iw, ih) {
             if s.x > 0.0 && s.y > 0.0 && s.x < iw as f32 && s.y < ih as f32 && depth[s.y as usize * iw + s.x as usize] > z {
@@ -445,7 +538,47 @@ fn pano(w: &World, eye: Vec3, yaw: f32, pitch: f32, tod: f32, name: &str) {
     img.save(name);
 }
 
+fn levels(only: Option<usize>, pano_too: bool) {
+    for (k, id) in STORY.into_iter().enumerate().filter(|(k, _)| only.is_none_or(|o| o == *k + 1)) {
+        let t = std::time::Instant::now();
+        let core3d::level::Level { world: w, data } = world::load_level(Path::new("cache"), id);
+        let took = t.elapsed().as_secs_f32();
+        let g = samples(&w);
+        let run: Vec<f32> = g.iter().map(|s| s.2).collect();
+        println!(
+            "{} за {took:.2} с: перепад {:.0} м ({:.0} → {:.0}), путь {:.0} м, уклон {:.1}..{:.1}°, средний {:.1}°\n  {} деревьев + {} падающих, {} предметов, {} ламп, {} коллайдеров, {} перил на {:.0} м, {} огоньков, {} событий",
+            id.title(), w.spawn.y - w.finish.y, w.spawn.y, w.finish.y, w.route.windows(2).map(|s| s[0].distance(s[1])).sum::<f32>(), run.iter().copied().fold(90.0, f32::min),
+            run.iter().copied().fold(-90.0, f32::max), run.iter().sum::<f32>() / run.len() as f32, w.trees.len(), data.loose_trees.len(), w.props.len() + data.stage.len(), w.lamps.len(), w.colliders.len(),
+            data.rails.len(), data.rails.iter().flat_map(|r| r.points.windows(2)).map(|s| s[0].distance(s[1])).sum::<f32>(), data.lights.len(), data.events.len()
+        );
+        let name = |s: &str| format!("shots/world/levels/{}-{s}.png", k + 1);
+        let marks = Marks { trails: world::level_trails(id), jumps: world::level_jumps(id, &w), level: Some(&data) };
+        let z0 = w.spawn.z;
+        top(&w, &marks, z0 - 60.0, z0 + 1060.0, 0.8, &name("top-a"));
+        top(&w, &marks, z0 + 1000.0, z0 + 2120.0, 0.8, &name("top-b"));
+        profile(&w, &marks.jumps, &name("profile"));
+        if k == 0 {
+            far_map(&w, &name("far"));
+        }
+        if !pano_too {
+            continue;
+        }
+        let (a, b) = id.tod();
+        for (i, (d, du, up, yaw, pitch)) in [(1.5, 0.0, 2.2, 0.0, -0.12), (420.0, 0.0, 2.2, 0.0, -0.14), (840.0, 0.0, 2.2, 0.0, -0.14), (1310.0, 0.0, 2.2, 0.0, -0.12), (1610.0, 0.0, 2.2, 0.0, -0.12), (600.0, 90.0, 80.0, -0.25, -0.35)].into_iter().enumerate() {
+            let z = z0 + d;
+            let j = w.route.iter().position(|p| p.z >= z).unwrap().max(1);
+            let (p, dir) = (w.route[j], w.route[(j + 2).min(w.route.len() - 1)] - w.route[j - 1]);
+            let x = p.x + du;
+            pano(&w, Some(&data), vec3(x, w.height(x, z) + up, z), dir.x.atan2(dir.z) + yaw, pitch, a + (b - a) * d / 2000.0, &name(&format!("pano-{}", i + 1)));
+        }
+    }
+}
+
 fn main() {
+    if let Some(a) = std::env::args().nth(1).filter(|a| a.starts_with("level")) {
+        std::fs::create_dir_all("shots/world/levels").unwrap();
+        return levels(a.trim_start_matches("levels").trim_start_matches("level").parse().ok(), std::env::args().nth(2).is_none());
+    }
     let want = std::env::args().nth(1).unwrap_or_default();
     let on = |s: &str| want.is_empty() || want == s;
     let t = std::time::Instant::now();
@@ -458,19 +591,20 @@ fn main() {
         w.spawn.y - w.finish.y, w.route.windows(2).map(|s| s[0].distance(s[1])).sum::<f32>() as i32, run.iter().copied().fold(90.0, f32::min), run.iter().copied().fold(-90.0, f32::max), run.iter().sum::<f32>() / run.len() as f32
     );
     if on("top") {
-        top(&w, -160.0, 3984.0, 2.0, "shots/world/top.png");
-        top(&w, -100.0, 1300.0, 1.0, "shots/world/top-ridge.png");
-        top(&w, 1150.0, 2550.0, 1.0, "shots/world/top-forest.png");
-        top(&w, 2450.0, 3850.0, 1.0, "shots/world/top-village.png");
-        far_map(&w);
-        profile(&w);
+        let marks = Marks { trails: world::side_trails(), jumps: world::jumps(&w), level: None };
+        top(&w, &marks, -160.0, 3984.0, 2.0, "shots/world/top.png");
+        top(&w, &marks, -100.0, 1300.0, 1.0, "shots/world/top-ridge.png");
+        top(&w, &marks, 1150.0, 2550.0, 1.0, "shots/world/top-forest.png");
+        top(&w, &marks, 2450.0, 3850.0, 1.0, "shots/world/top-village.png");
+        far_map(&w, "shots/world/far.png");
+        profile(&w, &marks.jumps, "shots/world/profile.png");
     }
     if on("pano") {
         let shot = |z: f32, du: f32, up: f32, yaw: f32, pitch: f32, name: &str| {
             let i = w.route.iter().position(|p| p.z >= z).unwrap();
             let (p, d) = (w.route[i], w.route[(i + 2).min(w.route.len() - 1)] - w.route[i - usize::from(i > 0)]);
             let x = p.x + du;
-            pano(&w, vec3(x, w.height(x, p.z) + up, p.z), d.x.atan2(d.z) * 0.6 + yaw, pitch, tod_at(z), &format!("shots/world/pano-{name}.png"));
+            pano(&w, None, vec3(x, w.height(x, p.z) + up, p.z), d.x.atan2(d.z) * 0.6 + yaw, pitch, tod_at(z), &format!("shots/world/pano-{name}.png"));
         };
         shot(0.0, 0.0, 2.3, 0.0, -0.08, "1-start");
         shot(430.0, 0.0, 2.3, 0.05, -0.08, "2-ridge");
@@ -485,6 +619,6 @@ fn main() {
         println!("просвет под мостиком {:.1} м", b.y - w.height(b.x, b.z));
         let bed = world::side_trails().pop().unwrap();
         let p = *bed.iter().find(|p| p.y > b.z - 34.0).unwrap();
-        pano(&w, vec3(p.x, w.height(p.x, p.y) + 2.0, p.y), (b.x - p.x).atan2(b.z - p.y), -0.12, tod_at(p.y), "shots/world/pano-9-stream.png");
+        pano(&w, None, vec3(p.x, w.height(p.x, p.y) + 2.0, p.y), (b.x - p.x).atan2(b.z - p.y), -0.12, tod_at(p.y), "shots/world/pano-9-stream.png");
     }
 }

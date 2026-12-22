@@ -4,7 +4,8 @@ constant bool DITHER [[function_constant(1)]];  // переход между у�
 constant bool LAMPS [[function_constant(2)]];
 constant bool SUN [[function_constant(3)]];
 constant bool SKINNED [[function_constant(4)]];
-constant bool NEEDS_DISCARD = ALPHA || DITHER;
+constant bool ACTOR [[function_constant(5)]];   // подвижное: своя матрица, свет от всех ближних ламп
+constant bool FUR = SKINNED && ACTOR;
 
 // Раскладка = gfx::scatter::GpuInst.
 struct Inst {
@@ -27,7 +28,7 @@ struct MV {
     float2 uv;
     float4 cur, prev;
     half fade;
-    half load;             // снеговая нагрузка дерева, < 0 у остальных моделей
+    half load;             // снеговая нагрузка дерева, -1 у остальных моделей, -3 лёд
 };
 
 inline float3 vn(VertexIn v) { return float3(char3(v.normal[0], v.normal[1], v.normal[2])) / 127.; }
@@ -39,9 +40,7 @@ inline float3 sway(float3 wind, float3 root, float time, float3 wd, float h) {
     return h * (dir * (a + b * .5) + float3(0, b * .6, 0));
 }
 
-vertex MV mesh_vs(uint vid [[vertex_id]], uint iid [[instance_id]], const device VertexIn *vb [[buffer(0)]], constant Frame &f [[buffer(1)]], constant Scene &s [[buffer(2)]],
-    const device Inst *insts [[buffer(3)]], const device uint *list [[buffer(4)]], texture2d<float> sun_h [[texture(7)]]) {
-    VertexIn v = vb[vid]; uint e = list[iid]; Inst i = insts[e & 0xffffffu];
+inline MV mesh_out(VertexIn v, Inst i, constant Frame &f, constant Scene &s, texture2d<float> sun_h, texture2d<float> lamp_map, texture2d<float> lamp_dir) {
     float3 l = float3(v.pos), n = vn(v); float c = i.rot.x, sn = i.rot.y;
     float3 r = float3(c * l.x + sn * l.z, l.y, -sn * l.x + c * l.z) * i.scale;
     float3 root = float3(i.pos), w = root + r, pw = w; float3 wd = float3(uchar3(v.wind[0], v.wind[1], v.wind[2])) / 255.;
@@ -55,20 +54,83 @@ vertex MV mesh_vs(uint vid [[vertex_id]], uint iid [[instance_id]], const device
     if (SUN) { float h = sun_h.sample(s_cl0, grid_uv(s.sunh_grid, s.sunh_size, root.xz), level(0)).r; vis = horizon_vis(f.sun_dir.w + r.y * .0025, h, .02); }
     o.misc = half4(al.a, float(max(int(v.normal[3]), 0)) / 127., vis, on);
     o.lamp = half4(half3(float3(i.lamp_dir)), half(i.lamp * on));
+    // Наметённый у основания снег освещается той же картой ламп, что и склон под ним. Общий для предмета свет
+    // делал из холмика под столбом яркий эллипс с резкой границей. У перил и моста по карте освещено всё: они длиннее пятна фонаря.
+    bool mapped = i.snow < -1.5 && i.snow > -2.5;
+    if (LAMPS && (mapped || (v.params[0] > 128 && v.wind[0] + v.wind[1] == 0))) {
+        float k = mapped ? 1. : 1. - smoothstep(.20, .60, r.y); float2 lu = grid_uv(s.lamp_grid, s.lamp_size, w.xz);
+        if (k > 0. && all(lu > 0.) && all(lu < 1.)) {
+            float4 ld = lamp_dir.sample(s_cl0, lu, level(0)); float el = lamp_map.sample(s_cl0, lu, level(0)).r * lamp_wave(f, ld.w); float3 d = normalize(ld.xyz + float3(0, 1e-3, 0));
+            // Карта хранит свет, уже умноженный на косинус склона: делим на него, чтобы не учесть дважды. Свет почти рассеянный, поэтому направление смягчено к зениту.
+            d = normalize(d + float3(0, 1.2, 0)); o.lamp = mix(o.lamp, half4(half3(d), half(el / max((d.y + .35) / 1.35, .3))), half(k)); if (!mapped) o.params.a = mix(o.params.a, 1.h, half(k));
+        }
+    }
     o.uv = float2(half2(v.uv));
     o.pos = f.view_proj * float4(w, 1); o.cur = f.view_proj_nj * float4(w, 1); o.prev = f.prev_view_proj_nj * float4(pw, 1);
-    uint q = e >> 24; float fd = float(q & 127u) / 127.; o.fade = half(q & 128u ? -fd - .001 : fd);
-    o.load = v.wind[0] + v.wind[1] > 0 ? half(i.snow) : -1.h;
+    o.fade = 1.h; o.load = i.snow < -2.5 ? -3.h : v.wind[0] + v.wind[1] > 0 ? half(max(i.snow, -1.)) : -1.h;
     return o;
 }
+vertex MV mesh_vs(uint vid [[vertex_id]], uint iid [[instance_id]], const device VertexIn *vb [[buffer(0)]], constant Frame &f [[buffer(1)]], constant Scene &s [[buffer(2)]],
+    const device Inst *insts [[buffer(3)]], const device uint *list [[buffer(4)]], texture2d<float> sun_h [[texture(7)]], texture2d<float> lamp_map [[texture(11)]], texture2d<float> lamp_dir [[texture(12)]]) {
+    uint e = list[iid]; MV o = mesh_out(vb[vid], insts[e & 0xffffffu], f, s, sun_h, lamp_map, lamp_dir);
+    uint q = e >> 24; float fd = float(q & 127u) / 127.; o.fade = half(q & 128u ? -fd - .001 : fd); return o;
+}
+// Перила: своя геометрия, поэтому экземпляр берётся прямо по номеру, без списка видимых.
+vertex MV rail_vs(uint vid [[vertex_id]], uint iid [[instance_id]], const device VertexIn *vb [[buffer(0)]], constant Frame &f [[buffer(1)]], constant Scene &s [[buffer(2)]],
+    const device Inst *insts [[buffer(3)]], texture2d<float> sun_h [[texture(7)]], texture2d<float> lamp_map [[texture(11)]], texture2d<float> lamp_dir [[texture(12)]]) {
+    return mesh_out(vb[vid], insts[iid], f, s, sun_h, lamp_map, lamp_dir);
+}
 
-struct SkinU { float4x4 cur[36], prev[36]; };
+// Раскладка = gfx::actors::ActorInst.
+struct ActorInst { float4x4 cur, prev; float4 p; }; // x снег или метка, y угловая скорость, z высота модели, w свечение
+// Падающая сосна: ветки отстают от ствола и дрожат, лёжа ветер её почти не качает.
+inline float3 actor_pos(ActorInst i, VertexIn v, constant Frame &f, float time, thread float3 &pw) {
+    float4 l = float4(float3(v.pos), 1); float3 w = (i.cur * l).xyz; pw = (i.prev * l).xyz;
+    if (v.wind[0] + v.wind[1] > 0) {
+        float3 wd = float3(uchar3(v.wind[0], v.wind[1], v.wind[2])) / 255., root = i.cur[3].xyz, lag = (w - pw) / max(f.jitter.w, .004); float up = saturate(normalize(i.cur[1].xyz).y), sp = min(abs(i.p.y), 1.5);
+        lag *= min(.055, .9 / max(length(lag), 1e-3)) * wd.g; float3 shake = float3(sin(time * 23. + wd.b * 40.), sin(time * 29. + wd.b * 25.), cos(time * 19. + wd.b * 33.)) * (wd.g * sp * .05);
+        float3 d = sway(f.wind.xyz, root, time, wd, i.p.z) * mix(.15, 1., up * up) - lag + shake; w += d; pw += d;
+    }
+    return w;
+}
+vertex MV actor_vs(uint vid [[vertex_id]], uint iid [[instance_id]], const device VertexIn *vb [[buffer(0)]], constant Frame &f [[buffer(1)]], constant Scene &s [[buffer(2)]], const device ActorInst *insts [[buffer(3)]], texture2d<float> sun_h [[texture(7)]]) {
+    ActorInst i = insts[iid]; VertexIn v = vb[vid]; float3 pw, w = actor_pos(i, v, f, f.eye.w, pw);
+    MV o; o.w = w; o.n = half3(normalize((i.cur * float4(vn(v), 0)).xyz)); float4 al = float4(uchar4(v.albedo)) / 255.; o.albedo = half3(al.rgb * al.rgb); o.params = half4(float4(uchar4(v.params)) / 255.);
+    float vis = 1.; if (SUN) vis = horizon_vis(f.sun_dir.w + max(w.y - i.cur[3].y, 0.) * .0025, sun_h.sample(s_cl0, grid_uv(s.sunh_grid, s.sunh_size, i.cur[3].xz), level(0)).r, .02);
+    o.misc = half4(al.a, float(max(int(v.normal[3]), 0)) / 127., vis, i.p.w); o.lamp = 0.; o.uv = float2(half2(v.uv));
+    o.pos = f.view_proj * float4(w, 1); o.cur = f.view_proj_nj * float4(w, 1); o.prev = f.prev_view_proj_nj * float4(pw, 1); o.fade = 1.; o.load = i.p.x < -2.5 ? -3.h : v.wind[0] + v.wind[1] > 0 ? half(i.p.x) : -1.h; return o;
+}
+
+struct BearU { float4x4 cur[BEAR_BONES], prev[BEAR_BONES]; };
+inline float3 bear_pos(constant float4x4 *m, float4 l, uchar4 j, float4 wt) { float3 w = 0.; for (int a = 0; a < 4; a++) if (wt[a] > 0.) w += wt[a] * (m[j[a]] * l).xyz; return w; }
+vertex MV bear_vs(uint vid [[vertex_id]], const device VertexIn *vb [[buffer(0)]], constant Frame &f [[buffer(1)]], constant Scene &s [[buffer(2)]], constant BearU &k [[buffer(3)]], const device uchar4 *skin [[buffer(4)]], texture2d<float> sun_h [[texture(7)]]) {
+    VertexIn v = vb[vid]; float4 l = float4(float3(v.pos), 1); uchar4 j = skin[vid * 2]; float4 wt = float4(skin[vid * 2 + 1]) / 255.;
+    float3 w = bear_pos(k.cur, l, j, wt), pw = bear_pos(k.prev, l, j, wt), n = normalize(bear_pos(k.cur, float4(vn(v), 0), j, wt));
+    MV o; o.w = w; o.n = half3(n); float4 al = float4(uchar4(v.albedo)) / 255.; o.albedo = half3(al.rgb * al.rgb); o.params = half4(float4(uchar4(v.params)) / 255.);
+    float vis = 1.; if (SUN) vis = horizon_vis(f.sun_dir.w, sun_h.sample(s_cl0, grid_uv(s.sunh_grid, s.sunh_size, s.bear.xz), level(0)).r, .014);
+    o.misc = half4(al.a, float(max(int(v.normal[3]), 0)) / 127., vis, 1.); o.lamp = 0.; o.uv = float2(half2(v.uv));
+    o.pos = f.view_proj * float4(w, 1); o.cur = f.view_proj_nj * float4(w, 1); o.prev = f.prev_view_proj_nj * float4(pw, 1); o.fade = 1.; o.load = -1.; return o;
+}
+
+// Раскладка = gfx::uniforms::ClothU: этот кадр и прошлый.
+struct Cloth { float4 flow; float4 root; }; // xyz направление потока воздуха относительно райдера, w сила 0..1; xyz таз, w фаза в периодах
+struct SkinU { float4x4 cur[BONES], prev[BONES]; Cloth cloth, cloth_prev; };
+// Трепет ткани: складки бегут по одежде по ветру, на подветренной стороне она ещё и надувается.
+// Частоты относятся как 8 : 13 : 21, поэтому фазу можно заворачивать каждые 8 периодов без скачка. На скорости это 4, 7 и 11 Гц.
+inline float3 flutter(Cloth c, VertexIn v, float3 w, thread float3 &n) {
+    if (v.wind[0] == 0 || c.flow.w < .001) return w;
+    float amp = float(v.wind[0]) / 255. * .025 * c.flow.w, s = dot(w - c.root.xyz, c.flow.xyz), ph = float(v.wind[2]) / 255. + dot(float3(v.pos), float3(1.1, .7, .9));
+    float3 k = float3(1.9, 3.1, 5.2), a = 6.2831853 * (k * s + float3(ph, ph * 1.7, ph * 2.3) - c.root.w * float3(1., 1.625, 2.625)), m = float3(.58, .30, .12);
+    float lee = dot(n, c.flow.xyz), d = dot(sin(a), m) + .45 * lee, slope = 6.2831853 * dot(cos(a), m * k) * amp;
+    w += n * (d * amp); n = normalize(n - (c.flow.xyz - n * lee) * slope); return w; // поворот нормали: складка ловит свет, даже когда сдвиг меньше пикселя
+}
 vertex MV rider_vs(uint vid [[vertex_id]], const device VertexIn *vb [[buffer(0)]], constant Frame &f [[buffer(1)]], constant Scene &s [[buffer(2)]],
     constant SkinU &k [[buffer(3)]], const device uchar4 *skin [[buffer(4)]], texture2d<float> sun_h [[texture(7)]]) {
     VertexIn v = vb[vid]; float4 l = float4(float3(v.pos), 1); uchar4 j = skin[vid * 2]; float4 wt = float4(skin[vid * 2 + 1]) / 255.;
     float3 w = 0., pw = 0., n = 0., ln = vn(v);
     for (int a = 0; a < 4; a++) { if (wt[a] == 0.) continue; float4x4 m = k.cur[j[a]]; w += wt[a] * (m * l).xyz; pw += wt[a] * (k.prev[j[a]] * l).xyz; n += wt[a] * (m * float4(ln, 0)).xyz; }
-    MV o; o.w = w; o.n = half3(normalize(n)); float4 al = float4(uchar4(v.albedo)) / 255.; o.albedo = half3(al.rgb * al.rgb); o.params = half4(float4(uchar4(v.params)) / 255.);
+    float3 pn_ = n = normalize(n); w = flutter(k.cloth, v, w, n); pw = flutter(k.cloth_prev, v, pw, pn_);
+    MV o; o.w = w; o.n = half3(n); float4 al = float4(uchar4(v.albedo)) / 255.; o.albedo = half3(al.rgb * al.rgb); o.params = half4(float4(uchar4(v.params)) / 255.);
     float vis = 1.;
     if (SUN) vis = horizon_vis(f.sun_dir.w, sun_h.sample(s_cl0, grid_uv(s.sunh_grid, s.sunh_size, f.rider.xz), level(0)).r, .014);
     o.misc = half4(al.a, float(max(int(v.normal[3]), 0)) / 127., vis, 1.); o.lamp = 0.; o.uv = 0.;
@@ -76,7 +138,25 @@ vertex MV rider_vs(uint vid [[vertex_id]], const device VertexIn *vb [[buffer(0)
     return o;
 }
 
-struct Lit { float3 rad; };
+// Лёд: свет входит, синеет на толщине и выходит с другой стороны; сверху гладкая корка с отражением неба и солнца.
+inline float3 ice(constant Frame &f, constant Scene &s, depth2d_array<float> sm, Surf u, float3 p, float3 n, float3 v, float hvis, float4 lamp, float noise, texture2d<float> noise_t) {
+    // Матовые прожилки и трещины внутри: шум смотрится сквозь поверхность, поэтому сдвинут вглубь по преломлённому лучу.
+    float3 in_ = refract(-v, n, .76), q = p + in_ * .35; float3 a = abs(n); float2 uv = a.y > max(a.x, a.z) ? q.xz : a.x > a.z ? q.zy : q.xy;
+    float n1 = noise_t.sample(s_rep, uv * .21).r, n2 = noise_t.sample(s_rep, uv * .83 + .3).g, crack = smoothstep(.055, .0, abs(n1 - .5)) * .7 + smoothstep(.035, .0, abs(n2 - .5)) * .4, milk = saturate(.25 + (n1 - .4) * 1.3 + crack * .6);
+    float nv = max(dot(n, v), 0.), path = mix(.45, 2.1, nv) * (1.25 - .7 * milk); float3 T = exp(-path * float3(1.02, .42, .22)), body = mix(T, float3(.62, .80, .92), milk * .42);
+    float3 c = body * (sky_irr(s, n) * .55 + sky_irr(s, normalize(in_ + float3(0, .5, 0))) * .55) * u.ao;
+    float3 r = reflect(-v, n); r.y = abs(r.y); float fr = .035 + .965 * pow5(1. - nv); c = c * (1. - fr) + sky_base(f, r) * fr * .9 * u.ao;
+    if (SUN && hvis > .003) {
+        float4 cp = cascade_pos(f, s, p, n, noise); float vis = hvis * (cp.w < 0. ? 1. : shadow_soft(s, sm, cp, noise, 4)); float3 l = f.sun_dir.xyz, h = normalize(v + l); float nh = max(dot(n, h), 0.), th = max(dot(-v, normalize(l + n * .35)), 0.); th *= th;
+        // Сквозь глыбу солнце видно и там, где поверхность в собственной тени.
+        c += f.sun_color.rgb * hvis * T * (.05 + .55 * th * th) * mix(.35, 1., vis) * (.7 + .6 * milk);
+        c += f.sun_color.rgb * vis * (body * max(dot(n, l), 0.) * .16 + min(ggx(nh, .16), 24.) * (.03 + .97 * pow5(1. - max(dot(v, h), 0.))) * .25 * max(dot(n, l), 0.));
+    }
+    if (LAMPS && lamp.w > .001) { float3 d = normalize(lamp.xyz + float3(0, 1e-3, 0)), h = normalize(v + d); c += s.lamp_color.rgb * lamp.w * (body * (.35 + .65 * max(dot(n, d), 0.)) / 3.14159 + min(ggx(max(dot(n, h), 0.), .2), 12.) * .02); }
+    int cnt = int(f.wind.w), first = max(cnt - int(s.extra.w), 1);
+    for (int i = first; i < cnt; i++) { float3 d = f.near_lamps[i].pos.xyz - p; float r2 = dot(d, d) + .05; if (r2 < 200.) c += f.near_lamps[i].color.rgb * f.near_lamps[i].pos.w / r2 * body * .3; }
+    return c;
+}
 inline float3 light_all(constant Frame &f, constant Scene &s, depth2d_array<float> sm, Surf u, float3 p, float3 n, float3 v, float hvis, float4 lamp, float needle, float noise, bool lamps, bool sun, bool dyn) {
     float3 rad = u.albedo * sky_irr(s, n) * u.ao + u.emissive;
     if (sun && hvis > .003) {
@@ -86,10 +166,13 @@ inline float3 light_all(constant Frame &f, constant Scene &s, depth2d_array<floa
         // Просвет хвои и ореол снега против солнца.
         float b = max(dot(-v, f.sun_dir.xyz), 0.); float b2 = b * b; float fr = 1. - abs(dot(n, v));
         rad += f.sun_color.rgb * vis * (u.albedo * needle * (.10 + .55 * b2 * b2) + u.snow * u.albedo * .10 * b2 * b2 * fr);
+        // Ворс просвечивает против солнца: по краю зверя горит кайма, как у настоящей шерсти.
+        if (FUR) { float e = fr * fr * (1. - .6 * u.snow); rad += f.sun_color.rgb * vis * e * (.07 + 1.05 * b2 * b) * float3(.54, .32, .16); }
     }
+    if (FUR) { float e = 1. - abs(dot(n, v)); rad += sky_irr(s, normalize(n - v * .4)) * e * e * e * .42 * sqrt(u.albedo); }
     if (lamps && lamp.w > .001) rad += lamp_light(u, n, normalize(lamp.xyz + float3(0, 1e-3, 0)), s.lamp_color.rgb * lamp.w) * (.4 + .6 * u.ao);
     // Динамические лампы: фонарик всегда, остальные только для движущихся объектов.
-    int cnt = dyn && lamps ? int(f.wind.w) : 1;
+    int cnt = dyn ? int(f.wind.w) : 1;
     for (int i = 0; i < cnt; i++) {
         float3 d = f.near_lamps[i].pos.xyz - p; float r2 = dot(d, d) + .02; if (r2 > (i == 0 ? 40. : 900.)) continue;
         d *= rsqrt(r2); rad += lamp_light(u, n, d, f.near_lamps[i].color.rgb * (f.near_lamps[i].pos.w / r2));
@@ -97,8 +180,24 @@ inline float3 light_all(constant Frame &f, constant Scene &s, depth2d_array<floa
     return rad;
 }
 
+// Видимость ветки вблизи: 0 вплотную к глазу и на линии взгляда на райдера, 1 дальше.
+inline float near_fade(constant Frame &f, float3 p) {
+    float3 a = p - f.eye.xyz, d = f.rider.xyz - f.eye.xyz; float L = length(d), s = clamp(dot(a, d) / L, 0., L);
+    float side = length(a - d / L * s) + max(s - L + .8, 0.);
+    return smoothstep(1.7, 3.1, length(a)) * smoothstep(.75, 1.7, side);
+}
+
 fragment GOut mesh_fs(MV in [[stage_in]], constant Frame &f [[buffer(1)]], constant Scene &s [[buffer(2)]], depth2d_array<float> sm [[texture(2)]], texture2d<float> noise_t [[texture(4)]], texture2d<float> atlas [[texture(16)]], texture2d<float> bn [[texture(20)]], bool front [[front_facing]]) {
-    if (DITHER) { float nz = blue(bn, in.pos.xy, f.jitter.z), fd = float(in.fade); if (fd < 0. ? nz < -fd : nz >= fd) discard_fragment(); }
+    if (DITHER) {
+        float nz = blue(bn, in.pos.xy, f.jitter.z), fd = float(in.fade); bool cut = fd < 0. ? nz < -fd : nz >= fd;
+        // Дерево у самой камеры и ветки между ней и райдером тают. В карту теней это не попадает: тень на снегу остаётся целой.
+        // Край рвётся по узору, привязанному к веткам, а не по точкам экрана: нечему мерцать и рябить.
+        if (in.load >= 0.h) {
+            float k = near_fade(f, in.w);
+            if (k < 1.) cut = cut || k * 1.12 < smoothstep(.30, .66, noise_t.sample(s_rep, float2(in.w.x + in.w.y * .7, in.w.z - in.w.y * .6) * .22).r) + nz * .12;
+        }
+        if (cut) discard_fragment();
+    }
     float3 alb = float3(in.albedo); float needle = 0.;
     if (ALPHA) {
         float4 a = atlas.sample(s_cl, in.uv, bias(s.lod.z)); float2 sz = float2(atlas.get_width(), atlas.get_height());
@@ -118,10 +217,24 @@ fragment GOut mesh_fs(MV in [[stage_in]], constant Frame &f [[buffer(1)]], const
     Surf u; u.albedo = alb; u.rough = max(float(in.misc.x), .08); u.snow = in.params.r; u.sheen = in.params.b; u.sss = max(float(in.misc.y), .3 * u.snow); u.ao = in.params.a;
     needle *= 1. - u.snow;
     u.emissive = alb * float(in.params.g) * 16. * (SKINNED ? 1. : float(in.misc.w));
-    float3 rad = light_all(f, s, sm, u, in.w, n, v, in.misc.z, float4(in.lamp), needle, blue(bn, in.pos.xy, f.jitter.z), LAMPS, SUN, SKINNED);
+    float3 rad = light_all(f, s, sm, u, in.w, n, v, in.misc.z, float4(in.lamp), needle, blue(bn, in.pos.xy, f.jitter.z), LAMPS, SUN, SKINNED || ACTOR);
+    if (in.load < -1.5h) rad = mix(ice(f, s, sm, u, in.w, n, v, float(in.misc.z), float4(in.lamp), blue(bn, in.pos.xy, f.jitter.z), noise_t), rad, smoothstep(.25, .6, u.snow));
     // Гладкое стекло и лак отражают небо.
     if (u.rough < .3) { float3 r = reflect(-v, n); r.y = abs(r.y); float fr = .04 + .96 * pow5(1. - max(dot(n, v), 0.)); rad += sky_base(f, r) * (SKINNED && u.rough < .16 ? float3(1., .62, .36) * .55 : float3(fr) * .8) * (1. - u.rough * 2.); }
     GOut o; o.color = float4(rad, 1); o.motion = motion_px(f, in.cur, in.prev); o.depth = 1. / in.pos.w; return o;
+}
+
+// Стекло: сцена за ним чуть темнеет и берёт его оттенок, сверху отражается небо. Цвет под ним берётся из тайла, поэтому оттенок у каждого канала свой.
+fragment float4 glass_fs(MV in [[stage_in]], float4 under [[color(0)]], constant Frame &f [[buffer(1)]], constant Scene &s [[buffer(2)]], texture2d<float> noise_t [[texture(4)]]) {
+    float3 n = normalize(float3(in.n)), v = normalize(f.eye.xyz - in.w); if (dot(n, v) < 0.) n = -n;
+    float nv = max(dot(n, v), 0.), fr = .04 + .96 * pow5(1. - nv), rough = float(in.misc.x); float3 r = reflect(-v, n); r.y = abs(r.y);
+    // Косой взгляд проходит в стекле дольше.
+    float3 c = under.rgb * pow(float3(in.albedo), float3(1. / max(nv, .35))) * (1. - fr);
+    // Иней матовый и рваный: светится небом и немного прячет то, что за стеклом.
+    float frost = saturate(rough * 1.6 * (.35 + 1.1 * smoothstep(.40, .68, noise_t.sample(s_rep, in.uv * .8).r)));
+    c = mix(c, float3(.9, .93, .97) * sky_irr(s, n), frost * .45) + sky_base(f, r) * fr * (1. - frost * .7);
+    float3 h = normalize(v + f.sun_dir.xyz); float a = max(rough, .05); c += f.sun_color.rgb * float(in.misc.z) * min(ggx(max(dot(n, h), 0.), a), 90.) * fr * .25 * max(dot(n, f.sun_dir.xyz), 0.);
+    float k = in.fade < 0.h ? 1. + float(in.fade) : float(in.fade); return float4(mix(under.rgb, c, saturate(k)), 1);
 }
 
 // ---- тени солнца ----
@@ -135,9 +248,19 @@ vertex SV mesh_shadow_vs(uint vid [[vertex_id]], uint iid [[instance_id]], const
     SV o; o.pos = shadow_clip(f.shadow[cas], w); o.uv = float2(half2(v.uv)); return o;
 }
 vertex SV rider_shadow_vs(uint vid [[vertex_id]], const device VertexIn *vb [[buffer(0)]], constant Frame &f [[buffer(1)]], constant SkinU &k [[buffer(3)]], const device uchar4 *skin [[buffer(4)]], constant uint &cas [[buffer(5)]]) {
-    float4 l = float4(float3(vb[vid].pos), 1); uchar4 j = skin[vid * 2]; float4 wt = float4(skin[vid * 2 + 1]) / 255.; float3 w = 0.;
-    for (int a = 0; a < 4; a++) w += wt[a] * (k.cur[j[a]] * l).xyz;
+    VertexIn v = vb[vid]; float4 l = float4(float3(v.pos), 1), ln = float4(vn(v), 0); uchar4 j = skin[vid * 2]; float4 wt = float4(skin[vid * 2 + 1]) / 255.; float3 w = 0., n = 0.;
+    for (int a = 0; a < 4; a++) { w += wt[a] * (k.cur[j[a]] * l).xyz; n += wt[a] * (k.cur[j[a]] * ln).xyz; }
+    n = normalize(n); w = flutter(k.cloth, v, w, n);
     SV o; o.pos = shadow_clip(f.shadow[cas], w); o.uv = 0.; return o;
+}
+vertex SV bear_shadow_vs(uint vid [[vertex_id]], const device VertexIn *vb [[buffer(0)]], constant Frame &f [[buffer(1)]], constant BearU &k [[buffer(3)]], const device uchar4 *skin [[buffer(4)]], constant uint &cas [[buffer(5)]]) {
+    SV o; o.pos = shadow_clip(f.shadow[cas], bear_pos(k.cur, float4(float3(vb[vid].pos), 1), skin[vid * 2], float4(skin[vid * 2 + 1]) / 255.)); o.uv = float2(half2(vb[vid].uv)); return o;
+}
+vertex SV rail_shadow_vs(uint vid [[vertex_id]], uint iid [[instance_id]], const device VertexIn *vb [[buffer(0)]], constant Frame &f [[buffer(1)]], const device Inst *insts [[buffer(3)]], constant uint &cas [[buffer(5)]]) {
+    SV o; o.pos = shadow_clip(f.shadow[cas], float3(insts[iid].pos) + float3(vb[vid].pos)); o.uv = 0.; return o;
+}
+vertex SV actor_shadow_vs(uint vid [[vertex_id]], uint iid [[instance_id]], const device VertexIn *vb [[buffer(0)]], constant Frame &f [[buffer(1)]], const device ActorInst *insts [[buffer(3)]], constant uint &cas [[buffer(5)]]) {
+    float3 pw; VertexIn v = vb[vid]; SV o; o.pos = shadow_clip(f.shadow[cas], actor_pos(insts[iid], v, f, f.eye.w, pw)); o.uv = float2(half2(v.uv)); return o;
 }
 fragment void shadow_alpha_fs(SV in [[stage_in]], texture2d<float> atlas [[texture(16)]]) { if (atlas.sample(s_cl0, in.uv).a < .35) discard_fragment(); }
 

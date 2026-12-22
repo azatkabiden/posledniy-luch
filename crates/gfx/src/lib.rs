@@ -2,10 +2,12 @@
 //!
 //! Кадр (всё в одном командном буфере): тени солнца -> объём лучей -> основной проход в тайловой памяти
 //! (непрозрачное, небо, дымка, ореолы, эффекты) -> временной апскейл -> блум -> вывод с интерфейсом.
+mod actors;
 mod assets;
 mod bake;
 mod config;
 mod cull;
+mod level;
 mod light;
 mod pipelines;
 mod scatter;
@@ -14,20 +16,23 @@ mod timing;
 mod uniforms;
 mod upscale;
 
-pub use assets::{Image, RendererAssets};
+pub use assets::{Assets, Image, RendererAssets, StoryAssets};
 pub use config::{Quality, RenderConfig};
+pub use level::{LevelBuilder, LevelScene};
 pub use timing::{PASS_NAMES, PASSES, Pass, Stats};
 
-use assets::{BankBuilder, MeshRef};
-use core3d::{atmosphere::Atmosphere, frame::FrameState, rig::{BONES, Bone}, scene::*};
+use actors::{ActorInst, BearSkin, Cast};
+use assets::{BankBuilder, MeshRef, Skinned, Span};
+use core3d::{atmosphere::Atmosphere, frame::FrameState, level::*, rig::{BONES, Bone}, scene::World};
 use cull::Frustum;
 use glam::{Mat4, Vec2, Vec3, Vec4, vec2, vec4};
 use gpu::{mtl::*, *};
+use level::Kit;
 use light::Cascades;
 use pipelines::Pipelines;
-use scatter::{Batch, GpuPoint, Group, Scatter};
-use std::{ffi::c_void, ptr::NonNull, time::Instant};
-use terrain::{FOREST_RANGE, Terrain, grid_u};
+use scatter::{Batch, GpuPoint, Group};
+use std::{ffi::c_void, ptr::NonNull, sync::Arc, time::Instant};
+use terrain::FOREST_RANGE;
 use timing::Timing;
 use uniforms::*;
 use upscale::Upscaler;
@@ -41,10 +46,6 @@ pub(crate) fn set_fragment_bytes<T: bytemuck::NoUninit>(e: &RenderEncoder, v: &T
     unsafe { e.setFragmentBytes_length_atIndex(NonNull::new(b.as_ptr() as *mut c_void).unwrap(), b.len(), i) };
 }
 
-/// Объекты Metal можно передавать между потоками; objc2 просто не объявляет этого для ресурсов.
-struct Ready<T>(T);
-unsafe impl<T> Send for Ready<T> {}
-
 /// Текстуры, зависящие от размера кадра.
 struct Targets {
     out: (usize, usize),
@@ -56,39 +57,30 @@ struct Targets {
     depth: Texture,
     bloom: Vec<Texture>,
     bloom_up: Vec<Texture>,
+    rays: [Texture; 2],
     upscaler: Upscaler,
-}
-
-struct RiderMesh {
-    vertices: Buffer,
-    skin: Buffer,
-    indices: Buffer,
-    count: usize,
 }
 
 pub struct Renderer {
     gpu: Gpu,
     pub config: RenderConfig,
     p: Pipelines,
-    terrain: Terrain,
     tiles: bake::Tiles,
     impostors: bake::Impostors,
-    tree_h: Texture,
-    scatter: Scatter,
     bank: (Buffer, Buffer),
-    inst: Buffer,
     atlas: Texture,
-    rider: RiderMesh,
-    rider_shadow: RiderMesh,
+    /// Оба героя: [меш, упрощённый для тени].
+    riders: [[Skinned; 2]; 2],
+    who: Character,
+    bear: [Skinned; 2],
     bulb: MeshRef,
-    bulbs: (Buffer, Vec<GpuPoint>),
-    halos: (Buffer, Vec<GpuPoint>),
-    cables: (Buffer, Vec<scatter::GpuCable>),
-    lamps: Vec<Lamp>,
-    near: core3d::grid::Grid<f32>,
+    orb: MeshRef,
     boxes: Buffer,
     no_trail: Texture,
-    base: Scene,
+    builder: LevelBuilder,
+    /// Текущий уровень. Между `clear_level` и `install` его нет, и рисуется только интерфейс на чёрном.
+    lv: Option<LevelScene>,
+    cast: Cast,
     // динамика
     t: Targets,
     shadow: Texture,
@@ -98,6 +90,9 @@ pub struct Renderer {
     skins: Ring,
     ids_ring: Ring,
     nodes_ring: Ring,
+    actor_ring: Ring,
+    bear_ring: Ring,
+    orb_ring: Ring,
     cascades: Cascades,
     timing: Timing,
     index: u32,
@@ -106,8 +101,13 @@ pub struct Renderer {
     slow: u32,
     prev_vp: Option<Mat4>,
     prev_skin: Option<[Mat4; BONES]>,
+    prev_cloth: Option<ClothU>,
     prev_time: f32,
+    /// Точка схода и сила размытия скорости, сглаженные по времени.
+    rush: Vec3,
+    flash: Vec3,
     frame: Frame,
+    view_now: Mat4,
     // переиспользуемые списки: в кадре память не выделяется
     ids: Vec<u32>,
     batches: Vec<Batch>,
@@ -115,30 +115,24 @@ pub struct Renderer {
     far_runs: Vec<(u32, u32)>,
 }
 
-const VERTEX_TEX: [usize; 8] = [0, 1, 7, 8, 9, 10, 14, 19];
+const VERTEX_TEX: [usize; 10] = [0, 1, 7, 8, 9, 10, 11, 12, 14, 19];
 const IDS_CAP: usize = 1 << 18;
 
 impl Renderer {
-    pub fn new(gpu: &Gpu, world: &World, a: RendererAssets, config: RenderConfig) -> Self {
+    /// Рендер вместе со свободным спуском или первым уровнем. Историю открывает `RendererAssets::with`.
+    pub fn new(gpu: &Gpu, world: &World, a: impl Into<Assets>, config: RenderConfig) -> Self {
+        Self::with_level(gpu, world, &LevelData::default(), a, config)
+    }
+    pub fn with_level(gpu: &Gpu, world: &World, data: &LevelData, a: impl Into<Assets>, config: RenderConfig) -> Self {
         let clock = Instant::now();
         let lap = |s: &str| {
             if std::env::var_os("GFX_TIMING").is_some() {
                 eprintln!("gfx {s}: {:.0} мс, память видеокарты {} МБ", clock.elapsed().as_secs_f32() * 1000.0, gpu.device.currentAllocatedSize() >> 20);
             }
         };
-        let ((libs, p), terrain) = rayon::join(
-            || {
-                let l = pipelines::libraries(gpu);
-                let p = Pipelines::new(gpu, &l);
-                (l, p)
-            },
-            || Ready(Terrain::new(gpu, world)),
-        );
-        let Ready(terrain) = terrain;
-        lap("конвейеры и рельеф");
+        let Assets { base: a, story } = a.into();
         let mut bank = BankBuilder::default();
         let mut groups = vec![];
-        let mut raw = vec![];
         let mut imp = vec![];
         for (v, lods) in a.trees.iter().enumerate() {
             let refs: Vec<MeshRef> = lods.iter().map(|m| bank.add(m)).collect();
@@ -147,67 +141,45 @@ impl Renderer {
             let (lo, hi) = m.bounds();
             imp.push((refs[0], vec4(half, lo.y.max(-0.03), hi.y * 1.01, 0.0)));
             // Импостер снят с подробной модели и вблизи точнее третьего меша, поэтому сменяет сразу второй.
-            groups.push(Group { lods: refs, steps: [1.9, 5.2, 5.2], impostor: Some(v as u32), limit: 400.0 });
+            groups.push(Group { lods: refs, steps: [1.9, 5.2, 5.2], impostor: Some(v as u32), crown: half, limit: 400.0 });
         }
-        let first_prop = groups.len();
-        for (_, lods) in &a.props {
+        for lods in a.props.iter().map(|p| &p.1).chain(story.stage.iter().map(|p| &p.1)) {
             let refs: Vec<MeshRef> = lods.iter().map(|m| bank.add(m)).collect();
             let r = refs[0].radius;
-            groups.push(Group { lods: refs, steps: [r * 9.0, r * 26.0, f32::MAX], impostor: None, limit: r * 900.0 });
+            groups.push(Group { lods: refs, steps: [r * 9.0, r * 26.0, f32::MAX], impostor: None, crown: 0.0, limit: r * 900.0 });
         }
-        let bulb = bank.add(&a.bulb);
-        if first_prop > 0 {
-            raw.extend(world.trees.iter().map(|t| ((t.variant as usize % first_prop) as u16, scatter::tree_inst(world, t))));
-        }
-        for i in &world.props {
-            if let Some(k) = a.props.iter().position(|(k, _)| *k == i.kind) {
-                raw.push(((first_prop + k) as u16, scatter::prop_inst(world, i)));
-            }
-        }
-        let scatter = Scatter::new(groups, raw);
+        let (bulb, orb) = (bank.add(&a.bulb), bank.add(&story.light_orb));
+        let kit = Arc::new(Kit { groups, trees: a.trees.len(), props: a.props.iter().map(|p| p.0).collect(), stage: story.stage.iter().map(|p| p.0).collect(), rail: story.rail });
+        let libs = pipelines::libraries(gpu);
+        let builder = LevelBuilder { gpu: gpu.clone(), horizon: bake::horizon_pso(gpu, &libs), kit };
+        let (p, lv) = rayon::join(|| Pipelines::new(gpu, &libs), || builder.build(world, data));
+        lap("конвейеры и уровень");
         let bank = bank.finish(gpu);
         lap("модели");
         let atlas = a.needles.upload(gpu);
         let tiles = bake::tiles(gpu, &libs);
         let impostors = bake::impostors(gpu, &libs, &bank.0, &bank.1, &atlas, &tiles.noise, &imp);
-        let (tree_h, tg, ts) = bake::tree_horizon(gpu, &libs, world, &terrain.near_h);
         lap("запекание");
 
-        let rider = |m: &core3d::mesh::SkinnedMesh| RiderMesh { vertices: gpu.buffer(&m.mesh.vertices), skin: gpu.buffer(&m.skin), indices: gpu.buffer(&m.mesh.indices), count: m.mesh.indices.len() };
-        let (cables, bulbs, halos) = (scatter::cables(world), scatter::bulbs(world), scatter::halos(world));
-        let mut base: Scene = bytemuck::Zeroable::zeroed();
-        (base.near_grid, base.near_size) = grid_u(&world.near);
-        (base.far_grid, base.far_size) = grid_u(&world.far);
-        (base.sunh_grid, base.sunh_size) = grid_u(&world.sun_horizon);
-        (base.fsun_grid, base.fsun_size) = grid_u(&world.far_sun_horizon);
-        (base.lamp_grid, base.lamp_size) = grid_u(&world.lamp_map);
-        (base.tree_grid, base.tree_size) = (tg, ts);
-        base.lamp_color = terrain.lamp_color;
-        base.valley = vec4(terrain.valley_y, 260.0, 0.95, FOREST_RANGE);
-        base.groom = terrain.groom_u;
-        base.extra.y = 1.0;
-        base.extra.z = 0.022;
-
+        let hero = |m: &core3d::mesh::SkinnedMesh, low: &core3d::mesh::SkinnedMesh| [Skinned::new(gpu, m), Skinned::new(gpu, if low.mesh.indices.is_empty() { m } else { low })];
         let cell = std::mem::size_of::<Frame>().next_multiple_of(256) + std::mem::size_of::<Scene>();
         let out = Self {
             t: Self::targets(gpu, &config, 64, 64),
             shadow: Self::shadow_map(gpu, config.shadow_size),
             volume: Self::volumes(gpu, config.volume),
             vol_on: false,
-            inst: gpu.buffer(&scatter.inst),
             boxes: gpu.buffer(&impostors.boxes),
-            rider: rider(&a.rider),
-            rider_shadow: if a.rider_shadow.mesh.indices.is_empty() { rider(&a.rider) } else { rider(&a.rider_shadow) },
-            bulbs: (gpu.buffer(&bulbs), bulbs),
-            halos: (gpu.buffer(&halos), halos),
-            cables: (gpu.buffer(&cables), cables),
-            lamps: world.lamps.clone(),
-            near: world.near.clone(),
-            no_trail: gpu.texture_from(MTLPixelFormat::RGBA8Unorm, 1, 1, 4, &[0; 4], false),
+            riders: [hero(&a.rider, &a.rider_shadow), hero(&story.skier, &story.skier_shadow)],
+            who: Character::Snowboarder,
+            bear: hero(&story.bear, &story.bear_shadow),
+            no_trail: level::blank(gpu),
             frames: Ring::new(gpu, cell),
-            skins: Ring::new(gpu, BONES * 128),
+            skins: Ring::new(gpu, BONES * 128 + 2 * std::mem::size_of::<ClothU>()),
             ids_ring: Ring::new(gpu, IDS_CAP * 4),
             nodes_ring: Ring::new(gpu, 8192 * 16),
+            actor_ring: Ring::new(gpu, actors::MAX_INST * std::mem::size_of::<ActorInst>()),
+            bear_ring: Ring::new(gpu, std::mem::size_of::<BearSkin>()),
+            orb_ring: Ring::new(gpu, actors::MAX_LIGHTS * std::mem::size_of::<GpuPoint>()),
             cascades: Cascades::new(),
             timing: Timing::new(gpu),
             index: 0,
@@ -216,8 +188,12 @@ impl Renderer {
             slow: 0,
             prev_vp: None,
             prev_skin: None,
+            prev_cloth: None,
             prev_time: 0.0,
+            rush: Vec3::ZERO,
+            flash: Vec3::ZERO,
             frame: bytemuck::Zeroable::zeroed(),
+            view_now: Mat4::IDENTITY,
             ids: Vec::with_capacity(IDS_CAP),
             batches: Vec::with_capacity(1024),
             shadow_batches: std::array::from_fn(|_| Vec::with_capacity(512)),
@@ -225,18 +201,58 @@ impl Renderer {
             gpu: gpu.clone(),
             config,
             p,
-            terrain,
             tiles,
             impostors,
-            tree_h,
-            scatter,
             bank,
             atlas,
             bulb,
-            base,
+            orb,
+            builder,
+            lv: Some(lv),
+            cast: Cast::new(),
         };
         lap("готово");
         out
+    }
+
+    /// Сменить уровень на месте. Конвейеры, модели, атласы и импостеры остаются, старый рельеф освобождается до загрузки нового.
+    /// Работает в вызвавшем потоке; чтобы кадры шли и во время загрузки, есть `clear_level` + `builder` + `install`.
+    pub fn set_level(&mut self, world: &World, data: &LevelData) {
+        self.clear_level();
+        let lv = self.builder.build(world, data);
+        self.install(lv);
+    }
+    /// Отпустить память текущего уровня. До `install` `render` рисует только интерфейс на чёрном.
+    pub fn clear_level(&mut self) {
+        self.lv = None;
+    }
+    /// Строитель уровней для другого потока.
+    pub fn builder(&self) -> LevelBuilder {
+        self.builder.clone()
+    }
+    /// Принять готовый уровень. Мгновенно.
+    pub fn install(&mut self, lv: LevelScene) {
+        self.lv = Some(lv);
+        self.cascades.invalidate();
+        self.cast.reset();
+        self.prev_vp = None;
+        self.prev_skin = None;
+        self.vol_on = false;
+    }
+    /// Кто едет. Без меша лыжника остаётся сноубордист.
+    pub fn set_rider(&mut self, c: Character) {
+        if self.who != c {
+            self.who = c;
+            self.prev_skin = None;
+        }
+    }
+    fn hero(&self) -> &[Skinned; 2] {
+        let r = &self.riders[self.who as usize];
+        if r[0].is_empty() { &self.riders[0] } else { r }
+    }
+    /// Всё живое в этом кадре. Зовётся перед `render`; без вызова остаётся прошлое состояние.
+    pub fn set_actors(&mut self, a: &core3d::actors::Actors) {
+        (*self.cast.now).clone_from(a);
     }
 
     fn shadow_map(gpu: &Gpu, n: usize) -> Texture {
@@ -282,6 +298,7 @@ impl Renderer {
             depth: rt(targets::DEPTH, read, MTLStorageMode::Private),
             bloom: (0..levels).map(bl).collect(),
             bloom_up: (0..levels - 1).map(bl).collect(),
+            rays: std::array::from_fn(|_| gpu.texture(MTLPixelFormat::R16Float, (w / 6).max(2), (h / 6).max(2), read | MTLTextureUsage::ShaderWrite, MTLStorageMode::Private, false)),
             upscaler: Upscaler::new(gpu, max, min, (w, h), c.metalfx),
         }
     }
@@ -323,6 +340,11 @@ impl Renderer {
     }
 
     /// Динамическое разрешение: быстро вниз при перегрузке, медленно вверх, крупными шагами.
+    /// Свет залпа салюта: цвет с яркостью, 1 это один близкий разрыв. Держится, пока не задан другой, поэтому зовётся каждый кадр.
+    pub fn set_flash(&mut self, light: Vec3) {
+        self.flash = light.clamp(Vec3::ZERO, Vec3::splat(4.0));
+    }
+
     fn adapt(&mut self) {
         let c = &self.config;
         if c.target_ms <= 0.0 {
@@ -353,6 +375,7 @@ impl Renderer {
     pub fn render(&mut self, cb: &CommandBuffer, state: &FrameState, mut effects: Option<&mut dyn SceneEffects>, overlay: Option<&mut dyn FnMut(&RenderEncoder)>, target: &Texture) {
         let clock = Instant::now();
         self.resize(target.width(), target.height());
+        let Some(mut lv) = self.lv.take() else { return self.blackout(cb, overlay, target) };
         self.adapt();
         let cfg = self.config;
         let n = self.index as usize;
@@ -364,28 +387,46 @@ impl Renderer {
         // --- данные кадра ---
         let phases = (8.0 / (self.scale * self.scale)).ceil() as u32;
         let jitter = vec2(halton(self.index % phases + 1, 2) - 0.5, halton(self.index % phases + 1, 3) - 0.5);
-        let mut f = Frame::new(state, vec2(rs.0 as f32, rs.1 as f32), jitter, self.index, if cut { None } else { self.prev_vp }, &self.lamps);
+        let mut f = Frame::new(state, vec2(rs.0 as f32, rs.1 as f32), jitter, self.index, if cut { None } else { self.prev_vp }, &lv.lamps);
         let atm = Atmosphere::at(state.tod);
         let sun = atm.sun_dir();
         let (eye, dir) = (state.camera.eye, state.camera.dir);
         let rider = state.pose.pos(Bone::Pelvis);
         let has_sun = atm.sun_color.x > 0.004;
-        let has_lamps = self.lamps.iter().any(|l| state.tod > l.on_at);
+        let has_lamps = actors::any_lit(&lv.lamps, state.tod);
+        let fr = Frustum::new(f.view_proj_nj);
+        let zoom = 0.4766 / (state.camera.fov_y * 0.5).tan();
+        let kit = self.builder.kit.clone();
+        self.cast.gather(&mut lv, &kit, &self.orb, &fr, eye, cfg.lod * zoom, state.time, state.dt, cut);
+        let moving_lamps = self.cast.light(&mut f, eye);
+        if self.cast.stirred {
+            self.cascades.touch(1, 0);
+            self.cascades.touch(2, 0);
+        } else if self.cast.busy() {
+            // Падающая сосна отбрасывает тень и дальше ближнего каскада: средний обновляется через кадр.
+            self.cascades.touch(1, 2);
+        }
         let redraw = if has_sun { self.cascades.update(eye, dir, rider, sun, cfg.shadow_size) } else { [false; 3] };
         for i in 0..CASCADES {
             f.shadow[i] = self.cascades.c[i].m;
             f.splits[i] = self.cascades.c[i].size;
         }
 
-        let mut s = self.base;
+        let mut s = lv.base;
         s.sh = sky_sh(&atm, state.tod);
+        // Разрывы высоко и со всех сторон, поэтому салют светит как ещё одно небо сверху: без новых ламп и теней.
+        let glow = self.flash / (1.0 + self.flash.max_element() * 0.35);
+        s.sh[0] += (glow * 0.075).extend(0.0);
+        s.sh[1] += (glow * 0.060).extend(0.0);
+        for (c, k) in [(&mut f.zenith, 0.006), (&mut f.mid, 0.012), (&mut f.cloud_lit, 0.10), (&mut f.cloud_dark, 0.07)] {
+            *c += (glow * k).extend(0.0);
+        }
         s.alpen = alpenglow(state.tod).extend(0.00056);
-        let ground = self.near.bilinear(vec2(eye.x, eye.z));
-        let inside = self.near.contains(vec2(eye.x, eye.z));
+        let ground = lv.near.bilinear(vec2(eye.x, eye.z));
+        let inside = lv.near.contains(vec2(eye.x, eye.z));
         let eye_h = if inside { (eye.y - ground).abs() } else { 0.0 };
         s.focus = rider.extend(eye_h);
         // Радиусы уровней растут с длиной фокуса: на экране треугольники остаются одного размера.
-        let zoom = 0.4766 / (state.camera.fov_y * 0.5).tan();
         let (nr, fr_) = (8.5 * cfg.lod.clamp(0.7, 1.3) * zoom.clamp(0.8, 2.0), 1000.0 * cfg.lod.clamp(0.7, 1.3) * zoom.clamp(0.8, 2.0));
         s.lod = vec4(nr, fr_, (self.scale).log2() - 0.35, effects.is_some() as u32 as f32);
         for i in 0..CASCADES {
@@ -398,19 +439,36 @@ impl Renderer {
         s.volume = vec4(1.2, 170.0, (170.0f32 / 1.2).ln(), volume as u32 as f32);
         s.vol_size = vec4(vol_n[0] as f32, vol_n[1] as f32, vol_n[2] as f32, (self.vol_on && !cut) as u32 as f32);
         s.extra.x = if cut { state.time } else { self.prev_time };
+        s.extra.w = moving_lamps as f32;
+        self.cast.shade(&mut s);
+        let mut near = [(70.0f32, usize::MAX); SHADED_RAILS];
+        for (i, (c, r, _)) in lv.rails.list.iter().enumerate() {
+            let d = c.distance(eye) - r;
+            let at = near.partition_point(|n| n.0 <= d);
+            if at < near.len() {
+                near[at..].rotate_right(1);
+                near[at] = (d, i);
+            }
+        }
+        for (k, (_, i)) in near.into_iter().filter(|n| n.1 != usize::MAX).enumerate() {
+            s.rails[k * 2..k * 2 + 2].copy_from_slice(&lv.rails.arcs[i]);
+        }
+        // К лесу облака в долине рассеиваются.
+        s.clouds.y *= 1.0 - core3d::atmosphere::smooth((state.tod - 0.10) / 0.12);
 
         // --- отсечение ---
         let vp = f.view_proj_nj;
-        let fr = Frustum::new(vp);
+        self.view_now = vp;
         self.ids.clear();
         self.batches.clear();
-        self.scatter.view(&fr, eye, cfg.lod * zoom, &mut self.ids, &mut self.batches);
+        lv.scatter.view(&kit.groups, &fr, eye, rider, cfg.lod * zoom, &mut self.ids, &mut self.batches);
         for i in 0..CASCADES {
             self.shadow_batches[i].clear();
             if redraw[i] {
                 let c = &self.cascades.c[i];
-                let (reach, min_lod) = [(60.0, 1), (170.0, 2), (260.0, 2)][i];
-                self.scatter.shadow(c.m, c.size, c.depth, reach, eye, cfg.lod, min_lod, &mut self.ids, &mut self.shadow_batches[i]);
+                // Тень от сосны дальше двух её высот уже размыта полутенью: простого меша хватает, а лес у низкого солнца стоит втрое дешевле.
+                let (reach, min_lod, near) = [(60.0, 1, 0.4), (170.0, 2, 1.0), (260.0, 2, 1.0)][i];
+                lv.scatter.shadow(&kit.groups, c.m, c.size, c.depth, reach, eye, cfg.lod * near, min_lod, &mut self.ids, &mut self.shadow_batches[i]);
             }
         }
         let mut points = |all: &[GpuPoint], r: f32, range: f32| {
@@ -421,13 +479,13 @@ impl Renderer {
             (a, self.ids.len() - a)
         };
         let bulbs = {
-            let a = points(&self.bulbs.1, 0.2, 320.0);
+            let a = points(&lv.bulbs.1, 0.2, 320.0);
             (a.0, a.1)
         };
-        let halos = points(&self.halos.1, 9.0, 420.0);
+        let halos = points(&lv.halos.1, 9.0, 420.0);
         let cables = {
             let a = self.ids.len();
-            for (i, c) in self.cables.1.iter().enumerate() {
+            for (i, c) in lv.cables.1.iter().enumerate() {
                 let (p, q) = (Vec3::from(c.a), Vec3::from(c.b));
                 if fr.aabb(p.min(q) - Vec3::Y * c.sag * 1.1 - 0.1, p.max(q) + 0.1) && eye.distance((p + q) * 0.5) < 700.0 + p.distance(q) {
                     self.ids.push(i as u32);
@@ -436,9 +494,9 @@ impl Renderer {
             (a, self.ids.len() - a)
         };
         self.ids.truncate(IDS_CAP);
-        self.terrain.select(&fr, eye, rider, eye_h, nr, fr_);
-        self.terrain.nodes.truncate(8192);
-        self.terrain.forest.visible(&mut self.far_runs, &fr, eye, FOREST_RANGE);
+        lv.terrain.select(&fr, eye, rider, eye_h, nr, fr_);
+        lv.terrain.nodes.truncate(8192);
+        lv.terrain.forest.visible(&mut self.far_runs, &fr, eye, FOREST_RANGE);
 
         // --- кольцевые буферы ---
         let scene_at = std::mem::size_of::<Frame>().next_multiple_of(256);
@@ -447,10 +505,19 @@ impl Renderer {
         let cur = state.pose.skin_matrices();
         let sb = self.skins.write(slot, &cur).clone();
         write(&sb, BONES * 64, if cut { &cur } else { self.prev_skin.as_ref().unwrap_or(&cur) });
+        let cloth = ClothU::next(self.prev_cloth.as_ref(), state.wind - state.velocity, rider, state.dt);
+        let cloth_prev = if cut { cloth } else { self.prev_cloth.unwrap_or(cloth) };
+        write(&sb, BONES * 128, &[cloth, cloth_prev]);
         let ids = self.ids_ring.write(slot, &self.ids).clone();
-        let nodes = self.nodes_ring.write(slot, &self.terrain.nodes).clone();
+        let nodes = self.nodes_ring.write(slot, &lv.terrain.nodes).clone();
+        self.actor_ring.write(slot, &self.cast.inst);
+        self.orb_ring.write(slot, &self.cast.orbs);
+        if let Some(b) = &self.cast.bear {
+            self.bear_ring.write(slot, b);
+        }
 
         if let Some(fx) = effects.as_deref_mut() {
+            fx.actors(&self.cast.now);
             fx.compute(cb, state, &f, &fb);
         }
         let mut used = [false; PASSES];
@@ -460,7 +527,7 @@ impl Renderer {
         for i in 0..CASCADES {
             if redraw[i] {
                 used[i] = true;
-                self.draw_shadow(cb, n, i, &fb, &sb, &ids, &mut info);
+                self.draw_shadow(cb, n, i, &lv, &fb, &sb, &ids, &mut info);
             }
         }
 
@@ -475,7 +542,7 @@ impl Renderer {
                 e.setBuffer_offset_atIndex(Some(&fb), 0, 1);
                 e.setBuffer_offset_atIndex(Some(&fb), scene_at, 2);
                 e.setComputePipelineState(&self.p.vol_scatter);
-                for (i, t) in [&self.volume[hist], &self.volume[3 - hist], &self.shadow, &self.terrain.hollow, &self.tiles.noise, &self.tiles.blue].into_iter().enumerate() {
+                for (i, t) in [&self.volume[hist], &self.volume[3 - hist], &self.shadow, &lv.terrain.hollow, &self.tiles.noise, &self.tiles.blue].into_iter().enumerate() {
                     e.setTexture_atIndex(Some(t), i);
                 }
             }
@@ -518,8 +585,8 @@ impl Renderer {
         e.setScissorRect(MTLScissorRect { x: 0, y: 0, width: rs.0, height: rs.1 });
         e.setFrontFacingWinding(MTLWinding::CounterClockwise);
         let none = [&self.no_trail; 2];
-        self.bind_scene(e, &fb, scene_at, effects.as_ref().map_or(none, |f| f.trail()));
-        self.draw_opaque(e, light, &sb, &ids, &nodes, bulbs, state, &mut info);
+        self.bind_scene(e, &lv, &fb, scene_at, effects.as_ref().map_or(none, |f| f.trail()));
+        self.draw_opaque(e, &lv, slot, light, &sb, &ids, &nodes, bulbs, state, &mut info);
 
         // Небо только там, где ничего нет; дымка только там, где что-то есть.
         let vol = volume as usize;
@@ -544,11 +611,13 @@ impl Renderer {
                 }
             }
         };
-        strips(&self.p.cable, &self.cables.0, cables, 50);
-        if state.tod > 0.58 && self.terrain.spark_count > 0 {
-            strips(&self.p.spark, &self.terrain.sparks, (0, self.terrain.spark_count), 4);
+        strips(&self.p.cable, &lv.cables.0, cables, 50);
+        if state.tod > 0.58 && lv.terrain.spark_count > 0 {
+            strips(&self.p.spark, &lv.terrain.sparks, (0, lv.terrain.spark_count), 4);
         }
-        strips(&self.p.halo, &self.halos.0, halos, 4);
+        strips(&self.p.halo, &lv.halos.0, halos, 4);
+        strips(&self.p.orb, &self.orb_ring.buffers[slot], (0, self.cast.orbs.len()), 4);
+        self.draw_glass(e, &lv, slot, &ids, &mut info);
         if let Some(fx) = effects {
             fx.draw(e, &fb);
         }
@@ -556,9 +625,17 @@ impl Renderer {
 
         // --- апскейл ---
         used[Pass::Taa as usize] = true;
-        let input = upscale::Input { color: &self.t.color, depth: &self.t.depth, motion: &self.t.motion, size: rs, jitter, reset: cut, exposure: atm.exposure };
+        // В f64: координаты в километрах, а нужна точность в доли пикселя.
+        let back = (self.prev_vp.unwrap_or(vp).as_dmat4() * vp.as_dmat4().inverse()).as_mat4();
+        let input = upscale::Input { color: &self.t.color, depth: &self.t.depth, motion: &self.t.motion, size: rs, jitter, reset: cut, exposure: atm.exposure, frame: (self.index % 4096) as f32, blue: &self.tiles.blue, back };
         let full = self.t.upscaler.encode(cb, &self.p, &input).clone();
-        self.draw_bloom(cb, n, &full);
+        // Лучи сквозь деревья: только когда солнце в кадре или сразу за краем.
+        let q = f.view_proj_nj * sun.extend(0.0);
+        let at = vec2(q.x / q.w.max(1e-4) * 0.5 + 0.5, 0.5 - q.y / q.w.max(1e-4) * 0.5);
+        let off = (at - Vec2::splat(0.5)).abs().max_element() - 0.5;
+        let k = if q.w > 0.05 { (atm.shafts / 0.0065).min(1.0) * (atm.sun_color.x / 7.4).min(1.0) * (1.0 - off / 0.45).clamp(0.0, 1.0) } else { 0.0 };
+        let rays = (k > 0.01).then(|| upscale::RayU { sun: at, uv_scale: vec2(rs.0 as f32 / self.t.max.0 as f32, rs.1 as f32 / self.t.max.1 as f32), aspect: out.0 as f32 / out.1 as f32, reach: 0.62, pad: [0.0; 2] });
+        self.draw_bloom(cb, n, &full, rays.as_ref());
         used[Pass::Bloom as usize] = true;
 
         let own = !self.t.upscaler.is_metalfx() as usize;
@@ -573,11 +650,14 @@ impl Renderer {
         used[Pass::Output as usize] = true;
         let e = cb.renderCommandEncoderWithDescriptor(&rp).unwrap();
         e.setRenderPipelineState(&self.p.output[own]);
-        let post = PostU { exposure: atm.exposure * cfg.exposure, bloom: cfg.bloom, vignette: 0.55, grain: cfg.grain, size: vec2(out.0 as f32, out.1 as f32), uv_scale: Vec2::ONE, frame: (self.index % 4096) as f32, pad: [0.0; 3] };
+        let (blur, hero) = self.rush(state, &f, out);
+        let post = PostU { exposure: atm.exposure * cfg.exposure, bloom: cfg.bloom, vignette: 0.55, grain: cfg.grain, size: vec2(out.0 as f32, out.1 as f32), uv_scale: Vec2::ONE, frame: (self.index % 4096) as f32, rays: if rays.is_some() { [3.0 * k, 1.45 * k, 0.58 * k] } else { [0.0; 3] }, blur, hero };
         set_fragment_bytes(&e, &post, 0);
         unsafe {
             e.setFragmentTexture_atIndex(Some(&full), 0);
             e.setFragmentTexture_atIndex(Some(&self.t.bloom_up[0]), 1);
+            e.setFragmentTexture_atIndex(Some(&self.t.rays[1]), 2);
+            e.setFragmentTexture_atIndex(Some(&self.tiles.blue), 3);
             e.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
         }
         if let Some(o) = overlay {
@@ -585,20 +665,56 @@ impl Renderer {
         }
         e.endEncoding();
 
+        self.lv = Some(lv);
         self.prev_vp = Some(vp);
         self.prev_skin = Some(cur);
+        self.prev_cloth = Some(cloth);
         self.prev_time = state.time;
         self.frame = f;
         self.index = self.index.wrapping_add(1);
         info.cpu_ms = clock.elapsed().as_secs_f32() * 1000.0;
-        self.timing.finish(cb, n, used, info);
+        self.timing.finish(cb, n, used, info, rider.z);
+    }
+
+    /// Уровня нет: чёрный кадр с интерфейсом поверх.
+    fn blackout(&mut self, cb: &CommandBuffer, overlay: Option<&mut dyn FnMut(&RenderEncoder)>, target: &Texture) {
+        let rp = MTLRenderPassDescriptor::new();
+        let a = unsafe { rp.colorAttachments().objectAtIndexedSubscript(0) };
+        a.setTexture(Some(target));
+        a.setLoadAction(MTLLoadAction::Clear);
+        a.setClearColor(MTLClearColor { red: 0.0, green: 0.0, blue: 0.0, alpha: 1.0 });
+        a.setStoreAction(MTLStoreAction::Store);
+        let e = cb.renderCommandEncoderWithDescriptor(&rp).unwrap();
+        if let Some(o) = overlay {
+            o(&e);
+        }
+        e.endEncoding();
+    }
+
+    /// Размытие к краям на скорости: точка схода там, куда едет райдер, а не в середине кадра.
+    fn rush(&mut self, state: &FrameState, f: &Frame, out: (usize, usize)) -> (Vec4, Vec4) {
+        let aspect = out.0 as f32 / out.1 as f32;
+        let v = state.velocity.length();
+        let q = f.view_proj_nj * (state.velocity / v.max(1e-3)).extend(0.0);
+        // Камера может смотреть и назад: линии движения те же, точка схода с другой стороны.
+        let w = if q.w.abs() < 0.05 { 0.05f32.copysign(q.w) } else { q.w };
+        let at = vec2(q.x / w * 0.5 + 0.5, 0.5 - q.y / w * 0.5).clamp(Vec2::splat(-0.4), Vec2::splat(1.4));
+        // Взгляд поперёк движения: картинка течёт вбок, радиальное размытие там было бы враньём.
+        let along = core3d::atmosphere::smooth((q.w.abs() - 0.35) / 0.4);
+        let want = core3d::atmosphere::smooth((v - 11.0) / 13.0) * along * (1.0 + 0.3 * self.cast.threat) * self.config.speed_blur;
+        let k = if self.prev_vp.is_none() || state.camera.cut { 1.0 } else { 1.0 - (-state.dt * 5.0).exp() };
+        self.rush += (at.extend(want) - self.rush) * k;
+        let q = f.view_proj_nj * (state.pose.pos(Bone::Pelvis) + Vec3::Y * 0.05).extend(1.0);
+        let r = 1.45 / q.w.max(0.3) / f.up.w * 0.5;
+        let hero = vec4(q.x / q.w.max(0.1) * 0.5 + 0.5, 0.5 - q.y / q.w.max(0.1) * 0.5, aspect / r, 1.0 / r);
+        (vec4(self.rush.x, self.rush.y, if self.rush.z > 0.01 { self.rush.z } else { 0.0 }, aspect), hero)
     }
 
     /// Один набор текстур на весь проход: между вызовами меняются только буферы.
-    fn bind_scene(&self, e: &RenderEncoder, fb: &Buffer, scene_at: usize, trail: [&Texture; 2]) {
-        let t = &self.terrain;
+    fn bind_scene(&self, e: &RenderEncoder, lv: &LevelScene, fb: &Buffer, scene_at: usize, trail: [&Texture; 2]) {
+        let t = &lv.terrain;
         let v: [&Texture; 21] = [
-            &t.near_h, &t.far_h, &self.shadow, &self.tiles.detail, &self.tiles.noise, &t.near_grad, &t.surface, &t.sun_h, &self.tree_h, trail[0], trail[1], &t.lamp_map, &t.lamp_dir, &t.far_grad, &t.far_sun, &t.cover, &self.atlas,
+            &t.near_h, &t.far_h, &self.shadow, &self.tiles.detail, &self.tiles.noise, &t.near_grad, &t.surface, &t.sun_h, &lv.tree_h, trail[0], trail[1], &t.lamp_map, &t.lamp_dir, &t.far_grad, &t.far_sun, &t.cover, &self.atlas,
             &self.impostors.color, &self.impostors.normal, &self.tiles.mount, &self.tiles.blue,
         ];
         unsafe {
@@ -622,32 +738,42 @@ impl Renderer {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn draw_opaque(&self, e: &RenderEncoder, light: usize, sb: &Buffer, ids: &Buffer, nodes: &Buffer, bulbs: (usize, usize), state: &FrameState, info: &mut Stats) {
+    fn draw_opaque(&self, e: &RenderEncoder, lv: &LevelScene, slot: usize, light: usize, sb: &Buffer, ids: &Buffer, nodes: &Buffer, bulbs: (usize, usize), state: &FrameState, info: &mut Stats) {
         let p = &self.p;
         let (tri, u32_) = (MTLPrimitiveType::Triangle, MTLIndexType::UInt32);
         e.setDepthStencilState(Some(&p.ds_write));
         // Райдер ближе всех и закрывает остальное.
-        if self.rider.count > 0 {
-            e.setRenderPipelineState(&p.rider[light]);
+        let skinned = |m: &Skinned, x: Span, pso: &RenderPso, bones: &Buffer, info: &mut Stats| {
+            if x.count == 0 {
+                return;
+            }
+            e.setRenderPipelineState(pso);
             unsafe {
-                e.setVertexBuffer_offset_atIndex(Some(&self.rider.vertices), 0, 0);
-                e.setVertexBuffer_offset_atIndex(Some(sb), 0, 3);
-                e.setVertexBuffer_offset_atIndex(Some(&self.rider.skin), 0, 4);
-                e.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset(tri, self.rider.count, u32_, &self.rider.indices, 0);
+                e.setVertexBuffer_offset_atIndex(Some(&m.vertices), 0, 0);
+                e.setVertexBuffer_offset_atIndex(Some(bones), 0, 3);
+                e.setVertexBuffer_offset_atIndex(Some(&m.skin), 0, 4);
+                e.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset(tri, x.count, u32_, &m.indices, x.first * 4);
             }
             info.draws += 1;
-            info.triangles += self.rider.count / 3;
+            info.triangles += x.count / 3;
+        };
+        let hero = &self.hero()[0];
+        skinned(hero, Span { first: 0, count: hero.solid.count + hero.alpha.count }, &p.rider[light], sb, info);
+        let bear = self.cast.bear.is_some().then(|| (&self.bear[0], &self.bear_ring.buffers[slot]));
+        if let Some((m, bones)) = bear {
+            skinned(m, m.solid, &p.bear[0][light], bones, info);
         }
         let b = |x: Bone| state.pose.pos(x);
         let feet = (b(Bone::FootF) + b(Bone::FootB)) * 0.5;
         let body = [feet.extend(0.17), b(Bone::Pelvis).extend(0.0), b(Bone::Pelvis).extend(0.19), b(Bone::Neck).extend(0.0), b(Bone::Neck).extend(0.12), (b(Bone::Head) + Vec3::Y * 0.10).extend(0.0)];
         unsafe {
             e.setVertexBuffer_offset_atIndex(Some(&self.bank.0), 0, 0);
-            e.setVertexBuffer_offset_atIndex(Some(&self.inst), 0, 3);
+            e.setVertexBuffer_offset_atIndex(Some(&lv.inst), 0, 3);
         }
+        let groups = &self.builder.kit.groups;
         // Порядок под TBDR: всё без discard, затем рельеф, затем альфа-тест.
         let draw = |x: &Batch, alpha: bool, info: &mut Stats| {
-            let m = &self.scatter.groups[x.group as usize].lods[x.lod as usize];
+            let m = &groups[x.group as usize].lods[x.lod as usize];
             let s = if alpha { m.alpha } else { m.solid };
             if s.count == 0 {
                 return;
@@ -669,13 +795,14 @@ impl Renderer {
                 if bulbs.1 > 0 {
                     e.setRenderPipelineState(&p.bulb);
                     unsafe {
-                        e.setVertexBuffer_offset_atIndex(Some(&self.bulbs.0), 0, 3);
+                        e.setVertexBuffer_offset_atIndex(Some(&lv.bulbs.0), 0, 3);
                         e.setVertexBufferOffset_atIndex(bulbs.0 * 4, 4);
                         e.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset_instanceCount(tri, self.bulb.solid.count, u32_, &self.bank.1, self.bulb.solid.first * 4, bulbs.1);
                     }
                     info.triangles += self.bulb.triangles() * bulbs.1;
                 }
-                let t = &self.terrain;
+                self.draw_cast(e, lv, slot, light, false, info);
+                let t = &lv.terrain;
                 set_fragment_bytes(e, &body, 4);
                 unsafe { e.setVertexBuffer_offset_atIndex(Some(nodes), 0, 3) };
                 let parts = [(&p.near[light], 0, t.near_count), (&p.far[(light == 2) as usize], t.near_count, t.nodes.len() - t.near_count)];
@@ -692,7 +819,8 @@ impl Renderer {
                     info.triangles += t.index_count / 3 * count;
                 }
                 unsafe {
-                    e.setVertexBuffer_offset_atIndex(Some(&self.inst), 0, 3);
+                    e.setVertexBuffer_offset_atIndex(Some(&self.bank.0), 0, 0);
+                    e.setVertexBuffer_offset_atIndex(Some(&lv.inst), 0, 3);
                     e.setVertexBuffer_offset_atIndex(Some(ids), 0, 4);
                 }
             }
@@ -702,7 +830,7 @@ impl Renderer {
         for dither in [false, true] {
             e.setRenderPipelineState(&p.impostor[dither as usize][light]);
             for x in self.batches.iter().filter(|x| x.lod == 3 && x.dither == dither) {
-                set_vertex_bytes(e, &(self.scatter.groups[x.group as usize].impostor.unwrap_or(0)), 6);
+                set_vertex_bytes(e, &(groups[x.group as usize].impostor.unwrap_or(0)), 6);
                 unsafe {
                     e.setVertexBufferOffset_atIndex(x.first as usize * 4, 4);
                     e.drawPrimitives_vertexStart_vertexCount_instanceCount(MTLPrimitiveType::TriangleStrip, 0, 4, x.count as usize);
@@ -713,7 +841,7 @@ impl Renderer {
         }
         if !self.far_runs.is_empty() && !self.impostors.boxes.is_empty() {
             e.setRenderPipelineState(&p.fartree[(light == 2) as usize]);
-            unsafe { e.setVertexBuffer_offset_atIndex(Some(&self.terrain.forest.buffer), 0, 3) };
+            unsafe { e.setVertexBuffer_offset_atIndex(Some(&lv.terrain.forest.buffer), 0, 3) };
             for (first, count) in &self.far_runs {
                 unsafe {
                     e.setVertexBufferOffset_atIndex(*first as usize * 16, 3);
@@ -723,10 +851,86 @@ impl Renderer {
                 info.triangles += 2 * *count as usize;
             }
         }
+        // Карточки с альфа-тестом после всего, что без него.
+        self.draw_cast(e, lv, slot, light, true, info);
+        if let Some((m, bones)) = bear {
+            skinned(m, m.alpha, &p.bear[1][light], bones, info);
+        }
+    }
+
+    /// Перила и подвижные предметы: каждый отдельным вызовом, их десятки, а не тысячи.
+    fn draw_cast(&self, e: &RenderEncoder, lv: &LevelScene, slot: usize, light: usize, alpha: bool, info: &mut Stats) {
+        let (tri, u32_) = (MTLPrimitiveType::Triangle, MTLIndexType::UInt32);
+        if !alpha && !lv.rails.list.is_empty() {
+            let r = &lv.rails;
+            e.setRenderPipelineState(&self.p.rail[light]);
+            unsafe {
+                e.setVertexBuffer_offset_atIndex(Some(&r.vertices), 0, 0);
+                e.setVertexBuffer_offset_atIndex(Some(&r.inst), 0, 3);
+            }
+            let fr = Frustum::new(self.view_now);
+            for (i, (c, rad, x)) in r.list.iter().enumerate() {
+                if fr.sphere(*c, *rad) {
+                    unsafe { e.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset_instanceCount_baseVertex_baseInstance(tri, x.count, u32_, &r.indices, x.first * 4, 1, 0, i) };
+                    info.draws += 1;
+                    info.triangles += x.count / 3;
+                }
+            }
+        }
+        if self.cast.draws.iter().any(|d| d.seen) {
+            e.setRenderPipelineState(&self.p.actor[alpha as usize][light]);
+            unsafe {
+                e.setVertexBuffer_offset_atIndex(Some(&self.bank.0), 0, 0);
+                e.setVertexBuffer_offset_atIndex(Some(&self.actor_ring.buffers[slot]), 0, 3);
+            }
+            for (i, d) in self.cast.draws.iter().enumerate().filter(|(_, d)| d.seen) {
+                let x = if alpha { d.mesh.alpha } else { d.mesh.solid };
+                if x.count > 0 {
+                    unsafe { e.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset_instanceCount_baseVertex_baseInstance(tri, x.count, u32_, &self.bank.1, x.first * 4, 1, 0, i) };
+                    info.draws += 1;
+                    info.triangles += x.count / 3;
+                }
+            }
+        }
+    }
+
+    /// Прозрачное стекло вблизи. Нет его в кадре, нет и вызовов.
+    fn draw_glass(&self, e: &RenderEncoder, lv: &LevelScene, slot: usize, ids: &Buffer, info: &mut Stats) {
+        let groups = &self.builder.kit.groups;
+        let still = |x: &Batch| if x.lod < 2 { groups[x.group as usize].lods[x.lod as usize].glass } else { Span::default() };
+        let moving = |d: &actors::Draw| if d.seen { d.mesh.glass } else { Span::default() };
+        let any = [self.batches.iter().any(|x| still(x).count > 0), self.cast.draws.iter().any(|d| moving(d).count > 0)];
+        if any == [false; 2] {
+            return;
+        }
+        let mut draw = |s: Span, count: usize, first: usize| {
+            unsafe { e.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset_instanceCount_baseVertex_baseInstance(MTLPrimitiveType::Triangle, s.count, MTLIndexType::UInt32, &self.bank.1, s.first * 4, count, 0, first) };
+            info.draws += 1;
+            info.triangles += s.count / 3 * count;
+        };
+        unsafe { e.setVertexBuffer_offset_atIndex(Some(&self.bank.0), 0, 0) };
+        if any[0] {
+            e.setRenderPipelineState(&self.p.glass[0]);
+            unsafe {
+                e.setVertexBuffer_offset_atIndex(Some(&lv.inst), 0, 3);
+                e.setVertexBuffer_offset_atIndex(Some(ids), 0, 4);
+            }
+            for x in self.batches.iter().filter(|x| still(x).count > 0) {
+                unsafe { e.setVertexBufferOffset_atIndex(x.first as usize * 4, 4) };
+                draw(still(x), x.count as usize, 0);
+            }
+        }
+        if any[1] {
+            e.setRenderPipelineState(&self.p.glass[1]);
+            unsafe { e.setVertexBuffer_offset_atIndex(Some(&self.actor_ring.buffers[slot]), 0, 3) };
+            for (i, d) in self.cast.draws.iter().enumerate().filter(|(_, d)| moving(d).count > 0) {
+                draw(moving(d), 1, i);
+            }
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn draw_shadow(&self, cb: &CommandBuffer, n: usize, i: usize, fb: &Buffer, sb: &Buffer, ids: &Buffer, info: &mut Stats) {
+    fn draw_shadow(&self, cb: &CommandBuffer, n: usize, i: usize, lv: &LevelScene, fb: &Buffer, sb: &Buffer, ids: &Buffer, info: &mut Stats) {
         let rp = MTLRenderPassDescriptor::new();
         let d = rp.depthAttachment();
         d.setTexture(Some(&self.shadow));
@@ -745,22 +949,62 @@ impl Renderer {
             e.setVertexBuffer_offset_atIndex(Some(fb), 0, 1);
             set_vertex_bytes(&e, &(i as u32), 5);
             e.setFragmentTexture_atIndex(Some(&self.atlas), 16);
-            if i == 0 && self.rider_shadow.count > 0 {
-                let r = &self.rider_shadow;
-                e.setRenderPipelineState(&self.p.shadow_rider);
+            let skinned = |r: &Skinned, x: Span, pso: &RenderPso, bones: &Buffer| {
+                if x.count > 0 {
+                    e.setRenderPipelineState(pso);
+                    e.setVertexBuffer_offset_atIndex(Some(&r.vertices), 0, 0);
+                    e.setVertexBuffer_offset_atIndex(Some(bones), 0, 3);
+                    e.setVertexBuffer_offset_atIndex(Some(&r.skin), 0, 4);
+                    e.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset(tri, x.count, u32_, &r.indices, x.first * 4);
+                }
+            };
+            if i == 0 {
+                let r = &self.hero()[1];
+                skinned(r, Span { first: 0, count: r.solid.count + r.alpha.count }, &self.p.shadow_rider, sb);
+            }
+            if i < 2 && self.cast.bear.is_some() {
+                let (b, bones) = (&self.bear[1], &self.bear_ring.buffers[n % FRAMES_IN_FLIGHT]);
+                skinned(b, b.solid, &self.p.shadow_bear[0], bones);
+                // Клочья шерсти видны только на ближней тени.
+                if i == 0 {
+                    skinned(b, b.alpha, &self.p.shadow_bear[1], bones);
+                }
+            }
+            let c = &self.cascades.c[i];
+            let near = |p: Vec3, r: f32| scatter::in_cascade(c.m, p, r, c.size, c.depth, 200.0);
+            if !lv.rails.list.is_empty() && i < 2 {
+                let r = &lv.rails;
+                e.setRenderPipelineState(&self.p.shadow_rail);
                 e.setVertexBuffer_offset_atIndex(Some(&r.vertices), 0, 0);
-                e.setVertexBuffer_offset_atIndex(Some(sb), 0, 3);
-                e.setVertexBuffer_offset_atIndex(Some(&r.skin), 0, 4);
-                e.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset(tri, r.count, u32_, &r.indices, 0);
+                e.setVertexBuffer_offset_atIndex(Some(&r.inst), 0, 3);
+                for (k, (_, _, x)) in r.list.iter().enumerate().filter(|(_, l)| near(l.0, l.1)) {
+                    e.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset_instanceCount_baseVertex_baseInstance(tri, x.count, u32_, &r.indices, x.first * 4, 1, 0, k);
+                    info.draws += 1;
+                }
+            }
+            if !self.cast.draws.is_empty() {
+                e.setVertexBuffer_offset_atIndex(Some(&self.bank.0), 0, 0);
+                e.setVertexBuffer_offset_atIndex(Some(&self.actor_ring.buffers[n % FRAMES_IN_FLIGHT]), 0, 3);
+                for alpha in [false, true] {
+                    e.setRenderPipelineState(&self.p.shadow_actor[alpha as usize]);
+                    for (k, d) in self.cast.draws.iter().enumerate() {
+                        let x = if alpha { d.shadow.alpha } else { d.shadow.solid };
+                        if x.count > 0 && near(d.c, d.r) {
+                            e.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset_instanceCount_baseVertex_baseInstance(tri, x.count, u32_, &self.bank.1, x.first * 4, 1, 0, k);
+                            info.draws += 1;
+                            info.triangles += x.count / 3;
+                        }
+                    }
+                }
             }
             e.setVertexBuffer_offset_atIndex(Some(&self.bank.0), 0, 0);
-            e.setVertexBuffer_offset_atIndex(Some(&self.inst), 0, 3);
+            e.setVertexBuffer_offset_atIndex(Some(&lv.inst), 0, 3);
             e.setVertexBuffer_offset_atIndex(Some(ids), 0, 4);
         }
         for alpha in [false, true] {
             e.setRenderPipelineState(if alpha { &self.p.shadow_alpha } else { &self.p.shadow });
             for x in &self.shadow_batches[i] {
-                let m = &self.scatter.groups[x.group as usize].lods[x.lod as usize];
+                let m = &self.builder.kit.groups[x.group as usize].lods[x.lod as usize];
                 let s = if alpha { m.alpha } else { m.solid };
                 if s.count > 0 {
                     unsafe {
@@ -776,10 +1020,22 @@ impl Renderer {
     }
 
     /// Блум: пирамида вниз с четверти размера и обратно с весами размытий из render.html.
-    fn draw_bloom(&self, cb: &CommandBuffer, n: usize, full: &Texture) {
+    fn draw_bloom(&self, cb: &CommandBuffer, n: usize, full: &Texture, rays: Option<&upscale::RayU>) {
         let d = MTLComputePassDescriptor::new();
         self.timing.compute(&d, n, Pass::Bloom);
         let e = cb.computeCommandEncoderWithDescriptor(&d).unwrap();
+        if let Some(u) = rays {
+            let t = &self.t.rays;
+            upscale::set_compute_bytes(&e, u, 0);
+            for (p, a, b) in [(0, &self.t.depth, &t[0]), (1, &t[0], &t[1])] {
+                e.setComputePipelineState(&self.p.rays[p]);
+                unsafe {
+                    e.setTexture_atIndex(Some(a), 0);
+                    e.setTexture_atIndex(Some(b), 1);
+                }
+                e.dispatchThreads_threadsPerThreadgroup(size(b.width(), b.height(), 1), size(8, 8, 1));
+            }
+        }
         let run = |k: Vec4, a: &Texture, b: &Texture, c: Option<&Texture>| {
             upscale::set_compute_bytes(&e, &k, 0);
             unsafe {

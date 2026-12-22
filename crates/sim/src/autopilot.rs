@@ -1,26 +1,34 @@
 //! Автопилот: едет по маршруту связанными дугами, объезжает препятствия, прыгает с трамплинов.
 use crate::Input;
 use crate::math::*;
-use crate::obstacles::{Obstacles, contact};
+use crate::obstacles::{Obstacles, bounds, contact};
 use crate::route;
+use core3d::actors::{Actors, MAX_DYNAMIC, MovingProp};
 use core3d::frame::FrameState;
 use core3d::glam::{Quat, Vec3};
+use core3d::level::StageProp;
 use core3d::rig::Bone;
-use core3d::scene::World;
+use core3d::scene::{Collider, World};
 
 /// Кандидатов руления при объезде.
 const FAN: usize = 13;
 
 pub struct Autopilot {
     solid: Obstacles,
+    /// Падающие и лежащие стволы, брёвна, техника: из `watch`.
+    live: Vec<(Collider, Vec3)>,
     at: Option<f32>,
     phase: f32,
     last: f32,
     steer: f32,
+    /// Доля размаха, которая помещается между деревьями.
+    room: f32,
     air: f32,
     jump: f32,
     jumps: u32,
     cooldown: f32,
+    /// Сколько осталось до бревна, через которое решено прыгать, м.
+    hop: Option<f32>,
     /// Держать примерно эту скорость, м/с.
     pub cruise: f32,
     /// Размах дуг вокруг оси маршрута, м.
@@ -33,17 +41,41 @@ impl Autopilot {
     pub fn new(world: &World) -> Self {
         Self {
             solid: Obstacles::new(world.colliders.clone()),
+            live: Vec::with_capacity(MAX_DYNAMIC),
             at: None,
             phase: 0.0,
             last: 0.0,
             steer: 0.0,
+            room: 1.0,
             air: 0.0,
             jump: 0.0,
             jumps: 0,
             cooldown: 2.0,
+            hop: None,
             cruise: 15.5,
             sweep: 6.0,
             tricks: true,
+        }
+    }
+
+    /// Живые препятствия этого кадра. У падающей сосны важно не где ствол сейчас, а куда он ляжет.
+    pub fn watch(&mut self, world: &World, a: &Actors) {
+        self.live.clear();
+        // Техника и брёвна к приезду райдера успеют сдвинуться: вместе с формой запоминается ход.
+        self.live.extend(a.colliders.iter().map(|&c| {
+            let (p, r) = bounds(&c);
+            let own = |m: &&MovingProp| xz(m.transform.w_axis.truncate()).distance(p) < if m.prop == StageProp::Groomer { 4.6 } else { r.max(1.5) };
+            (c, a.moving.iter().find(own).map_or(Vec3::ZERO, |m| m.vel))
+        }));
+        for t in a.trees.iter().filter(|t| t.spin.abs() > 0.02) {
+            let (up, root) = (t.transform.y_axis.truncate(), t.transform.w_axis.truncate());
+            let along = norm_or(Vec3::new(up.x, 0.0, up.z), Vec3::X);
+            let mut s = 1.0;
+            while s < up.length() * 0.9 && self.live.len() < MAX_DYNAMIC {
+                let p = root + along * s;
+                self.live.push((Collider::Sphere { center: Vec3::new(p.x, world.height(p.x, p.z) + 0.3, p.z), radius: 0.4 }, Vec3::ZERO));
+                s += 0.9;
+            }
         }
     }
 
@@ -72,7 +104,16 @@ impl Autopilot {
         let right = along.cross(Vec3::Y);
         let left_to_finish = (xz(world.finish) - xz(pos)).length();
         let sweep = self.sweep * smooth(left_to_finish / 90.0) * smooth(speed / 8.0);
-        let goal = p + right * (sweep * (self.phase + 0.9).sin());
+        // В узком коридоре размах меньше: цель дуги не должна оказаться среди стволов.
+        let side = sweep * (self.phase + 0.9).sin();
+        let free = |k: f32| {
+            let q = p + right * (side * k);
+            let q = Vec3::new(q.x, world.height(q.x, q.z) + 0.75, q.z);
+            !self.solid.near(q).any(|c| contact(c, q, 2.4).is_some())
+        };
+        let k = [1.0, 0.75, 0.5, 0.25].into_iter().find(|&k| free(k) && free(k * 0.6)).unwrap_or(0.0);
+        self.room += (k - self.room) * ease(2.5, dt);
+        let goal = p + right * (side * self.room);
         let to = Vec3::new(goal.x - pos.x, 0.0, goal.z - pos.z);
         let want = steer_to(dir, to, speed);
 
@@ -96,6 +137,31 @@ impl Autopilot {
         };
 
         self.tricks(world, f, pos, dir, speed, safe.1, dt, &mut out);
+        // Лежащий поперёк ствол, который не объехать: присесть заранее и перепрыгнуть.
+        if f.contact.grounded && speed > 5.0 {
+            let hit = |d: f32, up: f32| {
+                let p = pos + dir * d;
+                let p = Vec3::new(p.x, world.height(p.x, p.z) + up, p.z);
+                self.solid.near(p).any(|c| contact(c, p, 0.3).is_some()) || self.live.iter().any(|(c, v)| contact(c, p - *v * (d / speed), 0.3).is_some())
+            };
+            let near = (0..24).map(|i| speed * 0.055 * i as f32).find(|&d| hit(d, 0.4));
+            // Ствол ещё качается, и на миг его можно потерять: расстояние до прыжка помнится.
+            self.hop = match near {
+                Some(d) if hit(d, 1.1) => None,
+                Some(d) if d < speed => Some(d),
+                _ => self.hop.map(|d| d - speed * dt).filter(|&d| d > 0.0),
+            };
+            if let Some(d) = self.hop {
+                // Толчок с таким упреждением, чтобы бревно оказалось под серединой полёта.
+                out.jump = d > speed * 0.50;
+                out.steer *= 0.3;
+                out.pitch = out.pitch.max(0.0);
+                self.jump = 0.0;
+                self.cooldown = self.cooldown.max(1.0);
+            }
+        } else {
+            self.hop = None;
+        }
         self.last = speed;
         out
     }
@@ -131,8 +197,20 @@ impl Autopilot {
             p += d * step;
             s += step;
             let body = Vec3::new(p.x, world.height(p.x, p.z) + 0.75, p.z);
-            for c in self.solid.near(body) {
+            let when = s / speed.max(3.0);
+            let near = |(c, v): &'_ (Collider, Vec3)| {
+                let (q, r) = bounds(c);
+                (q + xz(*v) * when).distance_squared(xz(body)) < (r + 2.0).powi(2)
+            };
+            let live = self.live.iter().filter(|c| near(c)).map(|(c, v)| (c, *v * when));
+            for (c, gone) in self.solid.near(body).map(|c| (c, Vec3::ZERO)).chain(live) {
+                let body = body - gone;
                 if contact(c, body, 0.75).is_some() {
+                    if low(c, body - Vec3::Y * 0.75) {
+                        // Лежащее бревно не стена: через него прыгают, но лучше его объехать.
+                        tight = tight.max(0.3 * (1.0 - s / reach));
+                        continue;
+                    }
                     return (s, tight);
                 }
                 if let Some((_, depth)) = contact(c, body, 1.9) {
@@ -177,11 +255,18 @@ impl Autopilot {
             return;
         }
         let go = self.tricks && self.cooldown < 0.0 && speed > 8.0 && clear > speed * 1.6 && !f.tumbling;
-        if go && (0..6).any(|i| lip(world, pos, dir, speed * (0.35 + 0.08 * i as f32))) {
+        // В полёте не свернуть: прямо по курсу должно быть просторно до самого приземления.
+        let open = || self.clear(world, pos, dir, speed, 0.0, speed * 2.4) == (speed * 2.4, 0.0);
+        if go && (0..6).any(|i| lip(world, pos, dir, speed * (0.35 + 0.08 * i as f32))) && open() {
             self.jump = 1e-3;
             out.jump = true;
         }
     }
+}
+
+/// Препятствие ниже прыжка; `p` точка снега под серединой пути.
+fn low(c: &Collider, p: Vec3) -> bool {
+    !matches!(c, Collider::Cylinder { .. }) && contact(c, p + Vec3::Y * 1.1, 0.3).is_none()
 }
 
 /// Перегиб на расстоянии `d`: дальше склон заметно круче, чем до него.

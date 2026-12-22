@@ -1,5 +1,6 @@
 #!/bin/sh
 # Собрать (если нужно) и запустить игру.
 cd "$(dirname "$0")" || exit 1
-[ -x target/release/luch ] || echo "Первая сборка займёт пару минут…"
-./x build --release -q -p app && exec ./target/release/luch "$@"
+bin="${CARGO_TARGET_DIR:-target}/release/luch"
+[ -x "$bin" ] || echo "Первая сборка займёт пару минут…"
+./x build --release -q -p app && exec "$bin" "$@"

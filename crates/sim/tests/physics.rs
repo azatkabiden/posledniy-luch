@@ -1,5 +1,6 @@
 mod common;
 use common::*;
+use core3d::frame::FrameState;
 use core3d::glam::Vec3;
 use core3d::rig::{BOARD_SIDECUT_RADIUS, Bone};
 use sim::{Input, Sim};
@@ -16,9 +17,9 @@ fn run(s: &mut Sim, w: &core3d::scene::World, input: Input, time: f32) -> core3d
 
 #[test]
 fn terminal_speed_matches_force_balance() {
-    for (pitch, area, name) in [(0.0, 0.62, "стоя"), (1.0, 0.36, "в приседе")] {
+    for (pitch, area, name) in [(0.0, 0.62, "стоя"), (1.0, 0.30, "в приседе")] {
         let w = plane(3000.0, 0.27);
-        let mut s = Sim::new(&w);
+        let mut s = common::hero(&w);
         s.teleport(&w, 0.02, 15.0);
         let v = run(&mut s, &w, Input { pitch, ..Default::default() }, 55.0).contact.speed;
         // g·sin = трение + воздух (плюс дополнительное сопротивление выше 25 м/с).
@@ -27,19 +28,19 @@ fn terminal_speed_matches_force_balance() {
         let (mut lo, mut hi) = (0.0f32, 60.0f32);
         for _ in 0..50 {
             let m = (lo + hi) / 2.0;
-            let drag = 0.5 * 1.05 * area / 82.0 * m * m + 0.10 * (m - 25.0).max(0.0).powi(2);
+            let drag = 0.5 * 1.05 * area / 82.0 * m * m + 0.10 * (m - 27.0).max(0.0).powi(2);
             if drag < pull { lo = m } else { hi = m }
         }
         println!("предельная скорость {name}: {v:.2} м/с, теория {lo:.2}");
         assert!((v / lo - 1.0).abs() < 0.03, "{name}: {v} против {lo}");
-        assert!(v < 29.5);
+        assert!(v < 31.5);
     }
 }
 
 /// Радиус по кривизне скорости на ровном снегу.
 fn radius(speed: f32, steer: f32) -> (f32, f32, f32, f32) {
     let w = world(600.0, 1.0, 0.0, |_, _| 0.0);
-    let mut s = Sim::new(&w);
+    let mut s = common::hero(&w);
     s.teleport(&w, 0.4, speed);
     let inp = Input { steer, ..Default::default() };
     let mut f = run(&mut s, &w, inp, 0.9);
@@ -83,7 +84,7 @@ fn fast_turn_balances_lean() {
 #[test]
 fn flight_is_ballistic() {
     let w = kicker(120.0, 2.6);
-    let mut s = Sim::new(&w);
+    let mut s = common::hero(&w);
     s.teleport(&w, 0.115, 14.0);
     let mut start: Option<(f32, Vec3)> = None;
     let mut best = 0.0f32;
@@ -112,7 +113,7 @@ fn flight_is_ballistic() {
 #[test]
 fn braking_stops_and_holds_on_slope() {
     let w = plane(900.0, 0.27);
-    let mut s = Sim::new(&w);
+    let mut s = common::hero(&w);
     s.teleport(&w, 0.1, 15.0);
     let mut t = 0.0;
     let z = s.update(&w, &Input::default(), DT).pose.pos(Bone::Board).z;
@@ -136,7 +137,7 @@ fn trees_crash_and_rider_recovers() {
     for i in -20..=20 {
         tree(&mut w, i as f32 * 1.1, 140.0, 0.3);
     }
-    let mut s = Sim::new(&w);
+    let mut s = common::hero(&w);
     s.teleport(&w, 0.1, 14.0);
     let (mut fell, mut down) = (false, 0.0);
     for _ in 0..(10.0 / DT) as usize {
@@ -153,7 +154,7 @@ fn trees_crash_and_rider_recovers() {
 fn glancing_hit_deflects_without_fall() {
     let mut w = plane(900.0, 0.25);
     tree(&mut w, 0.62, 140.0, 0.3);
-    let mut s = Sim::new(&w);
+    let mut s = common::hero(&w);
     s.teleport(&w, 0.1, 14.0);
     let mut f = s.update(&w, &Input::default(), DT);
     for _ in 0..600 {
@@ -167,7 +168,7 @@ fn glancing_hit_deflects_without_fall() {
 fn frame_rate_does_not_change_the_run() {
     let end = |dt: f32| {
         let w = rolling(700.0);
-        let mut s = Sim::new(&w);
+        let mut s = common::hero(&w);
         s.teleport(&w, 0.05, 10.0);
         let n = (12.0 / dt).round() as usize;
         let mut f = s.update(&w, &Input::default(), 0.0);
@@ -189,7 +190,7 @@ fn frame_rate_does_not_change_the_run() {
 fn spins_land_straight() {
     for steer in [0.6, 1.0, -1.0] {
         let w = kicker(120.0, 2.6);
-        let mut s = Sim::new(&w);
+        let mut s = common::hero(&w);
         s.teleport(&w, 0.115, 13.0);
         let (mut spin, mut fell) = (0.0f32, false);
         for _ in 0..(6.0 / DT) as usize {
@@ -210,7 +211,7 @@ fn spins_land_straight() {
 fn flips_land() {
     for pitch in [-1.0, 1.0] {
         let w = kicker(120.0, 3.4);
-        let mut s = Sim::new(&w);
+        let mut s = common::hero(&w);
         s.teleport(&w, 0.1, 15.0);
         let (mut flip, mut fell) = (0.0f32, false);
         for _ in 0..(7.0 / DT) as usize {
@@ -224,5 +225,54 @@ fn flips_land() {
         }
         println!("сальто {pitch}: {:.0}°, упал: {fell}", flip.to_degrees());
         assert!(!fell && flip.abs() > 6.0);
+    }
+}
+
+/// Отклик на клавишу: время до видимого наклона и до выраженной дуги, без рывков по дороге.
+#[test]
+fn controls_answer_at_once() {
+    let w = plane(900.0, 0.25);
+    let dt = 1.0 / 240.0;
+    for (speed, from, to) in [(8.0, 0.0, 1.0), (13.0, 0.0, 1.0), (13.0, 0.0, -1.0), (19.0, 0.0, -1.0), (13.0, 1.0, -1.0), (13.0, -1.0, 1.0)] {
+        let mut s = common::hero(&w);
+        s.teleport(&w, 0.1, speed);
+        let mut f = s.update(&w, &Input::default(), dt);
+        for _ in 0..(1.2 / dt) as u32 {
+            f = s.update(&w, &Input { steer: from, ..Default::default() }, dt);
+        }
+        // Наклон ног и корпуса поперёк хода, + вправо; доска отдельно.
+        let read = |f: &FrameState| {
+            let v = f.velocity.normalize();
+            let r = v.cross(Vec3::Y).normalize();
+            let tilt = |a: Vec3, b: Vec3| (b - a).dot(r).atan2((b - a).y);
+            let p = &f.pose;
+            (tilt(p.pos(Bone::Board), p.pos(Bone::Pelvis)), f.contact.edge, v.z.atan2(-v.x))
+        };
+        let (lean0, edge0, mut way) = read(&f);
+        let (mut seen, mut turned, mut lean_v, mut jerk) = (None, None, 0.0f32, 0.0f32);
+        let mut lean = lean0;
+        for i in 1..240 {
+            f = s.update(&w, &Input { steer: to, ..Default::default() }, dt);
+            let (l, e, h) = read(&f);
+            let t = i as f32 * dt * 1000.0;
+            if (e - edge0).abs() > 0.07 || (l - lean0).abs() > 0.05 {
+                seen.get_or_insert(t);
+            }
+            let rate = -(h - way) / dt * to;
+            way = h;
+            // Выраженная дуга: наклон 25° в нужную сторону и траектория заметно гнётся.
+            if l * to > 0.42 && rate.abs() > 0.2 {
+                turned.get_or_insert(t);
+            }
+            let v = (l - lean) / dt;
+            lean = l;
+            if i > 1 {
+                jerk = jerk.max((v - lean_v).abs() / dt);
+            }
+            lean_v = v;
+        }
+        println!("{speed} м/с, руль {from}->{to}: видно через {seen:.0?} мс, дуга через {turned:.0?} мс, ускорение наклона {jerk:.0} рад/с²");
+        let limit = if from == 0.0 { 350.0 } else { 520.0 };
+        assert!(seen.unwrap() <= 80.0 && turned.unwrap() <= limit && jerk < 150.0);
     }
 }

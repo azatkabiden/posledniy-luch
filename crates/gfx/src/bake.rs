@@ -134,6 +134,10 @@ pub fn impostors(gpu: &Gpu, libs: &Libraries, vb: &Buffer, ib: &Buffer, atlas: &
         }
         d.setUsage(usage);
         d.setStorageMode(MTLStorageMode::Private);
+        // Аппаратное сжатие вдвое: снимки деревьев видны издалека и мелко. На M1 его нет, там останется полный размер.
+        if gpu.device.supportsFamily(MTLGPUFamily::Apple8) {
+            d.setCompressionType(MTLTextureCompressionType::Lossy);
+        }
         gpu.device.newTextureWithDescriptor(&d).unwrap()
     };
     let usage = MTLTextureUsage::ShaderRead | MTLTextureUsage::RenderTarget;
@@ -200,13 +204,15 @@ pub fn impostors(gpu: &Gpu, libs: &Libraries, vb: &Buffer, ib: &Buffer, atlas: &
     Impostors { color, normal, boxes: trees.iter().map(|t| t.1).collect() }
 }
 
+pub fn horizon_pso(gpu: &Gpu, libs: &Libraries) -> RenderPso {
+    pipelines::render(gpu, libs, BAKE, "treeshadow_vs", Some("treeshadow_fs"), &[], Pass::Horizon)
+}
 /// Карта теней деревьев для снега за каскадами: tan угла места крон в сторону солнца.
 /// Азимут солнца в игре постоянен, поэтому карта верна для всего заката сразу.
-pub fn tree_horizon(gpu: &Gpu, libs: &Libraries, w: &World, near_h: &Texture) -> (Texture, Vec4, Vec4) {
+pub fn tree_horizon(gpu: &Gpu, pso: &RenderPso, w: &World, near_h: &Texture) -> (Texture, Vec4, Vec4) {
     let g = &w.near;
     let (tw, th) = (g.w, g.h);
     let t = gpu.texture(MTLPixelFormat::R16Float, tw, th, MTLTextureUsage::ShaderRead | MTLTextureUsage::RenderTarget, MTLStorageMode::Private, false);
-    let pso = pipelines::render(gpu, libs, BAKE, "treeshadow_vs", Some("treeshadow_fs"), &[], Pass::Horizon);
     let trees: Vec<Vec4> = w.trees.iter().map(|t| t.pos.extend(t.height)).collect();
     let (gu, su) = grid_u(g);
     let az = core3d::atmosphere::sun_azimuth();
@@ -221,7 +227,7 @@ pub fn tree_horizon(gpu: &Gpu, libs: &Libraries, w: &World, near_h: &Texture) ->
     let e = cb.renderCommandEncoderWithDescriptor(&rp).unwrap();
     if !trees.is_empty() {
         let tb = gpu.buffer(&trees);
-        e.setRenderPipelineState(&pso);
+        e.setRenderPipelineState(pso);
         crate::set_vertex_bytes(&e, &u, 1);
         crate::set_vertex_bytes(&e, &0.20f32, 2);
         crate::set_fragment_bytes(&e, &u, 1);

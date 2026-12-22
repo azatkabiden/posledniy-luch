@@ -21,6 +21,10 @@ pub struct Vertex {
 
 pub const FLAG_ALPHA_TEST: u8 = 1;
 pub const FLAG_TWO_SIDED: u8 = 2;
+/// Прозрачное стекло: рисуется после непрозрачного, глубину не пишет, тень не бросает.
+/// albedo = оттенок и доля поглощения (1 = чистое), roughness = иней/грязь, отражение неба по Френелю.
+/// Треугольники стекла целиком помечены этим флагом.
+pub const FLAG_GLASS: u8 = 4;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Material {

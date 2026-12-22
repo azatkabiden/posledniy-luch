@@ -1,8 +1,10 @@
 //! Сцена для проверки: маленький мир и райдер, который едет по сценарию. Общая для тестов и примера.
 #![allow(dead_code)]
+use core3d::actors::*;
 use core3d::frame::{BoardContact, Camera, FrameState};
 use core3d::glam::{Mat4, Quat, Vec2, Vec3};
 use core3d::grid::Grid;
+use core3d::level::*;
 use core3d::rig::{Bone, RiderPose};
 use core3d::scene::*;
 
@@ -85,11 +87,12 @@ pub struct Moment {
     pub air: f32,
     pub lift: f32,
     pub impact: f32,
+    pub crash: f32,
     pub tumbling: bool,
 }
 impl Default for Moment {
     fn default() -> Self {
-        Self { speed: 12.0, edge: 0.0, skid: 0.0, load: 1.0, depth: 0.12, groomed: 0.0, powder: 0.65, air: 0.0, lift: 0.0, impact: 0.0, tumbling: false }
+        Self { speed: 12.0, edge: 0.0, skid: 0.0, load: 1.0, depth: 0.12, groomed: 0.0, powder: 0.65, air: 0.0, lift: 0.0, impact: 0.0, crash: 0.0, tumbling: false }
     }
 }
 
@@ -114,7 +117,7 @@ pub fn frame(m: &Moment, t: f32, dt: f32, x: f32, z: f32, tod: f32) -> FrameStat
         pose,
         velocity,
         contact: BoardContact {
-            grounded: m.air <= 0.0, tail: pos - fwd * 0.6, nose: pos + fwd * 0.6, edge: m.edge, skid: m.skid, speed: m.speed, depth: m.depth, load: m.load, impact: m.impact,
+            grounded: m.air <= 0.0, tail: pos - fwd * 0.6, nose: pos + fwd * 0.6, edge: m.edge, skid: m.skid, speed: m.speed, depth: m.depth, load: m.load, impact: m.impact, crash: m.crash,
             groomed: m.groomed, powder: m.powder,
         },
         tumbling: m.tumbling,
@@ -152,4 +155,50 @@ pub fn descent(t: f32) -> Moment {
         m.speed *= (t - 34.0) / 4.0;
     }
     m
+}
+
+/// Никого на сцене.
+pub fn nobody() -> Actors {
+    Actors::default()
+}
+fn bump(a: f32, b: f32, t: f32) -> bool {
+    (a..b).contains(&t)
+}
+/// Медведь в галопе в `gap` метрах позади; `roar` в этом кадре.
+pub fn bear(t: f32, dt: f32, x: f32, z: f32, gap: f32, threat: f32, speed: f32, roar: bool) -> Bear {
+    let pos = Vec3::new(x + 1.6 * (t * 0.7).sin(), slope(z - gap), z - gap);
+    let turn = |s: f32| (s * (1.4 + 0.075 * speed)).rem_euclid(1.0);
+    let mut steps = 0;
+    for (paw, at) in [0.10, 0.22, 0.55, 0.66].into_iter().enumerate() {
+        if turn(t - dt) < at && turn(t) >= at {
+            steps |= 1 << paw;
+        }
+    }
+    Bear { bones: [Mat4::IDENTITY; BEAR_BONES], pos, vel: Vec3::new(0.0, -0.25, 1.0) * speed, gap, threat, steps, roar }
+}
+/// Сосна падает: трогается в `at`, ложится через `FALL` секунд.
+pub const FALL: f32 = 2.6;
+pub fn pine(index: u16, base: Vec3, dir: Vec3, height: f32, at: f32, t: f32, dt: f32) -> FallingTree {
+    let k = ((t - at) / FALL).clamp(0.0, 1.0);
+    // Наклон растёт почти по экспоненте, как у настоящего обратного маятника.
+    let angle = |k: f32| 1.5 * ((4.0 * k).exp() - 1.0) / (4f32.exp() - 1.0);
+    let spin = if bump(at, at + FALL, t) { (angle(k) - angle((k - dt / FALL).max(0.0))) / dt } else { 0.0 };
+    let q = Quat::from_axis_angle(Vec3::Y.cross(dir).normalize(), angle(k));
+    let landed = t - dt < at + FALL && t >= at + FALL;
+    FallingTree {
+        index, transform: Mat4::from_scale_rotation_translation(Vec3::splat(height), q, base), spin, impact: if landed { 13.0 } else { 0.0 }, at: base + dir * height * 0.7,
+        crack: t - dt < at && t >= at,
+    }
+}
+pub fn avalanche(z: f32, gap: f32, height: f32, speed: f32, threat: f32) -> Avalanche {
+    Avalanche { front: Vec3::new(0.0, slope(z - gap), z - gap), dir: Vec3::new(0.0, -0.24, 0.97), half_width: 40.0, height, speed, gap, threat }
+}
+pub fn moving(prop: StageProp, p: Vec3, vel: Vec3) -> MovingProp {
+    MovingProp { prop, transform: Mat4::from_translation(p), vel }
+}
+pub fn on(x: f32, z: f32) -> Vec3 {
+    Vec3::new(x, slope(z), z)
+}
+pub fn level(id: LevelId, stage: &[(StageProp, f32, f32)]) -> LevelData {
+    LevelData { id, stage: stage.iter().map(|(kind, x, z)| StageInstance { kind: *kind, pos: on(*x, *z), yaw: 0.0, scale: 1.0, lamp_dir: Vec3::Y, lamp: 0.0 }).collect(), ..Default::default() }
 }

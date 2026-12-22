@@ -23,3 +23,44 @@ pub const ROCK_RADIUS: [f32; 3] = [1.0, 1.0, 1.0];
 pub const LOG_HALF_LEN: f32 = 2.5;
 pub const LOG_RADIUS: f32 = 0.24;
 pub const POST_RADIUS: f32 = 0.055;
+
+// --- Предметы уровней истории, по готовым моделям. Начало координат на снегу, лицо в −Z, +Z по ходу спуска. ---
+
+/// Ворота: столбы с каменными башмаками на x = ±4.78, фонари внутри пролёта.
+pub const GATE_HALF: f32 = 4.78;
+pub const GATE_POST: f32 = 0.45;
+pub const GATE_LAMP: Vec3 = Vec3::new(3.3, 3.32, 0.0);
+/// Цех: сруб 10 × 18 м, конёк 8 м вдоль Z, насквозь проезд 5.2 × 4.15 м. Едут внутри, а не по крыше.
+pub const HALL: Vec3 = Vec3::new(5.0, 8.0, 9.0);
+pub const HALL_PASS: f32 = 2.6;
+pub const HALL_LINTEL: f32 = 4.15;
+/// Лампы под затяжками, по краям проезда.
+pub const HALL_LAMP: Vec3 = Vec3::new(2.9, 3.80, 6.8);
+/// Уклон снега под цехом: дом стоит ровно, поэтому склон под ним выположен в террасу.
+pub const HALL_SLOPE: f32 = 0.10;
+/// Навес на столбах: x, верх конька, половина конька по z. Под ним штабели, насквозь не проехать.
+pub const SHED: Vec3 = Vec3::new(2.75, 4.2, 4.8);
+pub const SHED_EAVE: f32 = 2.5;
+pub const SHED_LAMP: f32 = 2.4;
+/// Навес с заездом на конёк врыт в склон: иначе сугроб перед ним был бы горой.
+pub const SHED_SUNK: f32 = 1.0;
+/// Штабель: брёвна вдоль X.
+pub const STACK: Vec3 = Vec3::new(2.6, 1.03, 1.6);
+/// Ледяная глыба при scale = 1: половины габаритов.
+pub const ICE: Vec3 = Vec3::new(1.0, 0.72, 0.95);
+/// Костёр контрольной точки: пламя на этой высоте.
+pub const BEACON_FIRE: f32 = 1.25;
+pub const BEACON_RADIUS: f32 = 0.5;
+/// Берлога: груда валунов, половины габаритов и середина груды; лаз в сторону −Z.
+pub const DEN: Vec3 = Vec3::new(3.1, 1.15, 2.4);
+pub const DEN_BACK: f32 = 0.8;
+pub const SNOWGUN_RADIUS: f32 = 0.6;
+/// Ратрак и сани: половины корпуса, ход в +Z.
+pub const GROOMER: Vec3 = Vec3::new(2.1, 1.45, 3.4);
+pub const SLEIGH: Vec3 = Vec3::new(0.8, 0.8, 1.7);
+/// Верёвочный мост: начало координат в середине, настил вдоль Z, концы на y = 0, середина провисает.
+/// Береговые столбы на x = ±1.1.
+pub const ROPE_HALF: f32 = 8.0;
+pub const ROPE_SAG: f32 = 0.45;
+pub const ROPE_WIDTH: f32 = 1.6;
+pub const ROPE_POST: Vec3 = Vec3::new(1.1, 1.42, 8.22);

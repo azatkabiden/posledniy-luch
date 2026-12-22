@@ -1,44 +1,7 @@
-//! Звуки мира с местом в пространстве: костёр, камины, колокол, фонари, подъёмник, собака, ручей.
+//! Звуки мира с местом в пространстве: костёр, камины, колокол, фонари, подъёмник, ручей.
 use crate::dsp::*;
 use crate::link::*;
-
-/// Панорама, расстояние, воздух и тень головы для одного источника.
-struct Spot {
-    g: [Glide; 2],
-    send: Glide,
-    cut: Glide,
-    air: [Lp1; 2],
-}
-impl Spot {
-    fn new() -> Self {
-        let g = || Glide::new(0.0, 0.09, 0.09);
-        Self { g: [g(), g()], send: g(), cut: Glide::new(4000.0, 0.09, 0.09), air: [Lp1::hz(4000.0); 2] }
-    }
-    fn audible(&self, s: &Source) -> bool {
-        s.gain > 2e-4 || self.g[0].v + self.g[1].v > 2e-5
-    }
-    fn mix(&mut self, x: &Buf, s: &Source, level: f32, wet: f32, out: [&mut Buf; 2], send: [&mut Buf; 2]) {
-        let (l, r) = pan(s.pan * 0.85);
-        let gl = self.g[0].to(l * s.gain * level);
-        let gr = self.g[1].to(r * s.gain * level);
-        // Отражённый звук гаснет с расстоянием медленнее прямого: по этому ухо и слышит даль.
-        let ws = self.send.to(s.gain.max(0.0).powf(0.7) * level * wet);
-        let cut = self.cut.to(14_000.0 / (1.0 + s.dist / 70.0) * (1.0 - 0.45 * s.rear)).end();
-        self.air[0].set(cut * (1.0 - 0.4 * s.pan.max(0.0)));
-        self.air[1].set(cut * (1.0 + 0.4 * s.pan.min(0.0)));
-        let [ol, or] = out;
-        let [sl, sr] = send;
-        for i in 0..BLOCK {
-            let a = self.air[0].lp(x[i]);
-            let b = self.air[1].lp(x[i]);
-            ol[i] += a * gl.at(i);
-            or[i] += b * gr.at(i);
-            let w = (a + b) * 0.5 * ws.at(i);
-            sl[i] += w;
-            sr[i] += w;
-        }
-    }
-}
+use crate::spot::Spot;
 
 struct Fire {
     rng: Rng,
@@ -64,7 +27,7 @@ impl Fire {
         if self.rng.chance(rate) {
             let u = self.rng.unit();
             let big = u > 0.93;
-            let hz = if big { self.rng.range(380.0, 700.0) } else { self.rng.range(800.0, 2700.0) };
+            let hz = if big { self.rng.range(380.0, 700.0) } else { self.rng.range(520.0, 1500.0) };
             let c = &mut self.crack[self.next];
             if c.1 < 0.01 {
                 c.0.set(hz, 1.8);
@@ -75,7 +38,7 @@ impl Fire {
         }
         for o in out.iter_mut() {
             let w = self.rng.white();
-            let mut x = (self.low[0].bp(w) * 0.36 + self.low[1].bp(w) * 0.12) * f * 0.24;
+            let mut x = (self.low[0].bp(w) * 0.36 + self.low[1].bp(w) * 0.12) * f * 0.17;
             for c in &mut self.crack {
                 x += c.0.bp(w * c.1);
                 c.1 *= c.2;
@@ -86,7 +49,7 @@ impl Fire {
 }
 
 /// Скрип металла или дерева: прилипание и срыв через резонансы.
-struct Creak {
+pub struct Creak {
     rng: Rng,
     wait: f32,
     t: f32,
@@ -100,12 +63,12 @@ struct Creak {
     every: (f32, f32),
 }
 impl Creak {
-    fn new(seed: u32, body: [f32; 3], every: (f32, f32)) -> Self {
+    pub fn new(seed: u32, body: [f32; 3], every: (f32, f32)) -> Self {
         let mut rng = Rng::new(seed);
         let wait = rng.range(1.0, every.1);
         Self { rng, wait, t: 1.0, len: 1.0, hz: 100.0, bend: 0.0, phase: 0.0, pulse: 0.0, body: body.map(|f| Svf::new(f, 9.0)), lp: Lp1::hz(1400.0), every }
     }
-    fn run(&mut self, out: &mut Buf, base: f32) {
+    pub fn run(&mut self, out: &mut Buf, base: f32) {
         if self.t >= 1.0 {
             self.wait -= DT;
             if self.wait <= 0.0 {
@@ -129,47 +92,6 @@ impl Creak {
                 x = self.lp.lp(self.pulse) * e * e;
             }
             *o = self.body[0].bp(x) + 0.6 * self.body[1].bp(x) + 0.3 * self.body[2].bp(x);
-        }
-    }
-}
-
-/// Два-три глухих «вуф» издалека.
-struct Dog {
-    rng: Rng,
-    wait: f32,
-    left: u32,
-    t: f32,
-    pitch: f32,
-    phase: f32,
-    form: [Svf; 2],
-    lp: Lp1,
-}
-impl Dog {
-    fn run(&mut self, out: &mut Buf) {
-        if self.t >= 1.0 {
-            self.wait -= DT;
-            if self.wait <= 0.0 {
-                self.t = 0.0;
-                if self.left == 0 {
-                    self.left = 1 + (self.rng.unit() * 3.0) as u32;
-                    self.pitch = self.rng.range(230.0, 260.0);
-                }
-                self.left -= 1;
-                self.wait = if self.left > 0 { self.rng.range(0.22, 0.5) } else { self.rng.range(45.0, 110.0) };
-            }
-        }
-        for o in out.iter_mut() {
-            let mut x = 0.0;
-            if self.t < 1.0 {
-                self.t += 1.0 / (0.17 * SR);
-                let t = self.t.min(1.0);
-                let e = step(0.0, 0.12, t) * (1.0 - t).powi(2);
-                let bow = sin_turn((t * 1.3).min(1.0) * 0.5);
-                self.phase = (self.phase + self.pitch * (0.8 + 0.7 * bow) / SR).fract();
-                let saw = soft(3.0 * sin_turn(self.phase) + 1.2 * sin_turn(self.phase * 2.0));
-                x = (saw * 0.8 + self.rng.white() * 0.35) * e;
-            }
-            *o = self.lp.lp(self.form[0].bp(x) + 0.5 * self.form[1].bp(x));
         }
     }
 }
@@ -218,7 +140,6 @@ pub struct Village {
     clack: Modes<3>,
     clack_t: f32,
     hum: ([Pink; 2], [Svf; 3], [Drift; 3], Rng),
-    dog: Dog,
     brook: Brook,
     pub mask: u32,
 }
@@ -238,7 +159,6 @@ impl Village {
             clack,
             clack_t: 2.0,
             hum: ([Pink::default(), Pink::default()], [Svf::new(170.0, 1.0), Svf::new(340.0, 2.0), Svf::new(520.0, 2.4)], [Drift::new(131, 0.3), Drift::new(132, 3.6), Drift::new(133, 4.7)], Rng::new(134)),
-            dog: Dog { rng: Rng::new(141), wait: 14.0, left: 0, t: 1.0, pitch: 240.0, phase: 0.0, form: [Svf::new(520.0, 2.2), Svf::new(980.0, 2.6)], lp: Lp1::hz(850.0) },
             brook: Brook { rng: Rng::new(151), bub: [(0.0, 0.0, 0.0, 0.0); 10], wash: Svf::new(700.0, 0.5) },
             mask: !0,
         }
@@ -257,7 +177,7 @@ impl Village {
         }
         if on(&self.spots, self.mask, FIRE) {
             self.fire[0].run(&mut x);
-            place!(FIRE, 6.0, 0.08);
+            place!(FIRE, 4.2, 0.08);
         }
         if on(&self.spots, self.mask, HEARTH) {
             self.fire[1].run(&mut x);
@@ -316,11 +236,7 @@ impl Village {
                 let p = self.hum.0[0].tick(self.hum.3.white());
                 *o = self.hum.1[0].bp(p) * (0.8 + 0.2 * d[0]) + self.hum.1[1].bp(p) * 0.45 * a + self.hum.1[2].bp(p) * 0.28 * b;
             }
-            place!(HUM, 0.62 * evening, 0.5);
-        }
-        if evening > 0.5 && on(&self.spots, self.mask, DOG) {
-            self.dog.run(&mut x);
-            place!(DOG, 0.19, 1.4);
+            place!(HUM, 0.17 * evening, 0.5);
         }
         if on(&self.spots, self.mask, BROOK) {
             let b = &mut self.brook;

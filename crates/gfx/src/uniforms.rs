@@ -1,7 +1,10 @@
 //! Данные рендера, общие для его шейдеров. Раскладка повторяет `struct Scene` в scene.metal.
 use bytemuck::{Pod, Zeroable};
 use core3d::atmosphere::Atmosphere;
-use glam::{Vec2, Vec3, Vec4};
+use glam::{Mat4, Vec2, Vec3, Vec4};
+
+/// Под сколькими ближайшими перилами темнеет снег.
+pub const SHADED_RAILS: usize = 3;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -29,6 +32,17 @@ pub struct Scene {
     pub groom: Vec4,
     pub vol_size: Vec4,
     pub extra: Vec4,
+    pub near_half: Vec4,
+    pub far_half: Vec4,
+    pub far_range: Vec4,
+    /// Море облаков: высота верха, сила, размах волн, толщина края.
+    pub clouds: Vec4,
+    /// Медведь: место на снегу, w = есть ли он.
+    pub bear: Vec4,
+    /// Лавина: фронт и полуширина; направление и высота; сила.
+    pub slide: [Vec4; 3],
+    /// Ближайшие перила для затенения снега под ними: концы в плане; прогиб дуги вбок, полуширина, сила.
+    pub rails: [Vec4; 2 * SHADED_RAILS],
 }
 
 #[repr(C)]
@@ -41,7 +55,12 @@ pub struct PostU {
     pub size: Vec2,
     pub uv_scale: Vec2,
     pub frame: f32,
-    pub pad: [f32; 3],
+    /// Цвет лучей сквозь деревья, уже с силой.
+    pub rays: [f32; 3],
+    /// Размытие скорости: xy точка схода, z сила, w отношение сторон.
+    pub blur: Vec4,
+    /// Райдер на экране: xy середина, zw обратные полуоси. Он всегда резкий.
+    pub hero: Vec4,
 }
 
 #[repr(C)]
@@ -52,7 +71,9 @@ pub struct TaaU {
     pub jitter: Vec2,
     pub uv_scale: Vec2,
     pub reset: f32,
-    pub pad: [f32; 3],
+    pub frame: f32,
+    pub pad: [f32; 2],
+    pub back: Mat4,
 }
 
 fn sstep(a: f32, b: f32, x: f32) -> f32 {
@@ -124,5 +145,26 @@ mod tests {
         let sh = sky_sh(&Atmosphere::at(0.0), 0.0);
         let up: f32 = basis(Vec3::Y).iter().zip(&sh).map(|(b, c)| b * c.z).sum();
         assert!(up > 0.2 && up < 1.2, "синий свет сверху {up}");
+    }
+}
+
+/// Поток воздуха вокруг райдера для трепета одежды (Cloth в mesh.metal).
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub struct ClothU {
+    /// Куда дует относительно райдера, w сила 0..1.
+    pub flow: Vec4,
+    /// Таз, w фаза волны в периодах основной частоты.
+    pub root: Vec4,
+}
+impl ClothU {
+    /// Фаза копится по кадрам: частота зависит от скорости, и умножение на время давало бы скачки при каждом её изменении.
+    pub fn next(prev: Option<&Self>, air: Vec3, pelvis: Vec3, dt: f32) -> Self {
+        let v = air.length();
+        let force = ((v - 0.8) / 14.2).clamp(0.0, 1.0).powf(1.3);
+        let phase = prev.map_or(0.0, |p| p.root.w) + dt.clamp(0.0, 0.1) * (1.6 + 2.6 * (v / 15.0).min(1.2));
+        // На месте направление ветра ничего не значит, а делить на ноль нельзя.
+        let dir = if v > 0.05 { air / v } else { Vec3::Z };
+        Self { flow: dir.extend(force), root: pelvis.extend(phase % 8.0) }
     }
 }

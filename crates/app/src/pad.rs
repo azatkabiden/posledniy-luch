@@ -40,14 +40,15 @@ impl PadReader {
                 b: g.buttonB().isPressed(),
                 x: g.buttonX().isPressed(),
                 y: g.buttonY().isPressed(),
+                bumpers: [g.leftShoulder().isPressed(), g.rightShoulder().isPressed()],
                 menu: g.buttonMenu().isPressed(),
                 dpad: stick(&g.dpad()),
             }
         }
     }
 
-    /// `None` на паузе и в меню: вибрации нет.
-    pub fn feel(&mut self, s: Option<&FrameState>, dt: f32) {
+    /// `None` на паузе и в меню: вибрации нет. Второе в паре это дрожь земли 0..1.
+    pub fn feel(&mut self, s: Option<(&FrameState, f32)>, dt: f32) {
         if let Some(r) = &mut self.rumble {
             r.update(s, dt);
         }
@@ -83,15 +84,16 @@ impl Rumble {
             Some(Self { _engine: engine, player, level: 0.0, sent: -1.0, wait: 0.0, knock: 0.0, playing: false, age: 0.0 })
         }
     }
-    fn update(&mut self, s: Option<&FrameState>, dt: f32) {
+    fn update(&mut self, s: Option<(&FrameState, f32)>, dt: f32) {
         let mut want = 0.0;
-        if let Some(s) = s {
+        if let Some((s, ground)) = s {
             let c = &s.contact;
             if c.grounded {
                 // Шорох снега чуть слышен рукой, соскальзывание заметнее, приземление это короткий толчок.
                 want = (c.speed * 0.0035 + c.skid.abs() * 0.045 + c.edge.abs() * c.load * 0.05).min(0.38);
                 self.knock = self.knock.max((c.impact * 0.10).min(0.8));
             }
+            want = (want + ground * 0.5).min(0.7);
         }
         self.knock *= (-dt * 9.0).exp();
         self.level += (want - self.level) * (1.0 - (-dt * 14.0).exp());

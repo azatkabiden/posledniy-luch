@@ -1,10 +1,15 @@
-//! Генеративная музыка: выбирает тему по времени суток, фразы и вариации по случаю, и играет живыми руками.
+//! Генеративный зимний lo-fi: выбирает тему по времени суток или уровню, собирает аранжировку восьмитактами
+//! (вход, снятие и возврат барабанов, ответы, заполнения) и играет её ленивыми живыми руками.
+//! Погони, спасение и финиш живут в `scenes`, рисунок отдельных партий в `parts`.
+mod parts;
+mod scenes;
 pub mod score;
 pub mod voices;
 
 use crate::dsp::*;
-use crate::link::Controls;
+use crate::link::{self, Controls};
 use crate::reverb::Fdn;
+use scenes::Scene;
 use score::*;
 use voices::*;
 
@@ -26,62 +31,102 @@ impl std::fmt::Debug for Chord {
 }
 
 #[derive(Clone, Copy)]
-struct Cue {
+struct Due {
     wait: f32,
     inst: Inst,
     midi: u8,
     vel: f32,
     dur: f32,
+    ch: Chord,
 }
 
-/// Чем занята текущая восьмитактовая (или четырёхтактовая) фраза.
-#[derive(Clone, Copy, Default)]
+/// Сколько барабанов играет.
+#[derive(Clone, Copy, Default, PartialEq, PartialOrd, Debug)]
+enum Kit {
+    /// Только воздух, аккорды и шкатулка.
+    #[default]
+    Out,
+    /// Бочка вполсилы и обод вместо малого.
+    Soft,
+    Full,
+}
+
+/// Чем занят текущий восьмитакт.
+#[derive(Clone, Copy)]
 struct Plan {
     section: usize,
-    /// Номер фразы; `None` это пауза мелодии: слышны только аккорды и воздух.
+    /// Номер фразы; `None` это пауза мелодии: слышны бит, аккорды и короткие ответы.
     phrase: Option<usize>,
-    /// Пропустить часть проходящих нот.
-    thin: bool,
+    lead: Inst,
+    /// Мелодию удваивает шкатулка.
+    double: bool,
     /// Перенести хвост фразы на октаву.
     lift: bool,
-    /// Ответ калимбы или шкатулки эхом.
-    echo: bool,
-    /// Форшлаги.
-    grace: bool,
-    /// Второй инструмент ведёт мелодию.
-    lead: bool,
-    /// Камерный проход: щётки молчат, аккомпанемент прозрачнее. Долгой езде нужны просветы.
-    hush: bool,
+    /// Барабаны до такта `enter` и начиная с него.
+    kit: [Kit; 2],
+    enter: usize,
+    kick: usize,
+    comp: [usize; 2],
+    /// Аккорды берёт войлочное пианино вместо электро.
+    felt: bool,
+    fill: u32,
+    /// Первые два такта темы без барабанов.
+    intro: bool,
 }
 
 pub struct Music {
     rng: Rng,
     band: Band,
     hall: Fdn,
-    cues: [Cue; 128],
+    cues: [Due; 160],
     count: usize,
     theme: usize,
     bar: usize,
     pass: usize,
     plan: Plan,
     last_phrase: [usize; 2],
-    rested: bool,
     /// Секунд до следующего такта.
     left: f32,
     tempo: Drift,
     tod: f32,
     speed: f32,
-    flight: f32,
-    beats: u32,
+    /// Уверенная езда 0..1: бит плотнее и светлее.
+    ride: f32,
+    /// Лента: медленная волна, дрожь и случайный увод.
     tape: [Delay; 2],
     wow: [f32; 2],
+    sway: Drift,
     wow_at: f32,
     warm: [[Lp1; 2]; 2],
+    /// Ленточное эхо на колокольчиках и щипке.
+    echo: [Delay; 2],
+    echo_lp: [Lp1; 2],
+    echo_at: f32,
     dust: (Pink, Svf, f32, f32),
-    vintage: Glide,
     muffle: Glide,
     lp: [Svf; 2],
+    /// Барабаны идут через свой фильтр: в полёте он закрывается.
+    skins: Glide,
+    drum_lp: [Svf; 2],
     level: Glide,
+    /// Уровень истории (`LevelId` числом), 0 свободный спуск.
+    stage: u8,
+    scene: Scene,
+    next: Option<Scene>,
+    /// Кто сейчас гонится и сколько секунд как отстал.
+    chaser: Option<Scene>,
+    calm_for: f32,
+    /// Накал погони 0..1: близость и скорость.
+    heat: f32,
+    /// Доля и такт, с.
+    beat: f32,
+    len: f32,
+    show: bool,
+    /// Полёт: музыка задерживает дыхание.
+    hold: Glide,
+    riff: (u32, f32),
+    /// Аккорд, который звучит сейчас.
+    pub now: Chord,
     /// В этом блоке начался такт на тоническом аккорде.
     pub tonic: bool,
     pub clock: f64,
@@ -91,33 +136,49 @@ pub struct Music {
 
 impl Music {
     pub fn new(seed: u32) -> Self {
+        let now = THEMES[0].sections[0].chords[0];
         Self {
             rng: Rng::new(seed),
             band: Band::new(),
             hall: Fdn::new(1.12),
-            cues: [Cue { wait: 0.0, inst: Inst::Piano, midi: 0, vel: 0.0, dur: 0.0 }; 128],
+            cues: [Due { wait: 0.0, inst: Inst::Piano, midi: 0, vel: 0.0, dur: 0.0, ch: now }; 160],
             count: 0,
             theme: usize::MAX,
             bar: 0,
             pass: 0,
-            plan: Plan::default(),
+            plan: Plan { section: 0, phrase: None, lead: Inst::Piano, double: false, lift: false, kit: [Kit::Out; 2], enter: 0, kick: 0, comp: [0; 2], felt: false, fill: 0, intro: false },
             last_phrase: [usize::MAX; 2],
-            rested: true,
-            left: 1.2,
+            left: 0.8,
             tempo: Drift::new(seed + 1, 0.08),
             tod: 0.0,
             speed: 0.0,
-            flight: 0.0,
-            beats: 0,
+            ride: 0.0,
             tape: [Delay::new(1024), Delay::new(1024)],
             wow: [0.0; 2],
-            wow_at: 60.0,
-            warm: [[Lp1::hz(9000.0); 2]; 2],
-            dust: (Pink::default(), Svf::new(1700.0, 1.2), 0.0, 0.0),
-            vintage: Glide::new(0.0, 3.0, 3.0),
-            muffle: Glide::new(18_000.0, 0.7, 0.28),
+            sway: Drift::new(seed + 2, 0.23),
+            wow_at: 80.0,
+            warm: [[Lp1::hz(8600.0), Lp1::hz(10_500.0)]; 2],
+            echo: [Delay::new(48_000), Delay::new(48_000)],
+            echo_lp: [Lp1::hz(1500.0), Lp1::hz(1300.0)],
+            echo_at: 27_000.0,
+            dust: (Pink::default(), Svf::new(1500.0, 0.8), 0.0, 0.0),
+            muffle: Glide::new(9000.0, 0.7, 0.28),
             lp: [Svf::new(18_000.0, 0.6); 2],
+            skins: Glide::new(1.0, 0.045, 0.16),
+            drum_lp: [Svf::new(6000.0, 0.6); 2],
             level: Glide::new(0.0, 0.5, 0.3),
+            stage: 0,
+            scene: Scene::Calm,
+            next: None,
+            chaser: None,
+            calm_for: 9.0,
+            heat: 0.0,
+            beat: 0.8,
+            len: 3.2,
+            show: false,
+            hold: Glide::new(0.0, 0.20, 0.05),
+            riff: (0, 9.0),
+            now,
             tonic: false,
             clock: 0.0,
             log: Vec::new(),
@@ -125,316 +186,162 @@ impl Music {
     }
 
     /// Тема по времени суток, с запасом на границах: туда-обратно темы не дёргаются.
+    /// В истории у каждого уровня тема своя.
     fn wanted(&self, tod: f32) -> usize {
+        if self.stage > 0 {
+            return [RIDGE, RIDGE, GLADE, DUSK, MILL, LANTERNS][(self.stage as usize).min(5)];
+        }
         const EDGE: [f32; 3] = [0.22, 0.47, 0.64];
         let raw = |t: f32| EDGE.iter().filter(|e| t >= **e).count();
         if self.theme > 3 || raw(tod - 0.012) > self.theme || raw(tod + 0.012) < self.theme { raw(tod) } else { self.theme }
     }
 
-    fn cue(&mut self, wait: f32, inst: Inst, midi: u8, vel: f32, dur: f32) {
+    fn due(&mut self, wait: f32, inst: Inst, midi: u8, vel: f32, dur: f32) {
         if self.count < self.cues.len() {
-            self.cues[self.count] = Cue { wait: wait.max(0.0), inst, midi, vel: vel.clamp(0.02, 1.0), dur: dur.max(0.04) };
+            self.cues[self.count] = Due { wait: wait.max(0.0), inst, midi, vel: vel.clamp(0.02, 1.0), dur: dur.max(0.04), ch: self.now };
             self.count += 1;
         }
     }
 
-    fn plan(&mut self, first: bool) {
-        // Форма A A' B A'': припев приходит, когда к теме привыкли.
-        let section = if self.pass % 4 == 2 { 1 } else { 0 };
-        let n = THEMES[self.theme].sections[section].phrases.len();
-        let rest = match self.theme {
-            RIDGE => 0.34,
-            LANTERNS => 0.14,
-            _ => 0.24,
+    /// Секунды от начала такта до доли `at`: слабые восьмые и шестнадцатые оттянуты, бит качается.
+    fn feel(&self, at: f32) -> f32 {
+        let (e, s) = THEMES[self.theme.min(7)].style.swing;
+        let x = at.fract() * 4.0;
+        let k = (x as usize).min(3);
+        let p = [0.0, e * s, e, e + (1.0 - e) * s, 1.0];
+        (at.floor() + lerp(p[k], p[k + 1], x - k as f32)) * self.beat
+    }
+    /// Нота на доле `at`, оттянутая на `lay` мс и сыгранная с неточностью до `ms`.
+    fn play(&mut self, at: f32, lay: f32, ms: f32, inst: Inst, midi: u8, vel: f32, dur: f32) {
+        let t = self.feel(at) + 0.012 + (lay + ms * self.rng.human()) * 0.001;
+        let v = vel * (1.0 + 0.08 * self.rng.human());
+        self.due(t, inst, midi, v, dur * self.beat);
+    }
+
+    /// Собрать следующий восьмитакт.
+    fn plan(&mut self) {
+        // Большая форма длиннее трёх минут: барабаны приходят, уходят и возвращаются, мелодия отдыхает, припев не стоит на одном месте.
+        use Kit::*;
+        let chase = matches!(self.scene, Scene::Hunt | Scene::Slide);
+        let first = self.pass == 0;
+        let (section, kit, enter, rest) = if chase {
+            match self.pass % 5 {
+                0 => (0, [Full, Full], 0, false),
+                1 => (1, [Full, Full], 0, false),
+                2 => (0, [Full, Full], 0, true),
+                3 => (0, [Soft, Full], 2, false),
+                _ => (1, [Full, Full], 0, false),
+            }
+        } else {
+            match if first { 0 } else { (self.pass - 1) % 8 + 1 } {
+                0 => (0, [Soft, Full], 4, false),
+                1 => (0, [Full, Full], 0, false),
+                2 => (1, [Full, Full], 0, false),
+                3 => (0, [Full, Full], 0, true),
+                4 => (0, [Out, Full], 4, false),
+                5 => (1, [Full, Full], 0, false),
+                6 => (0, [Soft, Full], 4, false),
+                7 => (0, [Full, Out], 6, true),
+                _ => (1, [Full, Full], 0, false),
+            }
         };
-        let phrase = if first || (!self.rested && self.rng.chance(rest)) {
+        let th = &THEMES[self.theme.min(7)];
+        let n = th.sections[section].phrases.len();
+        // Первая фраза каждой темы это мотив: по нему уровень и узнаётся.
+        let phrase = if rest {
             None
+        } else if first {
+            Some(0)
         } else {
             let mut p = (self.rng.unit() * n as f32) as usize % n;
             if p == self.last_phrase[section] {
                 p = (p + 1) % n;
             }
-            self.last_phrase[section] = p;
             Some(p)
         };
-        self.rested = phrase.is_none();
+        if let Some(p) = phrase {
+            self.last_phrase[section] = p;
+        }
+        let was = self.plan.lead;
         let r = &mut self.rng;
+        let mut lead = th.style.leads[if first { 0 } else { r.bits() as usize % 3 }];
+        if !first && lead == was && r.chance(0.7) {
+            lead = th.style.leads[r.bits() as usize % 3];
+        }
+        let breakdown = kit[0] == Out && !first;
         self.plan = Plan {
-            section, phrase, thin: r.chance(0.35), lift: r.chance(0.22), echo: r.chance(0.40), grace: r.chance(0.35), hush: self.pass > 0 && r.chance(0.28),
-            lead: match self.theme {
-                RIDGE => false,
-                GLADE => r.chance(0.65),
-                DUSK => r.chance(0.25),
-                _ => r.chance(0.30),
-            },
+            section,
+            phrase,
+            // Когда барабаны ушли, мотив поёт шкатулка.
+            lead: if breakdown && !chase { Inst::Box } else { lead },
+            double: !chase && !breakdown && self.pass % 8 == 6 && self.theme != MILL,
+            lift: !first && r.chance(0.22),
+            kit,
+            enter,
+            kick: r.bits() as usize % 3,
+            comp: [r.bits() as usize % 5, r.bits() as usize % 5],
+            felt: r.chance(0.3),
+            fill: r.bits(),
+            intro: first && !chase,
         };
     }
 
     /// Сочинить следующий такт.
     fn compose(&mut self) {
-        let want = self.wanted(self.tod);
-        let th = &THEMES[self.theme.min(3)];
-        if self.theme > 3 || (want != self.theme && self.bar % 2 == 0) {
-            // Темы сцепляются на границе такта: прежние ноты дозвучат поверх общего тона, мелодия даёт фразу тишины.
-            let quick = self.theme <= 3;
-            self.theme = want;
-            (self.bar, self.pass) = (0, 0);
-            self.plan(true);
-            // Перед лесом и деревней ждать целую фразу незачем: мелодия входит с половины.
-            if quick && want != RIDGE {
-                self.bar = THEMES[want].sections[0].chords.len() / 2;
-            }
-        } else if self.bar >= th.sections[self.plan.section].chords.len() {
-            self.bar = 0;
-            self.pass += 1;
-            self.plan(false);
-        }
-        let th = &THEMES[self.theme];
-        let sec = &th.sections[self.plan.section];
-        let (bar, bars) = (self.bar, sec.chords.len());
-        let ch = sec.chords[bar.min(bars - 1)];
-        let next = sec.chords[(bar + 1) % bars];
-        self.tonic = matches!(ch.bass, 41 | 45) && ch.v.contains(&60) && ch.v.contains(&64);
-        // Рубато: темп дышит, а к концу фразы чуть оседает.
-        let ease = if bar + 1 == bars { [0.955, 0.985, 0.97, 0.975][self.theme] } else { 1.0 };
-        let bpm = th.bpm * (1.0 + 0.018 * self.tempo.advance(0.31)) * ease;
-        let beat = 60.0 / bpm;
-        let len = th.beats as f32 * beat;
-        self.left += len;
-        self.band.chord(&ch.v);
-
-        let arc = 0.88 + 0.16 * (std::f32::consts::PI * (bar as f32 + 0.5) / bars as f32).sin();
-        // Новая тема входит вполголоса и разворачивается за свою первую фразу.
-        let enter = if self.pass == 0 { lerp(0.55, 1.0, (bar as f32 + 1.0) / bars as f32) } else { 1.0 };
-        let arc = arc * enter;
-        let ride = step(3.0, 15.0, self.speed) * enter * enter;
-        match self.theme {
-            RIDGE => self.accompany_ridge(ch, beat, len, arc),
-            GLADE => self.accompany_glade(ch, beat, len, arc, ride),
-            DUSK => self.accompany_dusk(ch, beat, len, arc, ride),
-            _ => self.accompany_waltz(ch, next, bar, beat, arc),
-        }
-        if let Some(p) = self.plan.phrase {
-            self.melody(sec.phrases[p][bar], ch, bar, bars, th.beats, beat, arc);
-        }
-        self.bar += 1;
-    }
-
-    /// Живая рука: чуть раньше, чуть позже.
-    fn loose(&mut self, t: f32, ms: f32) -> f32 {
-        t + 0.012 + self.rng.human() * ms * 0.001
-    }
-
-    fn melody(&mut self, notes: &[Note], ch: Chord, bar: usize, bars: usize, beats: usize, beat: f32, arc: f32) {
-        let p = self.plan;
-        let (lead, soft) = match self.theme {
-            _ if !p.lead => (Inst::Piano, 0.50),
-            GLADE => (Inst::Kalimba, 0.66),
-            LANTERNS => (Inst::Box, 0.60),
-            _ => (Inst::Kalimba, 0.55),
-        };
-        let lay = if self.theme == LANTERNS { 0.035 } else { 0.0 };
-        for (i, &(at, dur, midi)) in notes.iter().enumerate() {
-            let strong = at.fract() == 0.0;
-            if p.thin && dur <= 0.5 && self.rng.chance(0.45) {
-                continue;
-            }
-            let mut m = midi;
-            let up = p.lift && bar * 2 >= bars && midi <= 74;
-            if up || lead == Inst::Box && midi < 72 {
-                m += 12;
-            }
-            // Вторая доля вальса и слабые восьмые чуть оттянуты: мелодия поёт над ритмом.
-            let t = self.loose(at * beat + lay * if strong { 0.5 } else { 1.0 }, if self.theme == RIDGE { 22.0 } else { 11.0 });
-            let shape = if strong { 1.0 } else { 0.82 } + (m as f32 - 74.0) * 0.008;
-            let vel = soft * arc * shape * (1.0 + 0.09 * self.rng.human());
-            let ring = if self.theme == RIDGE { dur * beat + 1.6 } else { dur * beat * 1.08 + 0.12 };
-            self.cue(t, lead, m, vel, ring);
-            if p.grace && dur >= 1.5 && strong && i > 0 && self.rng.chance(0.5) {
-                let g = if ch.scale >> ((m - 2) % 12) & 1 == 1 { m - 2 } else { m - 1 };
-                if ch.scale >> (g % 12) & 1 == 1 {
-                    self.cue((t - 0.075).max(0.0), lead, g, vel * 0.45, 0.10);
-                }
-            }
-            // Эхо: длинная нота откликается тихим звуком того же аккорда октавой выше.
-            if p.echo && dur >= 2.0 && at + 1.5 <= beats as f32 && self.rng.chance(0.7) {
-                let e = ch.v.iter().map(|n| n + 24).filter(|n| *n > m && (*n - m) % 12 != 1).min().unwrap_or(m + 12);
-                let who = if self.theme == LANTERNS { Inst::Box } else { Inst::Kalimba };
-                let w = self.loose((at + 1.0) * beat, 14.0);
-                self.cue(w, who, m.min(84), vel * 0.42, beat);
-                let w = self.loose((at + 1.5) * beat, 14.0);
-                self.cue(w, who, e.min(91), vel * 0.34, beat * 1.5);
-            }
-        }
-    }
-
-    fn accompany_ridge(&mut self, ch: Chord, beat: f32, len: f32, arc: f32) {
-        let t = self.loose(0.0, 14.0);
-        self.cue(t, Inst::Piano, ch.bass, 0.36 * arc, len + 0.5);
-        self.cue(t + 0.01, Inst::Bass, ch.bass, 0.40 * arc, len * 0.95);
-        // Левая рука роняет звуки аккорда по одному, каждый раз в другом порядке.
-        let order = [[0usize, 1, 2, 3], [0, 2, 1, 3], [1, 0, 3, 2], [0, 1, 3, 2]][(self.rng.bits() & 3) as usize];
-        let sparse = self.plan.phrase.is_some();
-        for (k, i) in order.into_iter().enumerate() {
-            if self.rng.chance(if sparse { 0.35 } else { 0.15 }) {
-                continue;
-            }
-            let t = self.loose((0.5 + k as f32 * 0.5) * beat, 26.0);
-            self.cue(t, Inst::Piano, ch.v[i], (0.30 - 0.02 * k as f32) * arc, len - t + 0.4);
-        }
-        if !sparse && self.rng.chance(0.5) {
-            // Отблеск высоко в небе.
-            let n = ch.v[1 + (self.rng.bits() & 1) as usize] + 24;
-            let t = self.loose(2.5 * beat, 40.0);
-            self.cue(t, Inst::Piano, n, 0.24, len);
-        }
-    }
-
-    fn accompany_glade(&mut self, ch: Chord, beat: f32, len: f32, arc: f32, ride: f32) {
-        let t = self.loose(0.0, 8.0);
-        self.cue(t, Inst::Bass, ch.bass, 0.52 * arc, len * 0.6);
-        if self.rng.chance(0.35 + 0.45 * ride) {
-            let fifth = if ch.bass < 43 { ch.bass + 7 } else { ch.bass - 5 };
-            let n = if ch.scale >> (fifth % 12) & 1 == 1 { fifth } else { ch.bass };
-            let t = self.loose(2.5 * beat, 10.0);
-            self.cue(t, Inst::Bass, n, 0.38 * arc, beat * 1.2);
-        }
-        // Щипок: ломаный аккорд; чем быстрее едем, тем плотнее узор.
-        let fig = [[0usize, 2, 1, 3, 2, 1, 3, 1], [0, 1, 2, 3, 1, 2, 3, 2], [0, 3, 2, 1, 3, 2, 1, 2]][self.pass % 3];
-        for (k, i) in fig.into_iter().enumerate() {
-            let strong = k % 2 == 0;
-            if !strong && self.rng.chance(0.62 - 0.50 * ride) || strong && k > 0 && self.rng.chance(0.10) || k > 0 && self.plan.hush && self.rng.chance(0.45) {
-                continue;
-            }
-            let n = if k == 0 { ch.v[0] } else { ch.v[i] };
-            let swing = if strong { 0.0 } else { 0.03 };
-            let t = self.loose((k as f32 * 0.5 + swing) * beat, 9.0);
-            let v = if k == 0 { 0.62 } else if strong { 0.52 } else { 0.42 };
-            self.cue(t, Inst::Pluck, n, v * arc, beat * 2.0);
-        }
-        for (at, v) in [(0.0, 0.8), (1.5, 0.38), (2.0, 0.6)] {
-            if at != 1.5 || self.rng.chance(ride) {
-                let t = self.loose(at * beat, 5.0);
-                self.cue(t, Inst::Pulse, 0, v, 1.0);
-            }
-        }
-        if ride > 0.4 && !self.plan.hush {
-            for at in [1.0, 3.0] {
-                let t = self.loose(at * beat, 8.0);
-                self.cue(t, Inst::Tap, 0, 0.5 * ride, 0.16);
-            }
-        }
-    }
-
-    fn accompany_dusk(&mut self, ch: Chord, beat: f32, len: f32, arc: f32, ride: f32) {
-        let t = self.loose(0.0, 10.0);
-        self.cue(t, Inst::Bass, ch.bass, 0.52 * arc, len * 0.9);
-        // Электропиано берёт аккорд мягким перекатом.
-        for (k, n) in ch.v.into_iter().enumerate() {
-            let t = self.loose(0.02 + k as f32 * 0.028, 6.0);
-            self.cue(t, Inst::Keys, n, 0.55 * arc, len * 0.92);
-        }
-        if self.rng.chance(0.55) {
-            for k in [1usize, 2, 3] {
-                let t = self.loose(2.5 * beat + k as f32 * 0.022, 6.0);
-                self.cue(t, Inst::Keys, ch.v[k], 0.34 * arc, beat * 1.3);
-            }
-        }
-        for (k, i) in [(1.0, 1usize), (1.5, 2), (2.5, 3), (3.0, 2), (3.5, 1)] {
-            if self.rng.chance(0.35 + 0.35 * ride) {
-                let t = self.loose(k * beat, 11.0);
-                self.cue(t, Inst::Pluck, ch.v[i], 0.42 * arc, beat * 2.0);
-            }
-        }
-        for (at, v) in [(0.0, 0.75), (2.0, 0.42)] {
-            let t = self.loose(at * beat, 6.0);
-            self.cue(t, Inst::Pulse, 0, v, 1.0);
-        }
-        let t = self.loose(beat, 9.0);
-        self.cue(t, Inst::Swish, 0, 0.35, beat * 1.4);
-        let t = self.loose(3.0 * beat, 9.0);
-        self.cue(t, Inst::Tap, 0, 0.45, 0.18);
-    }
-
-    fn accompany_waltz(&mut self, ch: Chord, next: Chord, bar: usize, beat: f32, arc: f32) {
-        let t = self.loose(0.0, 7.0);
-        self.cue(t, Inst::Bass, ch.bass, 0.68 * arc, beat * if bar % 2 == 0 { 2.6 } else { 1.8 });
-        // Контрабас ведёт к следующему аккорду: подход снизу или сверху по ладу.
-        if bar % 2 == 1 && self.rng.chance(0.6) {
-            let up = next.bass > ch.bass;
-            let near = |d: i32| (next.bass as i32 + if up { -d } else { d }) as u8;
-            let n = if ch.scale >> (near(2) % 12) & 1 == 1 { near(2) } else { near(1) };
-            if ch.scale >> (n % 12) & 1 == 1 {
-                let t = self.loose(2.0 * beat, 8.0);
-                self.cue(t, Inst::Bass, n, 0.46 * arc, beat * 0.9);
-            }
-        }
-        // Аккорды на вторую и третью доли; третья легче и иногда молчит.
-        for (b, v, p) in [(1.0, 0.56, 0.94), (2.0, 0.42, 0.70)] {
-            if !self.rng.chance(p) || b == 2.0 && self.plan.hush {
-                continue;
-            }
-            for (k, n) in ch.v.into_iter().enumerate() {
-                let t = self.loose((b + 0.03) * beat + k as f32 * 0.009, 5.0);
-                let v = v * arc * (1.0 + 0.06 * self.rng.human());
-                let hold = if self.plan.hush { 1.85 } else if b == 1.0 { 0.95 } else { 0.8 };
-                self.cue(t, Inst::Keys, n, v, beat * hold);
-            }
-        }
-        // Вторая рука пианино поддерживает паузу мелодии.
-        if self.plan.phrase.is_none() || self.rng.chance(0.18) {
-            for (k, i) in [(0.0, 0usize), (0.5, 1), (1.0, 2), (1.5, 3), (2.0, 2)] {
-                if self.rng.chance(0.72) {
-                    let t = self.loose(k * beat, 12.0);
-                    self.cue(t, Inst::Piano, ch.v[i], 0.30 * arc, beat * 2.0);
-                }
-            }
-        }
-        if self.plan.hush {
+        if self.staged() {
             return;
         }
-        if self.rng.chance(0.86) {
-            let (t, v, long) = (self.loose(0.0, 9.0), self.rng.range(0.38, 0.62), self.rng.range(1.4, 1.95));
-            self.cue(t, Inst::Swish, 0, v, beat * long);
+        let want = self.wanted(self.tod);
+        if self.theme > 7 || (want != self.theme && self.bar % 2 == 0) {
+            // Темы сцепляются на границе такта: прежние ноты дозвучат поверх общего тона.
+            let quick = self.theme <= 7 && self.pass + self.bar > 0;
+            self.theme = want;
+            (self.bar, self.pass) = (0, 0);
+            self.plan();
+            if quick {
+                // На ходу бит не обрывается: новая тема подхватывает его сразу.
+                self.plan.intro = false;
+            }
+        } else if self.bar >= THEMES[self.theme].sections[self.plan.section].chords.len() {
+            self.bar = 0;
+            self.pass += 1;
+            self.plan();
         }
-        for (b, v) in [(1.0, 0.55), (2.0, 0.42)] {
-            let t = self.loose((b + 0.02) * beat, 7.0);
-            self.cue(t, Inst::Tap, 0, v, 0.17);
-        }
-        if bar % 4 == 3 {
-            let t = self.loose(2.55 * beat, 8.0);
-            self.cue(t, Inst::Tap, 0, 0.30, 0.13);
-        }
+        self.measure();
     }
 
-    /// Аранжировка плавно перетекает вместе с закатом.
+    /// Аранжировка слоёв: у каждой темы своя, езда и угроза её двигают.
     fn mix(&self) -> Mix {
-        let t = self.tod;
-        let zone = [1.0 - step(0.19, 0.27, t), step(0.19, 0.27, t) * (1.0 - step(0.44, 0.51, t)), step(0.44, 0.51, t) * (1.0 - step(0.61, 0.68, t)), step(0.61, 0.68, t)];
-        let ride = step(4.0, 15.0, self.speed) * (1.0 - 0.8 * self.flight);
-        let of = |v: [f32; 4]| v.iter().zip(zone).map(|(a, z)| a * z).sum::<f32>();
-        Mix {
-            pad: of([1.0, 0.62, 0.80, 0.62]),
-            piano: of([1.0, 0.92, 0.95, 1.05]),
-            pluck: of([0.6, 1.0, 0.72, 0.4]),
-            kalimba: of([0.70, 0.95, 0.80, 0.85]),
-            keys: of([0.4, 0.5, 0.72, 0.72]),
-            bass: of([0.75, 0.85, 0.90, 1.0]),
-            brush: of([0.0, 0.55, 0.60, 1.0]),
-            pulse: of([0.0, 0.25 + 0.75 * ride, 0.35 + 0.45 * ride, 0.0]),
-            pad_cut: of([880.0, 900.0, 760.0, 700.0]) * (1.0 + 0.35 * self.flight),
+        let ride = self.ride;
+        let h = self.heat;
+        let g = |pad, piano, pluck, kalimba, keys, bass, drum, pad_cut| Mix { pad, piano, pluck, kalimba, keys, bass, drum, pad_cut };
+        let m = match self.theme {
+            RIDGE => g(0.95, 1.05, 0.75, 0.80, 0.80, 0.90, 0.82, 760.0),
+            GLADE => g(0.80, 0.95, 0.85, 0.80, 0.86, 0.95, 0.88, 680.0),
+            DUSK => g(0.90, 0.95, 0.75, 0.80, 0.90, 0.95, 0.85, 600.0),
+            LANTERNS => g(0.80, 1.05, 0.70, 0.92, 0.88, 1.00, 0.88, 760.0),
+            MILL => g(0.55, 0.90, 0.95, 0.95, 0.84, 1.05, 1.00, 640.0),
+            HUNT => g(0.70, 0.92, 0.95, 0.70, 0.88, 0.92, 0.88 + 0.15 * h, 420.0 + 700.0 * h),
+            SLIDE => g(1.05, 0.92, 0.80, 0.70, 0.88, 1.15, 0.90 + 0.20 * h, 380.0 + 900.0 * h),
+            _ => g(0.95, 1.10, 0.80, 1.00, 0.92, 1.05, 1.05, 900.0),
+        };
+        let calm = !matches!(self.scene, Scene::Hunt | Scene::Slide);
+        match self.scene {
+            Scene::Hush(_) => Mix { pad: 0.0, pad_cut: 400.0, ..m },
+            _ if calm => Mix { drum: m.drum * lerp(0.72, 1.0, ride), ..m },
+            _ => m,
         }
     }
 
     pub fn run(&mut self, c: &Controls, paused: bool, out: [&mut Buf; 2]) {
         self.tod = c.tod;
         self.speed += (c.speed - self.speed) * pole(1.5, DT);
-        self.flight += (step(0.4, 2.0, c.height) - self.flight) * pole(0.35, DT);
+        self.ride = step(2.0, 14.0, self.speed);
         self.tonic = false;
+        self.watch(c);
         self.left -= DT;
         if self.left <= 0.0 {
             self.compose();
-            self.beats += 1;
         }
         let mut i = 0;
         while i < self.count {
@@ -449,56 +356,80 @@ impl Music {
             self.cues[i] = self.cues[self.count];
             self.band.note(q.inst, q.midi, q.vel, q.dur);
             if self.log.len() < self.log.capacity() {
-                let sec = &THEMES[self.theme.min(3)].sections[self.plan.section];
-                let chord = sec.chords[self.bar.saturating_sub(1).min(sec.chords.len() - 1)];
-                self.log.push(Played { time: self.clock, inst: q.inst, midi: q.midi, vel: q.vel, dur: q.dur, theme: self.theme as u8, chord });
+                self.log.push(Played { time: self.clock, inst: q.inst, midi: q.midi, vel: q.vel, dur: q.dur, theme: self.theme as u8, chord: q.ch });
             }
         }
         self.clock += DT as f64;
 
-        let (mut l, mut r, mut sl, mut sr) = ([0.0; BLOCK], [0.0; BLOCK], [0.0; BLOCK], [0.0; BLOCK]);
+        let [mut l, mut r, mut dl, mut dr, mut sl, mut sr, mut ping] = [[0.0; BLOCK]; 7];
         let mix = self.mix();
-        self.band.run(&mix, &mut l, &mut r, &mut sl, &mut sr);
-        let village = step(0.60, 0.70, self.tod);
-        self.hall.set(lerp(3.4, 2.1, village), lerp(2600.0, 3200.0, village));
+        self.band.run(&mix, [&mut l, &mut r], [&mut dl, &mut dr], [&mut sl, &mut sr], &mut ping);
+
+        // Эхо на три шестнадцатых: темп меняется, и лента догоняет его, а не прыгает.
+        let want = (self.beat * 0.75 * SR).clamp(9000.0, 46_000.0);
+        let next = self.echo_at + (want - self.echo_at).clamp(-6.0, 6.0);
+        let at = Ramp::line(self.echo_at, next);
+        self.echo_at = next;
+        for i in 0..BLOCK {
+            let a = self.echo_lp[0].lp(self.echo[0].frac(at.at(i)));
+            let b = self.echo_lp[1].lp(self.echo[1].frac(at.at(i)));
+            // Слева, справа, слева: повторы ходят по кругу и глохнут.
+            self.echo[0].push(ping[i] * 0.7 + b * 0.42);
+            self.echo[1].push(a * 0.80);
+            l[i] += a * 0.40;
+            r[i] += b * 0.40;
+            sl[i] += b * 0.18;
+            sr[i] += a * 0.18;
+        }
+        self.hall.set(2.7, 2300.0);
         self.hall.run([&sl, &sr], [&mut l, &mut r], Ramp::line(0.62, 0.62));
 
-        // Лента: медленный «вау», быстрый «флаттер», лёгкое насыщение и пыль пластинки, сильнее всего в деревне.
-        let vin = self.vintage.to(0.18 + 0.82 * village);
-        let v = vin.end();
-        self.wow[0] = (self.wow[0] + 0.53 * DT).fract();
-        self.wow[1] = (self.wow[1] + 6.3 * DT).fract();
-        let at = 60.0 + v * (34.0 * sin_turn(self.wow[0]) + 0.55 * sin_turn(self.wow[1]));
+        // Кассета: медленная волна, быстрая дрожь и редкий увод; четыре–шесть центов, не больше.
+        self.wow[0] = (self.wow[0] + 0.55 * DT).fract();
+        self.wow[1] = (self.wow[1] + 6.1 * DT).fract();
+        let at = 80.0 + 30.0 * sin_turn(self.wow[0]) + 0.75 * sin_turn(self.wow[1]) + 22.0 * self.sway.next();
         let tape = Ramp::line(self.wow_at, at);
         self.wow_at = at;
-        let top = lerp(11_000.0, 5200.0, v);
-        for w in &mut self.warm {
-            w[0].set(top);
-            w[1].set(top * 1.6);
-        }
-        // Пауза и падение в снег накрывают музыку, как подушкой.
-        let cut = self.muffle.to(if paused { 620.0 } else if c.tumble > 0.5 { 1500.0 } else { 18_000.0 }).end();
+
+        let chase = matches!(self.scene, Scene::Hunt | Scene::Slide);
+        // Полёт: барабаны уходят под фильтр и зависают, касание снега возвращает их за сотую долю такта.
+        let air = c.flight > 0.24 && c.height > 0.5 && !c.grind;
+        let hold = self.hold.to(if air { step(0.24, 0.6, c.flight) } else { 0.0 }).end();
+        // Погоня открывает фильтр вместе с угрозой. Пауза и падение в снег накрывают музыку, как подушкой.
+        let open = if chase { 1500.0 * 6.0f32.powf(self.heat) } else { 9500.0 };
+        let cut = self.muffle.to(if paused { 1100.0 } else if c.tumble > 0.5 { 900.0 } else { open }).end();
+        let cut = cut * (1100.0 / cut.max(1100.0)).powf(hold);
         for f in &mut self.lp {
             f.set(cut, 0.6);
         }
+        let dull = lerp(5600.0, 8800.0, self.ride) * (300.0f32 / 6000.0).powf(hold);
+        for f in &mut self.drum_lp {
+            f.set(dull, 0.62);
+        }
+        let skins = self.skins.to(1.0 - 0.45 * hold);
         // У костра, когда ехать уже некуда, музыка отступает и даёт послушать вечер.
-        let hearth = 1.0 + village * (0.14 - 0.18 * (1.0 - step(0.3, 4.0, self.speed)));
-        let level = self.level.to(if paused { 0.50 } else { hearth });
+        let hearth = 1.0 - 0.16 * step(0.60, 0.70, self.tod) * (1.0 - step(0.3, 4.0, self.speed));
+        let level = self.level.to(if paused { 0.50 } else { hearth * self.trim() * (1.0 - 0.12 * hold) });
         let [ol, or] = out;
         for i in 0..BLOCK {
             let w = self.rng.white();
-            if self.rng.unit() < 5.0 / SR {
-                self.dust.2 = self.rng.unit().powi(3) * 0.8;
+            // Пластинка: редкие мягкие песчинки и почти неслышный шорох.
+            if self.rng.unit() < 7.0 / SR {
+                self.dust.2 = 0.10 + self.rng.unit().powi(4);
+                self.dust.3 = self.rng.range(0.30, 0.70);
             }
-            self.dust.2 *= 0.985;
-            let dust = (self.dust.0.tick(w) * 0.0010 + self.dust.1.bp(w * self.dust.2) * 0.028) * (vin.at(i) - 0.18).max(0.0);
-            for (n, x) in [l[i], r[i]].into_iter().enumerate() {
-                self.tape[n].push(x);
+            self.dust.2 *= 0.988;
+            let hiss = self.dust.0.tick(w) * 0.0020;
+            let tick = self.dust.1.bp(w * self.dust.2) * 0.040;
+            for n in 0..2 {
+                let (x, d, side) = if n == 0 { (l[i], dl[i], self.dust.3) } else { (r[i], dr[i], 1.0 - self.dust.3) };
+                let d = soft(self.drum_lp[n].lp(d) * 2.4) * 0.42 * skins.at(i);
+                self.tape[n].push(x + d);
                 let x = self.tape[n].frac(tape.at(i));
                 // Чётная гармоника с лампы, постоянная составляющая уйдёт на мастере.
-                let x = soft((x + 0.10 * x * x) * 2.6) + dust;
+                let x = soft((x + 0.14 * x * x) * 2.6) + hiss + tick * side;
                 let x = self.warm[n][0].lp(x);
-                let x = self.warm[n][1].lp(x);
+                let x = self.warm[n][1].lp(x) * 1.14;
                 let y = self.lp[n].lp(x) * level.at(i);
                 if n == 0 {
                     ol[i] += y;

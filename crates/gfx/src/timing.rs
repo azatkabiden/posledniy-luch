@@ -51,6 +51,8 @@ unsafe impl Sync for Slot {}
 
 pub struct Timing {
     buffers: Vec<Arc<Slot>>,
+    /// Построчный журнал кадров в stderr (GFX_TRACE=1): по нему видно, где и какой проход дал скачок.
+    trace: bool,
     pub shared: Arc<Mutex<Stats>>,
 }
 
@@ -74,7 +76,7 @@ impl Timing {
         if buffers.len() < FRAMES_IN_FLIGHT {
             buffers.clear();
         }
-        Self { buffers, shared: Default::default() }
+        Self { buffers, trace: std::env::var_os("GFX_TRACE").is_some(), shared: Default::default() }
     }
 
     pub fn render(&self, d: &MTLRenderPassDescriptor, frame: usize, p: Pass) {
@@ -101,7 +103,8 @@ impl Timing {
     }
 
     /// Прочитать метки, когда командный буфер закончится. `used` проходы этого кадра.
-    pub fn finish(&self, cb: &CommandBuffer, frame: usize, used: [bool; PASSES], info: Stats) {
+    pub fn finish(&self, cb: &CommandBuffer, frame: usize, used: [bool; PASSES], info: Stats, z: f32) {
+        let trace = self.trace;
         let shared = self.shared.clone();
         let slot = self.buffers.get(frame % FRAMES_IN_FLIGHT).cloned();
         let block = RcBlock::new(move |cb: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
@@ -129,6 +132,10 @@ impl Timing {
                 if used[Pass::Taa as usize] && t[bl] != 0 {
                     s.passes[Pass::Taa as usize] = ms(t[m + 3], t[bl]);
                 }
+            }
+            if trace {
+                let p: Vec<String> = s.passes.iter().map(|v| format!("{v:.2}")).collect();
+                eprintln!("T {frame} z {z:.0} gpu {:.2} v {:.2} tri {} draws {} | {}", s.gpu_ms, s.main_vertex_ms, s.triangles, s.draws, p.join(" "));
             }
             if let Ok(mut g) = shared.lock() {
                 s.frames = g.frames + 1;

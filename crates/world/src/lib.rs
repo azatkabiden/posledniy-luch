@@ -7,9 +7,11 @@ mod far;
 mod layout;
 mod relief;
 mod scatter;
+mod story;
 
 pub use core3d::scene::World;
 pub use layout::Kicker;
+pub use story::{cached, generate_level, level_jumps, level_trails, load_level};
 
 use core3d::grid::Grid;
 use core3d::scene::{Landmark, Surface};
@@ -18,19 +20,30 @@ use glam::{Vec2, Vec3, vec2, vec3};
 use layout::{FINISH_Z, LAMPS_Z, Layout, PISTE_HALF};
 use rayon::prelude::*;
 use relief::{Relief, vn, zones};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Прямоугольник играбельной сетки. Кратен шагу дальней, чтобы границы совпадали узел в узел.
 const LO: Vec2 = vec2(-448.0, -160.0);
 const HI: Vec2 = vec2(448.0, 3984.0);
 
-pub(crate) const NAMES: [&str; 10] = [
+/// Тыл дальней сетки нужен только эрозии и горизонту солнца: гора за стартом закрывает всё, что дальше.
+/// Отрезано ровно 4096 м: плитки рельефа в рендере считаются от начала сетки, и при некратном сдвиге
+/// грубые уровни брали бы другие узлы, а силуэт пика менялся бы.
+const FAR_BACK: f32 = -3904.0;
+
+pub(crate) const NAMES: [&str; 27] = [
     "Последний луч", "Закатный карниз", "Тёплая чаша", "Опушка", "Тихая просека", "Ледяной жёлоб", "Горбатый мостик", "Фонарная улица", "Часовня на пригорке", "Площадь у костра",
+    // Дальше места истории.
+    "Остриё", "Широкая спина", "Снежный карниз", "Большой прыжок", "Верхняя опушка", "Берлога", "Левая петля", "Правая петля", "Скальные ворота", "Чёрный зуб", "Синяя трещина", "Гребень-убежище",
+    "Верхний двор", "Цеха", "Верёвочный мост", "Раскат", "Перила вдоль улицы",
 ];
 
+pub(crate) fn file(cache_dir: &Path) -> PathBuf {
+    cache_dir.join("world.bin")
+}
 /// Мир из кеша, а если его нет или он устарел, генерация с записью кеша.
 pub fn load(cache_dir: &Path) -> World {
-    let path = cache_dir.join("world.bin");
+    let path = file(cache_dir);
     if let Ok(w) = cache::load(&path) {
         return w;
     }
@@ -53,7 +66,10 @@ pub struct Jump {
 }
 pub fn jumps(w: &World) -> Vec<Jump> {
     let l = Layout::new();
-    l.kickers
+    lips(&l, &l.kickers, w)
+}
+fn lips(l: &Layout, kickers: &[Kicker], w: &World) -> Vec<Jump> {
+    kickers
         .iter()
         .map(|k| {
             let a = if k.axis == 0 { &l.route } else { &l.trails[k.axis - 1] };
@@ -71,10 +87,6 @@ pub fn side_trails() -> Vec<Vec<Vec2>> {
     l.trails.iter().chain([&l.stream]).map(|t| (0..).map(|k| t.x.z0 + k as f32 * 8.0).take_while(|z| *z <= t.x.z1()).map(|z| vec2(t.x.at(z), z)).collect()).collect()
 }
 
-fn inside(p: Vec2) -> f32 {
-    (p - LO).min(HI - p).min_element()
-}
-
 pub fn generate() -> World {
     let clock = std::time::Instant::now();
     let lap = |what: &str| {
@@ -83,32 +95,19 @@ pub fn generate() -> World {
         }
     };
     let relief = Relief::new(Layout::new());
-    let mut far = far::generate(&relief, LO, HI);
+    let mut far = far::generate(&far::Home { origin: vec2(-16000.0, -8000.0), lo: LO, hi: HI, shape: &|p| relief.macro_height(p), body: None });
     lap("дальние горы");
 
-    let (w, h) = ((HI.x - LO.x) as usize + 1, (HI.y - LO.y) as usize + 1);
-    let data: Vec<f32> = (0..w * h)
-        .into_par_iter()
-        .map(|k| {
-            let p = LO + vec2((k % w) as f32, (k / w) as f32);
-            let edge = 1.0 - smooth(1.0, 60.0, inside(p));
-            // У края сетка переходит в дальнюю поверхность: одинаковая форма с обеих сторон стыка.
-            match edge {
-                0.0 => relief.padded(p),
-                1.0 => far.bspline(p).0,
-                _ => mix(relief.padded(p), far.bspline(p).0, edge),
-            }
-        })
-        .collect();
-    let near = Grid { origin: LO, cell: 1.0, w, h, data };
+    let near = near_grid(LO, HI, &far, |p| relief.padded(p));
     lap("ближний рельеф");
 
     let mut things = scatter::build(&relief.l, &near);
     lap("расстановка");
     sink(&mut far, &near);
 
-    let (sun_horizon, far_sun_horizon) = bake::sun_horizons(&near, &far, &things.trees);
+    let (sun_horizon, far_sun) = (bake::sun_near(&near, &far, &things.trees), bake::sun_far(&far));
     lap("горизонт солнца");
+    let (far, far_sun_horizon) = (crop(&far), crop(&far_sun));
     let sky = bake::sky(&near, &things.trees, &relief.l.houses);
     lap("открытость неба");
     let lamp_map = bake::lamps(&near, &relief.l.houses, &mut things);
@@ -118,7 +117,7 @@ pub fn generate() -> World {
 
     let on = |p: Vec2| vec3(p.x, near.bspline(p).0, p.y);
     let l = &relief.l;
-    let route = route(l, &near);
+    let route = route(l, &near, 0.0, l.finish());
     let spawn = on(vec2(l.route.x.at(0.0), 0.0));
     let finish = on(l.finish());
     let at = |z: f32, du: f32| on(vec2(l.route.x.at(z) + du, z));
@@ -138,11 +137,34 @@ pub fn generate() -> World {
     }
 }
 
+/// Играбельная сетка с шагом метр. У края она переходит в дальнюю поверхность: одинаковая форма с обеих сторон стыка.
+fn near_grid(lo: Vec2, hi: Vec2, far: &Grid<f32>, height: impl Fn(Vec2) -> f32 + Sync) -> Grid<f32> {
+    let (w, h) = ((hi.x - lo.x) as usize + 1, (hi.y - lo.y) as usize + 1);
+    let data: Vec<f32> = (0..w * h)
+        .into_par_iter()
+        .map(|k| {
+            let p = lo + vec2((k % w) as f32, (k / w) as f32);
+            let edge = 1.0 - smooth(1.0, 60.0, (p - lo).min(hi - p).min_element());
+            match edge {
+                0.0 => height(p),
+                1.0 => far.bspline(p).0,
+                _ => mix(height(p), far.bspline(p).0, edge),
+            }
+        })
+        .collect();
+    Grid { origin: lo, cell: 1.0, w, h, data }
+}
+
+fn crop(g: &Grid<f32>) -> Grid<f32> {
+    let j = ((FAR_BACK - g.origin.y) / g.cell) as usize;
+    Grid { origin: g.node(0, j), cell: g.cell, w: g.w, h: g.h - j, data: g.data[j * g.w..].to_vec() }
+}
+
 /// Осевая с равным шагом по длине, а не по Z: прогресс и автопилот идут ровно.
-fn route(l: &Layout, near: &Grid<f32>) -> Vec<Vec3> {
+fn route(l: &Layout, near: &Grid<f32>, from: f32, f: Vec2) -> Vec<Vec3> {
     let mut v = vec![];
-    let (mut z, mut left) = (0.0f32, 0.0f32);
-    while z < FINISH_Z {
+    let (mut z, mut left) = (from, 0.0f32);
+    while z < f.y {
         if left <= 0.0 {
             let x = l.route.x.at(z);
             v.push(vec3(x, near.bspline(vec2(x, z)).0, z));
@@ -151,7 +173,6 @@ fn route(l: &Layout, near: &Grid<f32>) -> Vec<Vec3> {
         z += 0.25;
         left -= 0.25 * (1.0 + l.route.x.slope(z).powi(2)).sqrt();
     }
-    let f = l.finish();
     v.push(vec3(f.x, near.bspline(f).0, f.y));
     v
 }
@@ -160,13 +181,14 @@ fn route(l: &Layout, near: &Grid<f32>) -> Vec<Vec3> {
 /// от них зависит совпадение на самой границе.
 fn sink(far: &mut Grid<f32>, near: &Grid<f32>) {
     let (w, origin, cell) = (far.w, far.origin, far.cell);
+    let (lo, hi) = (near.origin, near.origin + near.size());
     far.data.par_iter_mut().enumerate().for_each(|(k, v)| {
         let p = origin + vec2((k % w) as f32, (k / w) as f32) * cell;
-        let d = inside(p);
+        let d = (p - lo).min(hi - p).min_element();
         if d < cell * 1.5 {
             return;
         }
-        let (i, j) = ((p.x - LO.x) as i32, (p.y - LO.y) as i32);
+        let (i, j) = ((p.x - lo.x) as i32, (p.y - lo.y) as i32);
         let r = cell as i32 + 2;
         let mut low = f32::MAX;
         for b in (-r..=r).step_by(2) {

@@ -1,7 +1,10 @@
-//! Игровой поток: превращает `FrameState` и `World` в `Controls` и события.
+//! Игровой поток: превращает `FrameState`, `Actors` и `World` в `Controls` и события.
+use crate::cast::{Cast, Head};
 use crate::dsp::{Rng, step};
 use crate::link::*;
+use core3d::actors::Actors;
 use core3d::frame::FrameState;
+use core3d::level::{LevelData, StageProp};
 use core3d::rig::Bone;
 use core3d::scene::{Collider, PropKind, World};
 use glam::{Vec2, Vec3};
@@ -34,8 +37,8 @@ impl Forest {
         for t in &world.trees {
             start[cell(Vec2::new(t.pos.x, t.pos.z)) + 1] += 1;
         }
-        // Полная плотность: дерево на 30 м²; дальше лес уже не становится глуше.
-        let mut density: Vec<f32> = start[1..].iter().map(|n| *n as f32 * 30.0 / (CELL * CELL)).collect();
+        // Полная плотность: дерево на 200 м², столько их вокруг просеки; дальше лес уже не становится глуше.
+        let mut density: Vec<f32> = start[1..].iter().map(|n| *n as f32 * 200.0 / (CELL * CELL)).collect();
         for _ in 0..2 {
             let d = density.clone();
             for j in 0..h {
@@ -73,7 +76,7 @@ impl Forest {
         let (u, v) = (q.x - i, q.y - j);
         let a = at(i, j) * (1.0 - u) + at(i + 1.0, j) * u;
         let b = at(i, j + 1.0) * (1.0 - u) + at(i + 1.0, j + 1.0) * u;
-        step(0.04, 0.8, a * (1.0 - v) + b * v)
+        step(0.08, 1.15, a * (1.0 - v) + b * v)
     }
     fn around(&self, p: Vec2, mut f: impl FnMut(Vec2)) {
         let q = (p - self.origin) / CELL;
@@ -106,26 +109,29 @@ pub struct Tracker {
     kinds: Vec<Kind>,
     village: (Vec3, f32),
     chosen: [usize; SOURCES],
-    prev_vel: Vec3,
     prev_limbs: [Vec3; 4],
     prev_lantern: (Vec3, Vec3),
     prev_tumble: bool,
     grounded: bool,
     airtime: f32,
     since_hit: f32,
+    since_crash: f32,
     since_tinkle: f32,
+    tinkle_gap: f32,
     first: bool,
     rng: Rng,
+    pub cast: Cast,
     pub ctl: Controls,
 }
 
 /// Всё, что приходит из игры, проверяется здесь: в поток звука не попадает ни NaN, ни бесконечность.
-fn ok(x: f32, lo: f32, hi: f32) -> f32 {
+pub fn ok(x: f32, lo: f32, hi: f32) -> f32 {
     if x.is_finite() { x.clamp(lo, hi) } else { lo.max(0.0).min(hi) }
 }
 
 impl Tracker {
-    pub fn new(world: &World) -> Self {
+    /// `level` нет в свободном спуске и до выбора уровня.
+    pub fn new(world: &World, level: Option<&LevelData>) -> Self {
         let props = |f: &dyn Fn(PropKind) -> bool, up: f32| -> Vec<Vec3> { world.props.iter().filter(|p| f(p.kind)).map(|p| p.pos + Vec3::Y * up).collect() };
         let cabins = props(&|k| matches!(k, PropKind::CabinSmall | PropKind::CabinLarge), 1.5);
         let centre = if cabins.is_empty() { world.finish } else { cabins.iter().sum::<Vec3>() / cabins.len() as f32 };
@@ -134,40 +140,47 @@ impl Tracker {
         if chapel.is_empty() && !cabins.is_empty() {
             chapel.push(centre + Vec3::new(40.0, 10.0, 60.0));
         }
-        // Собака живёт на окраине, за домами: ближе она бы отвлекала.
-        let dog = if cabins.is_empty() { vec![] } else { vec![centre + Vec3::new(-(spread * 0.7 + 60.0), 0.0, spread * 0.4)] };
-        let hum = if cabins.is_empty() { vec![] } else { vec![centre] };
+        // Голоса слышны в середине улицы и на площади у костра.
+        let hum = if cabins.is_empty() { vec![] } else { vec![centre, world.finish + Vec3::new(18.0, 2.0, 22.0)] };
+        let stage = |kind: StageProp, up: f32| -> Vec<Vec3> { level.map_or(vec![], |l| l.stage.iter().filter(|s| s.kind == kind).map(|s| s.pos + Vec3::Y * up).collect()) };
+        let mut fires = props(&|k| k == PropKind::FirePit, 0.4);
+        // Маяк контрольной точки это тоже костёр.
+        fires.extend(stage(StageProp::Beacon, 1.2));
         let k = |points, near, far, slots| Kind { points, near, far, slots };
         let kinds = vec![
-            k(props(&|k| k == PropKind::FirePit, 0.4), 3.0, 90.0, FIRE..FIRE + 1),
+            k(fires, 7.0, 110.0, FIRE..FIRE + 1),
             k(cabins, 7.0, 60.0, HEARTH..HEARTH + 1),
             k(chapel, 90.0, 1600.0, CHAPEL..CHAPEL + 1),
             k(props(&|k| k == PropKind::LampPost, 2.7), 4.0, 38.0, LAMP_A..LAMP_B + 1),
             k(props(&|k| k == PropKind::LiftPylon, 8.0), 9.0, 130.0, LIFT_A..LIFT_B + 1),
             k(hum, 40.0, 700.0, HUM..HUM + 1),
-            k(dog, 60.0, 900.0, DOG..DOG + 1),
             k(props(&|k| k == PropKind::Bridge, 0.0), 6.0, 70.0, BROOK..BROOK + 1),
+            k(stage(StageProp::SawmillHall, 4.0), 22.0, 420.0, SAW..SAW + 1),
+            k(stage(StageProp::RopeBridge, 0.5), 6.0, 60.0, BRIDGE..BRIDGE + 1),
+            k(stage(StageProp::Snowgun, 1.8), 7.0, 120.0, SNOWGUN..SNOWGUN + 1),
         ];
         Self {
             forest: Forest::new(world),
             kinds,
             village: (centre, spread),
             chosen: [usize::MAX; SOURCES],
-            prev_vel: Vec3::ZERO,
             prev_limbs: [Vec3::ZERO; 4],
             prev_lantern: (Vec3::ZERO, Vec3::ZERO),
             prev_tumble: false,
             grounded: true,
             airtime: 0.0,
             since_hit: 9.0,
+            since_crash: 9.0,
             since_tinkle: 9.0,
+            tinkle_gap: 1.0,
             first: true,
             rng: Rng::new(71),
-            ctl: Controls::default(),
+            cast: Cast::new(level),
+            ctl: Controls { level: level.map_or(0, |l| l.id as u8), ..Default::default() },
         }
     }
 
-    pub fn update(&mut self, fs: &FrameState, world: &World, mut emit: impl FnMut(Event)) {
+    pub fn update(&mut self, fs: &FrameState, actors: &Actors, world: &World, mut emit: impl FnMut(Event)) {
         if !(fs.dt > 0.0) || !fs.dt.is_finite() {
             return; // время стоит: держим прошлое состояние
         }
@@ -182,6 +195,7 @@ impl Tracker {
         let fresh = self.first || cam.cut;
         let right = cam.dir.cross(cam.up).normalize_or(-Vec3::X);
         let ahead = cam.dir.normalize_or(Vec3::Z);
+        let head = Head { eye, right, ahead };
         let c = &mut self.ctl;
 
         c.tod = ok(fs.tod, 0.0, 1.0);
@@ -201,7 +215,8 @@ impl Tracker {
         let flow = fs.wind - fs.velocity;
         c.air = ok(flow.length(), 0.0, 60.0);
         let from = -flow.normalize_or(Vec3::ZERO);
-        c.air_side = ok(from.dot(right) * 1.4 - roll * 1.2, -1.0, 1.0);
+        // В тихом воздухе у ветра нет стороны, иначе на стоянке он висел бы в одном ухе.
+        c.air_side = ok((from.dot(right) * 1.4 - roll * 1.2) * step(0.5, 9.0, c.air).max(0.15), -1.0, 1.0);
 
         // Лес: плотность и шелест проносящихся рядом крон.
         let here = Vec2::new(pelvis.x, pelvis.z);
@@ -210,7 +225,8 @@ impl Tracker {
         let right2 = Vec2::new(right.x, right.z).normalize_or(Vec2::NEG_X);
         self.forest.around(here, |t| {
             let d = t - here;
-            let g = 1.0 / (1.0 + (d.length() * 0.42).powi(3));
+            // Просека широкая: крона в восьми метрах должна прошелестеть, в пятнадцати уже нет.
+            let g = 1.0 / (1.0 + (d.length() / 7.0).powi(4));
             let side = d.dot(right2) / d.length().max(0.5);
             l += g * (0.5 - 0.5 * side);
             r += g * (0.5 + 0.5 * side);
@@ -234,15 +250,7 @@ impl Tracker {
                 taken = best.1;
                 self.chosen[slot] = best.1;
                 c.src[slot] = if let Some(p) = kind.points.get(best.1) {
-                    let rel = *p - eye;
-                    let d = rel.length().max(0.01);
-                    let front = rel.dot(ahead) / d;
-                    Source {
-                        gain: ok(kind.near / d.max(kind.near) * (1.0 - step(kind.far * 0.6, kind.far, d)), 0.0, 1.0),
-                        pan: ok(rel.dot(right) / d * step(0.0, kind.near, d).max(0.2), -1.0, 1.0),
-                        dist: ok(d, 0.0, 5000.0),
-                        rear: ok(-front, 0.0, 1.0),
-                    }
+                    head.hear(*p, kind.near, kind.far)
                 } else {
                     Source::default()
                 };
@@ -260,54 +268,55 @@ impl Tracker {
         c.body += (body - c.body) * (dt / 0.05).min(1.0);
 
         // Фонарик звякает от рывков.
-        self.since_tinkle += dt;
-        let q = fs.pose.pos(Bone::Lantern) - pelvis;
-        let v = (q - self.prev_lantern.0) / dt;
+        // После переноса маятник ещё успокаивается: это не рывок.
+        self.since_tinkle = if fresh { 0.0 } else { self.since_tinkle + dt };
+        let q = fs.pose.bones[Bone::Pack as usize].inverse().transform_point3(fs.pose.bones[Bone::Lantern as usize].transform_point3(Vec3::NEG_Y * 0.25));
+        let q = if q.is_finite() { q } else { Vec3::ZERO };
+        let v = ((q - self.prev_lantern.0) / dt).clamp_length_max(20.0);
         let jerk = ok((v - self.prev_lantern.1).length(), 0.0, 20.0);
-        self.prev_lantern = (q, v);
-        if !fresh && jerk > 0.9 && self.since_tinkle > 0.28 && self.rng.chance(0.5) {
+        self.prev_lantern = (q, if fresh { Vec3::ZERO } else { self.prev_lantern.1 + (v - self.prev_lantern.1) * (dt / 0.04).min(1.0) });
+        // Спокойная езда качает его на 0.1–0.3 м/с, рывок и приземление на 1–5.
+        if !fresh && jerk > 0.55 && self.since_tinkle > self.tinkle_gap {
             self.since_tinkle = 0.0;
-            emit(Event::Tinkle { s: (jerk / 5.0).min(1.0) });
+            self.tinkle_gap = self.rng.range(0.7, 2.6);
+            emit(Event::Tinkle { s: (jerk / 4.0).min(1.0) });
         }
 
         self.since_hit += dt;
-        let dv = ok((fs.velocity - self.prev_vel).length(), 0.0, 60.0);
         if !fresh {
             let impact = ok(k.impact, 0.0, 25.0);
-            if impact > 0.5 && self.since_hit > 0.09 {
-                emit(Event::Land { s: (impact / 9.0).min(1.0).powf(0.8), hard: c.groomed * (1.0 - 0.7 * c.powder) });
+            if impact > 0.8 && self.since_hit > 0.11 {
                 self.since_hit = 0.0;
-                self.since_tinkle = 0.1;
+                // Посадка с трамплина приходит с 6–7 м/с, со скалы с 10 и больше.
+                emit(if fs.tumbling { Event::Bump { s: (impact / 8.0).min(1.0) } } else { Event::Land { s: (impact / 11.0).min(1.0).powf(0.9), hard: c.groomed * (1.0 - 0.7 * c.powder) } });
+            }
+            let crash = ok(k.crash, 0.0, 30.0);
+            self.since_crash += dt;
+            if crash > 1.0 && self.since_crash > 0.22 {
+                self.since_crash = 0.0;
+                let s = (crash / 13.0).min(1.0).powf(0.8);
+                let (wood, pan) = touched(world, pelvis, right).unwrap_or((true, 0.0));
+                emit(if wood { Event::Wood { s, pan } } else { Event::Land { s, hard: 0.8 } });
             }
             // Толчок слышен, только когда доска правда ушла вверх, а не на каждой кочке.
             let lift = fs.velocity.dot(world.normal(pelvis.x, pelvis.z));
-            if self.grounded && !k.grounded && lift.is_finite() && lift > 1.0 && self.airtime == 0.0 {
+            if self.grounded && !k.grounded && self.cast.rail.is_none() && lift.is_finite() && lift > 1.0 && self.airtime == 0.0 {
                 emit(Event::Jump { s: (lift / 6.0).min(1.0) });
             }
-            // Столкновения игра отдельно не сообщает: узнаём по рывку скорости рядом с препятствием.
-            if dv > 2.5 && self.since_hit > 0.35 && impact < 2.0 {
-                if let Some((wood, side)) = touched(world, pelvis, right) {
-                    self.since_hit = 0.0;
-                    if wood {
-                        emit(Event::Wood { s: (dv / 12.0).min(1.0), pan: side });
-                    } else {
-                        emit(Event::Land { s: (dv / 14.0).min(1.0), hard: 0.8 });
-                    }
-                }
-            }
             if fs.tumbling && !self.prev_tumble {
-                emit(Event::Fall { s: ((c.speed + dv) / 18.0).clamp(0.25, 1.0) });
+                emit(Event::Fall { s: ((c.speed + 0.6 * crash) / 20.0).clamp(0.25, 1.0) });
             }
         }
         self.airtime = if k.grounded { 0.0 } else { self.airtime + dt };
+        self.ctl.flight = if fs.tumbling { 0.0 } else { self.airtime };
+        self.cast.update(actors, &head, k.edge, dt, fresh, &mut self.ctl, &mut emit);
         self.grounded = k.grounded;
-        self.prev_vel = fs.velocity;
         self.prev_tumble = fs.tumbling;
         self.first = false;
     }
 }
 
-/// Есть ли рядом препятствие: (дерево ли, сторона).
+/// Обо что ударились: (дерево ли, сторона).
 fn touched(world: &World, p: Vec3, right: Vec3) -> Option<(bool, f32)> {
     let mut best: Option<(f32, bool, Vec3)> = None;
     for c in &world.colliders {
@@ -318,7 +327,7 @@ fn touched(world: &World, p: Vec3, right: Vec3) -> Option<(bool, f32)> {
             Collider::Sphere { center, radius } => (center, radius, false),
         };
         let d = Vec2::new(centre.x - p.x, centre.z - p.z).length() - reach;
-        if d < 1.6 && best.is_none_or(|b| d < b.0) {
+        if d < 2.5 && best.is_none_or(|b| d < b.0) {
             best = Some((d, wood, centre - p));
         }
     }

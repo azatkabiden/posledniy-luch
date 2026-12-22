@@ -4,12 +4,18 @@ use crate::{
     layout::Layout,
     settings::{Quality, Rate, Settings},
 };
+use core3d::level::{Character, LevelId};
 use glam::Vec2;
+use quest::{Progress, Report};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Screen {
     Loading,
     Title,
+    /// «Кто едет?»: герой стоит на снегу, камера облетает его.
+    Hero,
+    /// Карта горы: уровни истории и свободный спуск.
+    Levels,
     Ride,
     Pause,
     Settings,
@@ -22,12 +28,21 @@ pub enum Screen {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Item {
-    Descend,
+    /// Самый первый запуск: сначала выбрать героя.
+    Begin,
+    Continue,
+    Levels,
+    Hero,
+    Who,
+    Go,
+    Level(LevelId),
     Settings,
     Quit,
     Resume,
     Photo,
     Restart,
+    Home,
+    Next,
     Again,
     Rest,
     Quality,
@@ -36,6 +51,8 @@ pub enum Item {
     Master,
     Music,
     Effects,
+    Blur,
+    Shake,
     Invert,
     Controls,
     Back,
@@ -52,13 +69,21 @@ pub enum Kind {
 impl Item {
     pub fn label(self) -> &'static str {
         match self {
-            Item::Descend => "Нажмите, чтобы спуститься",
+            Item::Begin => "Начать спуск",
+            Item::Continue => "Продолжить",
+            Item::Levels => "Карта горы",
+            Item::Hero => "Кто едет",
+            Item::Who => "",
+            Item::Go => "Дальше",
+            Item::Level(id) => id.title(),
             Item::Settings => "Настройки",
             Item::Quit => "Выйти",
             Item::Resume => "Продолжить",
             Item::Photo => "Режим фото",
-            Item::Restart => "Вернуться на вершину",
-            Item::Again => "Подняться ещё раз",
+            Item::Restart => "Начать сначала",
+            Item::Home => "Главное меню",
+            Item::Next => "Дальше вниз",
+            Item::Again => "Ещё раз",
             Item::Rest => "Посидеть у костра",
             Item::Quality => "Качество",
             Item::Rate => "Частота кадров",
@@ -66,6 +91,8 @@ impl Item {
             Item::Master => "Общая громкость",
             Item::Music => "Музыка",
             Item::Effects => "Снег и ветер",
+            Item::Blur => "Размытие на скорости",
+            Item::Shake => "Тряска камеры",
             Item::Invert => "Инверсия обзора",
             Item::Controls => "Управление",
             Item::Back => "Назад",
@@ -75,28 +102,38 @@ impl Item {
         match self {
             Item::Quality => Kind::Choice(&["Тихо", "Баланс", "Красиво"]),
             Item::Rate => Kind::Choice(&["Авто", "60", "120"]),
-            Item::Fullscreen | Item::Invert => Kind::Choice(&["Нет", "Да"]),
-            Item::Master | Item::Music | Item::Effects => Kind::Level,
+            Item::Who => Kind::Choice(&["Сноубордист", "Лыжник"]),
+            Item::Fullscreen | Item::Invert | Item::Shake => Kind::Choice(&["Нет", "Да"]),
+            Item::Master | Item::Music | Item::Effects | Item::Blur => Kind::Level,
             _ => Kind::Button,
         }
     }
 }
 
 impl Screen {
-    pub fn items(self) -> &'static [Item] {
+    /// `begun`: героя уже выбирали. `next`: за этим финишем есть следующий уровень.
+    pub fn items(self, begun: bool, next: bool) -> &'static [Item] {
         use Item::*;
         match self {
-            Screen::Title => &[Descend, Settings, Quit],
-            Screen::Pause => &[Resume, Photo, Settings, Restart, Quit],
-            Screen::Settings => &[Quality, Rate, Fullscreen, Master, Music, Effects, Invert, Controls, Back],
+            Screen::Title if begun => &[Continue, Levels, Hero, Settings, Quit],
+            Screen::Title => &[Begin, Settings, Quit],
+            Screen::Hero => &[Who, Go, Back],
+            Screen::Levels => {
+                use LevelId::*;
+                &[Level(Summit), Level(BearForest), Level(Avalanche), Level(Sawmill), Level(Village), Level(Free), Back]
+            }
+            Screen::Pause => &[Resume, Photo, Settings, Restart, Home, Quit],
+            Screen::Settings => &[Quality, Rate, Fullscreen, Master, Music, Effects, Blur, Shake, Invert, Controls, Back],
             Screen::Controls => &[Back],
-            Screen::Finish => &[Again, Rest, Settings, Quit],
+            Screen::Finish if next => &[Next, Again, Home, Settings],
+            // Внизу, в деревне, есть костёр.
+            Screen::Finish => &[Again, Rest, Home, Settings],
             Screen::Loading | Screen::Ride | Screen::Photo | Screen::Rest => &[],
         }
     }
     /// Мир живёт под этим экраном (иначе он замер и кадры почти не рисуются).
     pub fn is_live(self) -> bool {
-        matches!(self, Screen::Title | Screen::Ride | Screen::Finish | Screen::Rest)
+        matches!(self, Screen::Title | Screen::Hero | Screen::Levels | Screen::Ride | Screen::Finish | Screen::Rest)
     }
 }
 
@@ -120,12 +157,16 @@ pub enum Pointer {
 /// Что приложение должно сделать в ответ.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Action {
-    /// Тронуться с вершины.
-    Descend,
+    /// Ехать этот уровень с начала.
+    Play(LevelId),
     /// Продолжить с того же места.
     Resume,
-    /// Снова на вершину и сразу ждать старта.
-    ToTop,
+    /// Этот же спуск с начала.
+    Restart,
+    /// В главное меню.
+    Home,
+    /// Герой выбран и подтверждён.
+    Chosen,
     EnterPhoto,
     LeavePhoto,
     Quit,
@@ -136,13 +177,23 @@ pub enum Action {
     Opened,
 }
 
-pub const MAX_ROWS: usize = 9;
+pub const MAX_ROWS: usize = 11;
 
 pub struct Menu {
     pub settings: Settings,
     pub reduce_motion: bool,
     /// Доля загрузки 0..1.
     pub progress: f32,
+    /// Пройденное и герой.
+    pub story: Progress,
+    /// Героя уже выбирали: главное меню предлагает продолжить.
+    pub begun: bool,
+    /// Уровень, названный при запуске (`--level`): «Продолжить» ведёт на него, пока он не пройден.
+    pub asked: Option<LevelId>,
+    /// Уровень, который сейчас загружен.
+    pub playing: LevelId,
+    /// Итог последнего спуска и новый ли это рекорд.
+    pub report: Option<(Report, bool)>,
     screen: Screen,
     prev: Screen,
     /// Сколько секунд показан текущий экран.
@@ -153,6 +204,8 @@ pub struct Menu {
     /// Куда вернуться из настроек и из режима фото.
     origin: Screen,
     photo_origin: Screen,
+    /// Герой выбирается перед первым спуском, дальше откроется карта.
+    first: bool,
     dragging: bool,
 }
 
@@ -162,6 +215,11 @@ impl Menu {
             settings,
             reduce_motion: false,
             progress: 0.0,
+            story: Progress::default(),
+            begun: false,
+            asked: None,
+            playing: LevelId::Summit,
+            report: None,
             screen: Screen::Loading,
             prev: Screen::Loading,
             age: 10.0,
@@ -169,6 +227,7 @@ impl Menu {
             lit: [0.0; MAX_ROWS],
             origin: Screen::Title,
             photo_origin: Screen::Pause,
+            first: false,
             dragging: false,
         }
     }
@@ -184,25 +243,53 @@ impl Menu {
     pub fn focus(&self) -> usize {
         self.focus
     }
+    pub fn items(&self) -> &'static [Item] {
+        self.items_of(self.screen)
+    }
+    pub fn items_of(&self, s: Screen) -> &'static [Item] {
+        s.items(self.begun, self.playing.next().is_some())
+    }
     pub fn focused(&self) -> Option<Item> {
-        self.screen.items().get(self.focus).copied()
+        self.items().get(self.focus).copied()
+    }
+    /// Передышка посреди спуска вместе со всем, что из неё открыто. В остальных меню музыка играет полно.
+    pub fn resting(&self) -> bool {
+        match self.screen {
+            Screen::Pause => true,
+            Screen::Settings | Screen::Controls => self.origin == Screen::Pause,
+            Screen::Photo => matches!(self.photo_origin, Screen::Pause | Screen::Ride),
+            _ => false,
+        }
+    }
+    /// Куда ведёт «Продолжить».
+    pub fn target(&self) -> LevelId {
+        self.asked.unwrap_or(if self.settings.free { LevelId::Free } else { self.story.current() })
+    }
+    /// Уровень, который вот-вот понадобится: его можно готовить заранее.
+    pub fn wanted(&self) -> Option<LevelId> {
+        match (self.screen, self.focused()) {
+            (Screen::Levels, Some(Item::Level(id))) => Some(id).filter(|id| self.story.is_open(*id)),
+            (Screen::Title | Screen::Hero | Screen::Levels, _) => Some(self.target()),
+            (Screen::Finish, _) => self.playing.next(),
+            _ => None,
+        }
     }
     pub fn lit(&self, row: usize) -> f32 {
         self.lit[row]
     }
     /// Идёт ли переход или подсветка: пока да, кадры нужны с полной частотой.
     pub fn animating(&self) -> bool {
-        self.age < 0.5 || self.lit.iter().enumerate().any(|(i, l)| (l - self.target(i)).abs() > 0.004)
+        self.age < 0.5 || self.lit.iter().enumerate().any(|(i, l)| (l - self.glow(i)).abs() > 0.004)
     }
-    fn target(&self, row: usize) -> f32 {
-        if row == self.focus && !self.screen.items().is_empty() { 1.0 } else { 0.0 }
+    fn glow(&self, row: usize) -> f32 {
+        if row == self.focus && !self.items().is_empty() { 1.0 } else { 0.0 }
     }
 
     pub fn update(&mut self, dt: f32) {
         self.age += dt;
         let k = if self.reduce_motion { 1.0 } else { 1.0 - (-dt / 0.045).exp() };
         for i in 0..MAX_ROWS {
-            self.lit[i] += (self.target(i) - self.lit[i]) * k;
+            self.lit[i] += (self.glow(i) - self.lit[i]) * k;
         }
     }
 
@@ -221,12 +308,15 @@ impl Menu {
         // Возврат на прежний экран возвращает и фокус на пункт, из которого ушли.
         let came_from = match from {
             Screen::Settings => Item::Settings,
+            Screen::Hero if to == Screen::Title => Item::Hero,
+            Screen::Levels if to == Screen::Title => Item::Levels,
+            _ if to == Screen::Levels => Item::Level(self.target()),
             Screen::Controls => Item::Controls,
             Screen::Photo => Item::Photo,
             Screen::Rest => Item::Rest,
             _ => Item::Back,
         };
-        self.focus = to.items().iter().position(|i| *i == came_from && *i != Item::Back).unwrap_or(0);
+        self.focus = self.items().iter().position(|i| *i == came_from && *i != Item::Back).unwrap_or(0);
         self.lit = [0.0; MAX_ROWS];
         if let Some(l) = self.lit.get_mut(self.focus) {
             *l = 1.0;
@@ -234,6 +324,8 @@ impl Menu {
     }
 
     pub fn nav(&mut self, n: Nav) -> Option<Action> {
+        // Клавиша уводит фокус с громкости: тянуть дальше уже нечего.
+        self.dragging = false;
         match (self.screen, n) {
             (Screen::Loading, _) => return None,
             (Screen::Ride, Nav::Back) => {
@@ -252,8 +344,10 @@ impl Menu {
             }
             _ => {}
         }
-        let items = self.screen.items();
+        let items = self.items();
         match n {
+            // «Кто едет?»: влево и вправо выбирают героя, на какой бы строке ни стоял фокус.
+            Nav::Left | Nav::Right if self.screen == Screen::Hero => self.adjust(Item::Who, if n == Nav::Left { -1 } else { 1 }),
             Nav::Up => self.move_to((self.focus + items.len() - 1) % items.len()),
             Nav::Down => self.move_to((self.focus + 1) % items.len()),
             Nav::Left => self.adjust(items[self.focus], -1),
@@ -264,7 +358,7 @@ impl Menu {
                     self.open(Screen::Ride);
                     Some(Action::Resume)
                 }
-                Screen::Settings | Screen::Controls => self.accept(Item::Back),
+                Screen::Settings | Screen::Controls | Screen::Hero | Screen::Levels => self.accept(Item::Back),
                 // На старте и у костра назад идти некуда: случайный Esc не должен закрывать игру.
                 _ => None,
             },
@@ -281,15 +375,30 @@ impl Menu {
 
     fn accept(&mut self, item: Item) -> Option<Action> {
         let (to, action) = match item {
-            Item::Descend => (Screen::Ride, Action::Descend),
+            Item::Begin | Item::Hero => {
+                self.first = item == Item::Begin;
+                (Screen::Hero, Action::Opened)
+            }
+            Item::Who | Item::Go => {
+                self.begun = true;
+                (if self.first { Screen::Levels } else { Screen::Title }, Action::Chosen)
+            }
+            Item::Levels => (Screen::Levels, Action::Opened),
+            // Закрытый уровень молчит: что его откроет, написано рядом.
+            Item::Level(id) if !self.story.is_open(id) => return None,
+            Item::Level(id) => (Screen::Ride, Action::Play(id)),
+            Item::Continue => (Screen::Ride, Action::Play(self.target())),
+            Item::Next => (Screen::Ride, Action::Play(self.playing.next()?)),
             Item::Resume => (Screen::Ride, Action::Resume),
-            Item::Restart | Item::Again => (Screen::Title, Action::ToTop),
+            Item::Restart | Item::Again => (Screen::Ride, Action::Restart),
+            Item::Home => (Screen::Title, Action::Home),
             Item::Photo => (Screen::Photo, Action::EnterPhoto),
             Item::Settings => (Screen::Settings, Action::Opened),
             Item::Controls => (Screen::Controls, Action::Opened),
             Item::Rest => (Screen::Rest, Action::Opened),
             Item::Quit => return Some(Action::Quit),
             Item::Back if self.screen == Screen::Controls => (Screen::Settings, Action::Opened),
+            Item::Back if matches!(self.screen, Screen::Hero | Screen::Levels) => (Screen::Title, Action::Opened),
             Item::Back => (self.origin, Action::Opened),
             // Ввод на переключателе листает варианты по кругу, на громкости ничего не делает.
             _ => {
@@ -327,7 +436,10 @@ impl Menu {
             Item::Master => s.master as usize,
             Item::Music => s.music as usize,
             Item::Effects => s.effects as usize,
+            Item::Blur => s.blur(self.reduce_motion) as usize,
+            Item::Shake => s.shake(self.reduce_motion) as usize,
             Item::Invert => s.invert as usize,
+            Item::Who => self.story.character as usize,
             _ => 0,
         }
     }
@@ -340,7 +452,10 @@ impl Menu {
             Item::Master => s.master = v as u8,
             Item::Music => s.music = v as u8,
             Item::Effects => s.effects = v as u8,
+            Item::Blur => s.blur = Some(v as u8),
+            Item::Shake => s.shake = Some(v == 1),
             Item::Invert => s.invert = v == 1,
+            Item::Who => self.story.character = [Character::Snowboarder, Character::Skier][v],
             _ => {}
         }
     }
@@ -351,6 +466,8 @@ impl Menu {
             self.dragging = false;
             return None;
         }
+        // Движение без нажатой кнопки: отпускание досталось другому окну.
+        self.dragging &= what == Pointer::Drag;
         if self.dragging {
             let item = self.focused()?;
             return self.change(item, layout.rows[self.focus].level_at(p.x));
@@ -361,7 +478,6 @@ impl Menu {
         }
         let Some(i) = layout.rows.iter().position(|r| r.hit.contains(p)) else {
             return match (self.screen, what) {
-                (Screen::Title, Pointer::Down) => self.accept(Item::Descend),
                 (Screen::Rest, Pointer::Down) => self.nav(Nav::Back),
                 _ => None,
             };
@@ -392,27 +508,66 @@ impl Menu {
 mod tests {
     use super::*;
     use crate::layout::Layout;
+    use Nav::*;
     use glam::vec2;
 
     fn at(s: Screen) -> Menu {
         let mut m = Menu::new(Settings::default());
+        m.begun = true;
         m.open(s);
         m
     }
+    /// Пройти уровень, как это делает приложение.
+    fn pass(m: &mut Menu, id: LevelId) {
+        let mut r = Report { level: id, ..crate::story::tests::report() };
+        let record = m.story.record(&mut r);
+        (m.playing, m.report) = (id, Some((r, record)));
+    }
     fn laid(m: &Menu) -> Layout {
         let mut l = Layout::default();
-        l.build(m.screen(), vec2(1280.0, 800.0), 1.0, &mut |s, st| s.chars().count() as f32 * st.px * 0.5);
+        l.build(m, m.screen(), vec2(1280.0, 800.0), 1.0, &mut |s, st| s.chars().count() as f32 * st.px * 0.5);
         l
+    }
+    fn mid(r: crate::paint::Rect) -> Vec2 {
+        vec2(r.x + r.w * 0.5, r.y + r.h * 0.5)
+    }
+
+    #[test]
+    fn first_run_picks_hero_then_level() {
+        let mut m = Menu::new(Settings::default());
+        m.open(Screen::Title);
+        assert_eq!(m.items(), [Item::Begin, Item::Settings, Item::Quit]);
+        assert_eq!(m.nav(Back), None, "Esc на старте не закрывает игру");
+        m.nav(Accept);
+        assert_eq!(m.screen(), Screen::Hero);
+        assert_eq!(m.nav(Right), Some(Action::Changed(Item::Who)));
+        assert_eq!((m.nav(Right), m.story.character), (None, Character::Skier));
+        m.nav(Down);
+        assert_eq!(m.nav(Left), Some(Action::Changed(Item::Who)), "стрелки выбирают героя с любой строки");
+        assert_eq!(m.nav(Accept), Some(Action::Chosen));
+        assert_eq!((m.screen(), m.focused()), (Screen::Levels, Some(Item::Level(LevelId::Summit))));
+        m.nav(Down);
+        assert_eq!((m.nav(Accept), m.screen()), (None, Screen::Levels), "второй уровень ещё закрыт");
+        m.nav(Up);
+        assert_eq!(m.nav(Accept), Some(Action::Play(LevelId::Summit)));
+        assert_eq!(m.screen(), Screen::Ride);
+        assert_eq!(m.nav(Down), None);
+    }
+
+    #[test]
+    fn next_launch_continues_with_one_press() {
+        let mut m = at(Screen::Title);
+        pass(&mut m, LevelId::Summit);
+        assert_eq!((m.focused(), m.wanted()), (Some(Item::Continue), Some(LevelId::BearForest)));
+        assert_eq!(m.nav(Accept), Some(Action::Play(LevelId::BearForest)));
+        let mut m = at(Screen::Title);
+        m.settings.free = true;
+        assert_eq!(m.nav(Accept), Some(Action::Play(LevelId::Free)));
     }
 
     #[test]
     fn whole_game_by_keyboard() {
-        use Nav::*;
-        let mut m = at(Screen::Title);
-        assert_eq!(m.nav(Back), None, "Esc на старте не закрывает игру");
-        assert_eq!(m.nav(Accept), Some(Action::Descend));
-        assert_eq!(m.screen(), Screen::Ride);
-        assert_eq!(m.nav(Down), None);
+        let mut m = at(Screen::Ride);
         m.nav(Back);
         assert_eq!(m.screen(), Screen::Pause);
         assert_eq!(m.nav(Back), Some(Action::Resume));
@@ -433,53 +588,133 @@ mod tests {
         assert_eq!((m.screen(), m.focused()), (Screen::Settings, Some(Item::Controls)));
         m.nav(Back);
         assert_eq!((m.screen(), m.focused()), (Screen::Pause, Some(Item::Settings)));
-        m.open(Screen::Finish);
+        m.nav(Down);
+        assert_eq!((m.nav(Accept), m.screen()), (Some(Action::Restart), Screen::Ride));
+        m.nav(Back);
+        (0..4).for_each(|_| _ = m.nav(Down));
+        assert_eq!((m.nav(Accept), m.screen()), (Some(Action::Home), Screen::Title));
         m.nav(Down);
         m.nav(Accept);
-        assert_eq!(m.screen(), Screen::Rest);
+        assert_eq!(m.screen(), Screen::Levels);
+        m.nav(Back);
+        assert_eq!(m.focused(), Some(Item::Levels), "фокус вернулся на пункт, из которого ушли");
+        m.nav(Down);
         m.nav(Accept);
-        assert_eq!((m.screen(), m.focused()), (Screen::Finish, Some(Item::Rest)));
-        m.nav(Up);
-        assert_eq!(m.nav(Accept), Some(Action::ToTop));
-        assert_eq!(m.screen(), Screen::Title);
+        assert_eq!(m.nav(Accept), Some(Action::Chosen));
+        assert_eq!((m.screen(), m.focused()), (Screen::Title, Some(Item::Hero)), "смена героя возвращает в меню");
+    }
+
+    #[test]
+    fn volume_drag_ends_when_focus_moves() {
+        let mut m = at(Screen::Settings);
+        let l = laid(&m);
+        let r = l.rows.iter().find(|r| r.item == Item::Master).unwrap();
+        let (y, right) = (mid(r.control).y, vec2(r.control.right() - 1.0, mid(r.control).y));
+        m.pointer(&l, vec2(r.control.x + 1.0, y), Pointer::Down);
+        m.pointer(&l, right, Pointer::Drag);
+        assert_eq!(m.settings.master, 10);
+        // Кнопка мыши ещё нажата, а стрелки уже увели фокус на переключатель из трёх вариантов.
+        while m.focused() != Some(Item::Quality) {
+            m.nav(Up);
+        }
+        let quality = m.settings.quality;
+        assert_eq!(m.pointer(&l, right, Pointer::Drag), Some(Action::Moved));
+        assert_eq!(m.settings.quality, quality);
+        // Отпускание потерялось: простое движение громкость не меняет.
+        m.pointer(&l, right, Pointer::Down);
+        m.pointer(&l, vec2(r.control.x + 1.0, y), Pointer::Move);
+        assert_eq!(m.settings.master, 10);
+    }
+
+    #[test]
+    fn finish_leads_down_the_mountain() {
+        let mut m = at(Screen::Ride);
+        for id in core3d::level::STORY {
+            pass(&mut m, id);
+            m.open(Screen::Finish);
+            assert_eq!(m.wanted(), id.next());
+            match id.next() {
+                Some(next) => assert_eq!(m.nav(Accept), Some(Action::Play(next))),
+                None => {
+                    m.nav(Down);
+                    m.nav(Accept);
+                    assert_eq!(m.screen(), Screen::Rest);
+                    m.nav(Accept);
+                    assert_eq!((m.screen(), m.focused()), (Screen::Finish, Some(Item::Rest)));
+                    m.nav(Up);
+                    assert_eq!(m.nav(Accept), Some(Action::Restart));
+                }
+            }
+        }
+        assert!(core3d::level::STORY.iter().all(|id| m.story.is_open(*id)));
     }
 
     #[test]
     fn photo_from_ride_returns_to_ride() {
         let mut m = at(Screen::Ride);
         m.open(Screen::Photo);
-        assert_eq!(m.nav(Nav::Back), Some(Action::LeavePhoto));
+        assert_eq!(m.nav(Back), Some(Action::LeavePhoto));
         assert_eq!(m.screen(), Screen::Ride);
     }
 
     #[test]
+    fn only_a_break_in_the_ride_is_quiet() {
+        for (from, quiet) in [(Screen::Title, false), (Screen::Finish, false), (Screen::Pause, true)] {
+            let mut m = Menu::new(Settings::default());
+            m.open(from);
+            assert_eq!(m.resting(), quiet, "{from:?}");
+            for s in [Screen::Settings, Screen::Controls, Screen::Settings] {
+                m.open(s);
+                assert_eq!(m.resting(), quiet, "{from:?} → {s:?}");
+            }
+        }
+        for s in [Screen::Hero, Screen::Levels, Screen::Ride] {
+            let mut m = Menu::new(Settings::default());
+            m.open(s);
+            assert!(!m.resting(), "{s:?}");
+        }
+    }
+    #[test]
     fn values_clamp_and_cycle() {
         let mut m = at(Screen::Settings);
-        assert_eq!(m.nav(Nav::Right), Some(Action::Changed(Item::Quality)));
-        assert_eq!(m.nav(Nav::Right), None, "у края не листает");
-        assert_eq!(m.nav(Nav::Accept), Some(Action::Changed(Item::Quality)));
+        assert_eq!(m.nav(Right), Some(Action::Changed(Item::Quality)));
+        assert_eq!(m.nav(Right), None, "у края не листает");
+        assert_eq!(m.nav(Accept), Some(Action::Changed(Item::Quality)));
         assert_eq!(m.settings.quality, Quality::Quiet);
         for _ in 0..3 {
-            m.nav(Nav::Down);
+            m.nav(Down);
         }
         assert_eq!(m.focused(), Some(Item::Master));
         for _ in 0..20 {
-            m.nav(Nav::Right);
+            m.nav(Right);
         }
         assert_eq!(m.settings.master, 10);
     }
 
     #[test]
+    fn reduced_motion_only_changes_untouched_values() {
+        let mut m = at(Screen::Settings);
+        m.reduce_motion = true;
+        assert_eq!((m.value(Item::Blur), m.value(Item::Shake)), (0, 0));
+        (0..6).for_each(|_| _ = m.nav(Down));
+        assert_eq!((m.focused(), m.nav(Right)), (Some(Item::Blur), Some(Action::Changed(Item::Blur))));
+        assert_eq!((m.settings.blur, m.settings.shake), (Some(1), None));
+        m.reduce_motion = false;
+        assert_eq!((m.value(Item::Blur), m.value(Item::Shake)), (1, 1));
+    }
+
+    #[test]
     fn every_row_is_reachable() {
-        for s in [Screen::Title, Screen::Pause, Screen::Settings, Screen::Controls, Screen::Finish] {
+        for s in [Screen::Title, Screen::Hero, Screen::Levels, Screen::Pause, Screen::Settings, Screen::Controls, Screen::Finish] {
             let mut m = at(s);
+            m.focus = 0;
             let mut seen = vec![m.focused().unwrap()];
-            for _ in 1..s.items().len() {
-                m.nav(Nav::Down);
+            for _ in 1..m.items().len() {
+                m.nav(Down);
                 seen.push(m.focused().unwrap());
             }
-            assert_eq!(seen, s.items());
-            assert!(s.items().len() <= MAX_ROWS);
+            assert_eq!(seen, m.items());
+            assert!(seen.len() <= MAX_ROWS);
         }
     }
 
@@ -487,10 +722,9 @@ mod tests {
     fn mouse() {
         let mut m = at(Screen::Title);
         let l = laid(&m);
-        let mid = |r: crate::paint::Rect| vec2(r.x + r.w * 0.5, r.y + r.h * 0.5);
-        assert_eq!(m.pointer(&l, mid(l.rows[1].hit), Pointer::Move), Some(Action::Moved));
-        assert_eq!(m.focus(), 1);
-        m.pointer(&l, mid(l.rows[1].hit), Pointer::Down);
+        assert_eq!(m.pointer(&l, mid(l.rows[3].hit), Pointer::Move), Some(Action::Moved));
+        assert_eq!(m.focus(), 3);
+        m.pointer(&l, mid(l.rows[3].hit), Pointer::Down);
         assert_eq!(m.screen(), Screen::Settings);
         assert_eq!(m.pointer(&l, mid(l.rows[2].hit), Pointer::Down), None, "старая раскладка не нажимается");
         let l = laid(&m);
@@ -500,15 +734,19 @@ mod tests {
         assert_eq!(m.settings.music, 0);
         m.pointer(&l, vec2(c.right() + 300.0, 0.0), Pointer::Drag);
         assert_eq!(m.settings.music, 10, "тянется и за пределами строки");
-        m.pointer(&l, c_mid(&l, row), Pointer::Up);
-        let q = &l.rows[0];
-        assert_eq!(m.pointer(&l, mid(q.options[0]), Pointer::Down), Some(Action::Changed(Item::Quality)));
+        m.pointer(&l, vec2(c.x, c.y), Pointer::Up);
+        assert_eq!(m.pointer(&l, mid(l.rows[0].options[0]), Pointer::Down), Some(Action::Changed(Item::Quality)));
         assert_eq!(m.settings.quality, Quality::Quiet);
-        let mut m = at(Screen::Title);
+
+        let mut m = at(Screen::Hero);
         let l = laid(&m);
-        assert_eq!(m.pointer(&l, vec2(1200.0, 700.0), Pointer::Down), Some(Action::Descend), "нажатие в любом месте");
-    }
-    fn c_mid(l: &Layout, i: usize) -> Vec2 {
-        vec2(l.rows[i].control.x, l.rows[i].control.y)
+        assert_eq!(m.pointer(&l, mid(l.rows[0].options[1]), Pointer::Down), Some(Action::Changed(Item::Who)));
+        assert_eq!((m.screen(), m.story.character), (Screen::Hero, Character::Skier));
+
+        let mut m = at(Screen::Levels);
+        let l = laid(&m);
+        assert_eq!(m.pointer(&l, l.rows[2].bulb, Pointer::Down), None, "закрытый фонарь не нажимается");
+        assert_eq!(m.focused(), Some(Item::Level(LevelId::Avalanche)), "но о нём можно прочитать");
+        assert_eq!(m.pointer(&l, l.rows[0].bulb, Pointer::Down), Some(Action::Play(LevelId::Summit)));
     }
 }

@@ -66,6 +66,12 @@ impl Kit {
     pub fn new(lod: u8) -> Self {
         Self { g: Geo::default(), lod }
     }
+    /// Всё, что добавит `f`, видно с обеих сторон: тонкие листы, накладки и трубы без торцов.
+    pub fn both(&mut self, f: impl FnOnce(&mut Self)) {
+        let from = self.g.m.vertices.len();
+        f(self);
+        self.g.m.vertices[from..].iter_mut().for_each(|q| q.wind[3] |= FLAG_TWO_SIDED);
+    }
     pub fn near(&self) -> bool {
         self.lod == 0
     }
@@ -84,16 +90,18 @@ impl Kit {
     /// Накладка на плоскости: лицо в −Z и боковые грани, задней нет.
     pub fn face(&mut self, c: Vec3, half: Vec3, paint: impl Into<Paint>) {
         let paint = paint.into();
-        let p = |x: f32, y: f32, z: f32| c + half * v(x, y, z);
-        self.g.poly(&[p(1., -1., -1.), p(-1., -1., -1.), p(-1., 1., -1.), p(1., 1., -1.)], paint);
-        if half.x < half.y * 1.5 {
-            self.g.poly(&[p(-1., -1., -1.), p(-1., -1., 1.), p(-1., 1., 1.), p(-1., 1., -1.)], paint);
-            self.g.poly(&[p(1., -1., 1.), p(1., -1., -1.), p(1., 1., -1.), p(1., 1., 1.)], paint);
-        }
-        if half.y < half.x * 1.5 {
-            self.g.poly(&[p(1., 1., -1.), p(-1., 1., -1.), p(-1., 1., 1.), p(1., 1., 1.)], paint);
-            self.g.poly(&[p(1., -1., 1.), p(-1., -1., 1.), p(-1., -1., -1.), p(1., -1., -1.)], paint);
-        }
+        self.both(|k| {
+            let p = |x: f32, y: f32, z: f32| c + half * v(x, y, z);
+            k.g.poly(&[p(1., -1., -1.), p(-1., -1., -1.), p(-1., 1., -1.), p(1., 1., -1.)], paint);
+            if half.x < half.y * 1.5 {
+                k.g.poly(&[p(-1., -1., -1.), p(-1., -1., 1.), p(-1., 1., 1.), p(-1., 1., -1.)], paint);
+                k.g.poly(&[p(1., -1., 1.), p(1., -1., -1.), p(1., 1., -1.), p(1., 1., 1.)], paint);
+            }
+            if half.y < half.x * 1.5 {
+                k.g.poly(&[p(1., 1., -1.), p(-1., 1., -1.), p(-1., 1., 1.), p(1., 1., 1.)], paint);
+                k.g.poly(&[p(1., -1., 1.), p(-1., -1., 1.), p(-1., -1., -1.), p(1., -1., -1.)], paint);
+            }
+        });
     }
     /// Четыре боковые грани стойки без торцов.
     pub fn post(&mut self, c: Vec3, half: Vec3, paint: impl Into<Paint>) {
@@ -157,6 +165,7 @@ impl Kit {
     pub fn drum(&mut self, a: Vec3, b: Vec3, r: f32, n: usize, paint: Paint) {
         let d = (b - a).normalize();
         let (t, s) = frame(d);
+        let from = self.g.m.vertices.len();
         let ids: Vec<[u32; 2]> = (0..=n)
             .map(|i| {
                 let q = i as f32 / n as f32 * TAU;
@@ -167,6 +176,8 @@ impl Kit {
         for e in ids.windows(2) {
             self.g.m.indices.extend([e[0][0], e[1][0], e[1][1], e[0][0], e[1][1], e[0][1]]);
         }
+        // Концы открыты: в щелях поленницы видна и внутренняя сторона.
+        self.g.m.vertices[from..].iter_mut().for_each(|q| q.wind[3] |= FLAG_TWO_SIDED);
     }
     /// Спил: светлая сердцевина, тёмное кольцо, кромка коры.
     pub fn rings(&mut self, c: Vec3, d: Vec3, r: f32, n: usize, seed: f32) {
@@ -232,7 +243,7 @@ impl Kit {
     pub fn mound(&mut self, c: Vec3, hx: f32, hz: f32, h: f32) {
         let (rings, n) = self.pick((5, 22), (2, 9));
         let seed = c.x * 3.1 + c.z * 5.3;
-        self.g.grid(
+        self.both(|k| k.g.grid(
             rings,
             n,
             |t, a| {
@@ -244,13 +255,13 @@ impl Kit {
                 c + v(x * q * hx, h * (1.0 - r * r) * (0.7 + 0.6 * noise3(v(x * q * hx * 2.4 + seed, 3.0, z * q * hz * 2.4))) - 0.05 * r.powi(3), z * q * hz)
             },
             |_, _, _| SNOW,
-        );
+        ));
     }
     /// Снежная подушка на прямоугольнике: `c` центр опоры, `hx`, `hz` полуразмеры, `h` толщина.
     pub fn pillow(&mut self, c: Vec3, hx: f32, hz: f32, h: f32, nx: usize, nz: usize) {
         let (nx, nz) = self.pick((nx, nz), ((nx / 2).max(2), (nz / 2).max(2)));
         let seed = c.x * 3.1 + c.z * 5.3 + c.y;
-        self.g.grid(
+        self.both(|k| k.g.grid(
             nz * 2,
             nx * 2,
             |a, b| {
@@ -267,7 +278,7 @@ impl Kit {
                 c + v(x * hx * edge * tuck, h * e.powf(0.45) * lump - 0.012, z * hz * edge * tuck)
             },
             |_, _, _| SNOW,
-        );
+        ));
     }
     /// Круглая шапка снега на столбе, снизу закрыта.
     pub fn hat(&mut self, c: Vec3, r: f32, h: f32) {
@@ -292,9 +303,9 @@ impl Kit {
         let d = (b - a).normalize();
         let s = Vec3::Y.cross(d).normalize();
         let seed = a.x * 2.3 + a.z * 7.1 + a.y * 3.0;
-        self.g.grid(
+        self.both(|k| k.g.grid(
             n,
-            self.pick(4, 2),
+            k.pick(4, 2),
             |u, t| {
                 let x = t * 2.0 - 1.0;
                 let taper = (1.0 - (u * 2.0 - 1.0).abs().powi(8)).max(0.0).powf(0.5);
@@ -302,14 +313,14 @@ impl Kit {
                 a.lerp(b, u) + s * x * w * (0.35 + 0.65 * taper) + Vec3::Y * (h * k * taper * (1.0 - x.abs().powf(2.2)).max(0.0).powf(0.6) - x * x * w * 0.35)
             },
             |_, _, _| SNOW,
-        );
+        ));
     }
     /// Сугроб вдоль стены: от `a` до `b`, снег ложится справа по ходу (наружу при обходе против часовой стрелки сверху), высота `h`, ширина `w`.
     pub fn drift(&mut self, path: &[Vec3], h: impl Fn(f32) -> f32, w: f32) {
         let n = path.len() - 1;
-        self.g.grid(
+        self.both(|k| k.g.grid(
             n,
-            self.pick(4, 2),
+            k.pick(4, 2),
             |u, t| {
                 let i = (u * n as f32).round() as usize;
                 // У замкнутого обхода касательная на стыке общая, иначе виден разрыв.
@@ -325,7 +336,7 @@ impl Kit {
                 path[i] + out * (ww * t - 0.03) + Vec3::Y * (hh * (1.0 - t).powf(1.4) * (1.0 + 0.6 * t) - 0.06 * t * t * t)
             },
             |_, _, _| SNOW,
-        );
+        ));
     }
     /// Сосульки вдоль кромки.
     pub fn icicles(&mut self, a: Vec3, b: Vec3, n: usize, long: f32) {

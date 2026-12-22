@@ -1,12 +1,32 @@
 //! Мир, физика, рендер, эффекты и звук вместе. Остальное приложение видит только это.
-use crate::input::Drive;
-use core3d::{atmosphere::smooth, frame::FrameState, scene::World};
+use crate::{
+    input::Drive,
+    moves::{self, Moves},
+    stats::{Cost, Part},
+    system,
+};
+use core3d::{
+    actors::Actors,
+    atmosphere::smooth,
+    frame::FrameState,
+    level::{Character, Level, LevelId, STORY},
+    rig::Bone,
+    scene::World,
+};
 use fx::Fx;
-use gfx::{RenderConfig, Renderer, RendererAssets};
+use gfx::{Assets, LevelBuilder, LevelScene, RenderConfig, Renderer, RendererAssets, StoryAssets};
 use gpu::{CommandBuffer, Gpu, SceneEffects, Texture};
+use quest::{Boom, Order, Quest};
 use sim::{Autopilot, Input, Sim};
-use std::{path::Path, sync::Mutex, time::Instant};
-use ui::{Action, Item, Quality, Settings, Ui};
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        Mutex,
+        mpsc::{Receiver, TryRecvError, channel},
+    },
+    time::Instant,
+};
+use ui::{Action, Item, Quality, Settings, Ui, story::Line};
 
 /// Ход загрузки. Крейты о своём ходе не сообщают, поэтому внутри этапа полоса ползёт по времени, замедляясь.
 pub struct Progress(Mutex<(f32, f32, Instant)>);
@@ -26,20 +46,88 @@ impl Progress {
     }
 }
 
-pub struct Game {
-    world: World,
+/// Всё, что меняется вместе с уровнем. Собирается в стороне и целиком подменяет прежнее.
+struct Stage {
+    level: Level,
     sim: Sim,
     auto: Autopilot,
-    renderer: Renderer,
+    quest: Quest,
     fx: Fx,
+    moves: Moves,
+    boom: Boom,
+    /// Райдер ещё не трогался с места старта.
+    fresh: bool,
+}
+impl Stage {
+    fn new(gpu: &Gpu, builder: Option<&LevelBuilder>, level: Level, who: Character) -> (Self, Option<LevelScene>) {
+        let ((scene, mut sim), mut fx) = std::thread::scope(|s| {
+            let level = &level;
+            let scene = s.spawn(move || builder.map(|b| b.build(&level.world, &level.data)));
+            let sim = s.spawn(move || Moved((Sim::with(&level.world, who), Autopilot::new(&level.world))));
+            let fx = Fx::new(gpu, &level.world);
+            ((scene.join().expect("уровень"), sim.join().expect("физика").take()), fx)
+        });
+        fx.level(&level.data);
+        sim.0.set_level(&level.data);
+        let quest = Quest::new(&level, who);
+        (Self { sim: sim.0, auto: sim.1, quest, fx, moves: Moves::default(), boom: Boom::default(), fresh: true, level }, scene)
+    }
+    /// Дальние горы уже в видеопамяти, физике и звуку они не нужны.
+    fn release(&mut self) {
+        (self.level.world.far, self.level.world.far_sun_horizon) = Default::default();
+    }
+}
+struct Arrival {
+    who: Character,
+    stage: Stage,
+    scene: LevelScene,
+}
+unsafe impl Send for Arrival {}
+
+pub struct Game {
+    gpu: Gpu,
+    cache: PathBuf,
+    renderer: Renderer,
+    builder: LevelBuilder,
     audio: Option<audio::Audio>,
+    who: Character,
+    /// Пусто, только пока под затемнением один уровень сменяется другим.
+    stage: Option<Stage>,
+    /// Мир следующего уровня, прочитанный заранее.
+    spare: Option<(LevelId, Receiver<Level>)>,
+    coming: Option<(LevelId, Receiver<Arrival>, Instant)>,
     state: FrameState,
-    /// Оттолкнуться после «Спуститься»: сам райдер на вершине стоит.
+    calm: Actors,
+    /// Оттолкнуться после старта: сам райдер на вершине стоит.
     push: f32,
     paused: bool,
+    /// Название трюка, если он только что закончился.
+    trick: Option<Line>,
+    /// Время кадра по частям; забирает и обнуляет тот, кто рисует.
+    pub cost: Cost,
 }
 // Собирается в потоке загрузки и ровно один раз переезжает в главный. Объекты Metal это допускают.
 unsafe impl Send for Game {}
+
+/// Эффекты с секундомером: рендер вызывает их из середины своей работы.
+struct Timed<'a> {
+    fx: &'a mut Fx,
+    cost: Cost,
+}
+impl SceneEffects for Timed<'_> {
+    fn actors(&mut self, a: &Actors) {
+        self.cost.time(Part::Fx, || self.fx.actors(a));
+    }
+    fn compute(&mut self, cb: &CommandBuffer, state: &FrameState, frame: &gpu::Frame, frame_buffer: &gpu::Buffer) {
+        self.cost.time(Part::Fx, || self.fx.compute(cb, state, frame, frame_buffer));
+    }
+    fn draw(&mut self, enc: &gpu::RenderEncoder, frame_buffer: &gpu::Buffer) {
+        self.cost.time(Part::Fx, || self.fx.draw(enc, frame_buffer));
+    }
+    fn trail(&self) -> [&Texture; 2] {
+        self.fx.trail()
+    }
+}
 
 struct Moved<T>(T);
 unsafe impl<T> Send for Moved<T> {}
@@ -49,20 +137,25 @@ impl<T> Moved<T> {
     }
 }
 
-fn config(q: Quality) -> RenderConfig {
-    RenderConfig::preset(match q {
+fn config(q: Quality, blur: f32) -> RenderConfig {
+    let preset = RenderConfig::preset(match q {
         Quality::Quiet => gfx::Quality::Quiet,
         Quality::Balanced => gfx::Quality::Balanced,
         Quality::Beautiful => gfx::Quality::Beautiful,
-    })
+    });
+    RenderConfig { speed_blur: blur, ..preset }
 }
 
 const PUSH: f32 = 1.6;
+/// Скорость, с которой возвращаются на трассу, м/с.
+const RETURN_SPEED: f32 = 5.0;
+const ROLL_SPEED: f32 = 8.0;
 
 impl Game {
-    pub fn load(gpu: &Gpu, cache: &Path, settings: &Settings, out: (usize, usize), mute: bool, progress: &Progress) -> Self {
-        let (world, assets) = std::thread::scope(|s| {
-            let w = s.spawn(|| world::load(cache));
+    #[allow(clippy::too_many_arguments)]
+    pub fn load(gpu: &Gpu, cache: &Path, settings: &Settings, id: LevelId, who: Character, out: (usize, usize), mute: bool, progress: &Progress) -> Self {
+        let (level, assets) = std::thread::scope(|s| {
+            let w = s.spawn(|| world::load_level(cache, id));
             let a = s.spawn(|| assets(cache));
             let w = w.join().expect("мир");
             progress.step(0.35, 0.6);
@@ -70,50 +163,189 @@ impl Game {
         });
         progress.step(0.6, 0.97);
         // Шейдеры рендера и эффектов собираются одновременно: это самая долгая часть запуска с готовым кешем.
-        let (mut renderer, fx) = std::thread::scope(|s| {
-            let world = &world;
-            let r = s.spawn(move || Moved(Renderer::new(gpu, world, assets, config(settings.quality))));
-            let f = Fx::new(gpu, world);
-            (r.join().expect("рендер").take(), f)
+        let (mut renderer, mut stage) = std::thread::scope(|s| {
+            let world = &level.world;
+            let data = &level.data;
+            let r = s.spawn(move || Moved(Renderer::with_level(gpu, world, data, assets, config(settings.quality, 0.0))));
+            let fx = Fx::new(gpu, world);
+            let mut sim = Sim::with(world, who);
+            sim.set_level(data);
+            let auto = Autopilot::new(world);
+            let quest = Quest::new(&level, who);
+            (r.join().expect("рендер").take(), (fx, sim, auto, quest))
         });
+        stage.0.level(&level.data);
         renderer.resize(out.0, out.1);
-        let audio = if mute { None } else { audio::Audio::new(&world) };
-        let mut sim = Sim::new(&world);
-        let state = sim.update(&world, &Input::default(), 1.0 / 60.0);
-        let mut g = Self { auto: Autopilot::new(&world), world, sim, renderer, fx, audio, state, push: 0.0, paused: false };
-        g.apply(settings, false);
+        renderer.set_rider(who);
+        let mut audio = if mute { None } else { audio::Audio::new(&level.world) };
+        if let Some(a) = &mut audio {
+            a.set_character(who);
+            a.set_level(&level.world, &level.data);
+        }
+        let (fx, mut sim, auto, quest) = stage;
+        let state = sim.update(&level.world, &Input::default(), 1.0 / 60.0);
+        let mut stage = Stage { level, sim, auto, quest, fx, moves: Moves::default(), boom: Boom::default(), fresh: true };
+        stage.release();
+        let mut g = Self {
+            gpu: gpu.clone(),
+            cache: cache.into(),
+            builder: renderer.builder(),
+            renderer,
+            audio,
+            who,
+            stage: Some(stage),
+            spare: None,
+            coming: None,
+            state,
+            calm: Actors::default(),
+            push: 0.0,
+            paused: false,
+            trick: None,
+            cost: Cost::default(),
+        };
+        g.apply(settings, false, false);
         g
     }
 
-    pub fn world(&self) -> &World {
-        &self.world
+    // ---- уровни ----
+
+    /// Загруженный уровень; пусто во время смены.
+    pub fn level(&self) -> Option<LevelId> {
+        self.stage.as_ref().map(|s| s.level.data.id)
+    }
+    /// Прочитать мир уровня заранее. Держится только один такой, и только в обычной памяти.
+    pub fn prepare(&mut self, id: LevelId) {
+        if self.spare.as_ref().is_some_and(|s| s.0 == id) || self.level() == Some(id) || self.coming.is_some() {
+            return;
+        }
+        self.spare = Some((id, read(self.cache.clone(), id)));
+    }
+    /// Мир впрок не понадобился.
+    pub fn forget(&mut self) {
+        self.spare = None;
+    }
+    /// Отпустить старый уровень и собирать новый. Экран в это время тёмный: `render` рисует только интерфейс.
+    pub fn leave_for(&mut self, id: LevelId) {
+        self.stage = None;
+        self.renderer.clear_level();
+        if let Some(a) = &mut self.audio {
+            a.leave();
+        }
+        (self.trick, self.push) = (None, 0.0);
+        let ready = self.spare.take().filter(|s| s.0 == id).map(|s| s.1);
+        let (tx, rx) = channel();
+        let (gpu, builder, cache, who) = (self.gpu.clone(), self.builder.clone(), self.cache.clone(), self.who);
+        spawn("уровень", move || {
+            let level = ready.and_then(|r| r.recv().ok()).unwrap_or_else(|| world::load_level(&cache, id));
+            let (stage, scene) = Stage::new(&gpu, Some(&builder), level, who);
+            let _ = tx.send(Arrival { who, stage, scene: scene.expect("сцена") });
+        });
+        self.coming = Some((id, rx, Instant::now()));
+    }
+    /// Какой уровень собирается и сколько уже, с.
+    pub fn coming(&self) -> Option<(LevelId, f32)> {
+        self.coming.as_ref().map(|c| (c.0, c.2.elapsed().as_secs_f32()))
+    }
+    /// Забрать готовый уровень. true ровно один раз, когда он встал на место.
+    pub fn arrive(&mut self) -> bool {
+        let Some((_, rx, _)) = &self.coming else { return false };
+        let Arrival { who, mut stage, scene } = match rx.try_recv() {
+            Ok(a) => a,
+            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Disconnected) => panic!("уровень не собрался"),
+        };
+        self.coming = None;
+        if who != self.who {
+            // Героя сменили, пока уровень собирался.
+            stage.quest = Quest::new(&stage.level, self.who);
+            stage.sim.set_character(&stage.level.world, self.who);
+        }
+        self.renderer.install(scene);
+        if let Some(a) = &mut self.audio {
+            a.set_level(&stage.level.world, &stage.level.data);
+        }
+        stage.release();
+        self.stage = Some(stage);
+        self.step(&Input::default(), 1.0 / 60.0);
+        true
+    }
+    /// Построить недостающие уровни, пока игрок на первом: дальше они только читаются с диска.
+    pub fn fill_cache(cache: PathBuf) {
+        spawn("запас", move || {
+            system::background();
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(2).start_handler(|_| system::background()).build();
+            let Ok(pool) = pool else { return };
+            for id in STORY.into_iter().chain([LevelId::Free]) {
+                if !world::cached(&cache, id) {
+                    pool.install(|| drop(world::load_level(&cache, id)));
+                }
+            }
+        });
+    }
+
+    pub fn world(&self) -> Option<&World> {
+        self.stage.as_ref().map(|s| &s.level.world)
     }
     pub fn state(&self) -> &FrameState {
         &self.state
     }
+    pub fn actors(&self) -> &Actors {
+        self.stage.as_ref().map_or(&self.calm, |s| s.quest.actors())
+    }
+    /// Вал лавины только что накатил: момент оглянуться.
+    pub fn looming(&self) -> bool {
+        self.stage.as_ref().is_some_and(|s| s.quest.glance().is_some())
+    }
+    pub fn lights(&self) -> u8 {
+        self.stage.as_ref().map_or(0, |s| s.quest.tally().lights)
+    }
     pub fn progress(&self) -> f32 {
-        self.sim.progress(&self.world)
+        self.stage.as_ref().map_or(0.0, |s| s.sim.progress(&s.level.world))
     }
     pub fn stats(&self) -> gfx::Stats {
         self.renderer.stats()
     }
-    /// Доехал до костра и остановился.
+    /// Доехал до конца и остановился.
     pub fn at_finish(&self) -> bool {
-        self.sim.finished()
+        self.stage.as_ref().is_some_and(|s| s.sim.finished())
+    }
+    /// Сколько дрожи отдать камере, 0..1: земля под ногами и сама доска на скорости.
+    pub fn rumble(&self) -> f32 {
+        self.stage.as_ref().map_or(0.0, |s| s.quest.actors().rumble.max(s.sim.rattle()))
+    }
+    pub fn grinding(&self) -> bool {
+        self.stage.as_ref().is_some_and(|s| moves::grind(&s.sim).is_some())
+    }
+    /// Просьбы уровня. Забирать до `None` после каждого шага.
+    pub fn take_order(&mut self) -> Option<Order> {
+        self.stage.as_mut()?.quest.take_order()
+    }
+    pub fn take_trick(&mut self) -> Option<Line> {
+        self.trick.take()
     }
 
     pub fn resize(&mut self, w: usize, h: usize) {
         self.renderer.resize(w, h);
     }
-    pub fn apply(&mut self, s: &Settings, quality: bool) {
+    pub fn apply(&mut self, s: &Settings, quality: bool, reduce_motion: bool) {
+        let blur = s.blur(reduce_motion) as f32 / 10.0;
+        let now = self.renderer.config;
         if quality {
-            let target_ms = self.renderer.config.target_ms;
-            self.renderer.set_config(RenderConfig { target_ms, ..config(s.quality) });
+            self.renderer.set_config(RenderConfig { target_ms: now.target_ms, ..config(s.quality, blur) });
+        } else if now.speed_blur != blur {
+            self.renderer.set_config(RenderConfig { speed_blur: blur, ..now });
         }
-        self.fx.quality = if s.quality == Quality::Quiet { 0.5 } else { 1.0 };
+        self.quality(s.quality, blur);
         if let Some(a) = &mut self.audio {
             let v = |n: u8| n as f32 / 10.0;
             a.set_volumes(v(s.master), v(s.music), v(s.effects));
+        }
+    }
+    /// Настройки эффектов живут вместе с уровнем, поэтому ставятся и после его смены.
+    fn quality(&mut self, q: Quality, blur: f32) {
+        if let Some(s) = &mut self.stage {
+            s.fx.quality = if q == Quality::Quiet { 0.5 } else { 1.0 };
+            s.fx.speed_lines = blur;
         }
     }
     /// Сколько GPU можно тратить на кадр, мс: под это рендер подстраивает разрешение. 0 оставляет его постоянным.
@@ -128,11 +360,16 @@ impl Game {
         let Some(out) = &mut self.audio else { return };
         out.ui(match a {
             Action::Moved => Move,
-            Action::Changed(Item::Master | Item::Music | Item::Effects) => Tick,
-            Action::Changed(_) | Action::Descend | Action::ToTop | Action::EnterPhoto | Action::Quit => Select,
+            Action::Changed(Item::Master | Item::Music | Item::Effects | Item::Blur) => Tick,
+            Action::Changed(_) | Action::Play(_) | Action::Restart | Action::Home | Action::Chosen | Action::EnterPhoto | Action::Quit => Select,
             Action::Resume | Action::LeavePhoto => Close,
             Action::Opened => Open,
         });
+    }
+    pub fn cue(&mut self, c: audio::Cue) {
+        if let Some(a) = &mut self.audio {
+            a.cue(c);
+        }
     }
     pub fn set_paused(&mut self, paused: bool) {
         if self.paused != paused {
@@ -142,70 +379,176 @@ impl Game {
             }
         }
     }
-
-    fn step(&mut self, input: &Input, dt: f32) {
-        self.state = self.sim.update(&self.world, input, dt);
+    pub fn set_character(&mut self, who: Character) {
+        if self.who == who {
+            return;
+        }
+        self.who = who;
+        self.renderer.set_rider(who);
         if let Some(a) = &mut self.audio {
-            a.update(&self.state, &self.world);
+            a.set_character(who);
+        }
+        if let Some(s) = &mut self.stage {
+            s.quest = Quest::new(&s.level, who);
+            s.sim.set_character(&s.level.world, who);
         }
     }
-    pub fn launch(&mut self) {
+
+    fn step(&mut self, input: &Input, dt: f32) {
+        let Some(st) = &mut self.stage else { return };
+        let world = &st.level.world;
+        let mut s = self.cost.time(Part::Sim, || {
+            st.sim.set_actors(st.quest.actors());
+            st.sim.update(world, input, dt)
+        });
+        let progress = st.sim.progress(world);
+        let id = st.level.data.id;
+        if id != LevelId::Free {
+            let (a, b) = id.tod();
+            s.tod = a + (b - a) * progress;
+        }
+        let grind = moves::grind(&st.sim);
+        let (facts, trick) = st.moves.update(&st.sim, grind.as_ref(), progress, dt);
+        self.cost.time(Part::Quest, || st.quest.update(&st.level, &s, &facts, dt));
+        s.wind += st.quest.gust();
+        self.trick = trick.or(self.trick.take());
+        let actors = st.quest.actors();
+        s.camera = st.boom.lift(s.camera, s.pose.pos(Bone::Pelvis), &actors.trees, dt);
+        self.renderer.set_flash(st.fx.flash());
+        self.renderer.set_actors(actors);
+        st.fx.grind(grind.map(|g| fx::Grind { kind: g.kind, pos: g.pos, tangent: g.tangent, speed: g.speed }));
+        st.fx.ski(st.sim.ski_contact(&s));
+        if let Some(a) = &mut self.audio {
+            a.set_grind(grind.map(|g| audio::Grind { kind: g.kind, speed: g.speed, length: g.length, at: g.at, side: g.side }));
+            self.cost.time(Part::Audio, || a.update(&s, actors, world));
+        }
+        self.state = s;
+    }
+    /// Тронуться со старта. `rolling`: спуск продолжает прошлый уровень, поэтому из темноты выезжают уже на ходу.
+    pub fn launch(&mut self, rolling: bool) {
         self.push = PUSH;
+        if rolling && !matches!(self.level(), Some(LevelId::Summit | LevelId::Free)) {
+            self.put(0.0, ROLL_SPEED);
+        }
+        if let Some(s) = &mut self.stage {
+            s.fresh = false;
+        }
+    }
+    /// Стоит на старте этого уровня: можно ехать без затемнения.
+    pub fn fresh(&self, id: LevelId) -> bool {
+        self.stage.as_ref().is_some_and(|s| s.fresh && s.level.data.id == id)
     }
     pub fn ride(&mut self, d: &Drive, dt: f32) {
-        self.push = if self.sim.parked() { self.push - dt } else { 0.0 };
+        let parked = self.stage.as_ref().is_some_and(|s| s.sim.parked());
+        self.push = if parked { self.push - dt } else { 0.0 };
         let pitch = if self.push > 0.0 { d.pitch.max(smooth((PUSH - self.push) * 3.0)) } else { d.pitch };
-        self.step(&Input { steer: d.steer, pitch, jump: d.jump, grab: d.grab, look: d.look }, dt);
+        self.step(&Input { steer: d.steer, pitch, roll: d.roll, jump: d.jump, grab: d.grab, look: d.look }, dt);
     }
     /// Райдер стоит, а мир вокруг живёт.
     pub fn wait(&mut self, dt: f32) {
         self.step(&Input::default(), dt);
     }
-    /// Вернуться на маршрут рядом с тем местом, где остановился.
+    fn put(&mut self, progress: f32, speed: f32) {
+        let Some(s) = &mut self.stage else { return };
+        s.sim.teleport(&s.level.world, progress, speed);
+        s.fx.reset();
+        s.moves.reset();
+        self.trick = None;
+    }
+    /// Вернуться на трассу: в истории к контрольной точке (придёт `Order::ReturnTo`), в свободном спуске
+    /// рядом с местом остановки. true, если переставлять надо самим.
+    pub fn give_up(&mut self) -> bool {
+        let Some(s) = &mut self.stage else { return false };
+        if s.level.data.id == LevelId::Free {
+            return true;
+        }
+        s.quest.give_up(&s.level);
+        false
+    }
     pub fn respawn(&mut self) {
         // Чуть выше по склону: место, где застрял, остаётся впереди и видно.
-        let at = (self.progress() - 0.004).max(0.0);
-        self.sim.teleport(&self.world, at, 5.0);
-        self.fx.reset();
+        self.put((self.progress() - 0.004).max(0.0), RETURN_SPEED);
     }
-    pub fn to_top(&mut self) {
-        self.sim.respawn(&self.world);
-        self.auto = Autopilot::new(&self.world);
-        self.fx.reset();
+    pub fn return_to(&mut self, progress: f32) {
+        self.put(progress, RETURN_SPEED);
+    }
+    /// Весь спуск сначала.
+    pub fn restart(&mut self) {
+        let who = self.who;
+        let Some(s) = &mut self.stage else { return };
+        s.sim.respawn(&s.level.world);
+        s.auto = Autopilot::new(&s.level.world);
+        s.quest = Quest::new(&s.level, who);
+        s.fx.reset();
+        s.moves.reset();
+        s.fresh = true;
+        (self.trick, self.push) = (None, 0.0);
     }
     /// Кадр автопилота.
     pub fn autopilot(&mut self, dt: f32) {
-        let input = self.auto.input(&self.world, &self.state);
+        let Some(s) = &mut self.stage else { return };
+        s.auto.watch(&s.level.world, s.quest.actors());
+        // Сразу после рестарта состояние ещё от прошлого спуска: по нему ехать нельзя, иначе спуск не повторится.
+        let input = if std::mem::take(&mut s.fresh) { Input::default() } else { self.cost.time(Part::Auto, || s.auto.input(&s.level.world, &self.state)) };
         self.step(&input, dt);
     }
+    /// Автопилот без игры вокруг (снимки, замер): догнали, значит сразу к контрольной точке.
+    pub fn demo(&mut self, dt: f32) {
+        self.autopilot(dt);
+        while let Some(o) = self.take_order() {
+            if let Order::ReturnTo(c, _) = o {
+                self.put(c.progress, RETURN_SPEED);
+            }
+        }
+    }
     pub fn reset_fx(&mut self) {
-        self.fx.reset();
+        if let Some(s) = &mut self.stage {
+            s.fx.reset();
+        }
     }
 
     /// `view` это состояние кадра, возможно, с другой камерой.
     pub fn render(&mut self, cb: &CommandBuffer, view: &FrameState, ui: Option<&mut Ui>, target: &Texture) {
-        let fx: &mut dyn SceneEffects = &mut self.fx;
+        let Some(stage) = &mut self.stage else {
+            // Уровень меняется: рисуется только интерфейс.
+            match ui {
+                Some(ui) => self.renderer.render(cb, view, None, Some(&mut |e| ui.draw(e)), target),
+                None => self.renderer.render(cb, view, None, None, target),
+            }
+            return;
+        };
+        let (start, mut fx, mut drawn) = (Instant::now(), Timed { fx: &mut stage.fx, cost: Cost::default() }, Cost::default());
         match ui {
-            Some(ui) => self.renderer.render(cb, view, Some(fx), Some(&mut |e| ui.draw(e)), target),
-            None => self.renderer.render(cb, view, Some(fx), None, target),
+            Some(ui) => self.renderer.render(cb, view, Some(&mut fx), Some(&mut |e| drawn.time(Part::UiDraw, || ui.draw(e))), target),
+            None => self.renderer.render(cb, view, Some(&mut fx), None, target),
         }
+        let (fx, ui) = (fx.cost.0[Part::Fx as usize], drawn.0[Part::UiDraw as usize]);
+        self.cost.0[Part::Fx as usize] += fx;
+        self.cost.0[Part::UiDraw as usize] += ui;
+        self.cost.0[Part::Render as usize] += start.elapsed().as_secs_f32() * 1e3 - fx - ui;
     }
 }
 
-fn assets(_cache: &Path) -> RendererAssets {
-    std::thread::scope(|s| {
-        let rider = s.spawn(models::rider);
-        let shadow = s.spawn(models::rider_lod1);
-        let trees: Vec<_> = (0..core3d::scene::TREE_VARIANTS as u8).map(|v| s.spawn(move || (0..3).map(|l| models::tree(v, l)).collect())).collect();
-        let props: Vec<_> = models::PROP_KINDS.map(|k| s.spawn(move || (k, (0..2).map(|l| models::prop(k, l)).collect()))).into_iter().collect();
-        let atlas = models::needle_atlas();
-        RendererAssets {
-            rider: rider.join().unwrap(),
-            rider_shadow: shadow.join().unwrap(),
-            trees: trees.into_iter().map(|t| t.join().unwrap()).collect(),
-            needles: gfx::Image { w: atlas.w as usize, h: atlas.h as usize, mips: atlas.mips as usize, rgba: atlas.rgba },
-            props: props.into_iter().map(|p| p.join().unwrap()).collect(),
-            bulb: models::bulb(),
-        }
-    })
+fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
+    std::thread::Builder::new().name(name.into()).spawn(f).expect("поток");
+}
+fn read(cache: PathBuf, id: LevelId) -> Receiver<Level> {
+    let (tx, rx) = channel();
+    spawn("мир впрок", move || {
+        let _ = tx.send(world::load_level(&cache, id));
+    });
+    rx
+}
+
+fn assets(cache: &Path) -> Assets {
+    let m = models::load(cache);
+    RendererAssets {
+        rider: m.rider,
+        rider_shadow: m.rider_shadow,
+        trees: m.trees,
+        needles: gfx::Image { w: m.needles.w as usize, h: m.needles.h as usize, mips: m.needles.mips as usize, rgba: m.needles.rgba },
+        props: m.props,
+        bulb: m.bulb,
+    }
+    .with(StoryAssets { bear: m.bear, bear_shadow: m.bear_shadow, skier: m.skier, skier_shadow: m.skier_shadow, stage: m.stage, light_orb: m.light_orb, rail: Some(models::rail), ..StoryAssets::default() })
 }

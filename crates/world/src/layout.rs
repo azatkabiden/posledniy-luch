@@ -1,6 +1,7 @@
 //! План горы: осевая маршрута, тропы, ручей, трамплины, дома. Чистая геометрия без высот деталей.
 //! Всё задано относительно осевой, поэтому маршрут можно двигать, не ломая остальное.
-use crate::curve::{Table, bell, smooth};
+use crate::curve::{Table, bell, mix, smooth};
+use crate::relief::vn;
 use core3d::noise::Rng;
 use core3d::scene::PropKind;
 use glam::{Vec2, vec2};
@@ -80,6 +81,21 @@ pub struct Layout {
     /// Нижняя и верхняя станции подъёмника.
     pub lift: (Vec2, Vec2),
     pub bridge_z: f32,
+    pub street: Street,
+}
+
+/// Улица с фонарями: одинаково устроена в свободном спуске и в последнем уровне истории.
+#[derive(Clone, Copy, Debug)]
+pub struct Street {
+    pub lamps: (f32, f32),
+    pub step: f32,
+    /// Расстояние от оси до столба.
+    pub side: f32,
+    /// Где у вельвета действуют деревенские отступы.
+    pub yard: (f32, f32),
+    pub finish: f32,
+    /// tod загорания первой и последней лампы.
+    pub on_at: (f32, f32),
 }
 
 /// Уклон (тангенс) вдоль пути по ключам Z. Перегибы стоят сразу за трамплинами:
@@ -106,6 +122,15 @@ const KICKERS: &[Kicker] = &[
     Kicker { axis: 3, z: 2245.0, offset: 0.0, height: 1.1, half_width: 5.0 },
 ];
 
+/// Поляны-паузы: (z, сторона, насколько отступает лес, длина). На стороне солнца (−X) их больше: через них бьёт свет.
+const GLADES: &[(f32, f32, f32, f32)] = &[
+    (1335.0, -1.0, 13.0, 34.0), (1655.0, 1.0, 12.0, 30.0), (1700.0, -1.0, 9.0, 24.0), (1985.0, -1.0, 13.0, 32.0), (2275.0, -1.0, 12.0, 34.0), (2300.0, 1.0, 7.0, 26.0),
+];
+/// Островки ёлок посреди просеки: (z, смещение от оси, радиус). Лес с этой стороны отступает и даёт вторую полосу.
+const ISLANDS: &[(f32, f32, f32)] = &[(1385.0, 11.5, 3.4), (1428.0, -11.0, 2.8), (1628.0, -11.5, 3.6), (1905.0, 11.0, 2.6), (2032.0, 11.5, 3.0), (2196.0, -11.5, 3.6), (2345.0, 11.5, 3.2)];
+
+const FREE_STREET: Street = Street { lamps: LAMPS_Z, step: LAMP_STEP, side: LAMP_SIDE, yard: (2510.0, FINISH_Z - 30.0), finish: FINISH_Z, on_at: (0.62, 0.92) };
+
 impl Layout {
     pub fn new() -> Self {
         let route = Trail {
@@ -121,15 +146,15 @@ impl Layout {
         };
         let trails = vec![
             // Тихая просека: левая петля через верхний лес.
-            side(&[(1150.0, 0.0), (1230.0, 34.0), (1330.0, 88.0), (1450.0, 106.0), (1580.0, 80.0), (1680.0, 24.0), (1735.0, 0.0)], 7.0),
+            side(&[(1150.0, 0.0), (1230.0, 34.0), (1330.0, 88.0), (1450.0, 106.0), (1580.0, 80.0), (1680.0, 24.0), (1735.0, 0.0)], 6.3),
             // Правая петля вдоль ручья.
-            side(&[(1830.0, 0.0), (1910.0, -34.0), (2010.0, -74.0), (2130.0, -80.0), (2260.0, -56.0), (2350.0, -18.0), (2410.0, 0.0)], 6.5),
+            side(&[(1830.0, 0.0), (1910.0, -34.0), (2010.0, -74.0), (2130.0, -80.0), (2260.0, -56.0), (2350.0, -18.0), (2410.0, 0.0)], 6.0),
             // Левая нижняя петля с двумя трамплинами.
-            side(&[(1950.0, 0.0), (2040.0, 45.0), (2140.0, 92.0), (2260.0, 98.0), (2370.0, 60.0), (2440.0, 14.0), (2480.0, 0.0)], 7.0),
+            side(&[(1950.0, 0.0), (2040.0, 45.0), (2140.0, 92.0), (2260.0, 98.0), (2370.0, 60.0), (2440.0, 14.0), (2480.0, 0.0)], 6.3),
             // Вход с чаш хребта в лес и съезд к ручью.
-            side(&[(900.0, 185.0), (1040.0, 176.0), (1180.0, 128.0), (1330.0, 88.0)], 9.0),
-            side(&[(900.0, -185.0), (1040.0, -180.0), (1200.0, -168.0)], 10.0),
-            side(&[(1195.0, 0.0), (1290.0, -46.0), (1380.0, -96.0), (1440.0, -128.0)], 6.0),
+            side(&[(900.0, 185.0), (1040.0, 176.0), (1180.0, 128.0), (1330.0, 88.0)], 7.5),
+            side(&[(900.0, -185.0), (1040.0, -180.0), (1200.0, -168.0)], 8.0),
+            side(&[(1195.0, 0.0), (1290.0, -46.0), (1380.0, -96.0), (1440.0, -128.0)], 5.8),
         ];
         let bed = Table::spline(&[
             (1150.0, -175.0), (1320.0, -200.0), (1460.0, -152.0), (1600.0, -168.0), (1740.0, -112.0), (1880.0, -100.0), (2020.0, -132.0), (2160.0, -168.0),
@@ -137,7 +162,7 @@ impl Layout {
         ]);
         let stream = Trail {
             x: Table::from_fn(1150, 2520, |z| bed.at(z) + 9.0 * (z * 0.047).sin() * smooth(1150.0, 1250.0, z) * (1.0 - smooth(2400.0, 2500.0, z))),
-            half: 11.5,
+            half: 10.8,
         };
 
         // Профиль: интеграл уклона вдоль пути. Волны ограничены так, чтобы уклон не вышел из коридора 10–26°.
@@ -166,8 +191,8 @@ impl Layout {
         let profile = Table { z0: -1500.0, v: h.iter().map(|v| (v - top) as f32 + START_Y).collect() };
 
         let lift = (vec2(66.0, 3556.0), vec2(212.0, 2070.0));
-        let mut l = Layout { route, profile, trails, stream, kickers: KICKERS.to_vec(), houses: vec![], lift, bridge_z: 1810.0 };
-        l.houses = l.village();
+        let mut l = Layout { route, profile, trails, stream, kickers: KICKERS.to_vec(), houses: vec![], lift, bridge_z: 1810.0, street: FREE_STREET };
+        l.houses = l.village((2604.0, 2622.0), &[]);
         l
     }
 
@@ -178,10 +203,11 @@ impl Layout {
         (p - a - d * t).length()
     }
     pub fn finish(&self) -> Vec2 {
-        vec2(self.route.x.at(FINISH_Z), FINISH_Z)
+        vec2(self.route.x.at(self.street.finish), self.street.finish)
     }
 
-    fn village(&self) -> Vec<House> {
+    /// Дома улицы. `from` начало рядов слева и справа, `keep` круги (центр, радиус), где дома стоять не должны.
+    pub fn village(&self, from: (f32, f32), keep: &[(Vec2, f32)]) -> Vec<House> {
         use PropKind::*;
         let mut r = Rng(0x51_0e);
         let mut v: Vec<House> = vec![];
@@ -198,7 +224,8 @@ impl Layout {
             let free = v.iter().all(|o| (o.pos - pos).length() > rad + o.half.length() + 4.5);
             let lift = self.lift_distance(pos) > rad + 4.0;
             let (d, ..) = self.route.project(pos.x, pos.y);
-            if free && lift && (d.abs() > rad + LAMP_SIDE + 1.6 || pos.y > FINISH_Z) {
+            let kept = keep.iter().all(|(c, r)| (*c - pos).length() > rad + r);
+            if free && lift && kept && (d.abs() > rad + self.street.side + 1.6 || pos.y > FINISH_Z) {
                 v.push(h);
             }
         };
@@ -210,11 +237,11 @@ impl Layout {
         put(&mut v, CabinSmall, fin + vec2(2.0, 58.0), 0.05);
         // Улица: ряд у вельвета и редкий второй ряд выше по склону. Фасады развёрнуты навстречу едущему.
         for side in [1.0f32, -1.0] {
-            let mut z = if side > 0.0 { 2604.0 } else { 2622.0 };
+            let mut z = if side > 0.0 { from.0 } else { from.1 };
             while z < 3540.0 {
                 let big = r.f() < 0.22;
                 let kind = if big { CabinLarge } else { CabinSmall };
-                let u = side * (r.range(15.0, 21.5) + if big { 2.5 } else { 0.0 });
+                let u = side * (r.range(15.0, 21.5) + self.street.side - LAMP_SIDE + if big { 2.5 } else { 0.0 });
                 put(&mut v, kind, vec2(self.route.x.at(z) + u, z), side * r.range(0.35, 0.85));
                 if r.f() < 0.42 {
                     let zz = z + r.range(-9.0, 12.0);
@@ -227,26 +254,49 @@ impl Layout {
         v
     }
 
+    /// Половина просеки основного маршрута с одной стороны (`side` = ±1). Стены леса дышат независимо,
+    /// поэтому просека изгибается сильнее самой оси и всё время закрывает даль.
+    fn half(&self, z: f32, side: f32) -> f32 {
+        let wall = 8.7 + 4.2 * (vn(vec2(z, side * 77.0), 36.0, 401) - 0.5);
+        let open = mix(34.0, wall, smooth(740.0, 1130.0, z));
+        let mut half = mix(open, 13.0, smooth(2440.0, 2545.0, z));
+        for &(at, s, wide, len) in GLADES {
+            if s == side {
+                half += wide * bell((z - at) / len);
+            }
+        }
+        for &(at, off, r) in ISLANDS {
+            if off * side > 0.0 {
+                half += (off.abs() + r + 6.5 - wall).max(0.0) * bell((z - at) / 21.0).powf(0.6);
+            }
+        }
+        half
+    }
+
     /// Насколько точка внутри коридора троп: ≤ 0 чистый снег, больше нуля метры до края коридора.
     pub fn corridor(&self, p: Vec2) -> f32 {
         let mut m = f32::MAX;
         let z = p.y;
-        {
-            let (d, ..) = self.route.project(p.x, z);
-            // Поляны: коридор основного маршрута дышит от 8 до 19 м.
-            let half = if z < 1100.0 { 34.0 } else if z < 2480.0 { 8.5 + 9.5 * (0.5 + 0.5 * (z * 0.0163).sin()).powi(2) } else { 13.0 };
-            m = m.min(d.abs() - half);
-        }
-        for t in self.trails.iter().chain([&self.stream]) {
-            if t.covers(z) {
-                m = m.min(t.project(p.x, z).0.abs() - t.half);
+        let (d, zc, _) = self.route.project(p.x, z);
+        m = m.min(d.abs() - self.half(zc, d.signum()));
+        for (i, t) in self.trails.iter().chain([&self.stream]).enumerate() {
+            // Концы тропы скруглены: сразу за ней не должно стоять дерево.
+            let past = (t.x.z0 - z).max(z - t.x.z1()).max(0.0);
+            if past < 12.0 {
+                let q = vec2(t.project(p.x, z).0, past);
+                let wave = 2.4 * (vn(vec2(z, q.x.signum() * 60.0 + 500.0 * i as f32), 31.0, 402) - 0.5);
+                m = m.min(q.length() - t.half - wave);
             }
+        }
+        for &(at, off, r) in ISLANDS {
+            let c = vec2(d - off, (zc - at) * 0.55).length();
+            m = m.max(r - c);
         }
         for k in &self.kickers {
             let (s, t) = self.kicker_local(k, p);
             // Разгон и вся линия приземления с запасом по бокам.
             let along = (-26.0 - t).max(t - 58.0);
-            m = m.min(along.max(s.abs() - k.half_width - 6.0));
+            m = m.min(along.max(s.abs() - k.half_width - 5.0));
         }
         m
     }

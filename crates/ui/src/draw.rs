@@ -1,9 +1,15 @@
 //! Рисование экранов. Мотив один: гирлянда. Она показывает загрузку, фокус и громкость.
 use crate::{
     hud::{Hud, Seg},
-    layout::{self, CONTROL_STEP, CONTROLS, Layout, Styles},
+    layout::{self, CONTROL_STEP, CONTROLS, DETAIL_STEP, HILL, Layout, Styles},
+    line,
     menu::{Item, Kind, Menu, Screen},
     paint::{Color, NIGHT, Paint, Rect, cord_at},
+    story,
+};
+use core3d::{
+    actors::List,
+    level::{Character, Goal, LevelId, STORY},
 };
 use glam::{Vec2, vec2};
 
@@ -50,11 +56,11 @@ pub fn backdrop(p: &mut Paint, size: Vec2, alpha: f32) {
 pub fn title(p: &mut Paint, l: &Layout, lights: f32, backing: f32, time: f32) {
     let st = Styles { u: l.u };
     let u = l.u;
-    let w = p.text.width(layout::heading(Screen::Title), st.title());
+    let w = p.text.width(layout::GAME, st.title());
     // Вечер сгущается из левого верхнего угла; снег внизу и правая половина остаются светлыми.
     let (right, bottom) = (l.heading.x + w - 30.0 * u, l.rows.last().map_or(l.heading.y + 50.0 * u, |r| r.hit.bottom() - 50.0 * u));
     p.scrim(Rect::new(-400.0 * u, -400.0 * u, right + 400.0 * u, bottom + 400.0 * u), 160.0 * u, 460.0 * u, backing);
-    p.text(layout::heading(Screen::Title), l.heading, st.title(), CREAM);
+    p.text(layout::GAME, l.heading, st.title(), CREAM);
     let (a, b) = (l.heading + vec2(2.0, 32.0) * u, l.heading + vec2(w / u - 2.0, 30.0) * u);
     let sag = 15.0 * u;
     p.cord(a, b, sag, 1.6 * u, WIRE);
@@ -74,21 +80,39 @@ pub fn menu(p: &mut Paint, l: &Layout, m: &Menu, current: bool) {
         // Плотная колонка слева на всю высоту, картинка остаётся видна справа.
         let solid = l.column.right() + 16.0 * u;
         p.side_scrim(l.size, solid, (l.size.x - solid).max(l.size.x * 0.3) * 0.8, 1.0);
-        p.text(layout::heading(l.screen), l.heading, st.heading(), CREAM);
+        p.text(layout::heading(m, l.screen), l.heading, st.heading(), CREAM);
         if let Some(last) = l.rows.last() {
-            p.line(vec2(last.bulb.x, -4.0 * u), last.bulb, 1.6 * u, WIRE);
+            // На карте провод заменяет сам спуск, а к последним пунктам он уходит из его конца.
+            let from = if l.screen == Screen::Levels { l.rows[layout::LAMPS.len()].bulb } else { vec2(last.bulb.x, -4.0 * u) };
+            p.line(from, last.bulb, 1.6 * u, WIRE);
         }
     }
+    match l.screen {
+        Screen::Hero => hero(p, l, m, st),
+        Screen::Levels => {
+            hill(p, l, m, st, current);
+            card(p, l, m, st);
+        }
+        Screen::Finish => result(p, l, m, st),
+        _ => {}
+    }
     for (i, r) in l.rows.iter().enumerate() {
+        // Уровни и герои рисуются по-своему.
+        if matches!(r.item, Item::Level(id) if id != LevelId::Free) || r.item == Item::Who {
+            continue;
+        }
         let lit = if current { m.lit(i) } else { (l.rows.len() == 1) as u8 as f32 };
         let color = MUTED.mix(AMBER, lit);
         bulb(p, r.bulb, (3.2 + 1.6 * lit) * u, lit);
         let style = match r.item {
-            Item::Descend => st.prompt(),
+            Item::Begin | Item::Continue => st.prompt(),
             _ if l.screen == Screen::Settings => st.row(),
             _ => st.item(),
         };
-        p.text(r.item.label(), r.label, style, color);
+        let w = p.text(r.item.label(), r.label, style, color);
+        if r.item == Item::Continue {
+            p.text(m.target().title(), r.label + vec2(w + 16.0 * u, 0.0), st.note(), MUTED);
+        }
         match r.item.kind() {
             Kind::Button => {}
             Kind::Choice(options) => {
@@ -138,6 +162,162 @@ fn key(p: &mut Paint, st: Styles, k: &str, x: f32, mid: f32) -> f32 {
     w
 }
 
+/// «Кто едет?»: два имени, под выбранным висит гирлянда.
+fn hero(p: &mut Paint, l: &Layout, m: &Menu, st: Styles) {
+    let u = st.u;
+    let r = &l.rows[0];
+    let about = match m.story.character {
+        Character::Snowboarder => "Доска, широкие дуги, грэбы",
+        Character::Skier => "Лыжи и палки, быстрые повороты",
+    };
+    p.text(about, vec2(l.heading.x, l.heading.y + 38.0 * u), st.note(), MUTED);
+    let lit = m.lit(0);
+    bulb(p, r.bulb, (3.2 + 1.6 * lit) * u, lit);
+    let Kind::Choice(names) = r.item.kind() else { return };
+    for (k, name) in names.iter().enumerate() {
+        let on = k == m.value(r.item);
+        let at = vec2(r.options[k].x + 10.0 * u, r.label.y);
+        let w = p.text(name, at, st.place(), if on { AMBER } else { MUTED });
+        if on {
+            let (a, b, sag) = (at + vec2(0.0, 13.0 * u), at + vec2(w, 13.0 * u), 6.0 * u);
+            p.cord(a, b, sag, 1.4 * u, WIRE);
+            for i in 0..5 {
+                bulb(p, cord_at(a, b, sag, (i as f32 + 0.5) / 5.0) + vec2(0.0, 2.4 * u), 2.6 * u, 1.0);
+            }
+        }
+    }
+}
+
+/// Плавная ломаная через точки.
+fn trace(p: &mut Paint, points: &[Vec2], width: f32, c: Color) {
+    let n = points.len();
+    let mut from = points[0];
+    for i in 0..n - 1 {
+        let (a, b) = (points[i], points[i + 1]);
+        let (before, after) = (points[i.saturating_sub(1)], points[(i + 2).min(n - 1)]);
+        let (m0, m1) = ((b - before) * 0.5, (after - a) * 0.5);
+        for k in 1..=8 {
+            let t = k as f32 / 8.0;
+            let (t2, t3) = (t * t, t * t * t);
+            let to = a * (2.0 * t3 - 3.0 * t2 + 1.0) + m0 * (t3 - 2.0 * t2 + t) + b * (3.0 * t2 - 2.0 * t3) + m1 * (t3 - t2);
+            p.line(from, to, width, c);
+            from = to;
+        }
+    }
+}
+
+/// Контур горы в единицах от левого края и от первого фонаря.
+const LEFT: [(f32, f32); 9] = [(60.0, -40.0), (47.0, -20.0), (42.0, -16.0), (31.0, 18.0), (33.0, 30.0), (20.0, 82.0), (14.0, 104.0), (8.0, 176.0), (-4.0, 262.0)];
+const RIGHT: [(f32, f32); 9] = [(60.0, -40.0), (71.0, -21.0), (77.0, -19.0), (87.0, 12.0), (86.0, 26.0), (98.0, 74.0), (103.0, 92.0), (112.0, 170.0), (HILL + 4.0, 262.0)];
+
+/// Склон с пятью фонарями: пройденный горит, открытый ждёт, закрытый едва виден.
+fn hill(p: &mut Paint, l: &Layout, m: &Menu, st: Styles, current: bool) {
+    let u = st.u;
+    let left = l.rows[0].bulb.x - layout::LAMPS[0] * u;
+    let top = l.rows[0].bulb.y;
+    for side in [LEFT, RIGHT] {
+        let at = |i: usize| vec2(left + side[i].0 * u, top + side[i].1 * u);
+        (0..side.len() - 1).for_each(|i| p.line(at(i), at(i + 1), 1.5 * u, WIRE.mix(MUTED, 0.18)));
+    }
+    let lamps: [Vec2; 5] = std::array::from_fn(|i| l.rows[i].bulb);
+    let free = l.rows[STORY.len()].bulb;
+    trace(p, &[vec2(left + 60.0 * u, top - 40.0 * u), lamps[0], lamps[1], lamps[2], lamps[3], lamps[4], vec2(free.x - 40.0 * u, free.y - 26.0 * u), free], 1.6 * u, WIRE.mix(MUTED, 0.35));
+    for (i, id) in STORY.into_iter().enumerate() {
+        let (r, lit) = (&l.rows[i], if current { m.lit(i) } else { 0.0 });
+        let (open, done) = (m.story.is_open(id), m.story.best(id).done);
+        if lit > 0.01 {
+            p.line(r.bulb, vec2(r.label.x - 10.0 * u, r.bulb.y), 1.4 * u, AMBER.alpha(0.55 * lit));
+        }
+        if open {
+            bulb(p, r.bulb, (4.6 + 1.4 * lit) * u, if done { 1.0 } else { 0.28 * lit });
+            let ring = 9.0 * u;
+            p.border(Rect::new(r.bulb.x - ring, r.bulb.y - ring, 2.0 * ring, 2.0 * ring), ring, 1.4 * u, AMBER.alpha(if done { lit } else { 0.55 + 0.45 * lit }));
+        } else {
+            p.dot(r.bulb, (3.0 + lit) * u, DARK_BULB);
+        }
+        let quiet = if open { 1.0 } else { 0.72 };
+        p.text(id.title(), r.label, st.item(), MUTED.mix(AMBER, lit).alpha(quiet));
+        p.text(story::hour(id), r.label + vec2(0.0, 20.0 * u), st.note(), MUTED.alpha(quiet));
+    }
+}
+
+fn goal(p: &mut Paint, at: Vec2, st: Styles, g: Goal, done: bool) {
+    let u = st.u;
+    bulb(p, at + vec2(6.0 * u, -st.note().px * 0.3), 4.0 * u, done as u8 as f32);
+    p.text(&story::goal(g), at + vec2(22.0 * u, 0.0), st.note(), if done { CREAM } else { MUTED });
+}
+
+/// Рядом с картой: что ждёт на выбранном уровне и что уже получилось.
+fn card(p: &mut Paint, l: &Layout, m: &Menu, st: Styles) {
+    let u = st.u;
+    let id = match m.focused() {
+        Some(Item::Level(id)) if m.screen() == Screen::Levels => id,
+        _ => m.target(),
+    };
+    let mut at = vec2(l.details.x, l.details.y + st.note().px * 0.34);
+    let mut down = |k: f32| {
+        at.y += k * DETAIL_STEP * u;
+        at
+    };
+    p.text(story::intro(id), down(0.0), st.note(), CREAM);
+    if id == LevelId::Free {
+        p.text("Без погони и целей", down(1.0), st.note(), MUTED);
+        return;
+    }
+    if !m.story.is_open(id) {
+        let before = STORY.iter().position(|s| *s == id).map_or(id, |i| STORY[i - 1]);
+        p.text(&line!("Сначала «{}»", before.title()), down(1.0), st.note(), MUTED);
+        return;
+    }
+    let best = m.story.best(id);
+    down(0.3);
+    for (i, g) in story::goals(id).iter().enumerate() {
+        goal(p, down(1.0), st, *g, best.goals >> i & 1 == 1);
+    }
+    down(0.3);
+    if let Some(t) = best.time {
+        p.text(&line!("Лучшее время {}", story::clock(t)), down(1.0), st.note(), MUTED);
+    }
+    if best.done {
+        p.text(&line!("Огоньков собрано {}", best.lights), down(1.0), st.note(), MUTED);
+    }
+}
+
+/// Итог уровня: цели, время, огоньки.
+fn result(p: &mut Paint, l: &Layout, m: &Menu, st: Styles) {
+    let Some((r, record)) = &m.report else { return };
+    let u = st.u;
+    let goals: &List<(Goal, bool), { quest::MAX_GOALS }> = &r.goals;
+    let mut at = vec2(l.details.x, l.details.y + DETAIL_STEP * 0.6 * u);
+    for (g, done) in goals.iter() {
+        goal(p, at, st, *g, *done);
+        at.y += DETAIL_STEP * u;
+    }
+    at.y += DETAIL_STEP * 0.3 * u;
+    let time = match r.best_time {
+        _ if *record => line!("Время {}, это лучший спуск", story::clock(r.time)),
+        Some(b) => line!("Время {}, лучшее {}", story::clock(r.time), story::clock(b)),
+        None => line!("Время {}", story::clock(r.time)),
+    };
+    p.text(&time, at, st.note(), if *record { AMBER } else { MUTED });
+    at.y += DETAIL_STEP * u;
+    p.text(&line!("Огоньков {} из {}", r.lights, r.lights_total), at, st.note(), MUTED);
+}
+
+/// Уровень грузится дольше, чем длится затемнение: в темноте его имя и гирлянда.
+pub fn wait(p: &mut Paint, size: Vec2, scale: f32, name: &str, progress: f32, alpha: f32) {
+    let st = Styles { u: layout::unit(size, scale) };
+    let (u, c) = (st.u, size * 0.5);
+    p.alpha = alpha;
+    p.text_centered(name, c.x, c.y - 14.0 * u, st.heading(), CREAM);
+    let (a, b, sag) = (c + vec2(-130.0, 18.0) * u, c + vec2(130.0, 18.0) * u, 12.0 * u);
+    p.cord(a, b, sag, 1.5 * u, WIRE);
+    for i in 0..9 {
+        bulb(p, cord_at(a, b, sag, (i as f32 + 0.5) / 9.0) + vec2(0.0, 3.0 * u), 3.4 * u, (progress * 9.0 - i as f32).clamp(0.0, 1.0));
+    }
+    p.alpha = 1.0;
+}
+
 fn controls(p: &mut Paint, l: &Layout, st: Styles) {
     let u = st.u;
     let x = l.heading.x;
@@ -167,6 +347,9 @@ pub fn hud(p: &mut Paint, h: &Hud, size: Vec2, scale: f32, still: bool) {
     let u = layout::unit(size, scale);
     let st = Styles { u };
     let cx = size.x * 0.5;
+    if let Some(t) = h.threat() {
+        chase(p, t, size, u, still);
+    }
     if let Some((name, a)) = h.place() {
         // Дощечка на двух верёвках, как указатель на трассе: опускается сверху и поднимается обратно.
         p.alpha = if still { a } else { (a * 3.0).min(1.0) };
@@ -182,11 +365,46 @@ pub fn hud(p: &mut Paint, h: &Hud, size: Vec2, scale: f32, still: bool) {
     if let Some((text, a)) = h.toast() {
         p.alpha = a;
         line(p, st, &[Seg::Text(text)], cx, y);
+    } else if let Some((text, a)) = h.told() {
+        p.alpha = a;
+        line(p, st, &[Seg::Text(text)], cx, y);
     } else if let Some((hint, a)) = h.hint() {
         p.alpha = a;
         line(p, st, hint.segments(h.pad), cx, y);
     }
+    if let Some((n, a)) = h.latest() {
+        // Тёплая строка над подсказками, без рамки: сделал и поехал дальше.
+        p.alpha = a;
+        let (style, y) = (st.place(), size.y - 138.0 * u);
+        let bulb_w = if n.goal { 34.0 * u } else { 0.0 };
+        let w = p.text.width(&n.text, style) + bulb_w;
+        let x = (cx - w * 0.5).round();
+        p.scrim(Rect::new(x - 6.0 * u, y - 26.0 * u, w + 12.0 * u, 34.0 * u), 17.0 * u, 52.0 * u, 1.0);
+        if n.goal {
+            bulb(p, vec2(x + 8.0 * u, y - 10.0 * u), 5.0 * u, 1.0);
+        }
+        p.text(&n.text, vec2(x + bulb_w, y), style, AMBER);
+    }
+    if let Some((n, a, pop)) = h.lights() {
+        p.alpha = a;
+        let text = line!("{n}");
+        let w = p.text.width(&text, st.prompt());
+        let (right, y) = (size.x - 52.0 * u, 62.0 * u);
+        p.scrim(Rect::new(right - w - 40.0 * u, y - 24.0 * u, w + 48.0 * u, 32.0 * u), 16.0 * u, 34.0 * u, 1.0);
+        bulb(p, vec2(right - w - 22.0 * u, y - 9.0 * u), (5.0 + if still { 0.0 } else { 3.0 * pop }) * u, 1.0);
+        p.text(&text, vec2(right - w, y), st.prompt(), CREAM);
+    }
     p.alpha = 1.0;
+}
+
+/// Погоня за спиной. Не шкала: у самой нижней кромки теплится отсвет с той стороны, откуда догоняют, и дышит вместе с ней.
+/// Картинку не затемняет: снег внизу кадра должен оставаться чистым.
+fn chase(p: &mut Paint, (k, side, snow, breath): (f32, f32, bool, f32), size: Vec2, u: f32, still: bool) {
+    let pulse = if still { 1.0 } else { 0.8 + 0.2 * (breath * std::f32::consts::TAU).sin() };
+    // Зверь догоняет с одной стороны, лавина идёт во всю ширину.
+    let (x, half, color) = if snow { (0.5, 0.5, CREAM) } else { (0.5 + 0.40 * side.clamp(-1.0, 1.0), 0.13, GLOW) };
+    let r = Rect::new(size.x * (x - half), size.y - 2.0 * u, size.x * half * 2.0, 12.0 * u);
+    p.shadow(r, 6.0 * u, (26.0 + 22.0 * k) * u, color.alpha(0.75 * k * pulse));
 }
 
 /// Табличка: сквозь неё чуть видно картинку, под ней мягкая тень.

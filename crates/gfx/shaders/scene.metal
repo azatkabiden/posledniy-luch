@@ -23,7 +23,14 @@ struct Scene {
     float4 volume;      // x ближняя, y дальняя, z ln(far/near), w сила лучей (0 = объёма нет)
     float4 groom;       // x начало z, y 1/шаг, z число точек, w -
     float4 vol_size;    // размер объёма
-    float4 extra;       // x время прошлого кадра, y ln-масштаб искр, z сила низинного тумана, w число деревьев
+    float4 extra;       // x время прошлого кадра, y ln-масштаб искр, z сила низинного тумана, w сколько последних ближних ламп подвижны
+    float4 near_half;   // размеры карт, где взят каждый второй узел: уклон и поверхность near
+    float4 far_half;    // лес far
+    float4 far_range;   // x низ, y размах высот в far_h (16 бит)
+    float4 clouds;      // море облаков: x верх, y сила, z размах волн, w толщина края
+    float4 bear;        // xyz место на снегу, w есть ли
+    float4 slide[3];    // лавина: фронт и полуширина; направление и высота; сила
+    float4 rails[6];    // перила: концы в плане; прогиб дуги, полуширина, сила
 };
 
 constexpr sampler s_rep(filter::linear, mip_filter::linear, address::repeat, max_anisotropy(4));
@@ -41,6 +48,8 @@ inline float2 motion_px(constant Frame &f, float4 cur, float4 prev) {
     return (b - a) * float2(.5, -.5) * f.viewport.xy;
 }
 inline float2 grid_uv(float4 g, float4 s, float2 p) { return ((p - g.xy) * g.z + .5) * s.zw; }
+
+inline float2 half_uv(float4 g, float4 s, float2 p) { return ((p - g.xy) * g.z * .5 + .5) * s.zw; }
 
 // ---- рельеф: тот же кубический B-сплайн, что core3d::Grid::bspline ----
 inline float bs_at(texture2d<float> t, int2 q, int2 hi) { return t.read(uint2(clamp(q, int2(0), hi))).r; }

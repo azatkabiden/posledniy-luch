@@ -1,7 +1,7 @@
 //! Скелет: прямая кинематика от таза, аналитическая IK ног к доске, смешивание поз.
 use crate::math::*;
 use core3d::glam::{Mat4, Quat, Vec3};
-use core3d::rig::{BIND, BONES, Bone, PARENT, RiderPose};
+use core3d::rig::{BIND, BONES, Bone, PARENT, RiderPose, SKIS};
 
 /// Готовые мировые положения и повороты костей.
 #[derive(Clone, Copy)]
@@ -44,6 +44,8 @@ pub struct Rig {
     pub local: [Quat; BONES],
     /// Куда смотрит колено, мировые направления: передняя, задняя.
     pub knee: [Vec3; 2],
+    /// Две лыжи: положение и поворот левой и правой. Тогда доска это точка между ними.
+    pub skis: Option<[(Vec3, Quat); 2]>,
 }
 
 const fn l(a: Bone) -> usize {
@@ -99,6 +101,23 @@ pub fn arm_ik(arm: &Arm, root: Vec3, target: Vec3, pole: Vec3) -> (Quat, Quat) {
 }
 
 impl Rig {
+    /// Передвинуть доску или лыжи.
+    pub fn shift(&mut self, d: Vec3) {
+        self.board_p += d;
+        self.skis.iter_mut().flatten().for_each(|s| s.0 += d);
+    }
+    /// Голеностоп ноги `i`: на доске или на своей лыже.
+    pub fn ankle(&self, i: usize) -> Vec3 {
+        let foot = LEGS[i].2;
+        match &self.skis {
+            Some(s) => s[i].0 + s[i].1 * bind_vec(SKIS[i].0, foot),
+            None => self.board_p + self.board_q * BIND[l(foot)],
+        }
+    }
+    /// Куда «наружу» от передней (левой) ноги.
+    pub fn aside(&self) -> Vec3 {
+        self.skis.as_ref().map_or(self.board_q, |s| s[0].1) * Vec3::Z
+    }
     pub fn assemble(&self) -> Skel {
         let mut s = Skel { pos: BIND, rot: [Quat::IDENTITY; BONES] };
         s.pos[l(Bone::Board)] = self.board_p;
@@ -116,6 +135,14 @@ impl Rig {
         }
         for (i, &(thigh, shin, foot)) in LEGS.iter().enumerate() {
             s.rot[l(foot)] = self.board_q;
+            if let Some(skis) = &self.skis {
+                let (ski, tip, tail) = SKIS[i];
+                (s.pos[l(ski)], s.rot[l(ski)]) = skis[i];
+                for b in [tip, tail, foot] {
+                    s.pos[l(b)] = s.point(ski, BIND[l(b)]);
+                    s.rot[l(b)] = skis[i].1;
+                }
+            }
             let (b, c, d) = (BIND[l(thigh)], BIND[l(shin)], BIND[l(foot)]);
             let hip = s.p(thigh);
             let (knee, end) = two_bone(hip, s.p(foot), (c - b).length(), (d - c).length(), self.knee[i]);
@@ -131,10 +158,11 @@ impl Rig {
     pub fn fitted(&self) -> Vec3 {
         let q = self.local[l(Bone::Pelvis)];
         let mut p = self.pelvis;
-        let shift = |p: Vec3, cap: &dyn Fn(f32, f32) -> f32| {
-            LEGS.map(|(thigh, shin, foot)| {
+        let shift = |p: Vec3, cap: &dyn Fn(f32, f32) -> f32| -> [Vec3; 2] {
+            std::array::from_fn(|i| {
+                let (thigh, shin, foot) = LEGS[i];
                 let hip = p + q * bind_vec(Bone::Pelvis, thigh);
-                let d = self.board_p + self.board_q * BIND[l(foot)] - hip;
+                let d = self.ankle(i) - hip;
                 let len = d.length().max(1e-4);
                 let full = bind_vec(thigh, shin).length() + bind_vec(shin, foot).length();
                 d * ((len - cap(len, full)) / len)
@@ -150,13 +178,57 @@ impl Rig {
         p
     }
 
-    pub fn blend(&self, o: &Rig, t: f32) -> Rig {
+    /// Смесь с позой `o`. `seen` помнит, с какой стороны шёл поворот каждой кости: пока цель движется,
+    /// кратчайший путь может смениться на противоположный, и сустав прыгнул бы.
+    pub fn blend(&self, o: &Rig, t: f32, seen: &mut [Quat; BONES]) -> Rig {
+        let mut turn = |i: usize, a: Quat, b: Quat| {
+            let b = if b.dot(seen[i]) < 0.0 { -b } else { b };
+            seen[i] = b;
+            arc(a, b, t)
+        };
         Rig {
             board_p: self.board_p.lerp(o.board_p, t),
-            board_q: self.board_q.slerp(o.board_q, t),
+            board_q: turn(l(Bone::Board), self.board_q, o.board_q),
             pelvis: self.pelvis.lerp(o.pelvis, t),
-            local: std::array::from_fn(|i| self.local[i].slerp(o.local[i], t)),
-            knee: std::array::from_fn(|i| norm_or(self.knee[i].lerp(o.knee[i], t), o.knee[i])),
+            local: std::array::from_fn(|i| if i == l(Bone::Board) { self.local[i] } else { turn(i, self.local[i], o.local[i]) }),
+            knee: std::array::from_fn(|i| {
+                let (a, b) = (self.knee[i], o.knee[i]);
+                if o.skis.is_none() {
+                    return norm_or(a.lerp(b, t), b);
+                }
+                // После кувырка колено может смотреть почти назад: идёт по дуге, а не сквозь ноль.
+                let (a, b) = (norm_or(a, b), norm_or(b, a));
+                Quat::from_axis_angle(norm_or(a.cross(b), a.any_orthonormal_vector()), a.dot(b).clamp(-1.0, 1.0).acos() * t) * a
+            }),
+            skis: match (&self.skis, &o.skis) {
+                (Some(a), Some(b)) => {
+                    let mut s: [(Vec3, Quat); 2] = std::array::from_fn(|i| (a[i].0.lerp(b[i].0, t), turn(l(SKIS[i].0), a[i].1, b[i].1)));
+                    // Из кувырка лыжи приходят в любом порядке: на полпути они не должны пройти друг сквозь друга.
+                    let along = norm_or(s[0].1 * Vec3::X + s[1].1 * Vec3::X, Vec3::X);
+                    let gap = (s[0].0 - s[1].0).reject_from_normalized(along);
+                    let push = gap.normalize_or(s[0].1 * Vec3::Z) * ((gap.length().clamp(0.17, lerp(1.6, 0.7, t)) - gap.length()) * 0.5);
+                    s[0].0 += push;
+                    s[1].0 -= push;
+                    Some(s)
+                }
+                _ => o.skis,
+            },
         }
     }
+    /// Начальные стороны поворотов для `blend`.
+    pub fn sides(&self) -> [Quat; BONES] {
+        let mut s = self.local;
+        s[l(Bone::Board)] = self.board_q;
+        for (ski, bones) in self.skis.iter().flatten().zip(SKIS) {
+            s[l(bones.0)] = ski.1;
+        }
+        s
+    }
+}
+
+/// Поворот от `a` к `b` по дуге как есть, без выбора кратчайшей.
+fn arc(a: Quat, b: Quat, t: f32) -> Quat {
+    let angle = a.dot(b).clamp(-1.0, 1.0).acos();
+    let s = angle.sin();
+    if s < 1e-3 { a.lerp(b, t) } else { (a * ((angle * (1.0 - t)).sin() / s) + b * ((angle * t).sin() / s)).normalize() }
 }

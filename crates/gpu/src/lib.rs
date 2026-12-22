@@ -164,6 +164,8 @@ impl Ring {
 
 /// Эффекты, которые рендер вызывает внутри кадра. Реализует `fx`, вызывает `gfx`.
 pub trait SceneEffects {
+    /// Всё живое в уровне. Вызывается перед `compute` каждый кадр.
+    fn actors(&mut self, _: &core3d::actors::Actors) {}
     /// До основного прохода: симуляция частиц, обновление следа. Энкодеры создаёт сам.
     fn compute(&mut self, cb: &CommandBuffer, state: &core3d::frame::FrameState, frame: &Frame, frame_buffer: &Buffer);
     /// Внутри основного прохода, после всей непрозрачной геометрии и неба.

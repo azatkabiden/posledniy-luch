@@ -69,9 +69,11 @@ impl Wind {
         let forest = self.forest.to(c.forest.max(c.village * 0.55)).end();
         // В полёте снег молчит, и ветер выходит вперёд.
         let lift = self.lift.to((1.0 - c.ground) * step(0.0, 1.2, c.height + 0.25)).end();
+        // На перилах тоже: сами они тихие, и главным остаётся воздух.
+        let ahead = if c.grind { 3.0 } else { 1.0 + 0.75 * lift };
         let g = [self.gust[0].next(), self.gust[1].next(), self.gust[2].next()];
         let gust = (0.55 * g[0] + 0.35 * g[1]).exp();
-        let a = (air / 15.0).min(2.4);
+        let a = (air / 19.0).min(2.0); // встречный поток на спуске 15–21 м/с
         let rush = a.powf(1.55);
         let open = 1.0 - 0.55 * forest;
         let flutter = self.flap.next();
@@ -91,7 +93,7 @@ impl Wind {
             e.pass.set(480.0 + 16.0 * c.speed, 0.75);
             e.cut.set((1500.0 + 2300.0 * a) * lerp(1.0, 0.55, forest), 0.6);
             ramps[n] = [
-                e.g_air.to(rush * gust.sqrt() * open * push * (1.0 + 0.75 * lift) * 0.155),
+                e.g_air.to(rush * gust.sqrt() * open * push * ahead * 0.100),
                 e.g_tone.to((0.012 + 0.030 * a.min(1.0)) * gust * (1.0 - forest)),
                 e.g_need.to(forest * (1.0 - c.village) * gust * (0.6 + 0.4 * own) * (0.020 + 0.018 * a.min(1.2))),
                 e.g_pass.to((near * (c.speed / 13.0).min(1.6).powf(1.3) * 0.15).min(0.2)),

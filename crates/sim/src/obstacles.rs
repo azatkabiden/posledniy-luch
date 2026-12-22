@@ -16,7 +16,7 @@ pub struct Obstacles {
     refs: Vec<u32>,
 }
 
-fn bounds(c: &Collider) -> (Vec2, f32) {
+pub fn bounds(c: &Collider) -> (Vec2, f32) {
     match *c {
         Collider::Cylinder { base, radius, .. } => (xz(base), radius),
         Collider::Box { center, half, .. } => (xz(center), xz(half).length()),
@@ -65,7 +65,7 @@ impl Obstacles {
         let mut v = world.colliders.clone();
         v.extend(world.trees.iter().map(|t| Collider::Cylinder {
             base: t.pos,
-            radius: (t.height * 0.13).clamp(0.4, 2.2),
+            radius: (t.height * 0.17).clamp(0.4, 2.4),
             height: t.height * 0.85,
         }));
         Self::new(v)
@@ -81,6 +81,25 @@ impl Obstacles {
             0..0
         };
         self.refs[r].iter().map(|&i| &self.items[i as usize])
+    }
+}
+
+/// Неподвижные препятствия вместе с живыми: падающими соснами, брёвнами, техникой, медведем.
+pub struct Hazards<'a> {
+    pub fixed: &'a Obstacles,
+    pub live: &'a [(Collider, Vec3)],
+}
+impl Hazards<'_> {
+    pub fn near(&self, p: Vec3) -> impl Iterator<Item = &Collider> {
+        self.around(p).map(|c| c.0)
+    }
+    /// Препятствие и его скорость.
+    pub fn around(&self, p: Vec3) -> impl Iterator<Item = (&Collider, Vec3)> {
+        let close = move |c: &Collider| {
+            let (q, r) = bounds(c);
+            (q - xz(p)).length_squared() < (r + MARGIN).powi(2)
+        };
+        self.fixed.near(p).map(|c| (c, Vec3::ZERO)).chain(self.live.iter().filter(move |c| close(&c.0)).map(|c| (&c.0, c.1)))
     }
 }
 

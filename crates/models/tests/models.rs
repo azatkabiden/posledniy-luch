@@ -1,6 +1,6 @@
 //! Проверки готовых моделей: бюджеты, размеры, веса, порядок обхода, закрытость.
 use core3d::{
-    mesh::{FLAG_ALPHA_TEST, MeshData},
+    mesh::{FLAG_ALPHA_TEST, FLAG_GLASS, MeshData},
     rig::BONES,
     scene::{PropKind::*, TREE_VARIANTS},
 };
@@ -21,6 +21,10 @@ fn meshes() -> Vec<(String, &'static MeshData)> {
     for (k, p) in &m.props {
         v.extend(p.iter().enumerate().map(|(l, x)| (format!("{k:?} LOD{l}"), x)));
     }
+    for (k, p) in &m.stage {
+        v.extend(p.iter().enumerate().map(|(l, x)| (format!("{k:?} LOD{l}"), x)));
+    }
+    v.extend([("медведь".into(), &m.bear.mesh), ("медведь LOD1".into(), &m.bear_shadow.mesh), ("огонёк".into(), &m.light_orb)]);
     v
 }
 fn pos(m: &MeshData, i: u32) -> Vec3 {
@@ -35,9 +39,10 @@ fn indices_and_vertices_are_valid() {
         assert!(m.vertices.iter().all(|v| Vec3::from(v.pos).is_finite()), "{name}: не число в вершине");
         let bad = m.vertices.iter().filter(|v| (Vec3::new(v.normal[0] as f32, v.normal[1] as f32, v.normal[2] as f32).length() / 127.0 - 1.0).abs() > 0.03).count();
         assert_eq!(bad, 0, "{name}: ненормированные нормали");
-        // Непрозрачные треугольники идут раньше карточек с альфа-тестом.
-        let alpha: Vec<bool> = m.indices.chunks(3).map(|t| m.vertices[t[0] as usize].wind[3] & FLAG_ALPHA_TEST != 0).collect();
-        assert!(alpha.windows(2).all(|w| w[0] <= w[1]), "{name}: карточки вперемешку");
+        // Непрозрачные треугольники идут раньше карточек с альфа-тестом, стекло последним и всегда целиком.
+        let class = |i: u32| { let f = m.vertices[i as usize].wind[3]; if f & FLAG_GLASS != 0 { 2 } else { f & FLAG_ALPHA_TEST } };
+        let order: Vec<u8> = m.indices.chunks(3).map(|t| { assert!(t.iter().all(|&i| class(i) == class(t[0])), "{name}: треугольник из двух частей"); class(t[0]) }).collect();
+        assert!(order.is_sorted(), "{name}: части вперемешку");
     }
 }
 

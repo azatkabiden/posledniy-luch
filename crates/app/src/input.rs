@@ -9,6 +9,8 @@ pub struct Drive {
     pub steer: f32,
     /// + вперёд (быстрее), - назад (тормозить).
     pub pitch: f32,
+    /// Бочка: + вправо.
+    pub roll: f32,
     pub jump: bool,
     pub grab: bool,
     /// Поворот взгляда за кадр, радианы: + вправо, + вверх.
@@ -62,6 +64,8 @@ pub struct Pad {
     pub b: bool,
     pub x: bool,
     pub y: bool,
+    /// Верхние курки: левый и правый.
+    pub bumpers: [bool; 2],
     pub menu: bool,
     pub dpad: Vec2,
 }
@@ -79,7 +83,11 @@ pub struct Held {
     was: Pad,
     /// Последним трогали геймпад.
     pub on_pad: bool,
+    /// Райдер в полёте: стик по вертикали крутит сальто, а не разгоняет.
+    pub air: bool,
     repeat: f32,
+    /// Кнопка прыжка нажата ещё в меню: до отпускания это не прыжок.
+    spent: bool,
 }
 
 fn deadzone(v: Vec2) -> Vec2 {
@@ -102,6 +110,10 @@ impl Held {
     pub fn release_all(&mut self) {
         (self.down, self.shift, self.mouse) = (0, false, Vec2::ZERO);
     }
+    /// Открыто меню: чем подтвердили пункт, тем на снегу не прыгают.
+    pub fn in_menu(&mut self) {
+        self.spent = true;
+    }
     fn axis(&self, neg: [u16; 2], pos: [u16; 2]) -> f32 {
         let on = |k: [u16; 2]| k.iter().any(|c| self.is(*c)) as i32 as f32;
         on(pos) - on(neg)
@@ -111,7 +123,7 @@ impl Held {
     pub fn poll(&mut self, pad: Pad, dt: f32) -> Option<Nav> {
         self.was = std::mem::replace(&mut self.pad, pad);
         let stick = if pad.dpad != Vec2::ZERO { pad.dpad } else { deadzone(pad.left) };
-        self.on_pad = pad.connected && (self.on_pad || pad.a || pad.b || pad.x || pad.y || pad.menu || stick.length() > 0.3);
+        self.on_pad = pad.connected && (self.on_pad || pad.a || pad.b || pad.x || pad.y || pad.menu || pad.bumpers != [false; 2] || stick.length() > 0.3);
         if pad.a && !self.was.a {
             return Some(Nav::Accept);
         }
@@ -147,12 +159,16 @@ impl Held {
             look.y = -look.y;
         }
         // Триггеры точнее стика: стик по вертикали слушаем, только если отклонён намеренно.
-        let lean = p.triggers[1] - p.triggers[0] + if l.y.abs() > 0.55 { l.y } else { 0.0 };
+        let lean = if self.air { l.y } else { p.triggers[1] - p.triggers[0] + if l.y.abs() > 0.55 { l.y } else { 0.0 } };
+        let side = |k: usize| p.bumpers[k] as i32 as f32;
         let keys = self.axis([key::DOWN, key::S], [key::UP, key::W]);
+        let jump = self.is(key::SPACE) || p.a;
+        self.spent &= jump;
         Drive {
             steer: (self.axis([key::LEFT, key::A], [key::RIGHT, key::D]) + l.x).clamp(-1.0, 1.0),
             pitch: (keys + lean).clamp(-1.0, 1.0),
-            jump: self.is(key::SPACE) || p.a,
+            roll: (self.axis([key::Q; 2], [key::E; 2]) + side(1) - side(0)).clamp(-1.0, 1.0),
+            jump: jump && !self.spent,
             grab: self.shift || p.x,
             look,
             fly: vec2(keys + l.y, self.axis([key::Q; 2], [key::E; 2]) + p.triggers[1] - p.triggers[0]).clamp(Vec2::NEG_ONE, Vec2::ONE),
@@ -176,6 +192,34 @@ mod tests {
         assert_eq!(h.take(0.01, false).steer, 1.0);
         h.release_all();
         assert_eq!(h.take(0.01, false), Drive::default());
+    }
+
+    #[test]
+    fn menu_press_is_not_a_jump() {
+        let mut h = Held::default();
+        h.in_menu();
+        h.press(key::SPACE, true);
+        assert!(!h.take(0.01, false).jump && !h.take(0.01, false).jump, "пробел, которым начали спуск");
+        h.press(key::SPACE, false);
+        h.take(0.01, false);
+        h.press(key::SPACE, true);
+        assert!(h.take(0.01, false).jump);
+    }
+
+    #[test]
+    fn tricks_in_the_air() {
+        let mut h = Held::default();
+        h.press(key::Q, true);
+        assert_eq!(h.take(0.01, false).roll, -1.0);
+        h.press(key::E, true);
+        assert_eq!(h.take(0.01, false).roll, 0.0);
+        h.release_all();
+        let pad = Pad { connected: true, left: vec2(0.0, -0.4), triggers: [0.0, 1.0], bumpers: [false, true], ..Default::default() };
+        h.poll(pad, 0.01);
+        assert!(h.on_pad);
+        assert_eq!((h.take(0.01, false).pitch, h.take(0.01, false).roll), (1.0, 1.0), "на снегу правый триггер разгоняет");
+        h.air = true;
+        assert!(h.take(0.01, false).pitch < -0.2, "в полёте тот же стик это сальто назад");
     }
 
     #[test]

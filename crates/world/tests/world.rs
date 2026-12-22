@@ -313,7 +313,7 @@ fn sun_reaches_the_slope() {
 fn counts_and_landmarks() {
     let w = world();
     println!("{} деревьев, {} предметов, {} коллайдеров", w.trees.len(), w.props.len(), w.colliders.len());
-    assert!((12_000..=25_000).contains(&w.trees.len()), "{} деревьев", w.trees.len());
+    assert!((20_000..=32_000).contains(&w.trees.len()), "{} деревьев", w.trees.len());
     assert!((6..=10).contains(&w.landmarks.len()));
     let has = |k: PropKind| w.props.iter().any(|p| p.kind == k);
     use PropKind::*;
@@ -366,4 +366,71 @@ fn deterministic_and_survives_the_cache() {
     std::fs::write(&file, &bytes[..bytes.len() / 2]).unwrap();
     assert_eq!(digest(&world::load(&dir)), digest(w));
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Лес стоит вплотную к трассе с обеих сторон, но не на ней.
+#[test]
+fn forest_walls_the_route() {
+    let w = world();
+    let ax: Vec<_> = axis(w).into_iter().filter(|(p, _)| (1150.0..2420.0).contains(&p.y)).collect();
+    let tall: Vec<(Vec2, f32)> = w.trees.iter().filter(|t| t.height > 6.0).map(|t| (xz(t.pos), t.height)).collect();
+    let (mut walled, mut open, mut longest) = ([0usize; 2], 0.0f32, 0.0f32);
+    let mut heights = vec![];
+    for (p, d) in &ax {
+        let mut near = [false; 2];
+        for (q, h) in &tall {
+            let v = *q - *p;
+            let side = v.perp_dot(*d);
+            if v.dot(*d).abs() < 9.0 && side.abs() < 16.0 {
+                near[(side > 0.0) as usize] = true;
+                heights.push(*h);
+            }
+        }
+        walled[0] += near[0] as usize;
+        walled[1] += near[1] as usize;
+        open = if near[0] || near[1] { 0.0 } else { open + 1.0 };
+        longest = longest.max(open);
+    }
+    heights.sort_by(f32::total_cmp);
+    let part = walled.map(|n| n as f32 / ax.len() as f32);
+    println!("стена ближе 16 м: {:.0}% и {:.0}% пути, без деревьев подряд {longest} м, медиана высоты {:.1} м", part[0] * 100.0, part[1] * 100.0, heights[heights.len() / 2]);
+    assert!(part[0] > 0.55 && part[1] > 0.55, "{part:?}");
+    for (i, t) in side_trails().iter().enumerate() {
+        let on: Vec<_> = t.iter().filter(|p| (1150.0..2420.0).contains(&p.y)).collect();
+        let part = on.iter().filter(|p| tall.iter().filter(|(q, _)| q.distance(***p) < 16.0).count() >= 3).count() as f32 / on.len().max(1) as f32;
+        println!("тропа {i}: ели рядом на {:.0}% пути", part * 100.0);
+        // Хвосты верхних троп на опушке в счёт не идут.
+        assert!(on.len() < 12 || part > 0.7, "тропа {i}: {part}");
+    }
+    assert!(longest < 60.0, "{longest}");
+    assert!(heights[heights.len() / 2] > 8.0);
+}
+
+/// Гору целиком проезжает автопилот: лес сомкнулся, но путь остался, и кроны не толкают камеру.
+#[test]
+fn autopilot_gets_down_clean() {
+    let w = world();
+    for (cruise, sweep) in [(15.5, 6.0), (12.0, 7.0), (18.0, 5.0)] {
+        let mut s = sim::Sim::new(w);
+        let mut p = sim::Autopilot::new(w);
+        (p.cruise, p.sweep) = (cruise, sweep);
+        let dt = 1.0 / 60.0;
+        let mut f = s.update(w, &sim::Input::default(), dt);
+        let (mut t, mut falls, mut down) = (0.0f32, 0, false);
+        let (mut dir, mut rate, mut jerk) = (f.camera.dir, 0.0f32, (0.0f32, Vec3::ZERO));
+        while !s.finished() && t < 420.0 {
+            let i = p.input(w, &f);
+            f = s.update(w, &i, dt);
+            t += dt;
+            falls += (f.tumbling && !down) as u32;
+            down = f.tumbling;
+            let r = f.camera.dir.angle_between(dir) / dt;
+            if t > 0.5 && (r - rate).abs() / dt > jerk.0 {
+                jerk = ((r - rate).abs() / dt, f.camera.eye);
+            }
+            (dir, rate) = (f.camera.dir, r);
+        }
+        println!("круиз {cruise}: спуск {t:.0} с, падений {falls}, рывок камеры {:.0} рад/с² у {:.0}", jerk.0, jerk.1);
+        assert!(s.finished() && falls == 0 && (200.0..=300.0).contains(&t), "{t:.0} с, падений {falls}");
+    }
 }

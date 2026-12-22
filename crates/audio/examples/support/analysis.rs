@@ -44,6 +44,18 @@ pub fn power(x: &[f64]) -> Vec<f64> {
     fft(&mut re, &mut im);
     (0..n / 2).map(|i| (re[i] * re[i] + im[i] * im[i]) * 16.0 / (n * n) as f64).collect()
 }
+/// Процессорное время этого потока, с: соседние сборки на машине его не портят.
+pub fn cpu() -> f64 {
+    #[repr(C)]
+    struct Spec(i64, i64);
+    unsafe extern "C" {
+        fn clock_gettime(id: i32, t: *mut Spec) -> i32;
+    }
+    let mut t = Spec(0, 0);
+    // SAFETY: 16 = CLOCK_THREAD_CPUTIME_ID в macOS, структура совпадает с системной.
+    unsafe { clock_gettime(16, &mut t) };
+    t.0 as f64 + t.1 as f64 * 1e-9
+}
 pub fn db(p: f64) -> f64 {
     10.0 * p.max(1e-14).log10()
 }
@@ -77,6 +89,12 @@ fn weighted(x: &[f32]) -> Vec<f64> {
 pub fn profile(x: &[f32], sec: usize) -> Vec<f64> {
     weighted(x).chunks(sec * 10).map(|c| -0.691 + 10.0 * (c.iter().sum::<f64>() / c.len() as f64).max(1e-14).log10()).collect()
 }
+/// Насколько дышит громкость: разница между 90-м и 10-м процентилем уровня за 0.5 с.
+pub fn swing(x: &[f32]) -> f64 {
+    let mut v: Vec<f64> = weighted(x).chunks_exact(5).map(|c| db(c.iter().sum::<f64>() / 5.0)).filter(|v| *v > -60.0).collect();
+    v.sort_by(f64::total_cmp);
+    if v.is_empty() { 0.0 } else { v[v.len() * 9 / 10] - v[v.len() / 10] }
+}
 /// Эксцесс в окнах 60 мс: у ровного шума 3, у россыпи зёрен больше.
 pub fn grit(x: &[f32]) -> f64 {
     let m = mono(x);
@@ -86,6 +104,31 @@ pub fn grit(x: &[f32]) -> f64 {
     });
     let v: Vec<f64> = v.collect();
     v.iter().sum::<f64>() / v.len().max(1) as f64
+}
+/// Зернистость полосы 1–4 кГц и доля её огибающей, которая качается в 4–30 Гц (ритм изломов).
+pub fn crunch(x: &[f32]) -> (f64, f64) {
+    let mut m = mono(x);
+    // Полоса из двух биквадов RBJ: ФВЧ 1 кГц и ФНЧ 4 кГц.
+    for (f, high) in [(1000.0, true), (4000.0, false)] {
+        let (s, c) = (TAU * f / SR).sin_cos();
+        let a = s / 1.414;
+        let k = if high { [(1.0 + c) / 2.0, -(1.0 + c), (1.0 + c) / 2.0] } else { [(1.0 - c) / 2.0, 1.0 - c, (1.0 - c) / 2.0] };
+        biquad(&mut m, k.map(|v| v / (1.0 + a)), [-2.0 * c / (1.0 + a), (1.0 - a) / (1.0 + a)]);
+    }
+    let two: Vec<f32> = m.iter().flat_map(|v| [*v as f32; 2]).collect();
+    // Огибающая 480 Гц, затем спектр её кусков.
+    let env: Vec<f64> = m.chunks_exact(100).map(|c| (c.iter().map(|v| v * v).sum::<f64>() / 100.0).sqrt()).collect();
+    let (mut beat, mut n) = (0.0f64, 0.0f64);
+    for c in env.chunks_exact(512) {
+        let dc = c.iter().sum::<f64>() / 512.0;
+        if dc < 1e-5 {
+            continue;
+        }
+        let p = power(&c.iter().map(|v| v / dc - 1.0).collect::<Vec<_>>());
+        beat += p.iter().enumerate().filter(|(i, _)| (4.0..30.0).contains(&(*i as f64 * 480.0 / 512.0))).map(|(_, v)| v).sum::<f64>() / 3.0;
+        n += 1.0;
+    }
+    (grit(&two), (beat / n.max(1.0)).sqrt())
 }
 /// Интегральная громкость по BS.1770-4.
 pub fn lufs(x: &[f32]) -> f64 {

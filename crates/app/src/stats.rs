@@ -3,6 +3,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicU32, AtomicUsize, Ordering::*},
 };
+use std::time::Instant;
 
 pub struct Series {
     values: Vec<f32>,
@@ -43,12 +44,77 @@ impl Series {
     }
 }
 
+/// На что уходит главный поток в кадре.
+#[derive(Clone, Copy)]
+pub enum Part {
+    /// Физика, поза, камера, автопилот.
+    Sim,
+    /// События уровня: погоня, сосны, огоньки.
+    Quest,
+    Audio,
+    /// Вёрстка и сборка фигур интерфейса.
+    Ui,
+    /// Отбор видимого и кодирование проходов, без эффектов и интерфейса.
+    Render,
+    Fx,
+    UiDraw,
+    /// Ожидание кадра у слоя.
+    Drawable,
+    /// Создание, показ и отправка командного буфера.
+    Commit,
+    /// Автопилот. В обычной игре его нет, поэтому во время кадра он не входит.
+    Auto,
+    /// Ввод, настройки окна, события: всё, что не попало в остальные части.
+    Rest,
+}
+pub const PARTS: usize = 11;
+pub const PART_NAMES: [&str; PARTS] = ["физика и камера", "события уровня", "звук", "сборка интерфейса", "рендер", "эффекты", "вывод интерфейса", "ожидание кадра слоя", "отправка в GPU", "(автопилот)", "остальное"];
+/// Миллисекунды по частям за один кадр.
+#[derive(Clone, Copy, Default)]
+pub struct Cost(pub [f32; PARTS]);
+impl Cost {
+    /// Выполнить и записать время на счёт части.
+    pub fn time<R>(&mut self, p: Part, f: impl FnOnce() -> R) -> R {
+        let t = Instant::now();
+        let r = f();
+        self.add(p, t);
+        r
+    }
+    pub fn add(&mut self, p: Part, since: Instant) {
+        self.0[p as usize] += since.elapsed().as_secs_f32() * 1e3;
+    }
+}
+/// Ряды по частям: одинаково для замера без окна и для проверочного запуска.
+pub struct Costs([Series; PARTS]);
+impl Costs {
+    pub fn new(cap: usize) -> Self {
+        Self(std::array::from_fn(|_| Series::new(cap)))
+    }
+    /// `total` это всё время кадра на главном потоке, мс. Возвращает его же без автопилота.
+    pub fn push(&mut self, c: &Cost, total: f32) -> f32 {
+        let mut c = *c;
+        c.0[Part::Rest as usize] = (total - c.0.iter().sum::<f32>()).max(0.0);
+        self.0.iter_mut().zip(c.0).for_each(|(s, v)| s.push(v));
+        total - c.0[Part::Auto as usize]
+    }
+    pub fn print(&self) {
+        for (n, s) in PART_NAMES.iter().zip(&self.0) {
+            let m = s.summary();
+            if m.max > 0.0 {
+                println!("{}", row3(&format!("  {n}"), &m));
+            }
+        }
+    }
+}
+
 /// Общее с обработчиком завершения командного буфера: он приходит с чужого потока.
 #[derive(Default)]
 pub struct GpuClock {
     pub in_flight: AtomicUsize,
     /// Время последнего кадра, мс (биты f32).
     last: AtomicU32,
+    /// Всё время работы GPU, мкс.
+    total: AtomicUsize,
     pub done: AtomicUsize,
 }
 impl GpuClock {
@@ -57,8 +123,12 @@ impl GpuClock {
     }
     pub fn finished(&self, ms: f32) {
         self.last.store(ms.to_bits(), Relaxed);
+        self.total.fetch_add((ms * 1e3) as usize, Relaxed);
         self.done.fetch_add(1, Release);
         self.in_flight.fetch_sub(1, Release);
+    }
+    pub fn total_ms(&self) -> f64 {
+        self.total.load(Relaxed) as f64 * 1e-3
     }
     pub fn last_ms(&self) -> f32 {
         f32::from_bits(self.last.load(Relaxed))
@@ -67,6 +137,10 @@ impl GpuClock {
 
 pub fn row(name: &str, s: &Summary) -> String {
     format!("{name:<22}{:>8}{:>10.2}{:>10.2}{:>10.2}{:>10.2}", s.count, s.median, s.p95, s.p99, s.max)
+}
+/// То же с тысячными: части кадра короче сотой миллисекунды.
+pub fn row3(name: &str, s: &Summary) -> String {
+    format!("{name:<22}{:>8}{:>10.3}{:>10.3}{:>10.3}{:>10.3}", s.count, s.median, s.p95, s.p99, s.max)
 }
 pub const HEADER: &str = "мс                      кадров   медиана       p95       p99  максимум";
 

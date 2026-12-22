@@ -1,19 +1,25 @@
 //! Ход игры: какой экран открыт, что делает мир, какая камера, что нажато. Об окне не знает ничего,
 //! поэтому один и тот же код играет в окне, на снимках меню и в тестах.
 use crate::{
-    director::{Director, Shot, Swap, Veil},
+    director::{self, Director, Glance, Shot, Swap, Veil},
     game::{Game, Progress},
-    input::{Held, Pad, key},
+    input::{Drive, Held, Pad, key},
     paths::Paths,
+    stats::Part,
 };
 use core3d::{
-    frame::FrameState,
+    frame::{Camera, FrameState},
     glam::{Vec2, vec2},
+    level::LevelId,
     rig::Bone,
 };
 use gpu::{CommandBuffer, Gpu, Texture, mtl::*};
-use std::sync::{Arc, mpsc::Receiver};
-use ui::{Action, Hint, Item, Nav, Pointer, RideInfo, Screen, Settings, Ui};
+use quest::{Caught, Order};
+use std::{
+    sync::{Arc, mpsc::Receiver},
+    time::Instant,
+};
+use ui::{Action, Hint, Item, Nav, Pointer, RideInfo, Screen, Settings, Threat, Ui, story};
 
 /// С какой частотой нужны кадры прямо сейчас.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -48,11 +54,25 @@ pub struct Session {
     scale: f32,
     /// Что-то изменилось с последнего кадра, хотя мир стоит.
     dirty: bool,
-    /// Секунд после прибытия на площадь.
+    /// Насколько камера отвернулась, чтобы показать райдера рядом с меню, 0..1, и камера без этого поворота.
+    aside: f32,
+    ahead: Option<Camera>,
+    /// Секунд после остановки в конце спуска и после пересечения финиша уровня.
     arrived: f32,
+    finished: Option<f32>,
+    glance: Glance,
+    /// Лавина шла и в прошлом кадре.
+    chased: bool,
+    /// Что сказать, когда после погони снова посветлеет.
+    comfort: Option<&'static str>,
+    /// Уровень, на который смотрят в меню, и как давно: задержались, значит пора читать его с диска.
+    wish: Option<(LevelId, f32)>,
+    time: f32,
     /// Следующий кадр снят с другой точки: временное накопление начинается заново.
     cut: bool,
+    /// Просьба о снимке и то, что затвор уже сработал: дальше она ждёт первого нарисованного кадра.
     capture: bool,
+    armed: bool,
     pub shutter: Option<Photo>,
     /// Вместо игрока едет автопилот (`--auto`).
     pub auto: bool,
@@ -65,8 +85,12 @@ pub struct Photo {
 
 impl Session {
     pub fn new(gpu: &Gpu, paths: Paths, settings: Settings, loading: (Receiver<Game>, Arc<Progress>)) -> Self {
+        let mut ui = Ui::new(gpu, settings);
+        // Файл появляется, как только герой выбран: по нему и видно, что игра уже начата.
+        ui.menu.begun = paths.progress().exists();
+        ui.menu.story = quest::Progress::load(&paths.progress());
         Self {
-            ui: Ui::new(gpu, settings),
+            ui,
             held: Held::default(),
             commands: Vec::with_capacity(4),
             game: None,
@@ -78,9 +102,18 @@ impl Session {
             size: vec2(1280.0, 800.0),
             scale: 1.0,
             dirty: true,
+            aside: 0.0,
+            ahead: None,
             arrived: 0.0,
+            finished: None,
+            glance: Glance::default(),
+            chased: false,
+            comfort: None,
+            wish: None,
+            time: 0.0,
             cut: false,
             capture: false,
+            armed: false,
             shutter: None,
             auto: false,
         }
@@ -100,6 +133,9 @@ impl Session {
     pub fn reduce_motion(&mut self, on: bool) {
         self.ui.menu.reduce_motion = on;
         self.director.still = on;
+        if let Some(g) = &mut self.game {
+            g.apply(&self.ui.menu.settings, false, on);
+        }
     }
     pub fn touch(&mut self) {
         self.dirty = true;
@@ -128,10 +164,10 @@ impl Session {
         }
         self.dirty = true;
         match (self.ui.menu.screen(), code) {
-            (Screen::Ride, key::R) if !repeat => self.veil.start(Swap::Respawn),
+            (Screen::Ride, key::R) if !repeat => self.give_up(),
             (Screen::Ride, key::F) if !repeat => self.enter_photo(),
             (Screen::Photo, key::F | key::SPACE | key::ENTER) if !repeat => self.capture = true,
-            (Screen::Ride | Screen::Photo, key::ESC) => self.nav(Nav::Back),
+            (Screen::Ride | Screen::Photo, key::ESC) if !repeat => self.nav(Nav::Back),
             (Screen::Ride | Screen::Photo, _) => {}
             (_, key::SPACE | key::ENTER | key::ENTER2 | key::ESC) if repeat => {}
             (_, code) => {
@@ -156,13 +192,15 @@ impl Session {
         self.act(a);
     }
     pub fn pad(&mut self, pad: Pad, dt: f32) {
+        let lost = self.held.on_pad && !pad.connected;
         let step = self.held.poll(pad, dt);
         match self.ui.menu.screen() {
             Screen::Ride => {
-                if self.held.pad_pressed(|p| p.menu) {
+                // Сел или отключился геймпад, которым управляли: райдер не должен ехать сам по себе.
+                if lost || self.held.pad_pressed(|p| p.menu) {
                     self.nav(Nav::Back);
                 } else if self.held.pad_pressed(|p| p.y) {
-                    self.veil.start(Swap::Respawn);
+                    self.give_up();
                 } else if self.held.pad_pressed(|p| p.dpad.y > 0.5) {
                     self.enter_photo();
                 }
@@ -205,20 +243,51 @@ impl Session {
         self.paths.save_settings(&self.ui.menu.settings);
     }
 
+    fn save_story(&self) {
+        if let Err(e) = self.ui.menu.story.save(&self.paths.progress()) {
+            eprintln!("прогресс не сохранился: {e}");
+        }
+    }
+    /// Застрял или передумал: обратно на трассу.
+    fn give_up(&mut self) {
+        if self.game.as_mut().is_some_and(Game::give_up) {
+            self.veil.start(Swap::Respawn);
+        }
+    }
+
     fn act(&mut self, a: Option<Action>) {
         let Some(a) = a else { return };
         self.dirty = true;
+        if a == Action::EnterPhoto && self.veil.busy() {
+            // Темно: место съёмки вот-вот подменят.
+            _ = self.ui.menu.nav(Nav::Back);
+            return;
+        }
+        if matches!(a, Action::Play(_) | Action::Restart | Action::Home) {
+            // Прошлый спуск закончен: его финиш не должен открыться ещё раз, пока темнеет.
+            (self.arrived, self.finished) = (0.0, None);
+        }
         match a {
-            Action::Descend => {
-                self.ui.hud.restart();
-                self.arrived = 0.0;
-                self.director.cut_to(Shot::Ride, true);
-                if let Some(g) = &mut self.game {
-                    g.launch();
+            Action::Play(id) => {
+                let free = id == LevelId::Free;
+                if self.ui.menu.settings.free != free {
+                    self.ui.menu.settings.free = free;
+                    self.save();
+                }
+                match &mut self.game {
+                    // Уже стоит на этом старте: просто поехали.
+                    Some(g) if g.fresh(id) && !self.veil.busy() => {
+                        g.forget();
+                        self.begin(true);
+                    }
+                    Some(g) if g.level() == Some(id) => self.veil.start(Swap::Restart),
+                    _ => self.veil.start(Swap::Load(id)),
                 }
             }
+            Action::Restart => self.veil.start(Swap::Restart),
+            Action::Home => self.veil.start(Swap::Home),
+            Action::Chosen => self.save_story(),
             Action::Resume => {}
-            Action::ToTop => self.veil.start(Swap::ToTop),
             Action::EnterPhoto => {
                 self.director.cut_to(Shot::Photo, false);
                 self.ui.hud.pad = self.held.on_pad;
@@ -231,6 +300,13 @@ impl Session {
                 self.cut = true;
             }
             Action::Quit => self.commands.push(Command::Quit),
+            Action::Changed(Item::Who) => {
+                // В первый раз выбор ещё надо подтвердить, дальше он действует сразу.
+                if self.ui.menu.begun {
+                    self.save_story();
+                }
+                self.veil.start(Swap::Hero);
+            }
             Action::Changed(item) => {
                 self.save();
                 match item {
@@ -239,7 +315,7 @@ impl Session {
                     _ => {}
                 }
                 if let Some(g) = &mut self.game {
-                    g.apply(&self.ui.menu.settings, item == Item::Quality);
+                    g.apply(&self.ui.menu.settings, item == Item::Quality, self.ui.menu.reduce_motion);
                 }
             }
             Action::Moved | Action::Opened => {}
@@ -259,17 +335,133 @@ impl Session {
         let Ok(mut g) = rx.try_recv() else { return };
         *p = 1.0;
         g.resize(self.size.x as usize, self.size.y as usize);
-        g.apply(&self.ui.menu.settings, false);
-        self.ui.set_places(g.world().landmarks.iter().map(|l| l.name));
         self.game = Some(g);
         self.loading = None;
+        self.settle();
         self.ui.menu.open(Screen::Title);
+    }
+
+    /// Новый уровень на месте: сообщить о нём меню, надписям и настройкам.
+    fn settle(&mut self) {
+        let Some(g) = &mut self.game else { return };
+        let menu = &mut self.ui.menu;
+        g.apply(&menu.settings, false, menu.reduce_motion);
+        menu.playing = g.level().unwrap_or(menu.playing);
+        if let Some(w) = g.world() {
+            self.ui.set_places(w.landmarks.iter().map(|l| l.name));
+        }
+        self.cut = true;
+    }
+    /// Поехали с места старта.
+    fn begin(&mut self, soft: bool) {
+        self.ui.hud.restart();
+        self.ui.menu.report = None;
+        (self.arrived, self.finished, self.comfort, self.chased) = (0.0, None, None, false);
+        self.glance.stop();
+        self.director.cut_to(Shot::Ride, soft);
+        if let Some(g) = &mut self.game {
+            g.launch(!soft);
+        }
+    }
+    /// Подмена в полной темноте.
+    fn swap(&mut self, s: Swap) {
+        let Some(g) = &mut self.game else { return };
+        g.set_character(self.ui.menu.story.character);
+        self.cut = true;
+        self.glance.stop();
+        match s {
+            Swap::Respawn => g.respawn(),
+            Swap::Return(p) => {
+                g.return_to(p);
+                if let Some(t) = self.comfort.take() {
+                    self.ui.hud.tell(t);
+                }
+            }
+            Swap::Restart => {
+                g.restart();
+                g.forget();
+                self.begin(false);
+            }
+            Swap::Home => {
+                g.restart();
+                self.director.cut_to(Shot::Top, false);
+            }
+            Swap::Load(id) => {
+                g.leave_for(id);
+                self.veil.hold = true;
+            }
+            Swap::Hero => {}
+        }
+    }
+    /// Уровень собрался в темноте: встать на старт и осветить.
+    fn arrive(&mut self) {
+        let Some(g) = &mut self.game else { return };
+        if g.arrive() {
+            self.veil.hold = false;
+            g.set_character(self.ui.menu.story.character);
+            self.settle();
+            // Пока грузилось, игрок мог уйти в главное меню и дальше в настройки.
+            if self.ui.menu.screen() == Screen::Ride || self.ui.menu.resting() {
+                self.begin(false);
+            } else {
+                self.director.cut_to(Shot::Top, false);
+            }
+        }
+        // Доля готовности неизвестна: гирлянда загорается быстро и дальше всё медленнее.
+        self.ui.wait = self.game.as_ref().and_then(Game::coming).map(|(id, secs)| (id.title(), 1.0 - (-secs / 2.2).exp()));
+    }
+    /// Просьбы уровня и новости о трюках.
+    fn listen(&mut self) {
+        let Some(g) = &mut self.game else { return };
+        let hud = &mut self.ui.hud;
+        if let Some(t) = g.take_trick() {
+            hud.news(t, false);
+        }
+        if g.actors().light_picked.is_some() {
+            hud.light(g.lights());
+        }
+        while let Some(o) = g.take_order() {
+            match o {
+                Order::Hint(t) => hud.tell(t),
+                Order::CheckpointReached(_) => {
+                    g.cue(audio::Cue::Checkpoint);
+                    hud.news("Контрольная точка".into(), false);
+                }
+                Order::GoalDone(goal) => {
+                    g.cue(audio::Cue::Goal);
+                    hud.news(story::goal(goal), true);
+                }
+                Order::ReturnTo(c, why) => {
+                    if matches!(why, Caught::Bear | Caught::Avalanche) {
+                        g.cue(audio::Cue::Caught);
+                    }
+                    self.comfort = match why {
+                        Caught::Bear => Some("Догнал. Есть секунда форы"),
+                        Caught::Avalanche => Some("Накрыло. Есть секунда форы"),
+                        Caught::Tree => Some("Придавило. Попробуем ещё раз"),
+                        Caught::Off => None,
+                    };
+                    self.veil.start(Swap::Return(c.progress));
+                }
+                Order::Finished(mut r) => {
+                    g.cue(audio::Cue::Finish);
+                    let menu = &mut self.ui.menu;
+                    let record = menu.story.record(&mut r);
+                    (menu.report, menu.asked) = (Some((r, record)), None);
+                    self.finished = Some(0.0);
+                    if let Err(e) = menu.story.save(&self.paths.progress()) {
+                        eprintln!("прогресс не сохранился: {e}");
+                    }
+                }
+            }
+        }
     }
 
     /// Сразу открыть экран для снимка: без переходов и ввода.
     pub fn stage(&mut self, s: Screen) {
         let shot = match s {
-            Screen::Title => Shot::Top,
+            Screen::Title | Screen::Levels => Shot::Top,
+            Screen::Hero => Shot::Hero,
             Screen::Finish => Shot::Fire,
             _ => Shot::Ride,
         };
@@ -285,6 +477,10 @@ impl Session {
         self.capture
     }
 
+    fn turning(&self) -> bool {
+        self.aside != menu_over(self.ui.menu.screen()) as u32 as f32
+    }
+
     /// Продвинуть игру на `dt`. Возвращает false, если рисовать новый кадр незачем.
     pub fn tick(&mut self, dt: f32) -> bool {
         if self.game.is_none() {
@@ -292,81 +488,167 @@ impl Session {
         }
         let (dark, swap) = self.veil.update(dt);
         self.ui.veil = dark;
+        if let Some(s) = swap {
+            self.swap(s);
+        }
+        self.arrive();
         let screen = self.ui.menu.screen();
         let live = screen.is_live() || swap.is_some();
-        let moving = live || matches!(screen, Screen::Photo | Screen::Loading) || self.veil.busy() || self.ui.animating();
+        let moving = live || matches!(screen, Screen::Photo | Screen::Loading) || self.veil.busy() || self.ui.animating() || self.turning();
         if !moving && !self.dirty {
             return false;
         }
         self.dirty = false;
 
+        self.time += dt;
+        self.browse(screen, dt);
+        self.held.air = self.game.as_ref().is_some_and(|g| !g.state().contact.grounded);
         let drive = self.held.take(dt, self.ui.menu.settings.invert);
+        if screen != Screen::Ride {
+            self.held.in_menu();
+        }
+        let resting = self.ui.menu.resting();
         if let Some(g) = &mut self.game {
-            match swap {
-                Some(Swap::Respawn) => g.respawn(),
-                Some(Swap::ToTop) => {
-                    g.to_top();
-                    self.director.cut_to(Shot::Top, false);
-                }
-                None => {}
-            }
-            self.cut |= swap.is_some();
-            g.set_paused(!live);
-            if live {
-                match screen {
-                    Screen::Ride => {
-                        if self.auto {
-                            g.autopilot(dt);
-                        } else {
-                            g.ride(&drive, dt);
-                        }
-                        self.arrived = if g.at_finish() { self.arrived + dt } else { 0.0 };
-                        let s = g.state();
-                        let info = RideInfo {
-                            pos: s.pose.pos(Bone::Board),
-                            speed: s.velocity.length(),
-                            airborne: !s.contact.grounded,
-                            steering: drive.steer.abs() > 0.3,
-                            jumping: drive.jump,
-                            grabbing: drive.grab,
-                            looking: drive.look.length() > 0.004,
-                            tumbling: s.tumbling,
-                            pad: drive.pad,
-                        };
-                        let menu = &mut self.ui.menu;
-                        if self.ui.hud.ride(dt, &info, &g.world().landmarks, &mut menu.settings.seen) {
-                            self.paths.save_settings(&menu.settings);
-                        }
-                        // Дать присесть и посмотреть на огонь, прежде чем что-то предлагать.
-                        if self.arrived > 1.4 {
-                            menu.open(Screen::Finish);
-                            self.director.cut_to(Shot::Fire, true);
-                        }
-                    }
-                    _ => g.wait(dt),
+            g.set_paused(resting);
+            if live && g.level().is_some() {
+                if screen != Screen::Ride {
+                    g.wait(dt);
+                } else if self.auto {
+                    g.autopilot(dt);
+                } else {
+                    g.ride(&drive, dt);
                 }
             }
-            let mut v = *g.state();
-            if !live {
-                // Мир замер: время не идёт ни для снега, ни для ветра.
-                v.dt = 0.0;
-            }
-            let cut = std::mem::take(&mut self.cut) || (live && v.camera.cut) || self.view.is_none();
-            if live || cut || screen == Screen::Photo {
-                v.camera = self.director.camera(dt, v.camera, v.pose.pos(Bone::Pelvis), g.world(), &drive);
-            } else if let Some(o) = &self.view {
-                v.camera = o.camera;
-            }
-            v.camera.cut = cut;
-            self.view = Some(v);
         }
-        if self.capture && self.ui.flash == 0.0 {
-            self.ui.flash = 1.0;
-        } else {
-            self.capture = false;
+        if live {
+            self.listen();
         }
+        if live && screen == Screen::Ride {
+            self.riding(&drive, dt);
+        }
+        self.film(&drive, live, screen, dt);
+        if self.capture && !self.armed {
+            self.armed = self.ui.flash == 0.0;
+            self.capture = self.armed;
+            if self.armed {
+                self.ui.flash = 1.0;
+            }
+        }
+        let begin = Instant::now();
         self.ui.frame(dt, self.size, self.scale);
+        if let Some(g) = &mut self.game {
+            g.cost.add(Part::Ui, begin);
+        }
         true
+    }
+
+    /// Меню: камера следует за экраном, а уровень, на котором задержался выбор, читается заранее.
+    fn browse(&mut self, screen: Screen, dt: f32) {
+        let shot = match screen {
+            Screen::Title | Screen::Levels => Shot::Top,
+            Screen::Hero => Shot::Hero,
+            _ => self.director.shot(),
+        };
+        if shot != self.director.shot() && !self.veil.busy() {
+            self.director.cut_to(shot, true);
+        }
+        let want = self.ui.menu.wanted();
+        self.wish = want.map(|id| (id, self.wish.filter(|w| w.0 == id).map_or(0.0, |w| w.1 + dt)));
+        if let (Some((id, secs)), Some(g)) = (self.wish, &mut self.game)
+            && secs > 0.35
+        {
+            g.prepare(id);
+        }
+    }
+
+    /// Езда: надписи в пути и конец спуска.
+    fn riding(&mut self, drive: &Drive, dt: f32) {
+        let Some(g) = &self.game else { return };
+        let Some(world) = g.world() else { return };
+        let (s, a) = (g.state(), g.actors());
+        let rider = s.pose.pos(Bone::Board);
+        let c = s.camera;
+        let right = c.dir.cross(c.up).normalize_or_zero();
+        let side = |p: core3d::glam::Vec3| (p - rider).normalize_or_zero().dot(right);
+        let bear = a.bear.map_or(Threat::default(), |b| Threat { level: b.threat, side: side(b.pos), snow: false });
+        let slide = a.avalanche.map_or(Threat::default(), |v| Threat { level: v.threat, side: side(v.front), snow: true });
+        // Лавина накатила первый раз: один короткий взгляд назад. Момент выбирает погоня, чтобы не мешать прыжку.
+        if let Some(v) = &a.avalanche {
+            let at = v.front + core3d::glam::Vec3::Y * v.height * 0.45;
+            if !self.chased && g.looming() && s.contact.grounded && !s.tumbling && !self.veil.busy() {
+                self.chased = true;
+                if !self.director.still {
+                    self.glance.start(at);
+                }
+            }
+            self.glance.follow(at);
+        }
+        self.chased &= a.avalanche.is_some();
+        let info = RideInfo {
+            pos: rider,
+            speed: s.velocity.length(),
+            airborne: !s.contact.grounded,
+            grinding: g.grinding(),
+            steering: drive.steer.abs() > 0.3,
+            pitching: drive.pitch.abs() > 0.3,
+            rolling: drive.roll.abs() > 0.3,
+            jumping: drive.jump,
+            grabbing: drive.grab,
+            looking: drive.look.length() > 0.004,
+            tumbling: s.tumbling,
+            lessons: matches!(g.level(), Some(LevelId::Summit | LevelId::Free)),
+            barrels: crate::moves::BARRELS,
+            threat: if slide.level > bear.level { slide } else { bear },
+            pad: drive.pad,
+        };
+        let parked = g.at_finish();
+        let menu = &mut self.ui.menu;
+        if self.ui.hud.ride(dt, &info, &world.landmarks, &mut menu.settings.seen) {
+            self.paths.save_settings(&menu.settings);
+        }
+        self.arrived = if parked { self.arrived + dt } else { 0.0 };
+        self.finished = self.finished.map(|t| t + dt);
+        // Дать остановиться и посмотреть вокруг, прежде чем что-то предлагать.
+        if self.arrived > 1.4 || self.finished.is_some_and(|t| t > 6.0) {
+            menu.open(Screen::Finish);
+            self.director.cut_to(Shot::Fire, true);
+        }
+    }
+
+    /// Камера и состояние этого кадра.
+    fn film(&mut self, drive: &Drive, live: bool, screen: Screen, dt: f32) {
+        let Some(g) = &self.game else { return };
+        let Some(world) = g.world() else { return };
+        let mut v = *g.state();
+        if !live {
+            // Мир замер: время не идёт ни для снега, ни для ветра.
+            v.dt = 0.0;
+        }
+        let cut = std::mem::take(&mut self.cut) || (live && v.camera.cut) || self.view.is_none();
+        let turn = menu_over(screen) as u32 as f32;
+        self.aside += (turn - self.aside).clamp(-dt / 0.35, dt / 0.35);
+        if self.director.still {
+            self.aside = turn;
+        }
+        let rider = v.pose.pos(Bone::Pelvis);
+        if live || cut || screen == Screen::Photo {
+            v.camera = self.director.camera(dt, v.camera, rider, world, drive);
+            if screen == Screen::Ride {
+                v.camera = self.glance.apply(v.camera, rider, world, drive.look.length(), dt);
+                if self.ui.menu.settings.shake(self.ui.menu.reduce_motion) {
+                    v.camera = director::shake(v.camera, g.rumble(), self.time);
+                }
+            }
+        } else if let Some(c) = self.ahead {
+            v.camera = c;
+        }
+        self.ahead = Some(v.camera);
+        if self.aside > 0.0 {
+            let k = core3d::atmosphere::smooth(self.aside);
+            v.camera = director::aside(v.camera, rider, self.size.x / self.size.y, k);
+        }
+        v.camera.cut = cut;
+        self.view = Some(v);
     }
 
     /// Записать кадр в командный буфер.
@@ -374,7 +656,8 @@ impl Session {
         let (Some(g), Some(v)) = (&mut self.game, &self.view) else {
             return overlay_only(cb, &mut self.ui, target);
         };
-        if std::mem::take(&mut self.capture) {
+        if std::mem::take(&mut self.armed) {
+            self.capture = false;
             // Тот же миг без интерфейса и вспышки.
             let (w, h) = (target.width(), target.height());
             let t = gpu.texture(MTLPixelFormat::BGRA8Unorm, w, h, MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead, MTLStorageMode::Shared, false);
@@ -384,6 +667,11 @@ impl Session {
         }
         g.render(cb, v, Some(&mut self.ui), target);
     }
+}
+
+/// Широкие списки: райдер отходит из-под них вправо.
+fn menu_over(s: Screen) -> bool {
+    matches!(s, Screen::Pause | Screen::Settings | Screen::Controls | Screen::Levels)
 }
 
 /// Пока мира нет, интерфейс рисуется сам, поверх пустого кадра.
@@ -399,35 +687,72 @@ pub fn overlay_only(cb: &CommandBuffer, ui: &mut Ui, target: &Texture) {
     e.endEncoding();
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use core3d::level::{Character, STORY};
     use std::sync::mpsc;
 
-    /// Вся игра без окна: старт, пауза, фото, спуск автопилотом до костра и снова наверх.
-    /// Собирает настоящий мир, поэтому запускается отдельно: `./x test -p app --release -- --ignored`.
-    #[test]
-    #[ignore = "собирает мир"]
-    fn whole_descent() {
+    /// Своя папка настроек и прогресса, а миры и модели берутся из общего кеша.
+    fn start(name: &str, id: LevelId) -> (Session, std::path::PathBuf) {
         let gpu = Gpu::new();
-        let root = std::env::temp_dir().join("luch-test");
+        let root = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("cache")).unwrap();
-        let settings = Settings::default();
-        let game = Game::load(&gpu, &Paths::find().cache(), &settings, (640, 400), true, &Progress::default());
+        let settings = Settings { free: id == LevelId::Free, ..Settings::default() };
+        let game = Game::load(&gpu, &Paths::find().cache(), &settings, id, Character::default(), (640, 400), true, &Progress::default());
         let (tx, rx) = mpsc::channel();
         tx.send(game).unwrap_or_else(|_| panic!());
         let mut s = Session::new(&gpu, Paths { root: root.clone() }, settings, (rx, Arc::default()));
         s.resize(640, 400, 1.0);
-        let run = |s: &mut Session, secs: f32| (0..(secs * 60.0) as u32).for_each(|_| drop(s.tick(1.0 / 60.0)));
         run(&mut s, 0.5);
         assert_eq!(s.ui.menu.screen(), Screen::Title);
-        let top = s.view.unwrap().pose.pos(Bone::Pelvis);
-        run(&mut s, 3.0);
-        assert!(s.view.unwrap().pose.pos(Bone::Pelvis).distance(top) < 0.5, "на вершине райдер стоит");
+        (s, root)
+    }
+    fn run(s: &mut Session, secs: f32) {
+        (0..(secs * 60.0) as u32).for_each(|_| _ = s.tick(1.0 / 60.0));
+    }
+    fn press(s: &mut Session, k: u16) {
+        s.key(k, true, false);
+        s.key(k, false, false);
+    }
+    /// Дождаться, пока уровень соберётся: это настоящее время, а не время игры.
+    fn lit(s: &mut Session) {
+        let since = Instant::now();
+        while s.veil.busy() && since.elapsed().as_secs() < 120 {
+            s.tick(1.0 / 60.0);
+            std::thread::sleep(std::time::Duration::from_millis(if s.veil.hold { 5 } else { 0 }));
+        }
+        assert!(!s.veil.busy());
+    }
+    fn rider(s: &Session) -> core3d::glam::Vec3 {
+        s.view.unwrap().pose.pos(Bone::Pelvis)
+    }
+    /// Автопилот до экрана финиша. Возвращает секунды.
+    fn descend(s: &mut Session) -> f32 {
+        s.auto = true;
+        let mut secs = 0.0;
+        while s.ui.menu.screen() == Screen::Ride && secs < 600.0 {
+            run(s, 1.0);
+            secs += 1.0;
+        }
+        s.auto = false;
+        assert_eq!(s.ui.menu.screen(), Screen::Finish, "за {secs} с не доехал");
+        secs
+    }
 
-        s.key(key::SPACE, true, false);
-        s.key(key::SPACE, false, false);
+    /// Свободный спуск без окна: старт, пауза, фото, возврат на трассу, костёр и главное меню.
+    /// Собирает настоящий мир, поэтому запускается отдельно: `./x test -p app --release -- --include-ignored`.
+    #[test]
+    #[ignore = "собирает мир"]
+    fn whole_descent() {
+        let (mut s, root) = start("luch-test-free", LevelId::Free);
+        s.ui.menu.begun = true;
+        let top = rider(&s);
+        run(&mut s, 3.0);
+        assert!(rider(&s).distance(top) < 0.5, "на вершине райдер стоит");
+
+        press(&mut s, key::SPACE);
         run(&mut s, 5.0);
         assert_eq!(s.ui.menu.screen(), Screen::Ride);
         assert!(s.view.unwrap().velocity.length() > 2.0, "после старта едет сам");
@@ -436,35 +761,158 @@ mod tests {
         run(&mut s, 0.8);
         assert_eq!((s.ui.menu.screen(), s.pace()), (Screen::Pause, Pace::Idle), "без фокуса пауза и тишина");
         assert!(!s.tick(0.01), "замерший кадр не рисуется");
-        let (still, eye) = (s.view.unwrap().pose.pos(Bone::Pelvis), s.view.unwrap().camera.eye);
-        s.key(key::ESC, true, false);
+        let (still, eye) = (rider(&s), s.view.unwrap().camera.eye);
+        press(&mut s, key::ESC);
 
-        s.key(key::F, true, false);
-        s.key(key::F, false, false);
+        press(&mut s, key::F);
         s.held.press(key::W, true);
         run(&mut s, 1.0);
         let v = s.view.unwrap();
-        assert!(v.camera.eye.distance(eye) > 1.0 && v.pose.pos(Bone::Pelvis) == still, "камера летит, райдер замер");
+        assert!(v.camera.eye.distance(eye) > 1.0 && rider(&s) == still, "камера летит, райдер замер");
         s.held.press(key::W, false);
-        s.key(key::ESC, true, false);
+        press(&mut s, key::ESC);
         assert_eq!(s.ui.menu.screen(), Screen::Ride);
 
-        s.key(key::R, true, false);
+        press(&mut s, key::R);
         run(&mut s, 1.0);
         assert_eq!(s.ui.veil, 0.0);
 
-        s.auto = true;
-        let mut secs = 0.0;
-        while s.ui.menu.screen() == Screen::Ride && secs < 900.0 {
-            run(&mut s, 1.0);
-            secs += 1.0;
-        }
-        assert_eq!(s.ui.menu.screen(), Screen::Finish, "за {secs} с не доехал");
+        descend(&mut s);
         run(&mut s, 4.0);
-        s.key(key::ENTER, true, false);
-        run(&mut s, 1.0);
+        // «Ещё раз» сразу едет, а пауза ведёт в главное меню.
+        press(&mut s, key::ENTER);
+        lit(&mut s);
+        assert_eq!(s.ui.menu.screen(), Screen::Ride);
+        assert!(rider(&s).distance(top) < 5.0, "снова на вершине");
+        press(&mut s, key::ESC);
+        (0..4).for_each(|_| press(&mut s, key::DOWN));
+        press(&mut s, key::ENTER);
+        lit(&mut s);
         assert_eq!(s.ui.menu.screen(), Screen::Title);
-        assert!(s.view.unwrap().pose.pos(Bone::Pelvis).distance(top) < 1.0, "снова на вершине");
+        assert!(rider(&s).distance(top) < 1.0);
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// История без окна: герой, карта, пять уровней подряд с погонями, прогресс на диске.
+    #[test]
+    #[ignore = "собирает мир"]
+    fn whole_story() {
+        let (mut s, root) = start("luch-test-story", LevelId::Summit);
+        press(&mut s, key::ENTER);
+        assert_eq!(s.ui.menu.screen(), Screen::Hero);
+        press(&mut s, key::RIGHT);
+        press(&mut s, key::LEFT);
+        press(&mut s, key::RIGHT);
+        run(&mut s, 3.0);
+        press(&mut s, key::ENTER);
+        assert_eq!(s.ui.menu.screen(), Screen::Levels);
+        run(&mut s, 1.0);
+        press(&mut s, key::ENTER);
+        lit(&mut s);
+
+        let mut returned = 0;
+        for id in STORY {
+            assert_eq!(s.game.as_ref().unwrap().level(), Some(id));
+            assert_eq!(s.ui.menu.playing, id);
+            run(&mut s, 4.0);
+            assert!(s.view.unwrap().velocity.length() > if id == LevelId::Summit { 2.0 } else { 5.0 }, "{id:?}: едет");
+            let (lo, hi) = id.tod();
+            let tod = s.view.unwrap().tod;
+            assert!(tod >= lo && tod < lo + 0.3 * (hi - lo), "{id:?}: время суток продолжается, {tod}");
+            // Возврат к контрольной точке: темнота, перестановка, едет дальше.
+            s.auto = true;
+            run(&mut s, 60.0);
+            s.auto = false;
+            let far = s.game.as_ref().unwrap().progress();
+            press(&mut s, key::R);
+            run(&mut s, 0.1);
+            assert!(s.veil.busy() || s.ui.menu.screen() != Screen::Ride, "{id:?}: R ведёт к контрольной точке");
+            lit(&mut s);
+            assert!(s.game.as_ref().unwrap().progress() <= far + 0.02);
+
+            descend(&mut s);
+            let (r, record) = s.ui.menu.report.expect("итог");
+            assert!(record && r.level == id && r.character == Character::Skier && r.time > 40.0, "{r:?}");
+            returned += r.returns;
+            assert!(s.ui.menu.story.best(id).done);
+            println!("{id:?}: {:.0} с, огоньков {} из {}, падений {}, возвратов {}", r.time, r.lights, r.lights_total, r.falls, r.returns);
+            run(&mut s, 2.0);
+            if id.next().is_some() {
+                press(&mut s, key::ENTER);
+                assert_eq!(s.ui.menu.screen(), Screen::Ride);
+                lit(&mut s);
+            }
+        }
+        assert!(returned >= STORY.len() as u16);
+        // Второй запуск: герой помнится, продолжение на последнем открытом уровне.
+        let saved = quest::Progress::load(&Paths { root: root.clone() }.progress());
+        assert_eq!((saved.character, saved.current()), (Character::Skier, LevelId::Village));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Пока уровень собирается, игрок успевает нажать что угодно.
+    #[test]
+    #[ignore = "собирает мир"]
+    fn buttons_while_level_loads() {
+        let (mut s, root) = start("luch-test-loading", LevelId::Summit);
+        s.ui.menu.begun = true;
+        let load = |s: &mut Session, id| {
+            s.ui.menu.open(Screen::Ride);
+            s.act(Some(Action::Play(id)));
+            while !s.veil.hold {
+                s.tick(0.01);
+            }
+        };
+        load(&mut s, LevelId::BearForest);
+        press(&mut s, key::F);
+        assert_eq!(s.ui.menu.screen(), Screen::Ride, "в темноте снимать нечего");
+        // Пауза, главное меню, другой герой, настройки: всё до того, как уровень готов.
+        press(&mut s, key::ESC);
+        s.act(Some(Action::Home));
+        s.ui.menu.open(Screen::Hero);
+        press(&mut s, key::RIGHT);
+        s.ui.menu.open(Screen::Title);
+        s.ui.menu.open(Screen::Settings);
+        lit(&mut s);
+        assert_eq!(quest::Progress::load(&s.paths.progress()).character, Character::Skier, "выбор сохранён без подтверждения");
+        assert_eq!((s.ui.menu.screen(), s.director.shot()), (Screen::Settings, Shot::Top));
+        press(&mut s, key::ESC);
+        let still = rider(&s);
+        run(&mut s, 2.0);
+        assert!(rider(&s).distance(still) < 0.5, "в главном меню райдер ждёт на старте");
+
+        // Уровень встаёт под открытую паузу: спуск ждёт игрока.
+        load(&mut s, LevelId::Avalanche);
+        press(&mut s, key::ESC);
+        lit(&mut s);
+        assert_eq!((s.ui.menu.screen(), s.director.shot()), (Screen::Pause, Shot::Ride));
+        press(&mut s, key::ESC);
+        run(&mut s, 1.0);
+        assert!(s.view.unwrap().velocity.length() > 3.0);
+
+        // Кадр после затвора мог не нарисоваться: просьба о снимке ждёт следующего.
+        press(&mut s, key::F);
+        press(&mut s, key::SPACE);
+        run(&mut s, 0.1);
+        assert!(s.wants_capture() && s.armed);
+        s.key(key::ESC, true, false);
+        s.key(key::ESC, true, true);
+        assert_eq!(s.ui.menu.screen(), Screen::Ride, "удержание Esc не проскакивает до паузы");
+
+        // Геймпад отключился на ходу.
+        s.pad(Pad { connected: true, a: true, ..Default::default() }, 0.01);
+        s.pad(Pad::default(), 0.01);
+        assert_eq!(s.ui.menu.screen(), Screen::Pause);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Карта показывает цели до загрузки уровня, поэтому хранит их сама.
+    #[test]
+    #[ignore = "собирает мир"]
+    fn map_knows_the_goals() {
+        for id in STORY {
+            let level = world::load_level(&Paths::find().cache(), id);
+            assert_eq!(level.data.goals, story::goals(id), "{id:?}");
+        }
     }
 }

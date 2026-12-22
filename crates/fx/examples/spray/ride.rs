@@ -28,14 +28,20 @@ impl Ride {
             "village" => (0.0, 560.0),
             "groomed" => (1.0, 480.0),
             "plaza" => (0.0, 591.0),
+            "avalanche" | "chase" | "buried" => (0.0, 140.0),
+            "salvo" => (0.0, 578.0),
+            "lights" => (0.0, 464.0),
             _ => (0.0, 40.0),
         };
-        Self { name, t: 0.0, pos: Vec3::new(x, w.height(x, z), z), heading: 0.0, speed: if name == "plaza" { 1.2 } else { 13.5 }, vy: 0.0, air: false, cam: None }
+        Self { name, t: 0.0, pos: Vec3::new(x, w.height(x, z), z), heading: 0.0, speed: if matches!(name, "plaza" | "salvo" | "lights") { 0.6 } else { crate::events::speed(name).unwrap_or(13.5) }, vy: 0.0, air: false, cam: None }
     }
     pub fn length(&self) -> f32 {
         if self.name == "brake" { 4.2 } else { 4.6 }
     }
     pub fn shots(&self) -> Vec<f32> {
+        if let Some(v) = crate::events::shots(self.name) {
+            return v;
+        }
         match self.name {
             "brake" => vec![2.6, 3.0, 3.6],
             "land" => vec![2.62, 2.75, 3.1],
@@ -50,13 +56,17 @@ impl Ride {
         let t = self.t;
         let tod = match self.name {
             "skid" | "powder" => 0.36,
-            "village" | "groomed" | "plaza" => 1.0,
+            "village" | "groomed" | "plaza" | "salvo" | "lights" => 1.0,
+            "avalanche" | "chase" | "wall" | "buried" => 0.52,
+            "bear" | "pine" => 0.3,
+            "rail" | "lograil" | "logs" => 0.7,
             _ => 0.0,
         };
         let sweep = |k: f32, f: f32| k * (t * f + 0.6).cos();
         // Поворот (1/м) и угол доски к скорости.
         let (curve, yaw) = match self.name {
-            "carve" => (sweep(0.085, 2.1), sweep(0.10, 2.1)),
+            "carve" | "skiturn" => (sweep(0.085, 2.1), sweep(0.10, 2.1)),
+            "rush" | "rushair" => (sweep(0.012, 1.4), 0.05),
             "skid" => (sweep(0.075, 1.9), sweep(0.62, 1.9)),
             "groomed" => (sweep(0.085, 2.0), sweep(0.05, 2.0)),
             "village" => (sweep(0.060, 1.7), sweep(0.30, 1.7)),
@@ -129,6 +139,7 @@ impl Ride {
             impact,
             groomed,
             powder,
+            crash: 0.0,
         };
         let focus = self.pos;
         let cam = self.cam.map_or(focus, |c| c.lerp(focus, 1.0 - (-dt * 14.0f32).exp()));

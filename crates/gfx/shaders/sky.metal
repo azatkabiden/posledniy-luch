@@ -8,8 +8,35 @@ inline float3 view_ray(constant Frame &f, float2 px) {
     return normalize(f.fwd.xyz + f.right.xyz * (q.x * f.right.w) - f.up.xyz * (q.y * f.up.w));
 }
 
+// Высота верха облаков в точке, 0..1: крупные гряды и клубы на них. px: сколько метров облака приходится на пиксель.
+// x без самых мелких клубов: этого хватает, чтобы найти пересечение и сторону к солнцу; y с ними.
+inline float2 cloud_top(texture2d<float> noise, float2 p, float2 drift, float px, bool fine) {
+    float big = noise.sample(s_rep0, p / 9500. + drift, level(log2(max(px / 18.5, 1.)))).r;
+    float mid = 1. - sqrt(noise.sample(s_rep0, float2(p.y, p.x) / 4300. - drift * 1.6 + big * .10, level(log2(max(px / 8.4, 1.)))).b);
+    float k = smoothstep(.28, .72, big) * .50 + mid * .62; if (!fine) return saturate(k);
+    float low = 1. - sqrt(noise.sample(s_rep0, float2(p.x + p.y, p.y - p.x) / 1500. + drift * 3. + mid * .08, level(log2(max(px / 2.9, 1.)))).b);
+    return saturate(float2(k, k + low * .20 - .10));
+}
+// Море облаков в долине: луч встречает волнистый верх слоя, у гор край растворяется по глубине.
+// Возвращает цвет, умноженный на непрозрачность, и саму непрозрачность. t: до чего луч долетает, м.
+inline float4 cloud_sea(constant Frame &f, constant Scene &s, texture2d<float> noise, float3 rd, float t) {
+    float h = f.eye.y - s.clouds.x; if (s.clouds.y < .004 || h < 5. || rd.y > -1e-4) return 0.;
+    float dn = -rd.y, tc = h / dn; if (tc > t || tc > 60000.) return 0.;
+    // Чем положе луч, тем мельче кажутся гряды: размах уменьшается, иначе поиск пересечения скачет.
+    float2 drift = f.eye.w * float2(.00006, .00004), p, az = normalize(f.sun_dir.xz); float amp = s.clouds.z * saturate(dn * 7.), pix = f.up.w * 2. * f.viewport.w * rsqrt(max(dn, .012));
+    p = f.eye.xz + rd.xz * tc; tc = max((h + amp * (1. - cloud_top(noise, p, drift, tc * pix, false).x)) / dn, 1.);
+    p = f.eye.xz + rd.xz * tc; float2 m = cloud_top(noise, p, drift, tc * pix, true); float n = m.y; tc = max((h + amp * (1. - n)) / dn, 1.);
+    // Клубы освещены как объём: сторона к солнцу тёплая, за гребнем мягкая сиреневая тень, в ложбинах темнее.
+    float slope = m.x - cloud_top(noise, p + az * 130., drift, tc * pix, false).x, lit = smoothstep(-.16, .20, slope) * (.55 + .45 * n);
+    float a = (1. - exp(-max((t - tc) * dn, 0.) / s.clouds.w)) * s.clouds.y;
+    float sd = max(dot(rd, f.sun_dir.xyz), 0.); float3 sun = f.sun_color.rgb * smoothstep(-.01, .06, f.sun_dir.w), sh = f.mid.rgb * .46 + f.zenith.rgb * .52;
+    float3 c = sh * (.70 + .42 * n) + sun * (lit * (.050 + .060 * sd) + .085 * pow(sd, 9.) * (.5 + .5 * n));
+    // Вдали слой сливается с дымкой у горизонта.
+    float haze = 1. - exp(-f.fog.w * tc * .8 - tc * tc / 3.2e8); c = mix(c, mix(fog_color(f, rd), sky_base(f, float3(rd.x, 0., rd.z)), mix(.55, 1., smoothstep(9000., 32000., tc))), haze); return float4(c * a, a);
+}
+
 struct SkyOut { float4 color [[color(0)]]; float2 motion [[color(1)]]; };
-fragment SkyOut sky_fs(FV in [[stage_in]], constant Frame &f [[buffer(1)]], constant Scene &s [[buffer(2)]], texture2d<float> noise [[texture(4)]], texture3d<float> vol [[texture(1)]]) {
+fragment SkyOut sky_fs(FV in [[stage_in]], constant Frame &f [[buffer(1)]], constant Scene &s [[buffer(2)]], texture2d<float> noise [[texture(4)]], texture3d<float> vol [[texture(1)]], texture2d<float> bn [[texture(20)]]) {
     float3 rd = view_ray(f, in.pos.xy); float3 c = sky_base(f, rd); float e = max(rd.y, 0.);
     float sd = max(dot(rd, normalize(float3(f.sun_dir.x, max(f.sun_dir.y, 0.), f.sun_dir.z))), 0.);
     // Облака референса: растянутый fbm на куполе, шум заранее записан в текстуру.
@@ -29,22 +56,35 @@ fragment SkyOut sky_fs(FV in [[stage_in]], constant Frame &f [[buffer(1)]], cons
         }
         c += st * (1. - cd) * smoothstep(.04, .30, e) * f.misc.y;
     }
-    float disc = smoothstep(.99985, .99990, dot(rd, f.sun_dir.xyz)); c += disc * float3(40., 24., 11.) * (1. - cd * .8) * saturate(f.sun_color.r * .2);
+    float disc = smoothstep(.99985, .99990, dot(rd, f.sun_dir.xyz)); c += disc * float3(26., 13., 4.8) * (1. - cd * .8) * saturate(f.sun_color.r * .2);
+    float4 cs = cloud_sea(f, s, noise, rd, 1e6); c = c * (1. - cs.a) + cs.rgb;
     if (VOLUME) { float2 q = in.pos.xy * f.viewport.zw; float4 v = vol.sample(s_cl0, float3(q, 1.)); c = c * v.a + v.rgb; }
     // Дизер до записи в RG11B10: у формата 6 бит мантиссы, без него закат распадается на полосы.
-    float dz = ign(in.pos.xy, f.jitter.z) - .5; c *= 1. + dz * float3(.016, .016, .032);
+    float dz = blue(bn, in.pos.xy, f.jitter.z) - .5; c *= 1. + dz * float3(.016, .016, .032);
     float4 w = float4(rd, 0); SkyOut o; o.color = float4(max(c, 0.), 1); o.motion = motion_px(f, f.view_proj_nj * w, f.prev_view_proj_nj * w); return o;
 }
 
+// Снежная пыль вокруг лавины: стелется перед фронтом и густеет к нему. Само облако рисуют эффекты.
+inline float3 slide_dust(constant Frame &f, constant Scene &s, texture2d<float> noise, float3 rd, float t, float j, float3 c) {
+    float3 dir = s.slide[1].xyz, side = normalize(cross(dir, float3(0, 1, 0))); float H = s.slide[1].w, W = s.slide[0].w, end = min(t, 260.), od = 0.;
+    for (int i = 0; i < 3; i++) {
+        float u = (float(i) + j) / 3., z = end * u * u, ds = end * (2. * u) / 3.; float3 p = f.eye.xyz + rd * z, q = p - s.slide[0].xyz;
+        float ahead = dot(q, dir), above = max(q.y - ahead * dir.y / max(dot(dir.xz, dir.xz), .05), 0.); float n = noise.sample(s_rep0, p.xz * .008 - dir.xz * f.eye.w * .05 + p.y * .01, level(1.)).r;
+        od += ds * exp(-max(ahead, 0.) / 42. - above / (H * .7)) * smoothstep(W * 1.6, W * .7, abs(dot(q, side))) * smoothstep(.15, .75, n);
+    }
+    float a = 1. - exp(-od * .030 * s.slide[2].x); float3 l = f.fog.rgb * .9 + sky_irr(s, float3(0, 1, 0)) * .55 + f.sun_color.rgb * .05 * (.3 + 2. * pow(max(dot(rd, f.sun_dir.xyz), 0.), 6.)); return mix(c, l, a);
+}
 // Вся дымка сразу: глубина и цвет читаются из тайловой памяти, материалам о воздухе знать не нужно.
-fragment float4 fog_fs(FV in [[stage_in]], float4 dst [[color(0)]], float depth [[color(2)]], constant Frame &f [[buffer(1)]], constant Scene &s [[buffer(2)]], texture3d<float> vol [[texture(1)]], texture2d<float> noise [[texture(4)]]) {
+fragment float4 fog_fs(FV in [[stage_in]], float4 dst [[color(0)]], float depth [[color(2)]], constant Frame &f [[buffer(1)]], constant Scene &s [[buffer(2)]], texture3d<float> vol [[texture(1)]], texture2d<float> noise [[texture(4)]], texture2d<float> bn [[texture(20)]]) {
     float3 rd = view_ray(f, in.pos.xy); float t = depth / dot(rd, f.fwd.xyz); float3 c = dst.rgb;
-    float od = -log(max(1. - fog_amount(f, rd, t), 1e-4));
+    float od = -log(max(1. - fog_amount(f, rd, t), 1e-4)); od = mix(od, min(od, f.fog.w * t * 1.2), s.clouds.y); // над облаками воздух чище
     // Дымка на дне долины.
     float y = f.eye.y + rd.y * t; od += smoothstep(500., 2600., t) * saturate(1. - (y - s.valley.x) / s.valley.y) * s.valley.z;
     float fa = 1. - exp(-od); c = mix(c, fog_color(f, rd), fa);
+    float4 cs = cloud_sea(f, s, noise, rd, t); c = c * (1. - cs.a) + cs.rgb;
+    if (s.slide[2].x > .003) c = slide_dust(f, s, noise, rd, t, blue(bn, in.pos.xy, f.jitter.z), c);
     if (VOLUME) { float2 q = in.pos.xy * f.viewport.zw; float w = saturate(log(max(depth, s.volume.x) / s.volume.x) / s.volume.z); float4 v = vol.sample(s_cl0, float3(q, w)); c = c * v.a + v.rgb; }
-    float dz = ign(in.pos.xy, f.jitter.z) - .5; c *= 1. + dz * float3(.016, .016, .032);
+    float dz = blue(bn, in.pos.xy, f.jitter.z) - .5; c *= 1. + dz * float3(.016, .016, .032);
     return float4(max(c, 0.), 1);
 }
 
@@ -99,3 +139,16 @@ vertex PV spark_vs(uint vid [[vertex_id]], uint iid [[instance_id]], constant Fr
     o.pos = on > 0. ? f.view_proj * float4(w, 1) : float4(0, 0, -1, 1); o.cur = f.view_proj_nj * float4(p, 1); o.prev = f.prev_view_proj_nj * float4(p, 1); return o;
 }
 fragment CO spark_fs(PV in [[stage_in]], constant Frame &f [[buffer(1)]]) { float a = exp(-dot(in.q, in.q) * 1.6); CO o; o.color = float4(in.c * a, 0); o.motion = motion_px(f, in.cur, in.prev); return o; }
+
+// ---- огоньки для сбора: тёплая искра с дышащим ореолом ----
+struct OV { float4 pos [[position]]; float2 q; float3 c [[flat]]; float2 k [[flat]]; float z [[flat]]; };
+vertex OV orb_vs(uint vid [[vertex_id]], uint iid [[instance_id]], constant Frame &f [[buffer(1)]], const device GpuHalo *l [[buffer(3)]]) {
+    GpuHalo h = l[iid]; float3 p = float3(h.pos), d = p - f.eye.xyz; float dist = length(d), px = dist * 2. * f.up.w * f.viewport.w, r = max(1.15, 7. * px) * (1. + 1.6 * (1. - h.power)); float2 q = float2(vid & 1, vid >> 1) * 2. - 1.; OV o; o.q = q;
+    o.c = float3(h.color) * h.power * exp(-dist * .004); o.k = float2(h.on_at + f.eye.w * .7, max(.045, 1.3 * px) / r); float3 w = p + (f.right.xyz * q.x + f.up.xyz * q.y) * r; o.pos = f.view_proj * float4(w, 1); o.z = dot(d, f.fwd.xyz); return o;
+}
+fragment float4 orb_fs(OV in [[stage_in]], float depth [[color(2)]], constant Frame &f [[buffer(1)]]) {
+    float r = length(in.q); if (r > 1.) discard_fragment(); float e = sq(1. - r); float a = atan2(in.q.y, in.q.x);
+    // Тонкие лучики медленно вращаются: огонёк узнаётся издали, даже когда он меньше пикселя.
+    float ray = pow(abs(cos(a * 2. + in.k.x)), 24.) * .5 + pow(abs(cos(a * 3. - in.k.x * .7)), 40.) * .25; float3 c = in.c * (e * e * (.42 + ray * .55) + exp(-sq(r / in.k.y)) * float3(26., 24., 20.) * .55 + .10 * e * exp(-sq((r - .42) * 9.)));
+    float soft = depth > 0. ? saturate((depth - in.z) * 2.5 + 1.) : 1.; return float4(c * soft, 0);
+}

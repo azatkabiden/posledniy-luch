@@ -1,5 +1,5 @@
-//! Инструменты: войлочное пианино, калимба, контрабас (сумма затухающих мод), щипок (Карплус-Стронг),
-//! электропиано (ЧМ), пэд, щётки и мягкий пульс.
+//! Инструменты: войлочное пианино, калимба, шкатулка, бас (сумма затухающих мод), щипок (Карплус-Стронг),
+//! электропиано (ЧМ), пэд и пыльные барабаны: глухая бочка, приглушённый малый, хэты, обод, деревяшки, томы, бубенцы.
 use crate::dsp::*;
 
 const LANES: usize = 8;
@@ -13,9 +13,30 @@ pub enum Inst {
     Bass,
     Pluck,
     Keys,
-    Swish,
-    Tap,
-    Pulse,
+    /// Глухая бочка.
+    Kick,
+    /// Приглушённый малый; тихий удар это призрачная нота.
+    Snare,
+    Hat,
+    /// Открытый хэт.
+    Open,
+    /// Том, настроенный на ноту.
+    Tom,
+    /// Щелчок по ободу.
+    Rim,
+    /// Деревянная коробочка: ноты 0, 1 и 2 разной высоты.
+    Block,
+    /// Горсть бубенцов.
+    Jingle,
+}
+impl Inst {
+    /// Играет ноту, а не ритм.
+    pub fn pitched(self) -> bool {
+        !self.drum()
+    }
+    pub fn drum(self) -> bool {
+        matches!(self, Self::Kick | Self::Snare | Self::Hat | Self::Open | Self::Tom | Self::Rim | Self::Block | Self::Jingle)
+    }
 }
 
 /// Голос из затухающих синусов. Каждая мода это вращение вектора: точная высота даже в басу.
@@ -56,15 +77,14 @@ impl Struck {
         (self.who, self.left, self.on) = ((who, midi), dur, true);
         match who {
             Inst::Bass => {
-                let a = 0.175 * vel;
-                for (i, (g, t)) in [(0.85, 1.9), (0.90, 1.35), (0.60, 0.95), (0.33, 0.62), (0.21, 0.42), (0.13, 0.30), (0.08, 0.2), (0.05, 0.14)].into_iter().enumerate() {
+                // Круглый: основной тон и две гармоники, выше почти ничего. Третья и четвёртая нужны маленьким динамикам.
+                let a = 0.190 * vel;
+                for (i, (g, t)) in [(1.0, 2.6), (0.72, 1.9), (0.36, 1.2), (0.17, 0.7), (0.07, 0.4), (0.03, 0.25)].into_iter().enumerate() {
                     let n = (i + 1) as f32;
                     self.add(f0 * n * (1.0 + 0.00006 * n * n), a * g, t);
                 }
-                self.add(f0 * 1.002, a * 0.35, 1.2);
-                self.add(83.0, a * 0.25, 0.07);
-                self.add(196.0, a * 0.18, 0.05);
-                (self.rise, self.felt, self.felt_fall, self.damper) = (1.0 / (0.007 * SR), 0.06 * vel, 0.016, 0.16);
+                self.add(83.0, a * 0.20, 0.07);
+                (self.rise, self.felt, self.felt_fall, self.damper) = (1.0 / (0.011 * SR), 0.03 * vel, 0.014, 0.14);
                 (self.pan, self.send) = (pan(-0.06), 0.10);
             }
             Inst::Kalimba | Inst::Box => {
@@ -74,14 +94,34 @@ impl Struck {
                 self.add(f0, a, t);
                 self.add(f0 * 1.0009, a * 0.3, t * 1.3);
                 self.add(f0 * 2.003, a * 0.16, t * 0.45);
-                self.add(f0 * 5.43, a * 0.10 * (0.4 + vel), 0.13);
+                self.add(f0 * 5.43, a * 0.045 * (0.4 + vel), 0.09);
                 if thumb {
-                    self.add(f0 * 8.9, a * 0.025, 0.05);
-                    self.add(187.0, a * 0.42, 0.075);
+                                        self.add(187.0, a * 0.42, 0.075);
                     self.add(331.0, a * 0.26, 0.05);
                 }
                 (self.rise, self.felt, self.felt_fall, self.damper) = (1.0 / (0.0022 * SR), if thumb { 0.05 * vel } else { 0.0 }, 0.007, 0.5);
                 (self.pan, self.send) = (pan(((m - 74.0) / 22.0).clamp(-0.45, 0.45) + 0.12), 0.34);
+            }
+            Inst::Rim | Inst::Block => {
+                // Сухое дерево: мягкая подушечка и быстрый спад, звона нет.
+                let (rim, j) = (who == Inst::Rim, 1.0 + 0.025 * rng.white());
+                let (a, base) = if rim { (0.115 * vel, 1.0) } else { (0.120 * vel, [1.0, 1.19, 0.79][midi as usize % 3]) };
+                let set: [(f32, f32, f32); 5] = if rim { [(405.0, 1.0, 0.055), (742.0, 0.6, 0.040), (1190.0, 0.25, 0.026), (1730.0, 0.07, 0.015), (212.0, 0.6, 0.05)] } else { [(560.0, 1.0, 0.070), (905.0, 0.55, 0.045), (1420.0, 0.16, 0.022), (283.0, 0.5, 0.05), (1130.0, 0.12, 0.03)] };
+                for (f, g, t) in set {
+                    self.add(f * j * base, a * g, t);
+                }
+                (self.rise, self.felt, self.felt_fall, self.damper) = (1.0 / (0.0024 * SR), 0.03 * vel, 0.006, 0.1);
+                (self.pan, self.send) = (pan(if rim { 0.18 } else { [-0.34, 0.36, -0.10][midi as usize % 3] }), 0.24);
+            }
+            Inst::Jingle => {
+                // Горсть бубенцов в варежке: каждый раз звякает другая, верх съеден.
+                let a = 0.011 * vel;
+                for k in 0..11 {
+                    let f = 2050.0 * (1.0 + 0.150 * k as f32) * (1.0 + 0.040 * rng.white());
+                    self.add(f, a * (1.0 - 0.075 * k as f32) * (0.6 + 0.4 * rng.unit()), 0.07 + 0.15 * rng.unit());
+                }
+                (self.rise, self.damper) = (1.0 / (0.009 * SR), 0.1);
+                (self.pan, self.send) = (pan(-0.28 + 0.12 * rng.white()), 0.42);
             }
             _ => {
                 // Войлок съедает верх: чем тише удар, тем круче спад обертонов.
@@ -280,12 +320,32 @@ fn saw(ph: &mut f32, inc: f32) -> f32 {
     y
 }
 
+/// Бочка и томы: мембрана с быстрым провалом высоты и колотушка в войлоке.
 #[derive(Clone, Copy, Default)]
-struct Brush {
-    t: f32,
-    len: f32,
-    amp: f32,
-    tap: bool,
+struct Drum {
+    ph: f32,
+    hz: f32,
+    bend: f32,
+    bend_fall: f32,
+    env: f32,
+    fall: f32,
+    att: f32,
+    felt: f32,
+    over: f32,
+    pan: (f32, f32),
+    send: f32,
+}
+
+/// Малый и хэты: короткий шум с мягкой атакой. Фильтры у всех ударов одного вида общие.
+#[derive(Clone, Copy, Default)]
+struct Snap {
+    env: f32,
+    fall: f32,
+    att: f32,
+    /// Тон пластика под шумом малого.
+    ph: f32,
+    tone: f32,
+    pan: (f32, f32),
 }
 
 /// Громкости слоёв аранжировки.
@@ -297,8 +357,7 @@ pub struct Mix {
     pub kalimba: f32,
     pub keys: f32,
     pub bass: f32,
-    pub brush: f32,
-    pub pulse: f32,
+    pub drum: f32,
     pub pad_cut: f32,
 }
 
@@ -317,11 +376,15 @@ pub struct Band {
     breath: (Pink, Svf),
     felt: [Lp1; 2],
     body: [(Delay, usize, Lp1); 4],
-    brush: [Brush; 4],
-    brush_f: [Svf; 2],
-    brush_lp: Lp1,
-    beat: [(f32, f32, f32, f32); 3],
-    g: [Glide; 8],
+    snares: [Snap; 5],
+    hats: [Snap; 8],
+    snare_f: [Svf; 2],
+    hat_f: [Svf; 2],
+    /// Лёгкий провал аккордов под бочку.
+    pump: f32,
+    drums: [Drum; 10],
+    skin: Lp1,
+    g: [Glide; 7],
     cut: Glide,
 }
 
@@ -343,11 +406,15 @@ impl Band {
             breath: (Pink::default(), Svf::new(900.0, 0.8)),
             felt: [Lp1::hz(620.0), Lp1::hz(620.0)],
             body: [263usize, 337, 419, 521].map(|n| (Delay::new(n + 1), n, Lp1::hz(1500.0))),
-            brush: [Brush::default(); 4],
-            brush_f: [Svf::new(1500.0, 0.5), Svf::new(6200.0, 0.6)],
-            brush_lp: Lp1::hz(6000.0),
-            beat: [(0.0, 0.0, 0.0, 0.0); 3],
-            g: std::array::from_fn(|_| g()),
+            snares: [Snap::default(); 5],
+            hats: [Snap::default(); 8],
+            snare_f: [Svf::new(330.0, 0.6), Svf::new(2300.0, 0.55)],
+            hat_f: [Svf::new(4300.0, 0.55), Svf::new(7000.0, 0.55)],
+            pump: 0.0,
+            drums: [Drum::default(); 10],
+            skin: Lp1::hz(420.0),
+            // Барабаны открываются сразу: первый удар погони не должен всплывать.
+            g: std::array::from_fn(|i| if i == 6 { Glide::new(0.0, 0.04, 0.05) } else { g() }),
             cut: Glide::new(500.0, 1.5, 1.5),
         }
     }
@@ -355,7 +422,7 @@ impl Band {
     pub fn note(&mut self, inst: Inst, midi: u8, vel: f32, dur: f32) {
         let rng = &mut self.rng;
         match inst {
-            Inst::Piano | Inst::Kalimba | Inst::Box | Inst::Bass => {
+            Inst::Piano | Inst::Kalimba | Inst::Box | Inst::Bass | Inst::Rim | Inst::Block | Inst::Jingle => {
                 for v in self.struck.iter_mut().filter(|v| v.on && v.left < f32::MAX) {
                     // Та же клавиша или новый бас: прежний звук мягко глушится.
                     if v.who == (inst, midi) || (inst == Inst::Bass && v.who.0 == Inst::Bass) {
@@ -374,20 +441,48 @@ impl Band {
             Inst::Keys => {
                 if let Some(k) = self.keys.iter_mut().find(|k| !k.on) {
                     let t60 = 4.2 * 2f32.powf((60.0 - midi as f32) / 24.0);
-                    *k = Keys { p: 0.0, d: midi_hz(midi as f32) / SR, env: 0.185 * vel, fall: (-6.908 / (t60 * SR)).exp(), idx: 0.24 * vel, tine: 0.026 * vel, att: 0.0, left: dur, on: true, midi };
+                    *k = Keys { p: 0.0, d: midi_hz(midi as f32) / SR, env: 0.185 * vel, fall: (-6.908 / (t60 * SR)).exp(), idx: 0.20 + 0.75 * vel * vel, tine: 0.016 * vel, att: 0.0, left: dur, on: true, midi };
                 }
             }
-            Inst::Swish | Inst::Tap => {
-                if let Some(b) = self.brush.iter_mut().find(|b| b.len == 0.0) {
-                    *b = Brush { t: 0.0, len: dur, amp: vel, tap: inst == Inst::Tap };
+            Inst::Snare | Inst::Hat | Inst::Open => {
+                let snare = inst == Inst::Snare;
+                let pool: &mut [Snap] = if snare { &mut self.snares } else { &mut self.hats };
+                if !snare {
+                    // Педаль: новый удар закрывает открытый хэт.
+                    pool.iter_mut().for_each(|h| h.fall = h.fall.min((-6.908 / (0.05 * SR)).exp()));
+                }
+                if let Some(h) = pool.iter_mut().find(|h| h.env < 1e-4) {
+                    let t60 = match inst {
+                        Inst::Snare => 0.15 + 0.10 * vel,
+                        Inst::Hat => 0.055 + 0.03 * vel,
+                        _ => 0.30,
+                    } * (1.0 + 0.12 * rng.white());
+                    *h = Snap { env: vel, fall: (-6.908 / (t60 * SR)).exp(), att: 0.0, ph: 0.0, tone: vel, pan: pan(if snare { 0.04 } else { 0.24 + 0.05 * rng.white() }) };
                 }
             }
-            Inst::Pulse => {
-                if let Some(b) = self.beat.iter_mut().find(|b| b.1 < 1e-5) {
-                    *b = (0.0, vel, 0.0, dur);
+            Inst::Kick | Inst::Tom => {
+                if let Some(d) = self.drums.iter_mut().find(|d| d.env < 1e-4) {
+                    let kick = inst == Inst::Kick;
+                    let hz = if kick { 50.0 } else { midi_hz(midi as f32) };
+                    if kick {
+                        self.pump = self.pump.max(vel.min(1.0));
+                    }
+                    let t60 = if kick { 0.36 } else { 0.62 * (110.0 / hz).powf(0.4) };
+                    *d = Drum {
+                        ph: 0.0, hz, bend: if kick { 1.25 } else { 0.42 }, bend_fall: 1.0 - 1.0 / (if kick { 0.016 } else { 0.035 } * SR), env: vel * if kick { 0.40 } else { 0.24 }, fall: (-6.908 / (t60 * SR)).exp(), att: 0.0,
+                        felt: vel * vel * if kick { 0.16 } else { 0.20 }, over: if kick { 0.10 } else { 0.24 }, pan: pan(if kick { 0.0 } else { ((midi as f32 - 45.0) / 16.0).clamp(-0.45, 0.45) }), send: if kick { 0.05 } else { 0.24 },
+                    };
                 }
             }
         }
+    }
+
+    /// Оборвать всё разом, но без щелчка: струны глушатся ладонью, зал ещё звучит.
+    pub fn damp(&mut self) {
+        self.struck.iter_mut().filter(|v| v.on).for_each(|v| v.release(0.22));
+        self.pluck.iter_mut().filter(|v| v.on).for_each(|v| (v.gain, v.left) = (v.gain * 0.80, 0.0));
+        self.keys.iter_mut().filter(|k| k.on).for_each(|k| (k.fall, k.left) = ((-6.908 / (0.20 * SR)).exp(), 0.0));
+        self.pad.iter_mut().for_each(|v| v.held = false);
     }
 
     /// Новый аккорд пэда: общие звуки тянутся, остальные голоса переливаются.
@@ -409,9 +504,17 @@ impl Band {
         }
     }
 
-    pub fn run(&mut self, m: &Mix, l: &mut Buf, r: &mut Buf, sl: &mut Buf, sr: &mut Buf) {
-        let to = [m.pad, m.piano, m.pluck, m.kalimba, m.keys, m.bass, m.brush, m.pulse];
-        let [g_pad, g_piano, g_pluck, g_kal, g_keys, g_bass, g_brush, g_pulse] = std::array::from_fn(|i| self.g[i].to(to[i]));
+    /// `drum` барабаны отдельной шиной, `ping` то, что уходит в ленточное эхо.
+    pub fn run(&mut self, m: &Mix, out: [&mut Buf; 2], drum: [&mut Buf; 2], send: [&mut Buf; 2], ping: &mut Buf) {
+        let [l, r] = out;
+        let [dl, dr] = drum;
+        let [sl, sr] = send;
+        let to = [m.pad, m.piano, m.pluck, m.kalimba, m.keys, m.bass, m.drum];
+        let [g_pad, g_piano, g_pluck, g_kal, g_keys, g_bass, g_drum] = std::array::from_fn(|i| self.g[i].to(to[i]));
+        // Аккорды чуть приседают под бочку и плавно встают обратно.
+        let was = self.pump;
+        self.pump *= 1.0 - pole(0.10, DT);
+        let dip = Ramp::line(1.0 - 0.34 * was * was, 1.0 - 0.34 * self.pump * self.pump);
         // Модальные голоса.
         let mut felt: Buf = [0.0; BLOCK];
         let mut wood: Buf = [0.0; BLOCK];
@@ -421,10 +524,17 @@ impl Band {
             let g = match v.who.0 {
                 Inst::Bass => g_bass,
                 Inst::Piano => g_piano,
+                Inst::Rim | Inst::Block | Inst::Jingle => g_drum,
                 _ => g_kal,
             };
-            let to_body = if v.who.0 == Inst::Bass { 0.15 } else { 0.30 };
+            let to_body = match v.who.0 {
+                Inst::Bass => 0.15,
+                Inst::Rim | Inst::Block | Inst::Jingle => 0.0,
+                _ => 0.30,
+            };
             let fall = 1.0 - 1.0 / (v.felt_fall.max(0.001) * SR);
+            let far = if matches!(v.who.0, Inst::Kalimba | Inst::Box) { 1.0 } else { 0.0 };
+            let (l, r): (&mut Buf, &mut Buf) = if v.who.0.drum() { (&mut *dl, &mut *dr) } else { (&mut *l, &mut *r) };
             for i in 0..BLOCK {
                 let x = tmp[i] * g.at(i);
                 felt[i] += v.felt * g.at(i);
@@ -434,6 +544,7 @@ impl Band {
                 sl[i] += x * v.pan.0 * v.send;
                 sr[i] += x * v.pan.1 * v.send;
                 wood[i] += x * to_body;
+                ping[i] += x * far;
             }
         }
         // Щипок с корпусом.
@@ -459,7 +570,7 @@ impl Band {
         }
         if any || self.pluck_lp.z.abs() > 1e-6 {
             for i in 0..BLOCK {
-                let g = g_pluck.at(i);
+                let g = g_pluck.at(i) * dip.at(i);
                 let mono = self.pluck_lp.lp(tmp[i] + pl[i]) * 0.5;
                 let b = self.pluck_body[0].bp(mono) * 0.8 + self.pluck_body[1].bp(mono) * 0.7 + self.pluck_body[2].bp(mono) * 0.35;
                 let (a, c) = ((tmp[i] * 0.45 + mono * 0.55 + b) * g, (pl[i] * 0.45 + mono * 0.55 + b) * g);
@@ -467,6 +578,7 @@ impl Band {
                 r[i] += c;
                 sl[i] += a * 0.32;
                 sr[i] += c * 0.32;
+                ping[i] += (a + c) * 0.35;
             }
         }
         // Электропиано.
@@ -481,11 +593,12 @@ impl Band {
             for i in 0..BLOCK {
                 k.p = (k.p + k.d).fract();
                 k.env *= k.fall;
-                k.idx *= 0.999_975;
+                // «Лай» в начале ноты и мягкий хвост.
+                k.idx += (0.12 - k.idx) * 0.000_12;
                 k.tine *= 0.999_6;
                 k.att = (k.att + 1.0 / 190.0).min(1.0);
                 let m = sin_turn(k.p) * k.idx;
-                let x = (sin_turn(k.p + m) + sin_turn(k.p * 7.0) * k.tine * 2.0) * k.env * k.att * g_keys.at(i);
+                let x = (sin_turn(k.p + m) + sin_turn(k.p * 7.0) * k.tine * 2.0) * k.env * k.att * g_keys.at(i) * dip.at(i);
                 pour(l, r, sl, sr, i, x * (1.0 - side), x * side, 0.24);
             }
             k.on = k.env > 1e-5;
@@ -523,7 +636,7 @@ impl Band {
             }
         }
         for i in 0..BLOCK {
-            let g = g_pad.at(i) * 0.018;
+            let g = g_pad.at(i) * 0.018 * dip.at(i);
             let br = self.breath.1.bp(self.breath.0.tick(self.rng.white())) * total * 0.10;
             let mut o = [0.0; 2];
             for n in 0..2 {
@@ -532,8 +645,63 @@ impl Band {
             }
             pour(l, r, sl, sr, i, o[0], o[1], 0.5);
         }
-        // Войлок, дека, щётки, пульс.
-        let mut sw = [0.0f32; 2];
+        for d in self.drums.iter_mut().filter(|d| d.env > 1e-4) {
+            for i in 0..BLOCK {
+                d.att = (d.att + 1.0 / 110.0).min(1.0);
+                d.bend *= d.bend_fall;
+                // Без сброса фазы: обертон не кратен основному и на сбросе щёлкнул бы.
+                d.ph += d.hz * (1.0 + d.bend) / SR;
+                d.env *= d.fall;
+                d.felt *= 0.9982;
+                // Второй тон мембраны неточный: 1.59 от основного, как у круглой кожи.
+                let body = (sin_turn(d.ph) + d.over * sin_turn(d.ph * 1.59) * d.bend.min(1.0)) * d.env;
+                let x = (body + self.skin.lp(self.rng.white()) * d.felt * d.env * 4.0) * d.att * g_drum.at(i);
+                pour(dl, dr, sl, sr, i, x * d.pan.0, x * d.pan.1, d.send);
+            }
+            if d.env <= 1e-4 {
+                d.env = 0.0;
+            }
+        }
+        // Шумовые барабаны: малый в тряпке и хэты с пыльной пластинки.
+        let live = self.snares.iter().chain(&self.hats).any(|h| h.env > 1e-4);
+        if live {
+            for i in 0..BLOCK {
+                let w = self.rng.white();
+                let (mut hit, mut skin, mut a, mut b) = (0.0, 0.0, 0.0, 0.0);
+                for h in &mut self.snares {
+                    if h.env <= 1e-4 {
+                        continue;
+                    }
+                    h.att = (h.att + 1.0 / 90.0).min(1.0);
+                    h.env *= h.fall;
+                    h.tone *= 0.999_15;
+                    h.ph += (176.0 + 60.0 * h.tone) / SR;
+                    hit += h.env * h.att;
+                    skin += (sin_turn(h.ph) + 0.45 * sin_turn(h.ph * 1.72)) * h.tone * h.att;
+                }
+                for h in &mut self.hats {
+                    if h.env <= 1e-4 {
+                        continue;
+                    }
+                    h.att = (h.att + 1.0 / 70.0).min(1.0);
+                    h.env *= h.fall;
+                    a += h.env * h.att * h.pan.0;
+                    b += h.env * h.att * h.pan.1;
+                }
+                let g = g_drum.at(i);
+                let n = self.snare_f[0].hp(w);
+                let n = self.snare_f[1].lp(n) * hit * 0.290 + skin * 0.070;
+                let h = self.hat_f[0].hp(w);
+                let h = self.hat_f[1].lp(h) * 0.620;
+                pour(dl, dr, sl, sr, i, (n + h * a) * g, (n * 1.04 + h * b) * g, 0.16);
+            }
+            for h in self.snares.iter_mut().chain(&mut self.hats) {
+                if h.env <= 1e-4 {
+                    h.env = 0.0;
+                }
+            }
+        }
+        // Войлок и дека.
         for i in 0..BLOCK {
             let w = self.rng.white();
             let f = self.felt[0].lp(w);
@@ -547,39 +715,7 @@ impl Band {
             for (y, (d, _, lp)) in y.iter().zip(&mut self.body) {
                 d.push(drive + 0.80 * lp.lp(y - s));
             }
-            let mut wet = 0.0;
-            let mut hf = 0.0;
-            for b in &mut self.brush {
-                if b.len == 0.0 {
-                    continue;
-                }
-                b.t += 1.0 / SR;
-                let t = b.t / b.len;
-                if t >= 1.0 {
-                    b.len = 0.0;
-                    continue;
-                }
-                let e = if b.tap { step(0.0, 0.03, t) * (1.0 - t).powi(4) } else { sin_turn(t.powf(0.75) * 0.5).powi(2) * 0.42 };
-                wet += e * b.amp;
-                hf += if b.tap { 0.6 * e * b.amp } else { e * b.amp };
-            }
-            let gb = g_brush.at(i);
-            sw[0] = self.brush_f[0].bp(w) * wet * 0.075;
-            sw[1] = self.brush_lp.lp(self.brush_f[1].bp(w)) * hf * 0.045;
-            let brush = (sw[0] + sw[1]) * gb;
-            let mut low = 0.0;
-            for b in &mut self.beat {
-                if b.1 < 1e-5 {
-                    continue;
-                }
-                b.2 = (b.2 + 1.0 / 260.0).min(1.0);
-                b.3 *= 0.999_2;
-                b.0 = (b.0 + (54.0 + 40.0 * b.3) / SR).fract();
-                b.1 *= 0.999_55;
-                low += (sin_turn(b.0) + 0.22 * sin_turn(b.0 * 2.0)) * b.1 * b.2;
-            }
-            let base = low * 0.20 * g_pulse.at(i) + f * 0.55;
-            pour(l, r, sl, sr, i, base + brush * 0.92 + (y[0] - y[2]) * 0.16, base + brush * 1.08 + (y[1] - y[3]) * 0.16, 0.12);
+            pour(l, r, sl, sr, i, f * 0.55 + (y[0] - y[2]) * 0.16, f * 0.55 + (y[1] - y[3]) * 0.16, 0.12);
         }
     }
 }

@@ -4,15 +4,17 @@ use core3d::grid::Grid;
 use core3d::scene::*;
 use glam::{Vec2, Vec3};
 use std::fs::File;
-use std::io::{self, BufWriter, Read, Write};
-use std::path::Path;
+use std::io::{self, BufReader, BufWriter, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::time::Duration;
 
 const MAGIC: u64 = 0x314c_524f_575f_4c55;
-const VERSION: u64 = 1;
+const VERSION: u64 = 2;
 
 const SOURCES: &[&str] = &[
     include_str!("lib.rs"), include_str!("curve.rs"), include_str!("layout.rs"), include_str!("relief.rs"), include_str!("far.rs"), include_str!("scatter.rs"),
-    include_str!("bake.rs"), include_str!("dims.rs"), include_str!("cache.rs"),
+    include_str!("bake.rs"), include_str!("story/mod.rs"), include_str!("story/plan.rs"), include_str!("story/relief.rs"), include_str!("story/place.rs"), include_str!("story/stage.rs"), include_str!("dims.rs"), include_str!("cache.rs"),
     include_str!("../../core/src/noise.rs"), include_str!("../../core/src/scene.rs"), include_str!("../../core/src/grid.rs"),
 ];
 
@@ -49,26 +51,21 @@ impl<W: Write> Out<W> {
     }
 }
 
-struct In<'a>(&'a [u8]);
-impl<'a> In<'a> {
-    fn take(&mut self, n: usize) -> io::Result<&'a [u8]> {
-        if self.0.len() < n {
-            return Err(bad("файл мира обрезан"));
-        }
-        let (a, b) = self.0.split_at(n);
-        self.0 = b;
-        Ok(a)
-    }
+/// Читает прямо в итоговые массивы: лишняя копия файла стоила бы 60 МБ на пике запуска.
+struct In<R: Read>(R);
+impl<R: Read> In<R> {
     fn u(&mut self) -> io::Result<u64> {
-        Ok(u64::from_le_bytes(self.take(8)?.try_into().unwrap()))
+        let mut b = [0; 8];
+        self.0.read_exact(&mut b)?;
+        Ok(u64::from_le_bytes(b))
     }
     fn n(&mut self) -> io::Result<usize> {
         let n = self.u()?;
-        if n > 100_000_000 { Err(bad("неправдоподобная длина")) } else { Ok(n as usize) }
+        if n > 10_000_000 { Err(bad("неправдоподобная длина")) } else { Ok(n as usize) }
     }
     fn fs<const N: usize>(&mut self) -> io::Result<[f32; N]> {
         let mut o = [0.0; N];
-        bytemuck::cast_slice_mut(&mut o).copy_from_slice(self.take(N * 4)?);
+        self.0.read_exact(bytemuck::cast_slice_mut(&mut o))?;
         Ok(o)
     }
     fn f(&mut self) -> io::Result<f32> {
@@ -78,16 +75,26 @@ impl<'a> In<'a> {
         Ok(Vec3::from_array(self.fs()?))
     }
     fn list<T>(&mut self, f: impl Fn(&mut Self) -> io::Result<T>) -> io::Result<Vec<T>> {
-        (0..self.n()?).map(|_| f(self)).collect()
+        // Размер известен заранее: без запаса, который остался бы после роста вектора.
+        let n = self.n()?;
+        let mut v = Vec::with_capacity(n);
+        for _ in 0..n {
+            v.push(f(self)?);
+        }
+        Ok(v)
     }
     fn head(&mut self) -> io::Result<(Vec2, f32, usize, usize)> {
         let h = self.fs::<4>()?;
-        Ok((Vec2::new(h[0], h[1]), h[2], self.n()?, self.n()?))
+        let (w, n) = (self.n()?, self.n()?);
+        if w.saturating_mul(n) > 100_000_000 {
+            return Err(bad("неправдоподобная сетка"));
+        }
+        Ok((Vec2::new(h[0], h[1]), h[2], w, n))
     }
     fn grid(&mut self) -> io::Result<Grid<f32>> {
         let (origin, cell, w, h) = self.head()?;
         let mut data = vec![0.0f32; w * h];
-        bytemuck::cast_slice_mut(&mut data).copy_from_slice(self.take(w * h * 4)?);
+        self.0.read_exact(bytemuck::cast_slice_mut(&mut data))?;
         Ok(Grid { origin, cell, w, h, data })
     }
 }
@@ -100,15 +107,63 @@ const PROPS: [PropKind; 21] = {
     ]
 };
 
+/// Запечённый свет подвижных предметов уровня: направление на лампы и освещённость.
+pub type Glow = [f32; 4];
+
 pub fn save(w: &World, path: &Path) -> io::Result<()> {
+    write(path, |o| world(o, w))
+}
+/// Мир уровня. Дальние горы у истории общие и лежат в своём файле.
+pub fn save_level(w: &World, glow: &[Glow], path: &Path) -> io::Result<()> {
+    write(path, |o| {
+        world(o, w)?;
+        o.u(glow.len() as u64)?;
+        o.f(bytemuck::cast_slice(glow))
+    })
+}
+pub fn save_far(far: &Grid<f32>, sun: &Grid<f32>, path: &Path) -> io::Result<()> {
+    write(path, |o| {
+        o.grid(far, bytemuck::cast_slice(&far.data))?;
+        o.grid(sun, bytemuck::cast_slice(&sun.data))
+    })
+}
+
+fn write(path: &Path, body: impl FnOnce(&mut Out<BufWriter<File>>) -> io::Result<()>) -> io::Result<()> {
     if let Some(d) = path.parent() {
         std::fs::create_dir_all(d)?;
     }
     // Пишем рядом и переименовываем: прерванная запись не оставит битый кеш.
-    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-    let mut o = Out(BufWriter::with_capacity(1 << 20, File::create(&tmp)?));
+    // Имя своё у каждой записи: один уровень могут одновременно строить загрузка и фоновый запас.
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let tmp = path.with_extension(format!("tmp{}-{}", std::process::id(), NEXT.fetch_add(1, Relaxed)));
+    sweep(path);
+    let done = fill(&tmp, body).and_then(|()| std::fs::rename(&tmp, path));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    done
+}
+fn fill(tmp: &Path, body: impl FnOnce(&mut Out<BufWriter<File>>) -> io::Result<()>) -> io::Result<()> {
+    let mut o = Out(BufWriter::with_capacity(1 << 20, File::create(tmp)?));
     o.u(MAGIC)?;
     o.u(stamp())?;
+    body(&mut o)?;
+    o.u(MAGIC)?;
+    o.0.flush()
+}
+/// Убрать недописанное прошлыми запусками. Свежее не трогать: его может писать другой запуск игры.
+fn sweep(path: &Path) {
+    let (Some(dir), Some(stem)) = (path.parent(), path.file_stem()) else { return };
+    let old = |p: &PathBuf| {
+        p.file_stem() == Some(stem)
+            && p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.starts_with("tmp"))
+            && p.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|a| a > Duration::from_secs(600)))
+    };
+    let Ok(files) = std::fs::read_dir(dir) else { return };
+    files.flatten().map(|f| f.path()).filter(old).for_each(|p| _ = std::fs::remove_file(p));
+}
+
+fn world<W: Write>(o: &mut Out<W>, w: &World) -> io::Result<()> {
     for g in [&w.near, &w.far, &w.sun_horizon, &w.far_sun_horizon, &w.lamp_map] {
         o.grid(g, bytemuck::cast_slice(&g.data))?;
     }
@@ -164,22 +219,49 @@ pub fn save(w: &World, path: &Path) -> io::Result<()> {
     o.v3(w.spawn)?;
     o.f(&[w.spawn_yaw])?;
     o.v3(w.finish)?;
-    o.u(MAGIC)?;
-    o.0.flush()?;
-    drop(o);
-    std::fs::rename(&tmp, path)
+    Ok(())
 }
 
-pub fn load(path: &Path) -> io::Result<World> {
-    let mut bytes = vec![];
-    File::open(path)?.read_to_end(&mut bytes)?;
-    let mut i = In(&bytes);
+fn read<T>(path: &Path, body: impl FnOnce(&mut In<BufReader<File>>) -> io::Result<T>) -> io::Result<T> {
+    let mut i = read_head(path)?;
+    let v = body(&mut i)?;
+    if i.u()? != MAGIC {
+        return Err(bad("файл мира повреждён"));
+    }
+    Ok(v)
+}
+
+/// Подходит ли файл этой версии. Читается только заголовок: повреждённую середину найдёт сама загрузка.
+pub fn current(path: &Path) -> bool {
+    read_head(path).is_ok()
+}
+fn read_head(path: &Path) -> io::Result<In<BufReader<File>>> {
+    let mut i = In(BufReader::with_capacity(1 << 18, File::open(path)?));
     if i.u()? != MAGIC || i.u()? != stamp() {
         return Err(bad("другая версия мира"));
     }
+    Ok(i)
+}
+
+pub fn load(path: &Path) -> io::Result<World> {
+    read(path, parse)
+}
+pub fn load_level(path: &Path) -> io::Result<(World, Vec<Glow>)> {
+    read(path, |i| Ok((parse(i)?, i.list(|i| i.fs::<4>())?)))
+}
+pub fn load_far(path: &Path) -> io::Result<(Grid<f32>, Grid<f32>)> {
+    read(path, |i| Ok((i.grid()?, i.grid()?)))
+}
+
+fn parse<R: Read>(i: &mut In<R>) -> io::Result<World> {
     let (near, far, sun_horizon, far_sun_horizon, lamp_map) = (i.grid()?, i.grid()?, i.grid()?, i.grid()?, i.grid()?);
     let (origin, cell, w, h) = i.head()?;
-    let data = i.take(w * h * 4)?.chunks_exact(4).map(|s| Surface { groomed: s[0], powder: s[1], rock: s[2], sky: s[3] }).collect();
+    let mut data = Vec::with_capacity(w * h);
+    let mut row = vec![0u8; w * 4];
+    for _ in 0..h {
+        i.0.read_exact(&mut row)?;
+        data.extend(row.as_chunks::<4>().0.iter().map(|s| Surface { groomed: s[0], powder: s[1], rock: s[2], sky: s[3] }));
+    }
     let surface = Grid { origin, cell, w, h, data };
     let trees = i.list(|i| {
         let v = i.fs::<11>()?;
@@ -193,7 +275,7 @@ pub fn load(path: &Path) -> io::Result<World> {
     let lamps = i.list(|i| Ok(Lamp { pos: i.v3()?, color: i.v3()?, intensity: i.f()?, on_at: i.f()? }))?;
     let garlands = i.list(|i| Ok(Garland { a: i.v3()?, b: i.v3()?, sag: i.f()?, bulbs: i.f()? as u16 }))?;
     let cables = i.list(|i| Ok(Cable { a: i.v3()?, b: i.v3()?, sag: i.f()?, radius: i.f()? }))?;
-    let (smoke, route) = (i.list(In::v3)?, i.list(In::v3)?);
+    let (smoke, route) = (i.list(|i| i.v3())?, i.list(|i| i.v3())?);
     let colliders = i.list(|i| {
         let v = i.fs::<8>()?;
         let p = Vec3::new(v[1], v[2], v[3]);
@@ -209,10 +291,36 @@ pub fn load(path: &Path) -> io::Result<World> {
         Ok(Landmark { pos, radius, name: crate::NAMES.get(i.u()? as usize).ok_or(bad("неизвестное место"))? })
     })?;
     let (spawn, spawn_yaw, finish) = (i.v3()?, i.f()?, i.v3()?);
-    if i.u()? != MAGIC {
-        return Err(bad("файл мира повреждён"));
-    }
     Ok(World {
         near, surface, far, sun_horizon, far_sun_horizon, lamp_map, trees, props, lamps, garlands, cables, smoke, colliders, route, landmarks, spawn, spawn_yaw, finish,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parallel_writers_leave_a_whole_file() {
+        let dir = std::env::temp_dir().join("luch-test-cache");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("story-far.bin");
+        assert!(!current(&path));
+        let stale = dir.join("story-far.tmp1");
+        std::fs::write(&stale, b"half").unwrap();
+        File::options().write(true).open(&stale).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(3600)).unwrap();
+        let g = Grid::filled(Vec2::ZERO, 1.0, 700, 700, 3.5f32);
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| (0..5).for_each(|_| save_far(&g, &g, &path).unwrap()));
+            }
+        });
+        assert!(current(&path));
+        assert!(load_far(&path).unwrap().1.data == g.data);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "ни старых, ни своих остатков");
+        std::fs::write(&path, b"other version of the world").unwrap();
+        assert!(!current(&path));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

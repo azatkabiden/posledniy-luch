@@ -11,3 +11,4 @@ bytemuck.workspace = true
 rayon.workspace = true
 [dev-dependencies]
 gpu.workspace = true
+quest.workspace = true

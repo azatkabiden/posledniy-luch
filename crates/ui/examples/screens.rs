@@ -1,7 +1,10 @@
 //! Все экраны поверх референсов в `shots/ui/`: `./x run -p ui --example screens [часть имени]`
 use gpu::{Gpu, Texture, mtl::*};
+use core3d::{
+    glam::{Vec3, vec2},
+    level::{Character, LevelId},
+};
 use ui::*;
-use core3d::glam::{Vec3, vec2};
 
 fn load(path: &str) -> (usize, usize, Vec<u8>) {
     let d = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(path).unwrap()));
@@ -70,18 +73,53 @@ fn main() {
         ui.menu.progress = 0.55;
         shot("loading", 0, &mut ui);
         ui.menu.open(Screen::Title);
+        shot("title-first", 0, &mut ui);
+        ui.menu.begun = true;
+        for id in [LevelId::Summit, LevelId::BearForest] {
+            let mut goals = core3d::actors::List::default();
+            story::goals(id).iter().enumerate().for_each(|(i, g)| goals.push((*g, i != 1)));
+            let mut r = quest::Report { level: id, character: Character::Skier, time: 112.0, lights: 14, lights_total: 23, goals, falls: 1, returns: 0, best_time: None };
+            let record = ui.menu.story.record(&mut r);
+            (ui.menu.playing, ui.menu.report) = (id, Some((r, record)));
+        }
+        ui.menu.open(Screen::Settings);
+        ui.menu.open(Screen::Title);
         shot("title", 0, &mut ui);
+        ui.menu.open(Screen::Hero);
+        shot("hero", 0, &mut ui);
+        ui.menu.open(Screen::Levels);
+        ui.menu.nav(Nav::Up);
+        shot("levels", 1, &mut ui);
+        ui.menu.nav(Nav::Down);
+        ui.menu.nav(Nav::Down);
+        shot("levels-locked", 1, &mut ui);
         ui.menu.open(Screen::Ride);
         let l = [core3d::scene::Landmark { pos: Vec3::ZERO, radius: 9.0, name: "Тихая просека" }];
-        ui.hud.ride(5.0, &RideInfo { speed: 9.0, ..Default::default() }, &l, &mut 0);
+        ui.hud.ride(5.0, &RideInfo { speed: 9.0, lessons: true, ..Default::default() }, &l, &mut 0);
         shot("ride", 0, &mut ui);
         ui.hud.restart();
+        let chased = |side, snow| RideInfo { speed: 9.0, threat: Threat { level: 0.95, side, snow }, ..Default::default() };
+        for (name, side, snow, bg) in [("bear", 0.7, false, 1), ("slide", 0.1, true, 0)] {
+            (0..90).for_each(|_| _ = ui.hud.ride(0.02, &chased(side, snow), &[], &mut 0));
+            if snow {
+                ui.hud.news("Сделать сальто или бочку".into(), true);
+                ui.hud.tell("Гребень. Здесь она не достанет");
+            } else {
+                ui.hud.news("Сальто назад + 360".into(), false);
+            }
+            ui.hud.light(7);
+            shot(name, bg, &mut ui);
+            ui.hud.restart();
+        }
         ui.hud.say("Снимок сохранён в папку «Снимки»");
         shot("saved", 1, &mut ui);
+        (ui.veil, ui.wait) = (1.0, Some((LevelId::Avalanche.title(), 0.4)));
+        shot("wait", 1, &mut ui);
+        (ui.veil, ui.wait) = (0.0, None);
         ui.menu.open(Screen::Pause);
         shot("pause", 1, &mut ui);
         ui.menu.open(Screen::Settings);
-        for _ in 0..3 {
+        for _ in 0..6 {
             ui.menu.nav(Nav::Down);
         }
         shot("settings", 0, &mut ui);

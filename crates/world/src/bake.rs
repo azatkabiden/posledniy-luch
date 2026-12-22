@@ -58,19 +58,24 @@ fn blur(g: &Grid<f32>, r: i32) -> Grid<f32> {
     b
 }
 
-pub fn sun_horizons(near: &Grid<f32>, far: &Grid<f32>, trees: &[TreeInstance]) -> (Grid<f32>, Grid<f32>) {
+/// Шаги трассировки растут с расстоянием: ошибка угла остаётся примерно одинаковой.
+fn march(from: f32, to: f32, first: f32, grow: f32) -> Vec<f32> {
+    let (mut v, mut d, mut s) = (vec![], from, first);
+    while d < to {
+        v.push(d);
+        d += s;
+        s = (s * grow).min(260.0);
+    }
+    v
+}
+fn azimuth() -> Vec2 {
     let az = sun_azimuth();
-    let az = vec2(az.x, az.z);
-    // Шаги трассировки растут с расстоянием: ошибка угла остаётся примерно одинаковой.
-    let march = |from: f32, to: f32, first: f32, grow: f32| {
-        let (mut v, mut d, mut s) = (vec![], from, first);
-        while d < to {
-            v.push(d);
-            d += s;
-            s = (s * grow).min(260.0);
-        }
-        v
-    };
+    vec2(az.x, az.z)
+}
+
+/// Горизонт солнца для играбельной сетки: рельеф, стены леса, дальние горы.
+pub fn sun_near(near: &Grid<f32>, far: &Grid<f32>, trees: &[TreeInstance]) -> Grid<f32> {
+    let az = azimuth();
     let canopy = canopy(near, trees);
     // Общая грубая карта высот вблизи: рельеф 4 м быстрее ходит по кешу.
     let c4 = 4.0;
@@ -78,7 +83,7 @@ pub fn sun_horizons(near: &Grid<f32>, far: &Grid<f32>, trees: &[TreeInstance]) -
     let close = march(3.0, 48.0, 2.0, 1.10);
     let mid = march(48.0, 1500.0, 6.0, 1.05);
     let long = march(200.0, 24000.0, 24.0, 1.035);
-    let sun = fill(near.origin, 2.0, (near.size().x / 2.0) as usize + 1, (near.size().y / 2.0) as usize + 1, |p| {
+    fill(near.origin, 2.0, (near.size().x / 2.0) as usize + 1, (near.size().y / 2.0) as usize + 1, |p| {
         let h0 = near.bspline(p).0 + 0.25;
         let mut t = -1.0f32;
         for &d in &close {
@@ -107,11 +112,16 @@ pub fn sun_horizons(near: &Grid<f32>, far: &Grid<f32>, trees: &[TreeInstance]) -
             }
         }
         t
-    });
+    })
+}
+
+/// Горизонт солнца для дальних гор.
+pub fn sun_far(far: &Grid<f32>) -> Grid<f32> {
+    let az = azimuth();
     let step = far.cell * 2.0;
     let mfar = march(28.0, 24000.0, 18.0, 1.045);
-    let n = (far.size().x / step) as usize + 1;
-    let wide = fill(far.origin, step, n, n, |p| {
+    let n = (far.size() / step).as_uvec2() + 1;
+    fill(far.origin, step, n.x as usize, n.y as usize, |p| {
         let h0 = far.bilinear(p) + 3.0;
         let mut t = -1.0f32;
         for &d in &mfar {
@@ -122,8 +132,7 @@ pub fn sun_horizons(near: &Grid<f32>, far: &Grid<f32>, trees: &[TreeInstance]) -
             t = t.max((far.bilinear(q) - h0) / d);
         }
         t
-    });
-    (sun, wide)
+    })
 }
 
 /// Доля открытого неба: рельеф в 12 направлениях плюс лес и дома.

@@ -6,7 +6,7 @@ use crate::{
     args::Args,
     pad::PadReader,
     session::{Command, Pace, Session},
-    stats::{self, GpuClock, Series},
+    stats::{self, Cost, Costs, GpuClock, Part, Series},
     system,
 };
 use block2::RcBlock;
@@ -27,7 +27,7 @@ use std::{
     cell::{Cell, RefCell},
     ptr::NonNull,
     rc::Rc,
-    sync::{Arc, atomic::Ordering::*},
+    sync::{Arc, Mutex, atomic::Ordering::*},
     time::Instant,
 };
 use ui::Pointer;
@@ -37,7 +37,7 @@ pub const NAME: &str = "Последний луч";
 #[derive(Clone, Copy, Debug)]
 enum Event {
     Key { code: u16, down: bool, repeat: bool },
-    Shift(bool),
+    Mods { shift: bool, command: bool },
     Mouse { at: Vec2, delta: Vec2, what: Pointer },
     /// Прокрутка двумя пальцами: ещё один способ оглядеться.
     Scroll(Vec2),
@@ -88,6 +88,10 @@ define_class!(
         }
         #[unsafe(method(keyDown:))]
         fn key_down(&self, e: &NSEvent) {
+            // Сочетание с Cmd это команда системе, и отпускание такой клавиши macOS не присылает.
+            if e.modifierFlags().contains(NSEventModifierFlags::Command) {
+                return;
+            }
             self.ivars().push(Event::Key { code: e.keyCode(), down: true, repeat: e.isARepeat() });
         }
         #[unsafe(method(keyUp:))]
@@ -96,7 +100,8 @@ define_class!(
         }
         #[unsafe(method(flagsChanged:))]
         fn flags(&self, e: &NSEvent) {
-            self.ivars().push(Event::Shift(e.modifierFlags().contains(NSEventModifierFlags::Shift)));
+            let f = e.modifierFlags();
+            self.ivars().push(Event::Mods { shift: f.contains(NSEventModifierFlags::Shift), command: f.contains(NSEventModifierFlags::Command) });
         }
         #[unsafe(method(mouseMoved:))]
         fn moved(&self, e: &NSEvent) {
@@ -206,6 +211,9 @@ define_class!(
             if let Some(w) = n.object().and_then(|o| o.downcast::<NSWindow>().ok()) {
                 s.visible.set(w.occlusionState().contains(NSWindowOcclusionState::Visible));
             }
+            if let Ok(mut h) = self.ivars().host.try_borrow_mut() {
+                h.seen_by_player(s.visible.get());
+            }
             // Окно не видно, значит, и кадры не нужны совсем.
             s.wake();
         }
@@ -243,9 +251,13 @@ define_class!(
         fn self_tick(&self, _: &NSTimer) {
             if let Ok(mut h) = self.ivars().host.try_borrow_mut() {
                 let now = CACurrentMediaTime();
+                // Та же частота, какую просили бы у экрана, иначе замер паузы ничего бы не значил.
+                if h.self_driven && now - h.last < 0.94 / h.applied.0.max(1.0) as f64 {
+                    return;
+                }
                 h.quiet = if h.self_driven || h.last == h.seen { h.quiet + 1 } else { 0 };
                 h.seen = h.last;
-                if h.quiet > 60 {
+                if h.quiet > 120 {
                     if !h.self_driven {
                         // Слой не отдаёт кадры сам, пока жив CAMetalDisplayLink.
                         h.self_driven = true;
@@ -269,6 +281,16 @@ fn reduce_motion() -> bool {
     NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
 }
 
+/// Сколько процессора и видеокарты ушло, пока игра была в этом состоянии.
+#[derive(Clone, Copy, Default)]
+struct Spent {
+    wall: f64,
+    cpu: f64,
+    gpu: f64,
+    frames: u32,
+}
+const PHASES: [&str; 4] = ["спуск и фото", "живое меню", "пауза", "окно не видно"];
+
 struct Host {
     gpu: Gpu,
     session: Session,
@@ -288,6 +310,15 @@ struct Host {
     mains: bool,
     check_power: f32,
     times: [Series; 3],
+    costs: Costs,
+    /// Когда кадры на самом деле появились на экране, секунды. Заполняется только в проверочном запуске.
+    shown: Arc<Mutex<Vec<f64>>>,
+    on_shown: Option<RcBlock<dyn Fn(NonNull<ProtocolObject<dyn MTLDrawable>>)>>,
+    spent: [Spent; 4],
+    phase: (usize, Instant, f64, f64),
+    born: Instant,
+    /// Через сколько секунд после появления окна мир готов.
+    ready: Option<f32>,
     print: bool,
     exit_after: Option<f32>,
     fullscreen: bool,
@@ -322,8 +353,36 @@ impl Host {
         }
         self.session.reduce_motion(reduce_motion());
         if self.exit_after.is_some() {
-            unsafe { NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(1.0 / 60.0, app, sel!(selfTick:), None, true) };
+            unsafe { NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(1.0 / 120.0, app, sel!(selfTick:), None, true) };
         }
+    }
+
+    /// Свёрнутое или закрытое другими окно: игра встаёт на паузу, музыка уходит под фильтр.
+    fn seen_by_player(&mut self, visible: bool) {
+        self.account(if visible { self.session.pace() as usize } else { 3 });
+        if visible {
+            self.session.touch();
+        } else {
+            self.session.blur();
+            // Кадров больше не будет, а курсор нужен игроку прямо сейчас.
+            self.capture_mouse(false);
+            if let Some(g) = &mut self.session.game {
+                g.set_paused(true);
+            }
+        }
+    }
+    /// Записать время с прошлого вызова на счёт прежнего состояния и перейти в новое.
+    fn account(&mut self, next: usize) {
+        if !self.print {
+            return;
+        }
+        let (old, since, cpu, gpu) = self.phase;
+        let (c, g) = (system::cpu_seconds(), self.clock.total_ms() * 1e-3);
+        let s = &mut self.spent[old];
+        s.wall += since.elapsed().as_secs_f64();
+        s.cpu += c - cpu;
+        s.gpu += g - gpu;
+        self.phase = (next, Instant::now(), c, g);
     }
 
     fn resize(&mut self) {
@@ -341,11 +400,15 @@ impl Host {
         // Шаг берётся из расписания экрана, а не из часов: движение ровное, даже если кадр начат чуть позже.
         let dt = if self.last > 0.0 { (now - self.last) as f32 } else { 1.0 / 60.0 };
         self.last = now;
+        if let Some(g) = &mut self.session.game {
+            g.cost = Cost::default();
+        }
         let step = dt.clamp(0.0, 0.05);
 
         // Часы сценария идут с готового мира, иначе нажатия попадали бы в загрузку.
         if self.session.game.is_some() {
             self.played += dt;
+            self.ready.get_or_insert_with(|| self.born.elapsed().as_secs_f32());
         }
         while self.script.first().is_some_and(|k| k.0 <= self.played) {
             let (_, code, down) = self.script.remove(0);
@@ -356,11 +419,14 @@ impl Host {
         self.session.pad(pad, step);
         let draw = self.session.tick(step);
         let riding = self.session.captures_mouse();
-        let feel = self.session.game.as_ref().filter(|_| self.session.ui.menu.screen() == ui::Screen::Ride).map(|g| g.state());
+        let feel = self.session.game.as_ref().filter(|_| self.session.ui.menu.screen() == ui::Screen::Ride).map(|g| (g.state(), g.actors().rumble));
         self.pad.feel(feel, step);
         self.capture_mouse(riding);
         self.run_commands();
         self.pace(dt);
+        if self.phase.0 != self.session.pace() as usize {
+            self.account(self.session.pace() as usize);
+        }
         if let Some(t) = &mut self.exit_after {
             *t -= dt;
             if *t < 0.0 {
@@ -373,6 +439,7 @@ impl Host {
         if !draw || self.clock.in_flight.load(Acquire) >= room {
             return;
         }
+        let opening = Instant::now();
         let Some(drawable) = drawable() else { return };
         let target = drawable.texture();
         // Слой отдаёт кадры прежнего размера ещё пару раз после смены: рисовать надо под то, что пришло.
@@ -382,8 +449,14 @@ impl Host {
             self.session.resize(w, h, scale);
             self.session.tick(0.0);
         }
+        let waited = Instant::now();
         let Some(cb) = self.gpu.queue.commandBuffer() else { return };
+        let opened = Instant::now();
         self.session.render(&self.gpu, &cb, &target);
+        let closing = Instant::now();
+        if let Some(b) = &self.on_shown {
+            unsafe { drawable.addPresentedHandler(RcBlock::as_ptr(b).cast()) };
+        }
         cb.presentDrawable(ProtocolObject::from_ref(&*drawable));
         unsafe { cb.addCompletedHandler(RcBlock::as_ptr(&self.on_done).cast()) };
         if let Some(p) = self.session.shutter.take() {
@@ -392,8 +465,15 @@ impl Host {
         self.clock.in_flight.fetch_add(1, AcqRel);
         cb.commit();
 
-        if self.session.pace() == Pace::Full {
-            self.times[0].push(begin.elapsed().as_secs_f32() * 1e3);
+        self.spent[self.session.pace() as usize].frames += 1;
+        if self.session.pace() == Pace::Full
+            && let Some(g) = &mut self.session.game
+        {
+            let ms = |d: std::time::Duration| d.as_secs_f32() * 1e3;
+            g.cost.0[Part::Drawable as usize] = ms(waited - opening);
+            g.cost.0[Part::Commit as usize] = ms(opened - waited) + ms(closing.elapsed());
+            let total = self.costs.push(&g.cost, ms(begin.elapsed()));
+            self.times[0].push(total);
             self.times[1].push(self.clock.last_ms());
             self.times[2].push(dt * 1e3);
         }
@@ -406,8 +486,11 @@ impl Host {
             let s = &mut self.session;
             match self.inbox[i] {
                 Event::Key { code, down, repeat } => s.key(code, down, repeat),
-                Event::Shift(on) => {
-                    s.held.shift = on;
+                Event::Mods { shift, command } => {
+                    if command {
+                        s.held.release_all();
+                    }
+                    s.held.shift = shift;
                     s.held.on_pad = false;
                 }
                 Event::Mouse { at, delta, what } => {
@@ -430,6 +513,10 @@ impl Host {
                 Event::Focus(false) => s.blur(),
                 Event::Fullscreen(on) => s.fullscreen_changed(on),
             }
+        }
+        // Событие подняло частоту спящего меню: `pace` должна вернуть её обратно.
+        if !self.inbox.is_empty() && self.applied.0 < 30.0 {
+            self.applied.0 = 0.0;
         }
         self.inbox.clear();
     }
@@ -521,8 +608,34 @@ impl Host {
             for (n, s) in ["CPU, главный поток", "GPU", "между кадрами"].iter().zip(&self.times) {
                 println!("{}", stats::row(n, &s.summary()));
             }
+            println!("главный поток по частям:");
+            self.costs.print();
+            self.print_shown();
+            self.account(0);
+            for (n, s) in PHASES.iter().zip(&self.spent).filter(|p| p.1.wall > 0.5) {
+                println!("{n}: {:.1} с, {:.1} к/с, CPU {:.1}%, GPU {:.1}%", s.wall, s.frames as f64 / s.wall, s.cpu / s.wall * 100.0, s.gpu / s.wall * 100.0);
+            }
+            if let Some(t) = self.ready {
+                println!("мир готов через {t:.2} с");
+            }
             println!("экран: {:?}, кадров нарисовано: {}{}", self.session.ui.menu.screen(), self.clock.done.load(Relaxed), if self.self_driven { ", окно не было видно" } else { "" });
             println!("память: пик {:.0} МБ", system::memory_mb().0);
+        }
+    }
+}
+
+impl Host {
+    /// Ровность показа: интервалы между настоящими появлениями кадров на экране.
+    fn print_shown(&self) {
+        let shown = self.shown.lock().unwrap();
+        let mut s = Series::new(shown.len().max(1));
+        // Перерывы длиннее четверти секунды это пауза, а не пропуск.
+        shown.windows(2).map(|w| ((w[1] - w[0]) * 1e3) as f32).filter(|d| (0.0..250.0).contains(d)).for_each(|d| s.push(d));
+        let m = s.summary();
+        if m.count > 0 {
+            let late = s.values().iter().filter(|d| **d > m.median * 1.5).count();
+            println!("{}", stats::row("показ на экране", &m));
+            println!("частота показа {:.1} Гц, опозданий {late} из {}", 1000.0 / m.median, m.count);
         }
     }
 }
@@ -634,6 +747,7 @@ pub fn run(gpu: Gpu, session: Session, args: &Args) {
         let cb = unsafe { cb.as_ref() };
         c.finished(((cb.GPUEndTime() - cb.GPUStartTime()) * 1e3) as f32);
     });
+    let shown = Arc::new(Mutex::new(Vec::with_capacity(100_000)));
     let fullscreen = args.windowed.is_none() && session.ui.menu.settings.fullscreen;
     let host = Host {
         gpu,
@@ -652,6 +766,22 @@ pub fn run(gpu: Gpu, session: Session, args: &Args) {
         mains: true,
         check_power: 0.0,
         times: std::array::from_fn(|_| Series::new(20_000)),
+        costs: Costs::new(20_000),
+        on_shown: args.exit_after.map(|_| {
+            let shown = shown.clone();
+            RcBlock::new(move |d: NonNull<ProtocolObject<dyn MTLDrawable>>| {
+                let t = unsafe { d.as_ref() }.presentedTime();
+                // Ноль: система кадр выбросила, не показав.
+                if t > 0.0 {
+                    shown.lock().unwrap().push(t);
+                }
+            })
+        }),
+        shown,
+        spent: Default::default(),
+        phase: (Pace::Calm as usize, Instant::now(), 0.0, 0.0),
+        born: Instant::now(),
+        ready: None,
         print: args.exit_after.is_some(),
         exit_after: args.exit_after,
         fullscreen,

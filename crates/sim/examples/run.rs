@@ -5,7 +5,7 @@ use sim::{Autopilot, Input, Sim};
 use std::time::Instant;
 
 fn main() {
-    let w = world::load(std::path::Path::new("cache"));
+    let w = world::load(&std::path::PathBuf::from(std::env::var_os("LUCH_ROOT").unwrap_or(".".into())).join("cache"));
     let a: Vec<String> = std::env::args().skip(1).collect();
     let mut s = Sim::new(&w);
     let mut p = Autopilot::new(&w);

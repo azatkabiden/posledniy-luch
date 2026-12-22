@@ -2,23 +2,35 @@
 //!
 //! Игровой поток раз в кадр кладёт снимок состояния (`Audio::update`), поток CoreAudio забирает самый свежий
 //! и считает звук блоками по 64 кадра. Между ними только атомики: ни блокировок, ни выделений.
+mod beast;
+mod cast;
 mod device;
 mod dsp;
 mod engine;
 mod hits;
+mod kit;
 mod link;
+mod machines;
 mod master;
 mod music;
 pub mod offline;
+mod rail;
 mod reverb;
+mod slide;
 mod snow;
+mod spot;
+mod timber;
 mod tracker;
 mod village;
+mod wild;
 mod wind;
 
-pub use link::UiSound;
+pub use cast::Grind;
+pub use link::{Cue, UiSound};
 
+use core3d::actors::Actors;
 use core3d::frame::FrameState;
+use core3d::level::{Character, LevelData};
 use core3d::scene::World;
 use link::{Event, Shared};
 use std::sync::Arc;
@@ -42,12 +54,39 @@ impl Audio {
         let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.subsec_nanos() ^ d.as_secs() as u32);
         let engine = engine::Engine::new(shared.clone(), seed);
         let keeper = device::Keeper::start(engine, shared.clone())?;
-        Some(Self { shared, tracker: Tracker::new(world), keeper })
+        Some(Self { shared, tracker: Tracker::new(world, None), keeper })
     }
 
-    /// Раз в кадр, из игрового потока.
-    pub fn update(&mut self, fs: &FrameState, world: &World) {
-        feed(&self.shared, &mut self.tracker, fs, world);
+    /// Новый уровень: его лес, костры, техника и музыка. Вызывать под затемнением, до первого `update` на новом мире.
+    /// Для свободного спуска подходит `LevelData::default()`.
+    pub fn set_level(&mut self, world: &World, data: &LevelData) {
+        stage(&mut self.tracker, world, data);
+    }
+
+    /// Прежний уровень уже убран, а новый ещё собирается: снег, ветер и погоня стихают, музыка играет дальше.
+    pub fn leave(&mut self) {
+        silence(&self.shared, &mut self.tracker);
+    }
+
+    /// Раз в кадр, из игрового потока. Без уровня подходит `Actors::default()`.
+    pub fn update(&mut self, fs: &FrameState, actors: &Actors, world: &World) {
+        feed(&self.shared, &mut self.tracker, fs, actors, world, |_| ());
+    }
+
+    /// Доска или лыжи.
+    pub fn set_character(&mut self, who: Character) {
+        self.tracker.cast.skier = who == Character::Skier;
+    }
+
+    /// Скольжение по перилам в этом кадре; `None`, как только райдер сошёл. Вызывать перед `update`.
+    pub fn set_grind(&mut self, grind: Option<Grind>) {
+        self.tracker.cast.rail = grind;
+    }
+
+    /// Разовое событие спуска.
+    pub fn cue(&mut self, cue: Cue) {
+        // SAFETY: `&mut self`: пишет только владелец `Audio`.
+        unsafe { self.shared.ring.push(Event::Cue(cue)) };
     }
 
     /// Громкости 0..1 в том виде, в каком их показывает ползунок.
@@ -77,9 +116,23 @@ impl Drop for Audio {
     }
 }
 
-fn feed(shared: &Shared, tracker: &mut Tracker, fs: &FrameState, world: &World) {
+fn stage(tracker: &mut Tracker, world: &World, data: &LevelData) {
+    let skier = tracker.cast.skier;
+    *tracker = Tracker::new(world, Some(data));
+    tracker.cast.skier = skier;
+}
+fn feed(shared: &Shared, tracker: &mut Tracker, fs: &FrameState, actors: &Actors, world: &World, mut seen: impl FnMut(&Event)) {
     // SAFETY: трекер есть только у владельца `Audio`/`Offline`, поэтому писатель один.
-    tracker.update(fs, world, |e| unsafe { shared.ring.push(e) });
+    tracker.update(fs, actors, world, |e| {
+        seen(&e);
+        unsafe { shared.ring.push(e) }
+    });
+    unsafe { shared.ctl.write(tracker.ctl) };
+}
+fn silence(shared: &Shared, tracker: &mut Tracker) {
+    let old = tracker.ctl;
+    tracker.ctl = link::Controls { tod: old.tod, level: old.level, ski: old.ski, ..Default::default() };
+    // SAFETY: писатель один, как и в `feed`.
     unsafe { shared.ctl.write(tracker.ctl) };
 }
 fn volumes(shared: &Shared, master: f32, music: f32, effects: f32) {

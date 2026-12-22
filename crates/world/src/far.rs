@@ -1,13 +1,23 @@
 //! Дальние горы. Замысел (где пик, где долина) задаёт поле поднятия, а форму хребтов и ущелий
 //! строит водная эрозия: неявная схема stream power, O(n) на шаг, от грубой сетки к точной.
 use crate::curve::{mix, smax, smooth};
-use crate::relief::{Relief, vn};
+use crate::relief::vn;
 use core3d::grid::Grid;
 use core3d::noise::{hash2i, noised2};
 use glam::{Vec2, vec2};
 use rayon::prelude::*;
 
-pub const ORIGIN: Vec2 = Vec2::new(-16000.0, -8000.0);
+/// Для какой горы строятся окрестности.
+pub struct Home<'a> {
+    pub origin: Vec2,
+    /// Прямоугольник, внутри которого форма задана точно.
+    pub lo: Vec2,
+    pub hi: Vec2,
+    /// Крупная форма играбельной горы.
+    pub shape: &'a (dyn Fn(Vec2) -> f32 + Sync),
+    /// Замысел за пределами прямоугольника, если гора сама себе хребет.
+    pub body: Option<&'a (dyn Fn(Vec2) -> f32 + Sync)>,
+}
 pub const SIZE: f32 = 32000.0;
 pub const CELL: f32 = 16.0;
 
@@ -94,7 +104,9 @@ const PEAKS: &[Peak] = &[
 /// (центр, высота, уклон слева по кадру, уклон справа).
 const HORNS: &[(Vec2, f32, f32, f32)] = &[(vec2(3250.0, 10400.0), 4250.0, 1.25, 1.75), (vec2(1900.0, 9900.0), 2720.0, 1.05, 2.5), (vec2(4500.0, 10700.0), 2350.0, 0.95, 0.95)];
 
-fn design(p: Vec2, river: (f32, f32)) -> f32 {
+const TAIL: usize = 10;
+
+fn design(p: Vec2, river: (f32, f32), home: &Home) -> f32 {
     let (dist, floor) = river;
     let warp = vec2(vn(p, 2600.0, 101), vn(p, 2600.0, 102)) - 0.5;
     let fine = vec2(vn(p, 700.0, 103), vn(p, 700.0, 104)) - 0.5;
@@ -110,7 +122,11 @@ fn design(p: Vec2, river: (f32, f32)) -> f32 {
         s = vec2(1.6 * s.x - 1.2 * s.y, 1.2 * s.x + 1.6 * s.y);
     }
     let mut h = 760.0 * a.powf(1.35);
-    for k in PEAKS {
+    for (i, k) in PEAKS.iter().enumerate() {
+        // Тыловую гору заменяет собственное тело горы истории.
+        if i == TAIL && home.body.is_some() {
+            continue;
+        }
         let e = q - k.c;
         let (sn, cs) = k.axis.sin_cos();
         let e = vec2((cs * e.x + sn * e.y) / k.long, -sn * e.x + cs * e.y);
@@ -131,10 +147,20 @@ fn design(p: Vec2, river: (f32, f32)) -> f32 {
         let run = vec2(e.x, e.y * 0.92).length();
         h = smax(h, top - mix(*left, *right, side) * run, 90.0);
     }
-    floor + 25.0 + h * smooth(350.0, 3300.0, dist)
+    let h = floor + 25.0 + h * smooth(350.0, 3300.0, dist);
+    match home.body {
+        Some(f) => smax(h, f(p), 160.0),
+        None => h,
+    }
 }
 
+/// Узел без стока: край сетки или дно.
+const HERE: u8 = 8;
+/// Противоположный сосед для каждого из `Level::neighbours`.
+const BACK: [u8; 8] = [1, 0, 3, 2, 7, 6, 5, 4];
+
 struct Level {
+    origin: Vec2,
     n: usize,
     cell: f32,
     h: Vec<f32>,
@@ -150,7 +176,7 @@ struct Level {
 
 impl Level {
     fn node(&self, k: usize) -> Vec2 {
-        ORIGIN + vec2((k % self.n) as f32, (k / self.n) as f32) * self.cell
+        self.origin + vec2((k % self.n) as f32, (k / self.n) as f32) * self.cell
     }
     fn is_edge(&self, k: usize) -> bool {
         let (i, j) = (k % self.n, k / self.n);
@@ -194,72 +220,61 @@ impl Level {
     fn erode(&mut self, steps: usize, flood_every: usize, rate: f32, uplift: f32, spring: f32) {
         let len = self.h.len();
         let nb = self.neighbours();
+        // Сток хранит номер соседа в одном байте: списки доноров по нему восстанавливаются на месте,
+        // и на четырёх миллионах узлов это на сотню мегабайт меньше. Буферы одни на все шаги.
+        let mut flow = vec![HERE; len];
+        let mut order: Vec<u32> = Vec::with_capacity(len);
+        let mut area = vec![0.0f32; len];
+        // Доноры по возрастанию номера узла.
+        let up = [4usize, 2, 5, 0, 1, 6, 3, 7];
         for step in 0..steps {
             if flood_every > 0 && step % flood_every == 0 {
                 self.flood();
             }
-            let recv: Vec<(u32, f32)> = (0..len)
-                .into_par_iter()
-                .map(|k| {
-                    if self.is_edge(k) {
-                        return (k as u32, 0.0);
+            flow.par_iter_mut().enumerate().for_each(|(k, out)| {
+                *out = HERE;
+                if self.is_edge(k) {
+                    return;
+                }
+                let mut best = 0.0;
+                for (i, (o, d)) in nb.into_iter().enumerate() {
+                    let q = (k as isize + o) as usize;
+                    // Случайный вес направления: иначе вода течёт только по восьми румбам и гребни ложатся гребёнкой.
+                    let s = (self.h[k] - self.h[q]) / d * (0.72 + 0.56 * hash2i(k as i32, i as i32 + step as i32 / 3 * 8, 171));
+                    if s > best {
+                        (best, *out) = (s, i as u8);
                     }
-                    let (mut best, mut to, mut dist) = (0.0, k, 0.0);
-                    for (i, (o, d)) in nb.into_iter().enumerate() {
-                        let q = (k as isize + o) as usize;
-                        // Случайный вес направления: иначе вода течёт только по восьми румбам и гребни ложатся гребёнкой.
-                        let s = (self.h[k] - self.h[q]) / d * (0.72 + 0.56 * hash2i(k as i32, i as i32 + step as i32 / 3 * 8, 171));
-                        if s > best {
-                            (best, to, dist) = (s, q, d);
-                        }
-                    }
-                    (to as u32, dist)
-                })
-                .collect();
+                }
+            });
             // Порядок «от устья к истокам» (Braun, Willett 2013).
-            let mut start = vec![0u32; len + 1];
-            for (k, r) in recv.iter().enumerate() {
-                if r.0 as usize != k {
-                    start[r.0 as usize + 1] += 1;
-                }
-            }
-            for k in 0..len {
-                start[k + 1] += start[k];
-            }
-            let mut fill = start.clone();
-            let mut donors = vec![0u32; len];
-            for (k, r) in recv.iter().enumerate() {
-                if r.0 as usize != k {
-                    donors[fill[r.0 as usize] as usize] = k as u32;
-                    fill[r.0 as usize] += 1;
-                }
-            }
-            let mut order: Vec<u32> = Vec::with_capacity(len);
-            for (k, r) in recv.iter().enumerate() {
-                if r.0 as usize == k {
-                    order.push(k as u32);
-                }
-            }
+            order.clear();
+            order.extend(flow.iter().enumerate().filter(|(_, f)| **f == HERE).map(|(k, _)| k as u32));
             let mut i = 0;
             while i < order.len() {
-                let k = order[i] as usize;
-                order.extend_from_slice(&donors[start[k] as usize..start[k + 1] as usize]);
+                let k = order[i] as isize;
+                for from in up {
+                    let q = k + nb[from].0;
+                    // Сток соседа направлен сюда, если его номер противоположен: пары в списке соседей идут подряд.
+                    if q >= 0 && (q as usize) < len && flow[q as usize] == BACK[from] {
+                        order.push(q as u32);
+                    }
+                }
                 i += 1;
             }
-            let mut area = vec![self.cell * self.cell * 1e-6; len];
+            let to = |k: usize| (k as isize + nb[flow[k] as usize].0) as usize;
+            area.fill(self.cell * self.cell * 1e-6);
             for &k in order.iter().rev() {
-                let r = recv[k as usize].0;
-                if r != k {
-                    area[r as usize] += area[k as usize];
+                let k = k as usize;
+                if flow[k] != HERE {
+                    area[to(k)] += area[k];
                 }
             }
             for &k in &order {
                 let k = k as usize;
-                let (r, d) = recv[k];
-                let r = r as usize;
                 // Поднятие тянет к замыслу, а не растит бесконечно: силуэты остаются такими, как задуманы.
                 let mut h = self.h[k] + uplift * (self.goal[k] - self.h[k]).max(0.0);
-                if r != k {
+                if flow[k] != HERE {
+                    let (r, d) = (to(k), nb[flow[k] as usize].1);
                     // Площадь ограничена: иначе главные притоки пилят каньоны, каких в снежных горах нет.
                     // Русло рождается только с порога площади: выше него гладкие снежные склоны, а не сплошные промоины.
                     let f = rate * (area[k] - spring).clamp(0.0, 12.0).powf(0.45) / d * 1000.0;
@@ -268,29 +283,28 @@ impl Level {
                 }
                 self.h[k] = mix(h.max(self.floor[k]), self.home[k], self.pin[k]);
             }
-            self.settle(1, 0.22);
+            // Площадь до следующего шага не нужна, её место занимает новая высота.
+            self.settle(1, 0.22, &mut area);
         }
     }
 
     /// Осыпание и снег: лёгкая диффузия там, где не скала.
-    fn settle(&mut self, steps: usize, k: f32) {
+    fn settle(&mut self, steps: usize, k: f32, next: &mut Vec<f32>) {
         let n = self.n;
         for _ in 0..steps {
             let h = &self.h;
-            let next: Vec<f32> = (0..h.len())
-                .into_par_iter()
-                .map(|i| {
-                    if self.is_edge(i) {
-                        return h[i];
-                    }
-                    let gx = (h[i + 1] - h[i - 1]) / (2.0 * self.cell);
-                    let gy = (h[i + n] - h[i - n]) / (2.0 * self.cell);
-                    let soft = 1.0 - smooth(0.45, 0.95, (gx * gx + gy * gy).sqrt());
-                    let m = 0.25 * (h[i - 1] + h[i + 1] + h[i - n] + h[i + n]);
-                    mix(h[i], m, k * soft * (1.0 - self.pin[i]))
-                })
-                .collect();
-            self.h = next;
+            next.par_iter_mut().enumerate().for_each(|(i, out)| {
+                if self.is_edge(i) {
+                    *out = h[i];
+                    return;
+                }
+                let gx = (h[i + 1] - h[i - 1]) / (2.0 * self.cell);
+                let gy = (h[i + n] - h[i - n]) / (2.0 * self.cell);
+                let soft = 1.0 - smooth(0.45, 0.95, (gx * gx + gy * gy).sqrt());
+                let m = 0.25 * (h[i - 1] + h[i + 1] + h[i - n] + h[i + n]);
+                *out = mix(h[i], m, k * soft * (1.0 - self.pin[i]));
+            });
+            std::mem::swap(&mut self.h, next);
         }
     }
 }
@@ -315,20 +329,25 @@ fn outside(p: Vec2, lo: Vec2, hi: Vec2) -> f32 {
     (lo - p).max(p - hi).max(Vec2::ZERO).length()
 }
 
-pub fn generate(relief: &Relief, lo: Vec2, hi: Vec2) -> Grid<f32> {
+pub fn generate(home: &Home) -> Grid<f32> {
+    let Home { origin, lo, hi, .. } = *home;
     let river = River::new();
     // Поле реки гладкое: считаем грубо, дальше интерполируем.
     let rn = (SIZE / 64.0) as usize + 1;
-    let near_river: Vec<(f32, f32)> = (0..rn * rn).into_par_iter().map(|k| river.at(ORIGIN + vec2((k % rn) as f32, (k / rn) as f32) * 64.0)).collect();
+    let near_river: Vec<(f32, f32)> = (0..rn * rn).into_par_iter().map(|k| river.at(origin + vec2((k % rn) as f32, (k / rn) as f32) * 64.0)).collect();
 
     let build = |cell: f32, prev: Option<&Level>| -> Level {
         let n = (SIZE / cell) as usize + 1;
-        let rows: Vec<[f32; 6]> = (0..n * n)
-            .into_par_iter()
-            .map(|k| {
-                let p = ORIGIN + vec2((k % n) as f32, (k / n) as f32) * cell;
-                let rv = if cell < 64.0 && near_river[((p.y - ORIGIN.y) / 64.0) as usize * rn + ((p.x - ORIGIN.x) / 64.0) as usize].0 > 700.0 {
-                    let q = (p - ORIGIN) / 64.0;
+        let mut cols: [Vec<f32>; 6] = std::array::from_fn(|_| vec![0.0; n * n]);
+        // Столбцы заполняются сразу на своих местах: промежуточный список строк удвоил бы память.
+        let [c0, c1, c2, c3, c4, c5] = &mut cols;
+        let rows = c0.par_chunks_mut(n).zip(c1.par_chunks_mut(n)).zip(c2.par_chunks_mut(n)).zip(c3.par_chunks_mut(n)).zip(c4.par_chunks_mut(n)).zip(c5.par_chunks_mut(n));
+        rows.enumerate().for_each(|(j, (((((c0, c1), c2), c3), c4), c5))| {
+            for i in 0..n {
+                let k = j * n + i;
+                let p = origin + vec2((k % n) as f32, (k / n) as f32) * cell;
+                let rv = if cell < 64.0 && near_river[((p.y - origin.y) / 64.0) as usize * rn + ((p.x - origin.x) / 64.0) as usize].0 > 700.0 {
+                    let q = (p - origin) / 64.0;
                     let (i, j) = ((q.x as usize).min(rn - 2), (q.y as usize).min(rn - 2));
                     let (u, v) = (q.x - i as f32, q.y - j as f32);
                     let g = |a: usize, b: usize| near_river[(j + b) * rn + i + a];
@@ -339,24 +358,35 @@ pub fn generate(relief: &Relief, lo: Vec2, hi: Vec2) -> Grid<f32> {
                 };
                 let floor = floor_at(p, rv);
                 let out = outside(p, lo, hi);
-                let pin = 1.0 - smooth(24.0, 800.0, out);
-                let home = if pin > 0.0 { smax(relief.macro_height(p), floor, 60.0) } else { 0.0 };
-                let goal = design(p, rv);
+                let goal = design(p, rv, home);
+                // Гора со своим телом держится широко: иначе эрозия срезала бы её до высоты соседних хребтов и у края сетки встала бы стена.
+                let (pin, held) = match home.body {
+                    Some(_) if out > 0.0 => {
+                        // У деревни тело кончается, там снова хозяйничают долина и река.
+                        let wide = mix(5600.0, 800.0, smooth(hi.y - 3000.0, hi.y - 200.0, p.y));
+                        let own = smax((home.shape)(p), floor, 60.0);
+                        (1.0 - smooth(24.0, wide, out), mix(own, goal, smooth(0.0, 640.0, out)))
+                    }
+                    _ => {
+                        let pin = 1.0 - smooth(24.0, 800.0, out);
+                        (pin, if pin > 0.0 { smax((home.shape)(p), floor, 60.0) } else { 0.0 })
+                    }
+                };
                 let hard = vn(p, 900.0, 141);
                 let hero = 1.0 - smooth(900.0, 3200.0, (p - PEAKS[0].c).length());
                 let talus = mix(0.62, 1.15, smooth(0.25, 0.8, hard)) + 0.35 * (vn(p, 170.0, 142) - 0.5) + 0.60 * hero + 1.0 * (1.0 - smooth(400.0, 1000.0, (p - HORNS[1].0).length()));
                 let h = match prev {
                     None => goal,
                     Some(l) => {
-                        let q = (p - ORIGIN) / l.cell;
+                        let q = (p - origin) / l.cell;
                         bicubic(&l.h, l.n, q.x, q.y) + (hash2i((k % n) as i32, (k / n) as i32, 151) - 0.5) * cell * 0.10
                     }
                 };
-                [mix(h, home, pin.min(0.999_999)), goal, pin * pin, home, talus, floor]
-            })
-            .collect();
-        let col = |c: usize| rows.iter().map(|r| r[c]).collect::<Vec<f32>>();
-        let mut l = Level { n, cell, h: col(0), goal: col(1), pin: col(2), home: col(3), talus: col(4), floor: col(5) };
+                (c0[i], c1[i], c2[i], c3[i], c4[i], c5[i]) = (mix(h, held, pin.min(0.999_999)), goal, pin * pin, held, talus, floor);
+            }
+        });
+        let [h, goal, pin, home, talus, floor] = cols;
+        let mut l = Level { origin, n, cell, h, goal, pin, home, talus, floor };
         // Полная жёсткость только внутри прямоугольника с запасом, дальше мягкое притяжение за шаг.
         for k in 0..l.pin.len() {
             let out = outside(l.node(k), lo, hi);
@@ -370,11 +400,19 @@ pub fn generate(relief: &Relief, lo: Vec2, hi: Vec2) -> Grid<f32> {
     let mut b = build(32.0, Some(&a));
     drop(a);
     b.erode(20, 7, 0.16, 0.06, 0.030);
-    b.settle(2, 0.5);
+    let mut spare = vec![0.0; b.h.len()];
+    b.settle(2, 0.5, &mut spare);
+    drop(spare);
     let mut c = build(CELL, Some(&b));
     drop(b);
     c.erode(6, 0, 0.10, 0.05, 0.022);
-    c.settle(3, 0.6);
+    // Дальше нужны только высота и жёсткость: замысел, породу и дно отпускаем до следующего прохода.
+    for old in [&mut c.goal, &mut c.home, &mut c.talus] {
+        *old = vec![];
+    }
+    let mut spare = std::mem::take(&mut c.floor);
+    c.settle(3, 0.6, &mut spare);
+    drop(spare);
 
     // Мелкий скальный рисунок на крутом: рёбра и кулуары в две-три ячейки.
     let n = c.n;
@@ -396,5 +434,5 @@ pub fn generate(relief: &Relief, lo: Vec2, hi: Vec2) -> Grid<f32> {
             c.h[k] + steep * (1.0 - c.pin[k]) * (26.0 * (r * r - 0.35) + 9.0 * (r2 - 0.5))
         })
         .collect();
-    Grid { origin: ORIGIN, cell: CELL, w: n, h: n, data }
+    Grid { origin, cell: CELL, w: n, h: n, data }
 }

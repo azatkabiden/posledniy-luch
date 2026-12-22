@@ -5,6 +5,7 @@ use core3d::{
     atmosphere::smooth,
     frame::Camera,
     glam::{Quat, Vec3},
+    level::LevelId,
     scene::World,
 };
 
@@ -12,6 +13,8 @@ use core3d::{
 pub enum Shot {
     /// Райдер ждёт на хребте, камера медленно плывёт.
     Top,
+    /// «Кто едет?»: камера обходит стоящего райдера.
+    Hero,
     Ride,
     Fire,
     Photo,
@@ -43,6 +46,9 @@ impl Director {
     pub fn new() -> Self {
         Self { shot: Shot::Top, from: None, blend: 1.0, time: 0.0, still: false, side: 1.0, photo: (Vec3::ZERO, 0.0, 0.0), speed: Vec3::ZERO, last: None }
     }
+    pub fn shot(&self) -> Shot {
+        self.shot
+    }
     /// Сменить план. `soft` = false сразу, без перехода (экран в этот момент тёмный).
     pub fn cut_to(&mut self, shot: Shot, soft: bool) {
         if shot == Shot::Photo
@@ -52,6 +58,7 @@ impl Director {
             self.speed = Vec3::ZERO;
         }
         self.from = if soft { self.last } else { None };
+        self.time = 0.0;
         (self.shot, self.blend) = (shot, if soft { 0.0 } else { 1.0 });
     }
 
@@ -70,13 +77,27 @@ impl Director {
                 let eye = raise(world, rider - f * dist - r * 1.35 * self.side + Vec3::Y * 0.75, 0.9);
                 look(eye, eye + f * 10.0 + Vec3::Y * (-0.55 + 0.12 * (t * 0.07).sin()), 0.80)
             }
+            Shot::Hero => {
+                // Полный круг примерно за минуту. Начинается спереди и сбоку: первым делом видно лицо.
+                let yaw = world.spawn_yaw + 2.6 + t * 0.11;
+                let (f, r) = (Vec3::new(yaw.sin(), 0.0, yaw.cos()), Vec3::new(-yaw.cos(), 0.0, yaw.sin()));
+                let away = 3.7 / self.side.sqrt();
+                let eye = raise(world, rider - f * away + Vec3::Y * 0.35, 0.7);
+                // Герой стоит в правой половине, слева имена.
+                look(eye, rider + Vec3::Y * 0.05 - r * (0.85 * self.side), 0.62)
+            }
             Shot::Fire => {
-                let mid = rider.lerp(world.finish + Vec3::Y * 0.5, 0.45 * self.side);
-                let a = world.spawn_yaw + 2.5 + t * 0.022;
-                let eye = raise(world, mid + Vec3::new(a.sin(), 0.0, a.cos()) * 7.2 / self.side.sqrt() + Vec3::Y * 1.5, 1.0);
-                let view = (mid - eye).normalize();
-                // Меню слева: точка интереса сдвинута вправо от центра.
-                look(eye, mid - view.cross(Vec3::Y).normalize() * 1.6 * self.side, 0.72)
+                // Райдер крупно справа, костёр дальше и ближе к середине, меню слева. Угол считается от того,
+                // где райдер остановился, поэтому композиция одна и та же, откуда бы он ни приехал.
+                let to = world.finish - rider;
+                let (gap, yaw) = (to.x.hypot(to.z), if to.x.hypot(to.z) > 0.5 { to.x.atan2(to.z) } else { world.spawn_yaw });
+                let away = 6.0 / self.side.sqrt();
+                let apart = 0.29 + 0.05 * (t * 0.09).sin();
+                let yaw = yaw - apart - (away * apart.sin() / gap.max(0.5)).min(1.0).asin();
+                let eye = raise(world, rider - Vec3::new(yaw.sin(), 0.0, yaw.cos()) * away + Vec3::Y * 1.2, 1.0);
+                let yaw = yaw + (0.38 * self.side).atan();
+                let down = (rider.y - 0.1 - eye.y) / away;
+                look(eye, eye + Vec3::new(yaw.sin(), down, yaw.cos()), 0.72)
             }
             Shot::Photo => {
                 let (eye, yaw, pitch) = &mut self.photo;
@@ -96,7 +117,8 @@ impl Director {
         if let Some(a) = self.from {
             let long = match self.shot {
                 Shot::Fire => 3.5,
-                Shot::Top => 1.0,
+                Shot::Top => 1.4,
+                Shot::Hero => 1.6,
                 Shot::Ride => 1.7,
                 Shot::Photo => 0.0,
             };
@@ -114,25 +136,124 @@ impl Director {
     }
 }
 
-/// Затемнение, под которым мир подменяется: тёмнеет, меняется, светлеет.
+/// Камера меню поверх езды: поворачивается ровно настолько, чтобы райдер вышел из-под списка вправо. `k` от 0 до 1.
+pub fn aside(c: Camera, rider: Vec3, aspect: f32, k: f32) -> Camera {
+    let to = rider - c.eye;
+    let half = (c.fov_y * 0.5).tan() * aspect;
+    let mut now = to.x.atan2(to.z) - c.dir.x.atan2(c.dir.z);
+    now -= (now / std::f32::consts::TAU).round() * std::f32::consts::TAU;
+    // Рост угла это поворот влево, поэтому райдер справа от середины имеет отрицательный угол.
+    let turn = (now + (0.5 * half).atan()).max(0.0) * k;
+    let q = Quat::from_rotation_y(turn);
+    Camera { dir: q * c.dir, up: q * c.up, ..c }
+}
+
+/// Короткий взгляд назад, когда сходит лавина: камера обходит райдера и возвращается. Райдером в это время
+/// по-прежнему управляют, а движение мыши сразу возвращает камеру.
+#[derive(Default)]
+pub struct Glance {
+    /// Время взгляда и насколько камера сейчас обошла райдера, 0..1.
+    t: Option<f32>,
+    turn: f32,
+    /// На что оглянулись: последнее известное место, чтобы возврат был плавным.
+    at: Vec3,
+}
+impl Glance {
+    const THERE: f32 = 0.45;
+    const HOLD: f32 = 0.6;
+    const BACK: f32 = 0.45;
+    pub fn start(&mut self, at: Vec3) {
+        (self.t, self.at) = (Some(0.0), at);
+    }
+    /// То, на что смотрим, движется.
+    pub fn follow(&mut self, at: Vec3) {
+        self.at = at;
+    }
+    pub fn stop(&mut self) {
+        *self = Self::default();
+    }
+    pub fn apply(&mut self, c: Camera, rider: Vec3, world: &World, look: f32, dt: f32) -> Camera {
+        if look > 0.004 {
+            self.t = None;
+        }
+        let want = self.t.map_or(0.0, |t| if t < Self::THERE + Self::HOLD { 1.0 } else { 0.0 });
+        self.t = self.t.map(|t| t + dt).filter(|t| *t < Self::THERE + Self::HOLD + Self::BACK);
+        let rate = dt / if want > 0.0 { Self::THERE } else { Self::BACK };
+        self.turn += (want - self.turn).clamp(-rate, rate);
+        if self.turn <= 0.0 {
+            return c;
+        }
+        // Не ровно на пол-оборота: райдер остаётся сбоку и не закрывает то, что за ним.
+        let k = smooth(self.turn);
+        let q = Quat::from_rotation_y(2.85 * k);
+        let mut eye = rider + q * (c.eye - rider);
+        // Преследователь бежит по следу: шаг в сторону, чтобы райдер его не закрывал.
+        let away = rider - self.at;
+        eye += Vec3::new(away.z, 0.0, -away.x).normalize_or_zero() * 1.5 * k;
+        // Ниже по склону камера опускается к снегу: вал встаёт над райдером, а не прячется за перегибом.
+        eye.y += (world.height(eye.x, eye.z) + 1.5 - eye.y) * k;
+        let eye = raise(world, eye, 0.7);
+        let to = (self.at - eye).normalize_or(q * c.dir) * 0.7 + (rider - eye).normalize_or(q * c.dir) * 0.3;
+        // Взгляд уходит с райдера только в конце разворота, иначе тот выпадает из кадра.
+        let dir = (q * c.dir).lerp(to, k * k * k).normalize_or(c.dir);
+        Camera { eye, dir, up: (q * c.up).lerp(Vec3::Y, k), ..c }
+    }
+}
+
+/// Дрожь земли: лавина, упавшая сосна, медведь рядом. `k` от 0 до 1.
+pub fn shake(c: Camera, k: f32, time: f32) -> Camera {
+    if k < 0.002 {
+        return c;
+    }
+    // Две несоизмеримые частоты на ось: дрожь не читается как качели.
+    let n = |a: f32, b: f32| 0.6 * (time * a).sin() + 0.4 * (time * b + 1.7).sin();
+    let k = k.min(1.0) * 0.009;
+    let right = c.dir.cross(c.up).normalize();
+    let q = Quat::from_axis_angle(right, k * n(71.0, 43.0)) * Quat::from_axis_angle(c.up, k * 0.8 * n(59.0, 37.0)) * Quat::from_axis_angle(c.dir, k * 0.7 * n(47.0, 29.0));
+    Camera { dir: (q * c.dir).normalize(), up: (q * c.up).normalize(), ..c }
+}
+
+/// Затемнение, под которым мир подменяется: темнеет, меняется, светлеет.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Swap {
+    /// Рядом с тем же местом.
     Respawn,
-    ToTop,
+    /// К контрольной точке: доля маршрута.
+    Return(f32),
+    /// Этот же спуск сначала.
+    Restart,
+    /// На старт, под главное меню.
+    Home,
+    Load(LevelId),
+    /// Другой герой на том же месте.
+    Hero,
+}
+impl Swap {
+    /// Смена спуска важнее перестановки на том же спуске.
+    fn weight(self) -> u8 {
+        matches!(self, Swap::Restart | Swap::Home | Swap::Load(_)) as u8
+    }
 }
 #[derive(Default)]
 pub struct Veil {
     swap: Option<Swap>,
     t: f32,
     level: f32,
+    /// Держать темноту: уровень ещё собирается.
+    pub hold: bool,
 }
 impl Veil {
     const OUT: f32 = 0.18;
     const HOLD: f32 = 0.06;
     const IN: f32 = 0.36;
     pub fn start(&mut self, s: Swap) {
-        if self.swap.is_none() {
-            (self.swap, self.t) = (Some(s), self.level * Self::OUT);
+        match self.swap {
+            None => (self.swap, self.t) = (Some(s), self.level * Self::OUT),
+            // «С начала», пока новый уровень ещё не открылся, это он сам и есть.
+            Some(Swap::Load(_)) if s == Swap::Restart => {}
+            // Игрок передумал, пока темнело: верно последнее решение.
+            Some(_) if s.weight() == 1 => self.swap = Some(s),
+            _ => {}
         }
     }
     pub fn busy(&self) -> bool {
@@ -148,6 +269,8 @@ impl Veil {
                 now = self.swap.take();
                 self.t = -Self::HOLD;
             }
+        } else if self.hold {
+            self.t = -Self::HOLD;
         } else if self.level > 0.0 {
             self.level = 1.0 - (self.t / Self::IN).clamp(0.0, 1.0);
         }
@@ -159,16 +282,40 @@ impl Veil {
 mod tests {
     use super::*;
     #[test]
+    fn veil_stays_dark_until_level_is_ready() {
+        let mut v = Veil::default();
+        v.start(Swap::Load(LevelId::Avalanche));
+        while v.update(0.01).1.is_none() {}
+        v.hold = true;
+        assert!((0..900).all(|_| v.update(0.01).0 == 1.0));
+        v.hold = false;
+        (0..60).for_each(|_| _ = v.update(0.01));
+        assert!(!v.busy());
+    }
+    #[test]
+    fn last_decision_wins_while_it_darkens() {
+        let after = |list: &[Swap]| {
+            let mut v = Veil::default();
+            list.iter().for_each(|s| v.start(*s));
+            (0..99).find_map(|_| v.update(0.01).1)
+        };
+        assert_eq!(after(&[Swap::Home, Swap::Restart]), Some(Swap::Restart), "из паузы в меню и сразу «Продолжить»");
+        assert_eq!(after(&[Swap::Restart, Swap::Home]), Some(Swap::Home));
+        let load = Swap::Load(LevelId::Village);
+        assert_eq!(after(&[load, Swap::Restart]), Some(load));
+        assert_eq!(after(&[Swap::Return(0.5), Swap::Hero]), Some(Swap::Return(0.5)));
+    }
+    #[test]
     fn veil_swaps_once_in_full_dark() {
         let mut v = Veil::default();
+        v.start(Swap::Home);
         v.start(Swap::Respawn);
-        v.start(Swap::ToTop);
         let mut swaps = 0;
         let mut secs = 0.0;
         while v.busy() && secs < 3.0 {
             let (dark, s) = v.update(1.0 / 120.0);
             if let Some(s) = s {
-                assert_eq!((s, dark), (Swap::Respawn, 1.0));
+                assert_eq!((s, dark), (Swap::Home, 1.0), "уйти в меню важнее, чем вернуться на трассу");
                 swaps += 1;
             }
             secs += 1.0 / 120.0;
@@ -176,5 +323,71 @@ mod tests {
         assert_eq!(swaps, 1);
         assert!((0.5..0.75).contains(&secs), "{secs}");
         assert_eq!(v.update(0.01), (0.0, None));
+    }
+}
+
+#[cfg(test)]
+mod menu_camera {
+    use super::*;
+    #[test]
+    fn glance_looks_back_and_returns() {
+        let world = world_flat();
+        let ahead = look(Vec3::new(0.0, 2.0, -5.0), Vec3::Y, 0.9);
+        let mut g = Glance::default();
+        g.start(Vec3::new(4.0, 6.0, -60.0));
+        let (mut back, mut secs) = (0.0, 0.0);
+        while g.t.is_some() || g.turn > 0.0 {
+            let c = g.apply(ahead, Vec3::Y, &world, 0.0, 0.01);
+            back += if c.dir.z < -0.7 { 0.01 } else { 0.0 };
+            secs += 0.01;
+        }
+        assert!((0.6..1.2).contains(&back) && (1.0..1.6).contains(&secs), "назад {back}, всего {secs}");
+        g.start(Vec3::new(4.0, 6.0, -60.0));
+        (0..50).for_each(|_| _ = g.apply(ahead, Vec3::Y, &world, 0.0, 0.01));
+        (0..50).for_each(|_| _ = g.apply(ahead, Vec3::Y, &world, 0.02, 0.01));
+        assert_eq!(g.apply(ahead, Vec3::Y, &world, 0.0, 0.01).dir, ahead.dir, "мышь прерывает");
+        assert_eq!(shake(ahead, 0.0, 3.0).dir, ahead.dir);
+        assert!((0..100).all(|i| shake(ahead, 1.0, i as f32 * 0.03).dir.angle_between(ahead.dir) < 0.02));
+    }
+    fn world_flat() -> World {
+        let grid = core3d::grid::Grid { w: 64, h: 64, cell: 1.0, origin: core3d::glam::Vec2::splat(-32.0), data: vec![0.0; 64 * 64] };
+        World {
+            near: grid,
+            surface: Default::default(),
+            far: Default::default(),
+            sun_horizon: Default::default(),
+            far_sun_horizon: Default::default(),
+            lamp_map: Default::default(),
+            trees: vec![],
+            props: vec![],
+            lamps: vec![],
+            garlands: vec![],
+            cables: vec![],
+            smoke: vec![],
+            colliders: vec![],
+            route: vec![],
+            landmarks: vec![],
+            spawn: Vec3::ZERO,
+            spawn_yaw: 0.0,
+            finish: Vec3::ZERO,
+        }
+    }
+    #[test]
+    fn rider_steps_out_from_under_the_menu() {
+        let ndc = |c: Camera, p: Vec3, aspect: f32| {
+            let (d, right) = (p - c.eye, c.dir.cross(c.up).normalize());
+            d.dot(right) / d.dot(c.dir) / ((c.fov_y * 0.5).tan() * aspect)
+        };
+        for yaw in [0.0f32, 1.4, 3.1, -2.9] {
+            let c = look(Vec3::ZERO, Vec3::new(yaw.sin(), 0.0, yaw.cos()), 0.9);
+            for off in [-0.3f32, 0.0, 0.2] {
+                let p = Vec3::new((yaw + off).sin(), 0.0, (yaw + off).cos()) * 5.0;
+                assert!((ndc(aside(c, p, 1.6, 1.0), p, 1.6) - 0.5).abs() < 1e-3, "{yaw} {off}");
+                assert!((ndc(aside(c, p, 1.6, 0.0), p, 1.6) - ndc(c, p, 1.6)).abs() < 1e-5);
+            }
+            // Уже справа: не трогать.
+            let p = Vec3::new((yaw - 0.55).sin(), 0.0, (yaw - 0.55).cos()) * 5.0;
+            assert!((aside(c, p, 1.6, 1.0).dir - c.dir).length() < 1e-5);
+        }
     }
 }

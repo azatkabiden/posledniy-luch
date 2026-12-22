@@ -10,3 +10,6 @@ glam.workspace = true
 
 [dev-dependencies]
 png.workspace = true
+world.workspace = true
+sim.workspace = true
+quest.workspace = true

@@ -62,8 +62,8 @@ inline float3 sky_base(constant Frame &f, float3 rd) {
     float3 anti = mix(f.mid.rgb, f.mid.rgb * float3(1.6, 1.25, 1.1), dusk);
     float3 c = mix(mix(anti, f.horizon.rgb, az), f.mid.rgb, smoothstep(0., mix(.17, .20, dusk), e));
     c = mix(c, f.zenith.rgb, smoothstep(.06, .62, e));
-    c += f.glow.rgb * pow(s, mix(14., 10., dusk)) * mix(.45, exp(-e * 9.), dusk);
-    c += float3(2.2, 1.0, .35) * pow(s, 120.) * saturate(f.sun_color.r * .15);
+    c += f.glow.rgb * pow(s, mix(14., 10., dusk)) * mix(.34, exp(-e * 9.), dusk);
+    c += float3(1.5, .62, .18) * pow(s, 160.) * saturate(f.sun_color.r * .15);
     return c;
 }
 // Цвет дымки в направлении взгляда.
@@ -74,7 +74,8 @@ inline float3 fog_color(constant Frame &f, float3 rd) {
 // Доля дымки на отрезке длиной t от глаза вдоль rd (экспонента по высоте).
 inline float fog_amount(constant Frame &f, float3 rd, float t) {
     const float k = .0021;
-    float y = rd.y * t * k;
+    // Ниже 900 м под глазом дымка уже не густеет: иначе с высокой вершины вся долина тонет в сплошной стене.
+    float y = max(rd.y * t * k, -1.9);
     float g = abs(y) > 1e-3 ? (1. - exp(-y)) / y : 1. - .5 * y;
     return 1. - exp(-f.fog.w * t * g);
 }

@@ -1,6 +1,7 @@
 //! Меши, которые рендеру дают снаружи, и их общий буфер на видеокарте.
 use core3d::{
-    mesh::{FLAG_ALPHA_TEST, MeshData, SkinnedMesh, Vertex},
+    level::{Rail, StageProp},
+    mesh::{FLAG_ALPHA_TEST, FLAG_GLASS, MeshData, SkinnedMesh, Vertex},
     scene::PropKind,
 };
 use gpu::{Buffer, Gpu, Texture, mtl::*, region};
@@ -56,24 +57,80 @@ pub struct RendererAssets {
     pub bulb: MeshData,
 }
 
+impl RendererAssets {
+    /// Добавить модели истории: `RendererAssets { .. }.with(StoryAssets { .. })`.
+    pub fn with(self, story: StoryAssets) -> Assets {
+        Assets { base: self, story }
+    }
+}
+
+/// Модели уровней истории. Чего нет, то просто не рисуется.
+#[derive(Default)]
+pub struct StoryAssets {
+    pub skier: SkinnedMesh,
+    pub skier_shadow: SkinnedMesh,
+    /// Скелет `BEAR_BIND`; карточки ворсинок с `FLAG_ALPHA_TEST` берут форму из атласа хвои.
+    pub bear: SkinnedMesh,
+    pub bear_shadow: SkinnedMesh,
+    /// [вид][уровень], начало координат на снегу.
+    pub stage: Vec<(StageProp, Vec<MeshData>)>,
+    /// Огонёк для сбора, начало координат в центре. Ореол рисует сам рендер.
+    pub light_orb: MeshData,
+    /// Меш перил в мировых координатах: рендер вызывает это сам при загрузке уровня. `RailKind::Edge` должен вернуть пустой.
+    pub rail: Option<fn(&Rail) -> MeshData>,
+}
+
+/// Полный набор. Свободному спуску хватает `RendererAssets`.
+#[derive(Default)]
+pub struct Assets {
+    pub base: RendererAssets,
+    pub story: StoryAssets,
+}
+impl From<RendererAssets> for Assets {
+    fn from(base: RendererAssets) -> Self {
+        base.with(StoryAssets::default())
+    }
+}
+
+/// Меш со скелетом на видеокарте.
+pub struct Skinned {
+    pub vertices: Buffer,
+    pub skin: Buffer,
+    pub indices: Buffer,
+    pub solid: Span,
+    pub alpha: Span,
+}
+impl Skinned {
+    pub fn new(gpu: &Gpu, m: &SkinnedMesh) -> Self {
+        let mut b = BankBuilder::default();
+        let r = b.add(&m.mesh);
+        Self { vertices: gpu.buffer(&b.vertices), skin: gpu.buffer(&m.skin), indices: gpu.buffer(&b.indices), solid: r.solid, alpha: r.alpha }
+    }
+    pub fn is_empty(&self) -> bool {
+        self.solid.count + self.alpha.count == 0
+    }
+}
+
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Span {
     pub first: usize,
     pub count: usize,
 }
 
-/// Одна модель в общем буфере: непрозрачные треугольники и карточки с альфа-тестом отдельно.
+/// Одна модель в общем буфере: непрозрачные треугольники, карточки с альфа-тестом и стекло отдельно.
 #[derive(Clone, Copy, Default, Debug)]
 pub struct MeshRef {
     pub solid: Span,
     pub alpha: Span,
+    /// Прозрачное стекло: рисуется последним, в тени и импостеры не попадает.
+    pub glass: Span,
     pub radius: f32,
     /// Центр по высоте.
     pub mid: f32,
 }
 impl MeshRef {
     pub fn triangles(&self) -> usize {
-        (self.solid.count + self.alpha.count) / 3
+        (self.solid.count + self.alpha.count + self.glass.count) / 3
     }
 }
 
@@ -86,12 +143,13 @@ impl BankBuilder {
     pub fn add(&mut self, m: &MeshData) -> MeshRef {
         let base = self.vertices.len() as u32;
         self.vertices.extend_from_slice(&m.vertices);
-        let mut spans = [Span::default(); 2];
+        let mut spans = [Span::default(); 3];
         for (k, span) in spans.iter_mut().enumerate() {
             span.first = self.indices.len();
             for t in m.indices.chunks_exact(3) {
-                let alpha = t.iter().any(|&i| m.vertices[i as usize].wind[3] & FLAG_ALPHA_TEST != 0);
-                if alpha == (k == 1) {
+                let flags = t.iter().fold(0, |a, &i| a | m.vertices[i as usize].wind[3]);
+                let class = if flags & FLAG_GLASS != 0 { 2 } else { (flags & FLAG_ALPHA_TEST != 0) as usize };
+                if class == k {
                     self.indices.extend(t.iter().map(|i| i + base));
                 }
             }
@@ -100,7 +158,7 @@ impl BankBuilder {
         let (a, b) = if m.vertices.is_empty() { Default::default() } else { m.bounds() };
         let mid = (a.y + b.y) * 0.5;
         let radius = m.vertices.iter().map(|v| (v.pos[0] * v.pos[0] + (v.pos[1] - mid).powi(2) + v.pos[2] * v.pos[2]).sqrt()).fold(0.0, f32::max);
-        MeshRef { solid: spans[0], alpha: spans[1], radius, mid }
+        MeshRef { solid: spans[0], alpha: spans[1], glass: spans[2], radius, mid }
     }
     pub fn finish(self, gpu: &Gpu) -> (Buffer, Buffer) {
         (gpu.buffer(&self.vertices), gpu.buffer(&self.indices))

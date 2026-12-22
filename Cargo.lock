@@ -32,6 +32,8 @@ dependencies = [
  "objc2-metal",
  "objc2-quartz-core",
  "png",
+ "quest",
+ "rayon",
  "sim",
  "ui",
  "world",
@@ -44,6 +46,9 @@ dependencies = [
  "core3d",
  "glam",
  "png",
+ "quest",
+ "sim",
+ "world",
 ]
 
 [[package]]
@@ -257,6 +262,7 @@ dependencies = [
  "core3d",
  "glam",
  "gpu",
+ "quest",
  "rayon",
 ]
 
@@ -510,6 +516,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "quest"
+version = "0.1.0"
+dependencies = [
+ "core3d",
+ "glam",
+ "png",
+ "sim",
+ "world",
+]
+
+[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -544,7 +561,13 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "core3d",
+ "fx",
+ "gfx",
  "glam",
+ "gpu",
+ "models",
+ "objc2",
+ "objc2-metal",
  "png",
  "world",
 ]
@@ -582,6 +605,7 @@ dependencies = [
  "objc2-foundation",
  "objc2-metal",
  "png",
+ "quest",
 ]
 
 [[package]]
@@ -598,6 +622,7 @@ dependencies = [
  "core3d",
  "glam",
  "rayon",
+ "sim",
 ]
 
 [[package]]

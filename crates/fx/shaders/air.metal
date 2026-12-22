@@ -20,15 +20,16 @@ vertex GrainV flake_vs(uint vid [[vertex_id]], constant Frame &f [[buffer(1)]], 
     }
     float4 cn = f.view_proj_nj * float4(p, 1); if (cn.w < .3) return o;
     float d = cn.w; float ppm = f.viewport.y * .5 / f.up.w; // пикселей на радиан
-    float rad = (a.kind ? .0020 + .0025 * r.w : .0030 + .0055 * r2.w * r2.w) + .0006 * d;
+    float rad = (a.kind ? .0020 + .0025 * r.w : .0022 + .0060 * pow(r2.w, 5.)) + .0005 * d;
     // Нерезкость вне плоскости райдера, как у объектива референса.
-    float fd = length(f.rider.xyz - f.eye.xyz); float coc = .013 * ppm * abs(1. / d - 1. / max(fd, 2.));
+    float fd = length(f.rider.xyz - f.eye.xyz); float coc = .0085 * ppm * abs(1. / d - 1. / max(fd, 2.));
     float rp = rad / d * ppm, R = max(sqrt(rp * rp + coc * coc), .75);
-    half2 m = motion_px(f, cn, pp); float2 st = float2(m) * min(.0035 / max(dt, 1e-4), 1.); float sl = length(st); st *= min(1., 1.3 * R / max(sl, 1e-3)); sl = min(sl, 1.3 * R); float hl = R + sl * .5;
-    float spread = rp / R; al *= max(spread * spread, .10 * spread) * (.35 * R / hl + .65 * sqrt(R / hl));
-    al *= .82 * (1. - smoothstep(.36, .5, max(abs(q.x), max(abs(q.y), abs(q.z))))) * smoothstep(.7, 2.0, d) * a.amount;
+    half2 m = motion_px(f, cn, pp); float2 st = float2(m) * min(.0035 / max(dt, 1e-4), 1.); float sl = length(st); sl = min(sl, (a.kind ? 1.3 : .55) * R); float hl = R + sl * .5;
+    float spread = rp / R; al *= max(spread * spread, .07 * spread) * (.35 * R / hl + .65 * sqrt(R / hl));
+    al *= .82 * (1. - smoothstep(.36, .5, max(abs(q.x), max(abs(q.y), abs(q.z))))) * smoothstep(.8, 2.6, d) * a.amount * (a.kind ? 1. : mix(1.15, .55, smoothstep(6., 34., d) * r.y)); // дальние тусклее и разной яркости
     if (al < .012) return o;
     float2 gh = ghost_px(f, p, m); float back = length(gh); capsule(o, vid, f.view_proj * float4(p, 1), back > .01 ? gh / back : float2(1, 0), hl, R, back, f);
+    o.shape = half4(half(r.x * 6.28), half(.45 * smoothstep(2., 4., rp)), half(a.kind ? 0. : mix(.35, 1., smoothstep(.8, 2.6, R))), 0.h);
     float3 e = p - f.eye.xyz; float dist = length(e); float3 rd = e / dist; float s = max(dot(rd, f.sun_dir.xyz), 0.);
     float vis = f.sun_color.r > .01 ? sun_visible(f, u, hz, p) : 0.;
     float tw = pow(.5 + .5 * sin(time * (3. + 9. * r2.x) + ph.y), 10.);
@@ -70,12 +71,14 @@ constant uint SMOKE_PUFFS = 26;
 vertex DustV smoke_vs(uint vid [[vertex_id]], constant Frame &f [[buffer(1)]], constant FxU &u [[buffer(3)]], constant float4 *src [[buffer(2)]], texture2d<float> hz [[texture(0)]]) {
     DustV o = {}; o.pos = DEAD; uint i = vid >> 2, ch = i / SMOKE_PUFFS, k = i % SMOKE_PUFFS; float3 b = src[ch].xyz; float hsh = src[ch].w;
     float T = 15. + 4. * hsh; float cyc = u.wind.w / T + float(k) / float(SMOKE_PUFFS) + hsh; float t = fract(cyc); float4 r = rnd4(uint(floor(cyc)) * 61u + i, 5u);
-    float y = 12. * pow(t, 1.12); float2 wd = u.wind.xz * .16;
-    float R = (.24 + .15 * y) * (.85 + .5 * r.x);
-    float3 c = b + float3(wd.x * .045 * y * y + .22 * sin(y * 1.1 + hsh * 6.) * min(1., y), y, wd.y * .045 * y * y + .18 * sin(y * .8 + hsh * 9.) * min(1., y));
+    float y = 12. * pow(t, 1.12); float2 wd = u.wind.xz + float2(.35, .15);
+    // Столб клонится всё сильнее, а порывы бегут по нему волной снизу вверх.
+    float2 wn = normalize(wd), lean = wd / (1. + .12 * length(wd)) * (.030 * y * y) + float2(-wn.y, wn.x) * .11 * y * sin(y * .42 - u.wind.w * .34 + hsh * 6.28) + wn * .09 * y * sin(y * .27 - u.wind.w * .21 + hsh * 4.);
+    float R = (.22 + .19 * y) * (.85 + .5 * r.x);
+    float3 c = b + float3(lean.x + .22 * sin(y * 1.1 + hsh * 6.) * min(1., y), y, lean.y + .18 * sin(y * .8 + hsh * 9.) * min(1., y));
     c.xz += (r.yz - .5) * .35 * R;
     float3 e = c - f.eye.xyz; float dist = length(e), z = dot(e, f.fwd.xyz); if (z < 1. || dist > 420.) return o; float3 rd = e / dist;
-    float al = .60 * smoothstep(0., .02, t) * pow(1. - t, 1.3) * smoothstep(1.5, 5., z) * (1. - smoothstep(280., 420., dist)); if (al < .004) return o;
+    float al = .46 * smoothstep(0., .02, t) * pow(1. - t, 1.3) * smoothstep(1.5, 5., z) * (1. - smoothstep(280., 420., dist)); if (al < .004) return o;
     float3 sx = normalize(cross(rd, f.up.xyz)), sy = cross(sx, rd); float an = r.w * 6.283 + (r.x - .5) * t * 4.; float2 ax = float2(cos(an), sin(an)); float2 q = corner(vid);
     float2 l = ax * q.x + float2(-ax.y, ax.x) * q.y; float3 w = c + (sx * l.x + sy * l.y) * R * 1.5; o.pos = f.view_proj * float4(w, 1);
     uint tile = uint(r.y * 15.99); float2 tuv = q * .5 + .5; tuv.y = 1. - tuv.y; o.uv = (float2(tile & 3u, tile >> 2) + clamp(tuv, .01, .99)) / 4.;
@@ -85,21 +88,24 @@ vertex DustV smoke_vs(uint vid [[vertex_id]], constant Frame &f [[buffer(1)]], c
     float vis = f.sun_color.r > .01 ? sun_visible(f, u, hz, c) : 0.;
     o.sun = half3(f.sun_color.rgb * sun_phase(f, rd) * vis * 1.25);
     // Снизу дым подсвечивают окна и фонари, выше он уходит в цвет сумерек.
-    float3 warm = float3(1., .50, .19) * f.misc.w * .20 * exp(-y * .33);
-    float3 am = cloud_ambient(f) * mix(1.3, 2.1, smoothstep(.55, .95, f.misc.x)); o.amb = half4(half3(am + warm * .5), half(al)); o.ambdn = half3(am * .4 + warm * 3.);
-    o.fog = half(fog_amount(f, rd, dist)); o.haze = half3(fog_color(f, rd)); o.motion = motion_px(f, f.view_proj_nj * float4(w, 1), w - float3(wd.x, .75, wd.y) * u.drift_prev.w); return o;
+    float3 warm = float3(1., .52, .22) * f.misc.w * (.90 * exp(-y * .50) + .16 * exp(-y * .16));
+    float3 am = cloud_ambient(f) * mix(1.3, 2.1, smoothstep(.55, .95, f.misc.x)); am = mix(am, float3(dot(am, float3(.3, .5, .2))) * float3(1.06, .98, .96), .55); /* дым сизый, не синий */
+    o.amb = half4(half3(am + warm * .5), half(al)); o.ambdn = half3(am * .4 + warm * 3.);
+    o.fog = half(fog_amount(f, rd, dist)); o.haze = half3(fog_color(f, rd)); o.motion = motion_px(f, f.view_proj_nj * float4(w, 1), w - float3(wd.x * .3, .75, wd.y * .3) * u.drift_prev.w); return o;
 }
 
 struct FireV { float4 pos [[position]]; float2 uv, nuv; float z; half4 c; float kind; };
 // Костёр: языки пламени и ореол жара. src: xyz основание, w зерно.
-constant uint FLAMES = 10;
+constant uint FLAMES = 10; // src.w размер; отрицательный: только вспышка света этой силы
 vertex FireV fire_vs(uint vid [[vertex_id]], constant Frame &f [[buffer(1)]], constant FxU &u [[buffer(3)]], constant float4 *src [[buffer(2)]]) {
     FireV o = {}; o.pos = DEAD; uint i = vid >> 2, ch = i / FLAMES, k = i % FLAMES; float3 b = src[ch].xyz; float time = u.wind.w; float4 r = rnd4(k, 3u + ch);
     float2 q = corner(vid); float3 rt = normalize(cross(f.fwd.xyz, float3(0, 1, 0))); float fl = .85 + .15 * sin(time * 9.3 + ch * 2.) * sin(time * 5.7) + .10 * sin(time * 23.);
+    float S = abs(src[ch].w); if (src[ch].w < 0. && k > 0u) return o;
     if (k == 0u) { // жар в воздухе
-        float3 c = b + float3(0, .45, 0), w = c + (rt * q.x + f.up.xyz * q.y) * 2.6; o.pos = f.view_proj * float4(w, 1); o.uv = q; o.z = dot(c - f.eye.xyz, f.fwd.xyz);
+        if (src[ch].w < 0.) { fl = S * 2.2; S = .55 + .5 * (1. - S); }
+        float3 c = b + float3(0, .45 * S, 0), w = c + (rt * q.x + f.up.xyz * q.y) * 2.6 * S; o.pos = f.view_proj * float4(w, 1); o.uv = q; o.z = dot(c - f.eye.xyz, f.fwd.xyz);
         o.c = half4(half3(float3(1., .40, .11) * .34 * fl), 0); o.kind = 0.; if (o.z < .4) o.pos = DEAD; return o; }
-    float an = float(k) * 2.399, ra = .24 * sqrt(float(k - 1u) / float(FLAMES - 1u)); float hgt = mix(.60, 1.20, r.x) * (1. - ra * 1.9) * (.9 + .16 * sin(time * (4. + 5. * r.y) + r.z * 6.)); float wdt = mix(.20, .33, r.y);
+    float an = float(k) * 2.399, ra = .24 * sqrt(float(k - 1u) / float(FLAMES - 1u)); float hgt = mix(.60, 1.20, r.x) * (1. - ra * 1.9) * (.9 + .16 * sin(time * (4. + 5. * r.y) + r.z * 6.)); float wdt = mix(.20, .33, r.y) * S; hgt *= S; ra *= S;
     float3 c = b + float3(cos(an) * ra, .02, sin(an) * ra); float2 lean = u.wind.xz * .035;
     float h01 = q.y * .5 + .5; float3 w = c + rt * q.x * wdt + float3(lean.x * h01 * h01, h01 * hgt, lean.y * h01 * h01); o.pos = f.view_proj * float4(w, 1); o.z = dot(w - f.eye.xyz, f.fwd.xyz); if (o.z < .3) o.pos = DEAD;
     o.uv = float2(q.x, h01); o.nuv = float2(q.x * .11 + r.z * 4., h01 * hgt * .20 - time * (.42 + .16 * r.w) + r.w); o.c = half4(half3(1.) * half(fl), 1); o.kind = 1.; return o;
@@ -117,14 +123,14 @@ fragment Out fire_fs(FireV v [[stage_in]], Geo g, texture2d<half> N [[texture(2)
     half a = smoothstep(0.h, .35h, d); o.color = half4(c * a * v.c.r, a * .60h); o.motion = half4(0, 0, 0, a * .60h); return o;
 }
 constant uint SPARKS = 36;
-inline float3 spark_at(float time, float T, float off, uint k, uint salt, float3 base, float3 wind, thread float &t, thread float4 &r) {
+inline float3 spark_at(float time, float T, float off, uint k, uint salt, float3 base, float S, float3 wind, thread float &t, thread float4 &r) {
     float cyc = time / T + off; t = fract(cyc); r = rnd4(uint(floor(cyc)) * 97u + k, 41u + salt); float s = t * T, an = r.x * 6.283;
-    float3 p = base + float3(cos(an), 0, sin(an)) * .16 * r.y + float3(0, .25, 0); p.y += s * (.9 + 1.3 * r.z) * (1. - .12 * s); float sw = .06 + .16 * s;
+    float3 p = base + (float3(cos(an), 0, sin(an)) * .16 * r.y + float3(0, .25, 0)) * S; p.y += s * (.9 + 1.3 * r.z) * (1. - .12 * s); float sw = .06 + .16 * s;
     p.x += sin(s * (3. + 4. * r.w) + r.x * 9.) * sw + wind.x * .10 * s * s; p.z += cos(s * (2.6 + 4. * r.y) + r.z * 9.) * sw + wind.z * .10 * s * s; return p;
 }
 vertex GrainV spark_vs(uint vid [[vertex_id]], constant Frame &f [[buffer(1)]], constant FxU &u [[buffer(3)]], constant float4 *src [[buffer(2)]]) {
-    GrainV o = {}; o.pos = DEAD; uint i = vid >> 2, ch = i / SPARKS, k = i % SPARKS; float4 h = rnd4(k, 31u + ch); float T = 1.1 + 1.9 * h.x;
-    float t, t0; float4 r, r0; float dt = u.drift_prev.w; float3 p = spark_at(u.wind.w, T, h.y, k, ch, src[ch].xyz, u.wind.xyz, t, r), pp = spark_at(u.wind.w - dt, T, h.y, k, ch, src[ch].xyz, u.wind.xyz, t0, r0); if (t0 > t) pp = p; if (r.w > .72) return o;
+    GrainV o = {}; o.pos = DEAD; uint i = vid >> 2, ch = i / SPARKS, k = i % SPARKS; float S = src[ch].w; if (S <= 0. || float(k) > S * 40.) return o; float4 h = rnd4(k, 31u + ch); float T = 1.1 + 1.9 * h.x;
+    float t, t0; float4 r, r0; float dt = u.drift_prev.w; float3 p = spark_at(u.wind.w, T, h.y, k, ch, src[ch].xyz, S, u.wind.xyz, t, r), pp = spark_at(u.wind.w - dt, T, h.y, k, ch, src[ch].xyz, S, u.wind.xyz, t0, r0); if (t0 > t) pp = p; if (r.w > .72) return o;
     float4 cn = f.view_proj_nj * float4(p, 1); if (cn.w < .3) return o; float ppm = f.viewport.y * .5 / f.up.w; float rp = (.0035 + .004 * r.x) * (1. - .6 * t) / cn.w * ppm, R = max(rp, .7);
     half2 m = motion_px(f, cn, pp); float2 st = float2(m) * min(.010 / max(dt, 1e-4), 1.2); float sl = length(st), hl = R + sl * .5; float al = min(1., rp * rp / (R * R)) * R / hl;
     float2 gh = ghost_px(f, p, m); float back = length(gh); capsule(o, vid, f.view_proj * float4(p, 1), back > .01 ? gh / back : float2(1, 0), hl, R, back, f);

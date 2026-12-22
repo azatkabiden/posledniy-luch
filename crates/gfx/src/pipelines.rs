@@ -1,4 +1,5 @@
 //! Сборка шейдеров и состояний конвейера. Всё собирается параллельно: это самая долгая часть запуска.
+use core3d::{actors::BEAR_BONES, rig::BONES};
 use gpu::{mtl::*, *};
 use objc2_foundation::NSString;
 use rayon::prelude::*;
@@ -29,6 +30,8 @@ pub enum Pass {
     Blend { add: bool, motion: bool },
     /// Полноэкранная дымка: сама читает и пишет цвет.
     Fog,
+    /// Читает уже нарисованный цвет прямо из тайла и пишет только его.
+    Glass,
     Shadow,
     Impostor,
     Horizon,
@@ -40,14 +43,14 @@ struct Spec {
     lib: usize,
     vs: &'static str,
     fs: Option<&'static str>,
-    consts: [bool; 5],
+    consts: [bool; 6],
     pass: Pass,
 }
 
 pub struct Libraries(pub Vec<Library>);
 
 pub fn libraries(gpu: &Gpu) -> Libraries {
-    Libraries(SOURCES.par_iter().map(|(n, s)| gpu.library(n, &format!("{SCENE}\n#line 1 \"{n}\"\n{s}"))).collect())
+    Libraries(SOURCES.par_iter().map(|(n, s)| gpu.library(n, &format!("constant int BONES = {BONES}, BEAR_BONES = {BEAR_BONES};\n{SCENE}\n#line 1 \"{n}\"\n{s}"))).collect())
 }
 
 pub fn specialized(lib: &Library, name: &str, consts: &[bool]) -> Function {
@@ -69,12 +72,12 @@ pub fn render(gpu: &Gpu, libs: &Libraries, lib: usize, vs: &str, fs: Option<&str
     }
     let ca = |i: usize| unsafe { d.colorAttachments().objectAtIndexedSubscript(i) };
     match pass {
-        Pass::Main | Pass::Blend { .. } | Pass::Fog => {
+        Pass::Main | Pass::Blend { .. } | Pass::Fog | Pass::Glass => {
             ca(0).setPixelFormat(targets::COLOR);
             ca(1).setPixelFormat(targets::MOTION);
             ca(2).setPixelFormat(targets::LINEAR_DEPTH);
             d.setDepthAttachmentPixelFormat(targets::DEPTH);
-            if pass == Pass::Fog {
+            if matches!(pass, Pass::Fog | Pass::Glass) {
                 ca(1).setWriteMask(MTLColorWriteMask::None);
                 ca(2).setWriteMask(MTLColorWriteMask::None);
             }
@@ -118,6 +121,10 @@ pub struct Pipelines {
     /// [карточки хвои][переход][свет]
     pub mesh: [[[RenderPso; 3]; 2]; 2],
     pub rider: [RenderPso; 3],
+    /// [карточки][свет]
+    pub bear: [[RenderPso; 3]; 2],
+    pub actor: [[RenderPso; 3]; 2],
+    pub rail: [RenderPso; 3],
     pub impostor: [[RenderPso; 3]; 2],
     pub fartree: [RenderPso; 2],
     pub bulb: RenderPso,
@@ -129,6 +136,13 @@ pub struct Pipelines {
     pub shadow: RenderPso,
     pub shadow_alpha: RenderPso,
     pub shadow_rider: RenderPso,
+    /// [альфа-тест]
+    pub shadow_bear: [RenderPso; 2],
+    pub shadow_rail: RenderPso,
+    pub shadow_actor: [RenderPso; 2],
+    pub orb: RenderPso,
+    /// Стекло неподвижных и подвижных предметов.
+    pub glass: [RenderPso; 2],
     /// [кадр из собственного апскейла]
     pub output: [RenderPso; 2],
     pub vol_scatter: ComputePso,
@@ -136,6 +150,7 @@ pub struct Pipelines {
     pub bloom_down: [ComputePso; 2],
     pub bloom_up: ComputePso,
     pub taa: ComputePso,
+    pub rays: [ComputePso; 2],
     pub ds_write: DepthState,
     pub ds_sky: DepthState,
     pub ds_fog: DepthState,
@@ -154,7 +169,7 @@ impl Pipelines {
     pub fn new(gpu: &Gpu, libs: &Libraries) -> Self {
         let mut s: Vec<Spec> = vec![];
         let mut add = |lib, vs, fs, consts: &[bool], pass| {
-            let mut c = [false; 5];
+            let mut c = [false; 6];
             c[..consts.len()].copy_from_slice(consts);
             s.push(Spec { lib, vs, fs, consts: c, pass });
         };
@@ -173,6 +188,17 @@ impl Pipelines {
         }
         for (sun, lamps) in LIGHTS {
             add(MESH, "rider_vs", Some("mesh_fs"), &[false, false, lamps, sun, true], Pass::Main);
+        }
+        for (vs, skin) in [("bear_vs", true), ("actor_vs", false)] {
+            for alpha in [false, true] {
+                for (sun, lamps) in LIGHTS {
+                    // Упавшая сосна у камеры тает так же, как стоящая.
+                    add(MESH, vs, Some("mesh_fs"), &[alpha, !skin, lamps, sun, skin, true], Pass::Main);
+                }
+            }
+        }
+        for (sun, lamps) in LIGHTS {
+            add(MESH, "rail_vs", Some("mesh_fs"), &[false, false, lamps, sun, false, false], Pass::Main);
         }
         for dither in [false, true] {
             for (sun, lamps) in LIGHTS {
@@ -195,6 +221,15 @@ impl Pipelines {
         add(MESH, "mesh_shadow_vs", None, &[false; 5], Pass::Shadow);
         add(MESH, "mesh_shadow_vs", Some("shadow_alpha_fs"), &[false; 5], Pass::Shadow);
         add(MESH, "rider_shadow_vs", None, &[false; 5], Pass::Shadow);
+        add(MESH, "bear_shadow_vs", None, &[false; 5], Pass::Shadow);
+        add(MESH, "bear_shadow_vs", Some("shadow_alpha_fs"), &[false; 5], Pass::Shadow);
+        add(MESH, "rail_shadow_vs", None, &[false; 5], Pass::Shadow);
+        add(MESH, "actor_shadow_vs", None, &[false; 5], Pass::Shadow);
+        add(MESH, "actor_shadow_vs", Some("shadow_alpha_fs"), &[false; 5], Pass::Shadow);
+        add(SKY, "orb_vs", Some("orb_fs"), &[false], Pass::Blend { add: true, motion: false });
+        for (vs, actor) in [("mesh_vs", false), ("actor_vs", true)] {
+            add(MESH, vs, Some("glass_fs"), &[false, false, false, true, false, actor], Pass::Glass);
+        }
         for own in [false, true] {
             add(POST, "full_vs", Some("final_fs"), &[own], Pass::Output);
         }
@@ -206,6 +241,7 @@ impl Pipelines {
         );
         let mut r = r.into_iter();
         let mut k = k.into_iter();
+        let rays = ["rays_near", "rays_far"].map(|name| gpu.compute(&libs.0[POST], name));
         let bloom_down = [false, true].map(|own| gpu.device.newComputePipelineStateWithFunction_error(&specialized(&libs.0[POST], "bloom_down", &[own])).unwrap());
         let mut n = || r.next().unwrap();
         let mut c = || k.next().unwrap();
@@ -214,6 +250,9 @@ impl Pipelines {
             far: [n(), n()],
             mesh: [[[n(), n(), n()], [n(), n(), n()]], [[n(), n(), n()], [n(), n(), n()]]],
             rider: [n(), n(), n()],
+            bear: [[n(), n(), n()], [n(), n(), n()]],
+            actor: [[n(), n(), n()], [n(), n(), n()]],
+            rail: [n(), n(), n()],
             impostor: [[n(), n(), n()], [n(), n(), n()]],
             fartree: [n(), n()],
             bulb: n(),
@@ -225,10 +264,16 @@ impl Pipelines {
             shadow: n(),
             shadow_alpha: n(),
             shadow_rider: n(),
+            shadow_bear: [n(), n()],
+            shadow_rail: n(),
+            shadow_actor: [n(), n()],
+            orb: n(),
+            glass: [n(), n()],
             output: [n(), n()],
             vol_scatter: c(),
             vol_integrate: c(),
             bloom_down,
+            rays,
             bloom_up: c(),
             taa: c(),
             ds_write: depth_state(gpu, MTLCompareFunction::Greater, true),

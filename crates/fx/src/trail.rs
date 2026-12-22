@@ -2,7 +2,7 @@
 use bytemuck::{Pod, Zeroable};
 use core3d::{
     atmosphere::smooth,
-    frame::FrameState,
+    frame::{BoardContact, FrameState},
     grid::Grid,
     rig::Bone,
 };
@@ -79,7 +79,7 @@ impl Stroke {
 fn xz(v: Vec3) -> Vec2 {
     Vec2::new(v.x, v.z)
 }
-fn pair(a: Vec3, b: Vec3) -> Vec4 {
+pub fn pair(a: Vec3, b: Vec3) -> Vec4 {
     Vec4::new(a.x, a.z, b.x, b.z)
 }
 fn mix(a: f32, b: f32, k: f32) -> f32 {
@@ -92,90 +92,126 @@ pub fn softness(powder: f32, groomed: f32) -> f32 {
 }
 
 const DRAGGED: [(Bone, f32); 6] = [(Bone::Pelvis, 0.17), (Bone::Head, 0.13), (Bone::HandF, 0.05), (Bone::HandB, 0.05), (Bone::BoardNose, 0.07), (Bone::BoardTail, 0.07)];
-pub const MAX_STROKES: usize = 8;
+pub const MAX_STROKES: usize = 32;
+
+/// Мазки одного кадра. Лишние отбрасываются.
+pub struct Strokes {
+    list: [Stroke; MAX_STROKES],
+    n: usize,
+}
+impl Strokes {
+    pub fn new() -> Self {
+        Self { list: [Stroke::zeroed(); MAX_STROKES], n: 0 }
+    }
+    pub fn clear(&mut self) {
+        self.n = 0;
+    }
+    pub fn push(&mut self, s: Stroke) {
+        if self.n < MAX_STROKES {
+            self.list[self.n] = s;
+            self.n += 1;
+        }
+    }
+    pub fn as_slice(&self) -> &[Stroke] {
+        &self.list[..self.n]
+    }
+}
 
 /// Помнит прошлый кадр и превращает контакт в мазки.
 #[derive(Default)]
 pub struct Pen {
-    foot: Option<(Vec4, Vec4)>,
+    foot: [Option<(Vec4, Vec4)>; 2],
     body: [Option<Vec2>; DRAGGED.len()],
 }
 impl Pen {
     /// Дальше этого доска за кадр не уезжает: значит, райдера переставили и соединять точки нельзя.
     const JUMP: f32 = 7.0;
 
-    pub fn strokes(&mut self, s: &FrameState, height: &Grid<f32>, out: &mut [Stroke; MAX_STROKES]) -> usize {
-        let mut n = 0;
-        let c = &s.contact;
-        let pw = softness(c.powder, c.groomed);
+    pub fn strokes(&mut self, s: &FrameState, second: Option<&BoardContact>, height: &Grid<f32>, out: &mut Strokes) {
         let board = s.pose.bones[Bone::Board as usize];
-        let (mid, fwd) = (board.w_axis.truncate(), board.z_axis.truncate().normalize_or(Vec3::Z));
+        match second {
+            None => {
+                self.edge(s, &s.contact, 0, (board.w_axis.truncate(), board.z_axis.truncate().normalize_or(Vec3::Z)), 1.0, out);
+                self.foot[1] = None;
+            }
+            // Лыжи: середина подошвы берётся из самого контакта, полоса втрое уже.
+            Some(right) => {
+                for (i, c) in [&s.contact, right].into_iter().enumerate() {
+                    self.edge(s, c, i, ((c.tail + c.nose) * 0.5, (c.nose - c.tail).normalize_or(Vec3::Z)), 0.36, out);
+                }
+            }
+        }
+        self.drag(s, height, out);
+    }
+    /// Колея одной доски или лыжи; `slim` её ширина относительно доски.
+    fn edge(&mut self, s: &FrameState, c: &BoardContact, i: usize, (mid, fwd): (Vec3, Vec3), slim: f32, out: &mut Strokes) {
+        let pw = softness(c.powder, c.groomed);
         if c.grounded && !s.tumbling {
             let tilt = smooth((c.edge.abs() - 0.06) / 0.40);
             let skid = smooth((c.skid.abs() - 0.5) / 3.5);
             let heel = Vec3::Y.cross(c.nose - c.tail).normalize_or_zero();
             let outward = heel * (c.edge * 12.0 + -c.skid * 0.3 * (1.0 - tilt)).clamp(-1.0, 1.0);
             // Плоская доска оставляет ленту на всю ширину, закантованная врезается одним краем.
-            let hw = mix(0.135, mix(0.040, 0.085, pw), tilt);
+            let hw = mix(0.135, mix(0.095, 0.085, pw), tilt) * slim;
             let k = tilt;
             let foot = |edge: Vec3, side: f32| (mid + fwd * side).lerp(edge + outward * hw * 0.7, k);
             let foot = pair(foot(c.tail, -0.60), foot(c.nose, 0.60));
             let edge = pair(c.tail, c.nose);
-            let (f0, e0) = match self.foot {
+            let (f0, e0) = match self.foot[i] {
                 Some((f, e)) if (f.xy() - foot.xy()).length() < Self::JUMP => (f, e),
                 _ => (foot, edge),
             };
             let load = c.load.clamp(0.0, 3.0);
             let press = (0.35 + 0.65 * load).min(1.6);
-            let depth = mix(0.007 + 0.014 * skid, c.depth.max(0.035), pw) * mix(1.0, press, 0.4);
-            let line = mix(0.016 + 0.020 * press, depth * 1.15, pw) * tilt * (1.0 - 0.85 * skid);
-            let berm = mix(0.007 + 0.020 * skid, 0.034 + 0.16 * depth + 0.025 * skid, pw) * press.min(1.25);
+            let depth = mix(0.018 + 0.040 * tilt.max(skid) + 0.012 * skid, c.depth.max(0.035), pw) * mix(1.0, press, 0.4);
+            let line = mix(0.046 + 0.024 * press, depth * 1.15, pw) * tilt * (1.0 - 0.85 * skid);
+            let berm = mix(0.012 + 0.022 * tilt.max(skid) + 0.010 * skid, 0.034 + 0.16 * depth + 0.025 * skid, pw) * press.min(1.25);
             let inner = berm * mix(0.75, 0.40, tilt.max(skid));
-            out[n] = Stroke {
+            out.push(Stroke {
                 foot: [f0, foot],
                 edge: [e0, edge],
                 cut: Vec4::new(hw, mix(0.03, 0.10, pw), depth.min(0.35), line.min(0.35)),
                 berm: Vec4::new(outward.x, outward.z, berm.min(0.12), inner),
-                look: Vec4::new(mix(0.035 + 0.045 * skid, 0.095 + 0.03 * skid, pw), mix(0.20 + 0.55 * skid, 1.0, pw), mix(0.15 + 0.7 * skid, 0.45 + 0.4 * skid, pw), 0.0),
-            };
-            n += 1;
+                look: Vec4::new(mix(0.045 + 0.040 * skid, 0.095 + 0.03 * skid, pw) * mix(0.6, 1.0, slim), mix(0.70 + 0.25 * skid, 1.0, pw), mix(0.50 + 0.35 * skid, 0.45 + 0.4 * skid, pw), 0.0),
+            });
             if c.impact > 0.8 {
                 let hit = (c.impact / 6.0).min(1.5);
                 let a = pair(mid, mid + fwd * 0.55);
-                let r = mix(0.16 + 0.05 * hit, 0.24 + 0.22 * hit, pw);
-                out[n] = Stroke {
+                let r = mix(0.16 + 0.05 * hit, 0.24 + 0.22 * hit, pw) * mix(0.5, 1.0, slim);
+                out.push(Stroke {
                     foot: [a; 2],
                     edge: [a; 2],
                     cut: Vec4::new(r, 0.12, mix(0.012 + 0.02 * hit, (depth + 0.12 * hit).min(0.33), pw), 0.0),
                     berm: Vec4::new(0.0, 0.0, mix(0.014, 0.045 + 0.035 * hit, pw), 0.0),
                     look: Vec4::new(mix(0.07, 0.15, pw), 1.0, 0.9, 1.0),
-                };
-                n += 1;
+                });
             }
-            self.foot = Some((foot, edge));
+            self.foot[i] = Some((foot, edge));
         } else {
-            self.foot = None;
+            self.foot[i] = None;
         }
+    }
+    /// Борозды от тела, которое кувыркается по снегу.
+    fn drag(&mut self, s: &FrameState, height: &Grid<f32>, out: &mut Strokes) {
+        let pw = softness(s.contact.powder, s.contact.groomed);
         for (i, (bone, r)) in DRAGGED.iter().enumerate() {
             let p = s.pose.pos(*bone);
             let touching = s.tumbling && p.y - height.bspline(xz(p)).0 < r + 0.14;
             let now = xz(p);
-            if touching && n < MAX_STROKES {
+            if touching {
                 let from = self.body[i].filter(|q| q.distance(now) < Self::JUMP).unwrap_or(now);
                 let (a, b) = (Vec4::new(from.x, from.y, from.x, from.y), Vec4::new(now.x, now.y, now.x, now.y));
                 let deep = mix(0.012, 0.05 + r * 0.6, pw);
-                out[n] = Stroke {
+                out.push(Stroke {
                     foot: [a, b],
                     edge: [a, b],
                     cut: Vec4::new(*r, 0.05 + r * 0.3, deep, 0.0),
                     berm: Vec4::new(0.0, 0.0, mix(0.018, 0.075, pw), 0.0),
                     look: Vec4::new(0.05 + r * 0.35, 1.0, 0.9, 0.0),
-                };
-                n += 1;
+                });
             }
             self.body[i] = touching.then_some(now);
         }
-        n
     }
 }
 
@@ -191,7 +227,7 @@ struct WindowU {
 pub struct Trail {
     pub maps: [Texture; 2],
     windows: [Window; 2],
-    pen: Pen,
+    pub pen: Pen,
     clear: gpu::ComputePso,
     stroke: gpu::ComputePso,
 }
@@ -210,10 +246,8 @@ impl Trail {
         self.windows.iter_mut().for_each(Window::invalidate);
         self.pen = Pen::default();
     }
-    pub fn encode(&mut self, e: &gpu::ComputeEncoder, s: &FrameState, height: &Grid<f32>) {
-        let mut strokes = [Stroke::zeroed(); MAX_STROKES];
-        let n = self.pen.strokes(s, height, &mut strokes);
-        let center = xz(s.pose.pos(Bone::Board));
+    pub fn encode(&mut self, e: &gpu::ComputeEncoder, center: Vec3, strokes: &[Stroke]) {
+        let center = xz(center);
         for (map, w) in self.maps.iter().zip(&mut self.windows) {
             let fresh = w.advance(center);
             unsafe { e.setTexture_atIndex(Some(map), 0) };
@@ -221,11 +255,11 @@ impl Trail {
                 e.setComputePipelineState(&self.clear);
                 fresh.iter().flatten().for_each(|r| Self::fill(e, w, r));
             }
-            if n > 0 {
+            if !strokes.is_empty() {
                 e.setComputePipelineState(&self.stroke);
             }
             let all = w.rect();
-            for k in &strokes[..n] {
+            for k in strokes {
                 let (lo, hi) = k.bounds();
                 let a = (lo / w.texel).floor().as_ivec2().max(all.org);
                 let b = (hi / w.texel).ceil().as_ivec2().min(all.org + all.size);
@@ -281,6 +315,7 @@ mod tests {
         let gpu = Gpu::new();
         let lib = gpu.library("trail", include_str!("../shaders/trail.metal"));
         let mut trail = Trail::new(&gpu, &lib);
+        let mut strokes = Strokes::new();
         let flat = Grid::filled(Vec2::ZERO, 1.0, 8, 8, 0.0f32);
         let axis = Quat::from_rotation_y(yaw) * Vec3::Z;
         let (mut z, mut i) = (3000.0f32, 0);
@@ -300,7 +335,9 @@ mod tests {
             };
             let cb = gpu.queue.commandBuffer().unwrap();
             let e = cb.computeCommandEncoder().unwrap();
-            trail.encode(&e, &s, &flat);
+            strokes.clear();
+            trail.pen.strokes(&s, None, &flat, &mut strokes);
+            trail.encode(&e, pos, strokes.as_slice());
             e.endEncoding();
             cb.commit();
             z += v * dt;

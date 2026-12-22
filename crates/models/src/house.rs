@@ -9,25 +9,25 @@ const LOG_ENDS: Material = Material::new(0.270, 0.148, 0.072, 0.8);
 
 /// Двускатная крыша: конёк вдоль Z.
 #[derive(Clone, Copy)]
-struct Roof {
-    ridge: f32,
+pub(crate) struct Roof {
+    pub ridge: f32,
     /// Тангенс уклона и вылеты за стены.
-    tan: f32,
-    ex: f32,
-    ez: f32,
+    pub tan: f32,
+    pub ex: f32,
+    pub ez: f32,
     /// Есть ли прогоны под фронтонным свесом: у открытого навеса их концы висели бы в воздухе.
-    purlins: bool,
+    pub purlins: bool,
 }
 impl Roof {
     /// Верх досок над точкой x.
-    fn y(&self, x: f32) -> f32 {
+    pub fn y(&self, x: f32) -> f32 {
         self.ridge - self.tan * x.abs()
     }
     /// Нормаль правого ската.
     fn n(&self) -> Vec2 {
         Vec2::new(self.tan, 1.0).normalize()
     }
-    fn boards(&self, k: &mut Kit, paint: crate::geo::Paint) {
+    pub fn boards(&self, k: &mut Kit, paint: crate::geo::Paint) {
         let n = self.n();
         let planks = k.pick(7, 1);
         for s in [-1.0f32, 1.0] {
@@ -64,7 +64,7 @@ impl Roof {
         }
     }
     /// Снежная шапка: толстая, с мягкой кромкой, языком свисает с карнизов.
-    fn snow(&self, k: &mut Kit, th: f32, holes: &[(Vec3, Vec3)], tris: (usize, usize)) {
+    pub fn snow(&self, k: &mut Kit, th: f32, holes: &[(Vec3, Vec3)], tris: (usize, usize)) {
         let n = self.n();
         let (rx, rz) = (0.17, 0.15);
         let f = |p: Vec3| {
@@ -92,7 +92,7 @@ impl Roof {
         let target = k.pick(tris.0, tris.1);
         k.g.solid(&f, lo, hi, cell, target, false, |_, _| SNOW);
     }
-    fn icicles(&self, k: &mut Kit, n: usize) {
+    pub fn icicles(&self, k: &mut Kit, n: usize) {
         for s in [-1.0f32, 1.0] {
             let (x, y) = (s * (self.ex - 0.02), self.y(self.ex) - 0.10);
             k.icicles(v(x, y, -self.ez + 0.1), v(x, y, self.ez - 0.1), n, 0.52);
@@ -100,22 +100,24 @@ impl Roof {
     }
 }
 
-struct Wall {
-    at: Vec3,
-    yaw: f32,
-    half: f32,
+pub(crate) struct Wall {
+    pub at: Vec3,
+    pub yaw: f32,
+    pub half: f32,
     /// Фронтон: стена продолжается до конька.
-    gable: bool,
-    opens: Vec<Open>,
+    pub gable: bool,
+    pub opens: Vec<Open>,
 }
 const PITCH: f32 = 0.30;
-fn walls(k: &mut Kit, list: &[Wall], rows: usize, roof: &Roof) {
+pub(crate) fn walls(k: &mut Kit, list: &[Wall], rows: usize, roof: &Roof) {
     for (i, w) in list.iter().enumerate() {
         k.g.at(turn(w.at, w.yaw));
         let base = if w.gable { 0.5 * PITCH } else { PITCH };
         for r in 0..rows {
             let y = base + r as f32 * PITCH;
-            k.course(y, w.half, 0.168, &w.opens, i as f32 * 17.3 + r as f32 * 1.37, 0.27, i == 0);
+            let course = |k: &mut Kit| k.course(y, w.half, 0.168, &w.opens, i as f32 * 17.3 + r as f32 * 1.37, 0.27, i == 0);
+            // Нижний венец виден и снизу, где сугроб отходит от стены.
+            if r == 0 { k.both(course) } else { course(k) }
         }
         if !w.gable {
             continue;
@@ -127,7 +129,7 @@ fn walls(k: &mut Kit, list: &[Wall], rows: usize, roof: &Roof) {
             if half < 0.25 {
                 break;
             }
-            k.course(y, half, 0.168, &w.opens, i as f32 * 17.3 + r as f32 * 1.37, 0.0, false);
+            k.both(|k| k.course(y, half, 0.168, &w.opens, i as f32 * 17.3 + r as f32 * 1.37, 0.0, false));
             r += 1;
         }
     }
@@ -158,7 +160,9 @@ fn chimney(k: &mut Kit, c: Vec2, r: f32, lo: f32, hi: f32) {
                 k.g.at(turn(v(c.x, y, c.y), a));
                 for (x0, x1, s) in [(0.0, split, 0.0), (split, 1.0, 1.0)] {
                     let seed = (i * 8 + side) as f32 * 2.3 + s;
-                    let (a, b) = (-r + 2.0 * r * x0 + 0.010, -r + 2.0 * r * x1 - 0.010);
+                    // У угла камень доходит до соседней грани: сбоку не видно пустоты.
+                    let end = |x: f32| (-r + 2.0 * r * x).clamp(-r * 0.93 - 0.022, r * 0.93 + 0.022);
+                    let (a, b) = (if x0 > 0.0 { end(x0) + 0.010 } else { end(x0) }, if x1 < 1.0 { end(x1) - 0.010 } else { end(x1) });
                     let paint = if hash1(seed) < 0.35 { STONE } else { crate::geo::Paint::new(Material::new(0.150, 0.092, 0.070, 0.9), Material::new(0.330, 0.215, 0.165, 0.9), v(6.0, 6.0, 6.0)) };
                     k.face(v((a + b) * 0.5, 0.0, -r * 0.93 - 0.004), v((b - a) * 0.5, h * 0.5 - 0.010, 0.022 + 0.018 * hash1(seed + 0.5)), paint.seed(seed));
                 }
@@ -782,7 +786,7 @@ pub fn station(lod: u8) -> MeshData {
         k.g.at(turn(v(x, 4.36, z), 0.0));
         let n = k.pick(10, 5);
         k.g.lathe(&[Vec2::new(0.17, 0.08), Vec2::new(0.05, 0.17), Vec2::new(0.0, 0.18)], n, Material::new(0.05, 0.10, 0.085, 0.45));
-        k.g.lathe(&[Vec2::new(0.0, 0.075), Vec2::new(0.165, 0.078)], n, Material::new(0.30, 0.24, 0.17, 0.5));
+        k.g.lathe(&[Vec2::new(0.0, 0.075), Vec2::new(0.17, 0.08)], n, Material::new(0.30, 0.24, 0.17, 0.5));
         k.ball(v(0.0, 0.035, 0.0), 0.055, 8, glow(Material::new(0.34, 0.18, 0.062, 0.4), 16.0));
         k.g.home();
     }

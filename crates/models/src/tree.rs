@@ -264,7 +264,7 @@ fn paw(g: &mut Geo, p: &Paw, depth: f32, lod: u8, small: bool) {
         m.snow = snow;
         let k = g.vert(q, n, &m);
         let vtx = &mut g.m.vertices[k as usize];
-        *vtx = vtx.with_uv(uv);
+        *vtx = vtx.with_uv(uv * NEEDLE_HALF);
         vtx.params[3] = unorm(ao * depth * mix(0.45, 1.0, u));
         vtx.wind = [0, unorm(u * u), 0, FLAG_ALPHA_TEST | FLAG_TWO_SIDED];
         k
@@ -320,7 +320,7 @@ fn paw(g: &mut Geo, p: &Paw, depth: f32, lod: u8, small: bool) {
             m.snow = 0.45;
             let k = g.vert(q, soft(Vec3::Y, q, p.root, 0.4), &m);
             let vtx = &mut g.m.vertices[k as usize];
-            *vtx = vtx.with_uv(Vec2::new(tu, tv));
+            *vtx = vtx.with_uv(Vec2::new(tu, tv) * NEEDLE_HALF);
             vtx.params[3] = unorm(0.8 * depth);
             vtx.wind = [0, unorm(0.5 + 0.5 * tu), 0, FLAG_ALPHA_TEST | FLAG_TWO_SIDED];
             k
@@ -393,10 +393,12 @@ fn dry_ring(g: &mut Geo, level: &[Paw], lod: u8) {
     g.m.vertices[from..].iter_mut().for_each(|v| v.wind = [0, 60, phase, 0]);
 }
 
+/// Хвоя занимает левую половину атласа, правая отдана прядям шерсти.
+const NEEDLE_HALF: Vec2 = Vec2::new(0.5, 1.0);
 /// Доля высоты атласа под бахрому; ниже лежит веточка целиком, её стебель на высоте `SPRAY_MID`.
 const FRINGE: f32 = 0.375;
 const SPRAY_MID: f32 = 0.697;
-/// Атлас хвои: RGBA8, линейный. rgb множитель к цвету вершины, a покрытие (порог 0.5).
+/// Атлас хвои и шерсти: RGBA8, линейный. rgb множитель к цвету вершины, a покрытие (порог 0.5).
 pub struct Atlas {
     pub w: u32,
     pub h: u32,
@@ -442,7 +444,69 @@ impl Canvas {
         }
     }
 }
-/// Хвоя: сверху бахрома, свисающая с края лапы, снизу веточка с боковыми побегами.
+impl Canvas {
+    /// Отрезок волоса с шириной на концах.
+    fn hair(&mut self, a: Vec2, b: Vec2, wa: f32, wb: f32, c: Vec3) {
+        let w = wa.max(wb) + 1.0;
+        let (lo, hi, n) = (a.min(b) - w, a.max(b) + w, self.n as f32);
+        for y in lo.y.max(0.0) as usize..=hi.y.clamp(0.0, n - 1.0) as usize {
+            for x in lo.x.max(0.0) as usize..=hi.x.clamp(0.0, n - 1.0) as usize {
+                let p = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+                let t = ((p - a).dot(b - a) / (b - a).length_squared().max(1e-6)).clamp(0.0, 1.0);
+                let k = (0.5 + mix(wa, wb, t) * 0.5 - p.distance(a.lerp(b, t))).clamp(0.0, 1.0);
+                if k > 0.0 {
+                    let q = &mut self.px[y * self.n + x];
+                    q[..3].iter_mut().zip(c.to_array()).for_each(|(e, v)| *e = mix(*e, v, k));
+                    q[3] = q[3].max(k);
+                }
+            }
+        }
+    }
+}
+/// Пряди шерсти: по четыре в двух рядах, корень сверху. Верхний ряд густой, нижний из редких остевых волос.
+pub const LOCKS: (usize, usize) = (4, 2);
+/// Прямоугольник пряди в атласе: (u0, v0, u1, v1).
+pub fn lock_uv(i: usize, wispy: bool) -> [f32; 4] {
+    let (w, h) = (0.5 / LOCKS.0 as f32, 1.0 / LOCKS.1 as f32);
+    let (u, v) = (0.5 + (i % LOCKS.0) as f32 * w, if wispy { h } else { 0.0 });
+    [u + 0.006, v + 0.004, u + w - 0.006, v + h - 0.004]
+}
+fn fur(n: usize) -> Vec<[f32; 4]> {
+    let mut c = Canvas { n, px: vec![[0.75, 0.75, 0.75, 0.0]; n * n] };
+    let mut r = Rng(1913);
+    let (w, h) = ((n / LOCKS.0) as f32, (n / LOCKS.1) as f32);
+    for row in 0..LOCKS.1 {
+        for col in 0..LOCKS.0 {
+            let o = Vec2::new(col as f32 * w, row as f32 * h);
+            // Прядь это несколько пучков, волосы каждого сходятся к своему кончику. У густой густота тает к концу
+            // без общего края, иначе карточка читалась бы листиком.
+            let tips: Vec<(f32, f32, f32)> = (0..if row == 0 { 8 } else { 4 }).map(|i| { let k = (i as f32 + 0.5) / if row == 0 { 8.0 } else { 4.0 }; (k + r.range(-0.05, 0.05), 0.5 + 0.72 * (k - 0.5) + r.range(-0.05, 0.05), if row == 0 { r.range(0.52, 0.985) } else { r.range(0.80, 0.985) }) }).collect();
+            // Пучки разной длины и чуть разного тона: одна карточка читается как несколько тонких прядок.
+            let tones: Vec<f32> = tips.iter().map(|_| r.range(0.74, 1.18)).collect();
+            let layers: &[(usize, f32, f32)] = if row == 0 { &[(90, 0.80, 0.62), (100, 1.0, 0.82), (90, 1.0, 1.04)] } else { &[(16, 0.80, 0.70), (24, 1.0, 1.04)] };
+            for &(count, reach, shade) in layers {
+                for _ in 0..count {
+                    let x = r.range(0.10, 0.90);
+                    let (t, own) = tips.iter().zip(&tones).min_by(|a, b| (a.0.0 - x).abs().total_cmp(&(b.0.0 - x).abs())).map(|(t, o)| (*t, *o)).unwrap();
+                    let pull = if row == 0 { r.range(0.40, 0.90) } else { r.range(0.45, 0.95) };
+                    let end = Vec2::new(mix(x, t.1, pull).clamp(0.06, 0.94), t.2 * reach * if row == 0 { r.range(0.50, 1.0) } else { r.range(0.80, 1.0) });
+                    let (a, bow) = (Vec2::new(x, 0.0), r.range(-0.05, 0.05));
+                    let tone = v(1.0, 0.985, 0.96) * shade * own * r.range(0.70, 1.22);
+                    let wide = r.range(1.3, 2.2) * n as f32 / 512.0;
+                    let at = |t: f32| { let p = a.lerp(end, t); Vec2::new((mix(a.x, end.x, t * t * (1.6 - 0.6 * t)) + bow * (t * std::f32::consts::PI).sin()).clamp(0.03, 0.97), p.y) * Vec2::new(w, h) + o };
+                    const K: usize = 7;
+                    for k in 0..K {
+                        let (t0, t1) = (k as f32 / K as f32, (k + 1) as f32 / K as f32);
+                        let thin = |t: f32| 1.0 - 0.72 * t * t;
+                        c.hair(at(t0), at(t1), wide * thin(t0), wide * thin(t1), tone * mix(0.90, 1.08, t0));
+                    }
+                }
+            }
+        }
+    }
+    c.px
+}
+/// Слева хвоя: сверху бахрома, свисающая с края лапы, снизу веточка с боковыми побегами. Справа шерсть.
 pub fn needle_atlas() -> Atlas {
     const N: usize = 512;
     let mut c = Canvas { n: N, px: vec![[0.55, 0.55, 0.55, 0.0]; N * N] };
@@ -508,42 +572,54 @@ pub fn needle_atlas() -> Atlas {
 
     // Мипы: цвет усредняется с весом альфы, затем альфа растягивается так, чтобы доля видимых
     // точек при пороге 0.5 осталась как в полном уровне. Иначе дальние ели «лысеют».
-    let split = |n: usize| (n as f32 * FRINGE).round() as usize;
-    let coverage = |px: &[[f32; 4]], n: usize, a: usize, b: usize, k: f32| px[a * n..b * n].iter().filter(|p| p[3] * k >= 0.5).count() as f32 / ((b - a) * n).max(1) as f32;
-    let want = [coverage(&c.px, N, 0, split(N), 1.0), coverage(&c.px, N, split(N), N, 1.0)];
-    let mut out = Atlas { w: N as u32, h: N as u32, mips: 0, rgba: Vec::new() };
-    let (mut n, mut px) = (N, c.px);
+    let right = fur(N);
+    let px: Vec<[f32; 4]> = (0..N).flat_map(|y| c.px[y * N..(y + 1) * N].iter().chain(&right[y * N..(y + 1) * N]).copied().collect::<Vec<_>>()).collect();
+    // Области со своим покрытием: столбцы и строки в долях стороны.
+    let zones = [(0.0f32, 1.0f32, 0.0f32, FRINGE), (0.0, 1.0, FRINGE, 1.0), (1.0, 2.0, 0.0, 0.5), (1.0, 2.0, 0.5, 1.0)];
+    let cells = |z: (f32, f32, f32, f32), n: usize| {
+        let q = move |k: f32| (n as f32 * k).round() as usize;
+        (q(z.2)..q(z.3)).flat_map(move |y| (q(z.0)..q(z.1)).map(move |x| y * 2 * n + x))
+    };
+    let coverage = |px: &[[f32; 4]], n: usize, z: (f32, f32, f32, f32), k: f32| cells(z, n).filter(|&i| px[i][3] * k >= 0.5).count() as f32 / cells(z, n).count().max(1) as f32;
+    let want = zones.map(|z| coverage(&px, N, z, 1.0));
+    let mut out = Atlas { w: 2 * N as u32, h: N as u32, mips: 0, rgba: Vec::new() };
+    let (mut n, mut px) = (N, px);
     loop {
         let mut lvl = px.clone();
         if out.mips > 0 && n >= 8 {
-            for (z, (a, b)) in [(0, split(n)), (split(n), n)].into_iter().enumerate() {
+            for (z, want) in zones.into_iter().zip(want) {
                 let (mut lo, mut hi) = (0.2f32, 8.0f32);
                 for _ in 0..18 {
                     let k = (lo + hi) * 0.5;
-                    if coverage(&px, n, a, b, k) < want[z] { lo = k } else { hi = k }
+                    if coverage(&px, n, z, k) < want { lo = k } else { hi = k }
                 }
-                lvl[a * n..b * n].iter_mut().for_each(|p| p[3] = (p[3] * hi).min(1.0));
+                cells(z, n).for_each(|i| lvl[i][3] = (lvl[i][3] * hi).min(1.0));
             }
         }
         out.rgba.extend(lvl.iter().flat_map(|p| p.map(unorm)));
         out.mips += 1;
+        let average = |q: &[[f32; 4]]| {
+            let w: f32 = q.iter().map(|p| p[3] + 1e-3).sum();
+            let mut o = [0.0; 4];
+            for p in q {
+                for c in 0..3 {
+                    o[c] += p[c] * (p[3] + 1e-3) / w;
+                }
+                o[3] += p[3] / q.len() as f32;
+            }
+            o
+        };
         if n == 1 {
+            // Последний уровень 1x1: атлас вдвое шире своей высоты.
+            out.rgba.extend(average(&px).map(unorm));
+            out.mips += 1;
             return out;
         }
         let m = n / 2;
-        px = (0..m * m)
+        px = (0..2 * m * m)
             .map(|i| {
-                let (x, y) = (i % m * 2, i / m * 2);
-                let q = [px[y * n + x], px[y * n + x + 1], px[(y + 1) * n + x], px[(y + 1) * n + x + 1]];
-                let w: f32 = q.iter().map(|p| p[3] + 1e-3).sum();
-                let mut o = [0.0; 4];
-                for p in q {
-                    for c in 0..3 {
-                        o[c] += p[c] * (p[3] + 1e-3) / w;
-                    }
-                    o[3] += p[3] / 4.0;
-                }
-                o
+                let (x, y, w) = (i % (2 * m) * 2, i / (2 * m) * 2, 2 * n);
+                average(&[px[y * w + x], px[y * w + x + 1], px[(y + 1) * w + x], px[(y + 1) * w + x + 1]])
             })
             .collect();
         n = m;

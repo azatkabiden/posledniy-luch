@@ -133,7 +133,7 @@ fn paint(rgb: &mut [u8], at: (usize, usize), w: &World, f: &FrameState) {
 fn main() {
     let a: Vec<f32> = std::env::args().skip(1).filter_map(|v| v.parse().ok()).collect();
     let (start, step) = (a.first().copied().unwrap_or(1.0), a.get(1).copied().unwrap_or(20.0));
-    let w = world::load(std::path::Path::new("cache"));
+    let w = world::load(&std::path::PathBuf::from(std::env::var_os("LUCH_ROOT").unwrap_or(".".into())).join("cache"));
     let (mut s, mut p) = (Sim::new(&w), Autopilot::new(&w));
     let mut rgb = vec![0u8; W * COLS * H * ROWS * 3];
     let dt = 1.0 / 60.0;

@@ -3,7 +3,7 @@ use crate::trail::softness;
 use bytemuck::{Pod, Zeroable};
 use core3d::{
     atmosphere::smooth,
-    frame::FrameState,
+    frame::{BoardContact, FrameState},
     grid::Grid,
     noise::Rng,
     rig::Bone,
@@ -30,6 +30,16 @@ pub struct Emitter {
     pub kind: u32,
 }
 
+/// Роли частиц (`Emitter::kind`), совпадают с particles.metal. 0 обычный снег доски.
+pub const BREATH: u32 = 1;
+pub const TREE: u32 = 2;
+pub const EVENT: u32 = 3;
+pub const CHIP: u32 = 4;
+pub const NEEDLE: u32 = 5;
+pub const SPARK: u32 = 6;
+pub const ICE: u32 = 7;
+pub const BARK: u32 = 8;
+
 /// Заявка на рождение частиц: сколько (дробно) и в какой пул.
 #[derive(Clone, Copy)]
 pub struct Burst {
@@ -38,7 +48,7 @@ pub struct Burst {
     pub dust: bool,
 }
 
-pub const MAX_BURSTS: usize = 24;
+pub const MAX_BURSTS: usize = 96;
 pub struct Bursts {
     pub list: [Burst; MAX_BURSTS],
     pub n: usize,
@@ -47,7 +57,7 @@ impl Bursts {
     pub fn new() -> Self {
         Self { list: [Burst { e: Emitter::zeroed(), count: 0.0, dust: false }; MAX_BURSTS], n: 0 }
     }
-    fn push(&mut self, dust: bool, count: f32, e: Emitter) {
+    pub fn push(&mut self, dust: bool, count: f32, e: Emitter) {
         if self.n < MAX_BURSTS && count > 0.0 {
             self.list[self.n] = Burst { e, count, dust };
             self.n += 1;
@@ -55,10 +65,10 @@ impl Bursts {
     }
 }
 
-fn mix(a: f32, b: f32, k: f32) -> f32 {
+pub fn mix(a: f32, b: f32, k: f32) -> f32 {
     a + (b - a) * k
 }
-fn line(a: (Vec3, Vec3), b: (Vec3, Vec3), bias: f32, jitter: f32) -> Emitter {
+pub fn line(a: (Vec3, Vec3), b: (Vec3, Vec3), bias: f32, jitter: f32) -> Emitter {
     Emitter { a0: a.0.extend(bias), b0: a.1.extend(jitter), a1: b.0.extend(0.0), b1: b.1.extend(0.0), ..Zeroable::zeroed() }
 }
 
@@ -72,7 +82,8 @@ struct Fall {
 }
 
 pub struct Spray {
-    prev: Option<(Vec3, Vec3)>,
+    /// Канты прошлого кадра: доска или левая и правая лыжи.
+    prev: [Option<(Vec3, Vec3)>; 2],
     trees: Vec<TreeInstance>,
     /// Начало каждой полосы по z в `trees`.
     rows: Vec<u32>,
@@ -92,33 +103,38 @@ impl Spray {
         let last = trees.last().map_or(0.0, |t| t.pos.z);
         let n = ((last - row_z) / ROW) as usize + 2;
         let rows = (0..=n).map(|i| trees.partition_point(|t| t.pos.z < row_z + i as f32 * ROW) as u32).collect();
-        Self { prev: None, trees, rows, row_z, falls: [None; 3], next_fall: 1.0, rng: Rng(0x51_0e), breath: 0.0 }
+        Self { prev: [None; 2], trees, rows, row_z, falls: [None; 3], next_fall: 1.0, rng: Rng(0x51_0e), breath: 0.0 }
     }
     pub fn reset(&mut self) {
-        self.prev = None;
+        self.prev = [None; 2];
         self.falls = [None; 3];
     }
 
-    pub fn emit(&mut self, s: &FrameState, height: &Grid<f32>, out: &mut Bursts) {
+    pub fn emit(&mut self, s: &FrameState, second: Option<&BoardContact>, height: &Grid<f32>, out: &mut Bursts) {
         let dt = s.dt.min(0.1);
         if dt <= 0.0 {
             return;
         }
-        self.board(s, height, dt, out);
+        // Лыжа уже доски и несёт половину веса: каждый веер вдвое жиже.
+        let share = if second.is_some() { 0.58 } else { 1.0 };
+        self.board(s, &s.contact, 0, share, height, dt, out);
+        match second {
+            Some(c) => self.board(s, c, 1, share, height, dt, out),
+            None => self.prev[1] = None,
+        }
         self.fallen(s, height, dt, out);
         self.shed(s, dt, out);
         self.breathe(s, dt, out);
     }
 
-    fn board(&mut self, s: &FrameState, height: &Grid<f32>, dt: f32, out: &mut Bursts) {
-        let c = &s.contact;
+    fn board(&mut self, s: &FrameState, c: &BoardContact, i: usize, share: f32, height: &Grid<f32>, dt: f32, out: &mut Bursts) {
         let now = (c.tail, c.nose);
         if !c.grounded || s.tumbling {
-            self.prev = None;
+            self.prev[i] = None;
             return;
         }
-        let was = self.prev.filter(|p| p.0.distance(now.0) < 7.0).unwrap_or(now);
-        self.prev = Some(now);
+        let was = self.prev[i].filter(|p| p.0.distance(now.0) < 7.0).unwrap_or(now);
+        self.prev[i] = Some(now);
         let up = height.normal(Vec2::new(c.tail.x, c.tail.z));
         let axis = (c.nose - c.tail).normalize_or(Vec3::Z);
         let heel = up.cross(axis).normalize_or(Vec3::X);
@@ -131,14 +147,15 @@ impl Spray {
         let bite = c.edge.abs().sin() * load;
         let pw = softness(c.powder, c.groomed);
         let deep = (c.depth / 0.18).clamp(0.0, 1.6) * pw;
-        let seed = (s.time * 1000.0) as u32;
+        let seed = (s.time * 1000.0) as u32 ^ (i as u32 * 0x9e5);
+        let wide = if share < 1.0 { 0.4 } else { 1.0 };
 
         // Сколько снега срезано (условные м/с потока): скид скребёт, карвинг режет, целина раздвигается.
-        let cut = (skid * (0.35 + 0.65 * load) + speed * bite * mix(0.12, 0.26, pw)) * mix(0.55, 1.0, pw);
-        let plough = speed * deep * 0.24;
+        let cut = share * (skid * (0.35 + 0.65 * load) + speed * bite * mix(0.12, 0.26, pw)) * mix(0.55, 1.0, pw);
+        let plough = share * speed * deep * 0.24;
         // Скорость выброса: снег отлетает от канта почти с той же скоростью, с какой кант его толкает.
         let throw = (0.62 * skid + 0.19 * speed * bite.min(1.6) + 0.05 * speed * deep).min(6.0) + 0.25;
-        let low = (8f32 + 8.0 * pw).to_radians();
+        let low = (6f32 + 10.0 * pw).to_radians();
         let high = (38f32 + 7.0 * smooth(skid / 8.0) + 10.0 * pw).to_radians();
         let v = s.velocity;
 
@@ -150,20 +167,20 @@ impl Spray {
             e.out = outward.extend(throw * mix(1.0, 0.78, smooth(skid / 9.0)));
             e.up = up.extend(0.0);
             e.angle = Vec4::new(low, high, mix(0.035, 0.05, pw), mix(0.10, 0.17, pw));
-            e.life = Vec4::new(mix(0.4, 0.6, pw), mix(1.0, 1.9, pw), mix(0.26, 0.62, pw) * work, mix(0.34, 0.42, pw));
+            e.life = Vec4::new(mix(0.55, 0.6, pw), mix(1.5, 1.9, pw), mix(0.46, 0.62, pw) * work, mix(0.34, 0.42, pw));
             e.seed = seed;
-            out.push(true, dt * (cut * mix(85.0, 100.0, pw)).min(mix(380.0, 600.0, pw)), e);
+            out.push(true, dt * (cut * mix(190.0, 100.0, pw)).min(mix(600.0, 600.0, pw)), e);
             // Крупинки: летят дальше и острее.
             e.base = (v * 0.50).extend(0.25 + 0.09 * throw);
             e.out.w = throw * 1.25;
-            e.angle = Vec4::new(low * 0.6, high * 1.05, 0.0008, mix(0.0040, 0.0065, pw));
+            e.angle = Vec4::new(low * 0.6, high * 1.05, 0.0008, mix(0.0055, 0.0075, pw));
             e.life = Vec4::new(0.7, 1.7, 0.9, 0.0);
             e.seed = seed ^ 0x5bd1;
             out.push(false, dt * (cut * mix(700.0, 2300.0, pw)).min(mix(5000.0, 16000.0, pw)), e);
         }
         if plough > 0.1 {
             // Целина расступается: шлейф за хвостом и две низкие волны из-под носа.
-            let tail = |p: (Vec3, Vec3)| (p.0 - heel * 0.13, p.0 + heel * 0.13);
+            let tail = |p: (Vec3, Vec3)| (p.0 - heel * 0.13 * wide, p.0 + heel * 0.13 * wide);
             let mut e = line(tail(was), tail(now), 1.0, 0.07);
             e.base = (v * 0.50).extend(0.55);
             e.out = (-axis * 0.55 + up).normalize().extend(0.8 + 0.055 * speed);
@@ -176,7 +193,7 @@ impl Spray {
             e.life = Vec4::new(0.6, 1.4, 0.9, 0.0);
             out.push(false, dt * (plough * 1300.0).min(5000.0), e);
             for sign in [-1.0f32, 1.0] {
-                let wave = |p: (Vec3, Vec3)| (p.0.lerp(p.1, 0.25) + heel * 0.12 * sign, p.1 + heel * 0.10 * sign);
+                let wave = |p: (Vec3, Vec3)| (p.0.lerp(p.1, 0.25) + heel * 0.12 * wide * sign, p.1 + heel * 0.10 * wide * sign);
                 let mut e = line(wave(was), wave(now), 0.7, 0.04);
                 e.base = (v * 0.62).extend(0.30);
                 e.out = (heel * sign).extend(0.7 + 0.075 * speed);
@@ -200,11 +217,11 @@ impl Spray {
             e.angle = Vec4::new(0.05, 0.80, 0.07, mix(0.13, 0.22, pw));
             e.life = Vec4::new(0.7, mix(1.3, 2.4, pw), mix(0.34, 0.60, pw), 0.75);
             e.seed = seed ^ 0xabc;
-            out.push(true, 150.0 * hit * mix(0.45, 1.0, pw), e);
+            out.push(true, 150.0 * share * hit * mix(0.45, 1.0, pw), e);
             e.out.w *= 1.35;
             e.angle = Vec4::new(0.3, 1.25, 0.0012, 0.009);
             e.life = Vec4::new(0.7, 1.6, 0.95, 0.0);
-            out.push(false, 3400.0 * hit * mix(0.5, 1.0, pw), e);
+            out.push(false, 3400.0 * share * hit * mix(0.5, 1.0, pw), e);
         }
     }
 
@@ -285,7 +302,7 @@ impl Spray {
             e.angle = Vec4::new(0.0, 0.4, 0.07, 0.20);
             e.life = Vec4::new(1.6, 3.4, 0.30, 0.22);
             e.seed = (s.time * 811.0) as u32;
-            e.kind = 2;
+            e.kind = TREE;
             out.push(true, dt * 70.0 * k, e);
             e.angle = Vec4::new(0.0, 0.4, 0.0012, 0.011);
             e.life = Vec4::new(1.4, 2.6, 0.9, 0.0);
@@ -328,7 +345,7 @@ impl Spray {
         e.angle = Vec4::new(0.0, 0.3, 0.025, 0.045);
         e.life = Vec4::new(0.9, 1.7, 0.16 * cold * (phase * std::f32::consts::PI).sin(), 0.16);
         e.seed = (s.time * 613.0) as u32;
-        e.kind = 1;
+        e.kind = BREATH;
         out.push(true, dt * 26.0, e);
     }
 }

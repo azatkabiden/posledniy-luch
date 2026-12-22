@@ -12,3 +12,9 @@ bytemuck.workspace = true
 [dev-dependencies]
 png.workspace = true
 world.workspace = true
+gpu.workspace = true
+gfx.workspace = true
+fx.workspace = true
+models.workspace = true
+objc2.workspace = true
+objc2-metal.workspace = true

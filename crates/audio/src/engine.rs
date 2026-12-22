@@ -4,9 +4,11 @@ use crate::hits::Hits;
 use crate::link::*;
 use crate::master::Master;
 use crate::music::Music;
+use crate::rail::Rail;
 use crate::reverb::Room;
 use crate::snow::Snow;
 use crate::village::Village;
+use crate::wild::Wild;
 use crate::wind::Wind;
 use std::sync::Arc;
 use std::sync::atomic::Ordering::*;
@@ -19,6 +21,8 @@ pub mod layer {
     pub const VILLAGE: u32 = 8;
     pub const MUSIC: u32 = 16;
     pub const ROOM: u32 = 32;
+    pub const WILD: u32 = 64;
+    pub const RAIL: u32 = 128;
     pub const ALL: u32 = !0;
 }
 
@@ -30,6 +34,8 @@ pub struct Engine {
     wind: Wind,
     hits: Hits,
     pub village: Village,
+    wild: Wild,
+    rail: Rail,
     pub music: Music,
     room: Room,
     pub master: Master,
@@ -37,6 +43,12 @@ pub struct Engine {
     g_fx: Glide,
     g_ui: Glide,
     g_all: Glide,
+    /// Тише рядом с лавиной и почти тишина, когда накрыло.
+    duck: Glide,
+    hush: Glide,
+    /// Вуаль на всём мире: провал в самой резкой полосе уха и мягкий верх.
+    veil: [[Svf; 2]; 2],
+    buried: f32,
     out: [Buf; 2],
     used: usize,
 }
@@ -51,6 +63,8 @@ impl Engine {
             wind: Wind::new(),
             hits: Hits::new(),
             village: Village::new(),
+            wild: Wild::new(),
+            rail: Rail::new(),
             music: Music::new(seed),
             room: Room::new(),
             master: Master::new(),
@@ -58,6 +72,10 @@ impl Engine {
             g_fx: Glide::new(0.0, 0.35, 0.16),
             g_ui: Glide::new(1.0, 0.05, 0.05),
             g_all: Glide::new(0.0, 0.10, 0.07),
+            duck: Glide::new(1.0, 0.9, 0.35),
+            hush: Glide::new(1.0, 0.55, 0.07),
+            veil: [[Svf::new(3900.0, 0.5), Svf::new(9000.0, 0.6)]; 2],
+            buried: 0.0,
             out: [[0.0; BLOCK]; 2],
             used: BLOCK,
         })
@@ -81,10 +99,29 @@ impl Engine {
         let sh = &self.shared;
         // SAFETY: движок живёт в единственном потоке звука, он же единственный читатель.
         let (ctl, paused) = unsafe {
+            let ctl = sh.ctl.read();
             while let Some(e) = sh.ring.pop() {
-                self.hits.event(e);
+                match e {
+                    Event::Cue(q) => {
+                        self.hits.chime(q, self.music.now, self.music.grid(0.5));
+                        if q == Cue::Caught {
+                            // Под снегом не слышно ничего, медведь отпускает быстрее.
+                            self.buried = if ctl.slide > 0.0 { 2.6 } else { 1.3 };
+                        }
+                        self.music.cue(q);
+                    }
+                    Event::Rail { on, kind, s } => {
+                        self.rail.touch(on, kind, ctl.rail_len, s);
+                        self.hits.event(e);
+                        self.music.touch(on);
+                    }
+                    _ => {
+                        self.hits.event(e);
+                        self.wild.event(e);
+                    }
+                }
             }
-            (sh.ctl.read(), sh.paused.load(Relaxed))
+            (ctl, sh.paused.load(Relaxed))
         };
         self.ctl = ctl;
         let quit = sh.quit.load(Relaxed);
@@ -109,13 +146,41 @@ impl Engine {
                 self.village.run(c, self.music.tonic, [&mut l, &mut r], [&mut sl, &mut sr]);
             }
         }
+        self.buried -= DT;
+        let hush = self.hush.to(if self.buried > 0.0 { 0.0 } else { 1.0 });
+        // Всё негромкое тонет под лавиной; сама она и удары остаются.
+        let mask = self.wild.slide.mask;
+        let duck = self.duck.to(1.0 - 0.62 * mask.min(1.0));
+        if !g_fx.silent() {
+            for b in [&mut l, &mut r, &mut sl, &mut sr] {
+                for (i, v) in b.iter_mut().enumerate() {
+                    *v *= duck.at(i);
+                }
+            }
+            if on(layer::WILD) {
+                self.wild.run(c, [&mut l, &mut r], [&mut sl, &mut sr]);
+            }
+            if on(layer::RAIL) {
+                self.rail.run(c, [&mut l, &mut r], [&mut sl, &mut sr]);
+            }
+            for b in [&mut l, &mut r, &mut sl, &mut sr] {
+                for (i, v) in b.iter_mut().enumerate() {
+                    *v *= hush.at(i);
+                }
+            }
+        }
         if on(layer::HITS) {
             self.hits.run(c, [&mut l, &mut r], [&mut sl, &mut sr], &mut ui);
         }
         if on(layer::ROOM) {
             self.room.run([&sl, &sr], [&mut l, &mut r], c.forest, c.village);
         }
-        let g_music = self.g_music.to(if on(layer::MUSIC) { sh.volume(1) } else { 0.0 });
+        for (b, [dip, top]) in [&mut l, &mut r].into_iter().zip(&mut self.veil) {
+            for v in b.iter_mut() {
+                *v = top.lp(dip.bell(*v, 0.55));
+            }
+        }
+        let g_music = self.g_music.to(if on(layer::MUSIC) { sh.volume(1) * (1.0 - 0.22 * mask.min(1.0)) } else { 0.0 });
         let g_ui = self.g_ui.to(sh.volume(2));
         let g_all = self.g_all.to(if quit { 0.0 } else { sh.volume(0) });
         for i in 0..BLOCK {

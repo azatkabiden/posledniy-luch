@@ -104,3 +104,15 @@ pub fn soft_cap(x: f32, from: f32, to: f32) -> f32 {
     let r = to - from;
     if (x - from) * r <= 0.0 { x } else { from + r * (1.0 - (-(x - from) / r).exp()) }
 }
+
+/// Ближайшие точки двух отрезков.
+pub fn nearest(a: Vec3, b: Vec3, c: Vec3, d: Vec3) -> (Vec3, Vec3) {
+    let (u, v, w) = (b - a, d - c, a - c);
+    let (uu, uv, vv) = (u.length_squared().max(1e-9), u.dot(v), v.length_squared().max(1e-9));
+    let (uw, vw) = (u.dot(w), v.dot(w));
+    let det = uu * vv - uv * uv;
+    let s = if det > 1e-7 { ((uv * vw - vv * uw) / det).clamp(0.0, 1.0) } else { 0.5 };
+    let t = ((uv * s + vw) / vv).clamp(0.0, 1.0);
+    let s = ((uv * t - uw) / uu).clamp(0.0, 1.0);
+    (a + u * s, c + v * t)
+}

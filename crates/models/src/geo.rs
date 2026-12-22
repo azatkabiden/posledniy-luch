@@ -1,7 +1,7 @@
 //! Сборка моделей из простых тел: доски, брёвна, трубки, точёные детали, снежные подушки из полей.
 use crate::mesher::{Raw, gradient, optimize, polygonize, simplify};
 use core3d::{
-    mesh::{FLAG_ALPHA_TEST, Material, MeshData, Vertex, unorm},
+    mesh::{FLAG_ALPHA_TEST, FLAG_GLASS, FLAG_TWO_SIDED, Material, MeshData, Vertex, unorm},
     noise::{hu, noise3},
 };
 use glam::{Affine3A, Vec2, Vec3};
@@ -64,6 +64,12 @@ impl Geo {
     pub fn at(&mut self, x: Affine3A) -> &mut Self {
         self.x = x;
         self
+    }
+    /// Тонкий лист без толщины (ткань, жесть): виден с обеих сторон.
+    pub fn both(&mut self, f: impl FnOnce(&mut Self)) {
+        let from = self.m.vertices.len();
+        f(self);
+        self.m.vertices[from..].iter_mut().for_each(|q| q.wind[3] |= FLAG_TWO_SIDED);
     }
     pub fn home(&mut self) -> &mut Self {
         self.at(Affine3A::IDENTITY)
@@ -327,6 +333,11 @@ impl Geo {
                 self.vert(p, n, &mat(p, n))
             });
             self.m.indices.extend(ids);
+            // На остром гребне упрощение изредка складывает грань изнанкой наружу: её видно с обеих сторон.
+            let near = t.iter().flat_map(|&i| &at[i as usize]).filter(|&&o| o != k && unit[o].dot(unit[k]) < -0.2 && raw.t[o].iter().filter(|i| t.contains(i)).count() == 2);
+            if near.count() >= 4 {
+                ids.iter().for_each(|&i| self.m.vertices[i as usize].wind[3] |= FLAG_TWO_SIDED);
+            }
         }
     }
     /// Сосулька: чуть кривой конус вниз.
@@ -354,7 +365,7 @@ pub fn smooth_normals(p: &[Vec3], t: &[[u32; 3]]) -> Vec<Vec3> {
     p.iter().map(|&q| at.get(&key(q)).copied().unwrap_or(Vec3::Y).normalize_or(Vec3::Y)).collect()
 }
 
-/// Привести сетку к виду для рендера: слить одинаковые вершины, непрозрачное вперёд, карточки с альфой в конец,
+/// Привести сетку к виду для рендера: слить одинаковые вершины, непрозрачное вперёд, за ним карточки с альфой, стекло последним,
 /// в каждой части порядок под кеш вершин.
 pub fn finish(m: &mut MeshData) {
     finish_with(m, &mut Vec::<u8>::new());
@@ -364,8 +375,8 @@ pub fn finish_with<T: Copy>(m: &mut MeshData, extra: &mut Vec<T>) {
     let map: Vec<u32> = m.vertices.iter().enumerate().map(|(i, v)| *seen.entry(bytemuck::cast(*v)).or_insert(i as u32)).collect();
     m.indices.iter_mut().for_each(|i| *i = map[*i as usize]);
     let tris: Vec<[u32; 3]> = m.indices.as_chunks::<3>().0.iter().copied().filter(|t| t[0] != t[1] && t[1] != t[2] && t[0] != t[2]).collect();
-    let alpha = |t: &[u32; 3]| m.vertices[t[0] as usize].wind[3] & FLAG_ALPHA_TEST != 0;
-    let mut parts: [Vec<u32>; 2] = [tris.iter().filter(|t| !alpha(t)).flatten().copied().collect(), tris.iter().filter(|t| alpha(t)).flatten().copied().collect()];
+    let class = |t: &[u32; 3]| { let f = m.vertices[t[0] as usize].wind[3]; if f & FLAG_GLASS != 0 { 2 } else { (f & FLAG_ALPHA_TEST != 0) as usize } };
+    let mut parts: [Vec<u32>; 3] = [0, 1, 2].map(|k| tris.iter().filter(|t| class(t) == k).flatten().copied().collect());
     let (old, old_extra) = (std::mem::take(&mut m.vertices), std::mem::take(extra));
     m.indices.clear();
     for part in &mut parts {
@@ -447,7 +458,7 @@ impl Bvh {
 /// `reach` дальность лучей, `ground` учитывать ли снег на y = 0, `rays` число лучей.
 pub fn bake_ao(m: &mut MeshData, reach: f32, ground: bool, rays: usize, floor: f32) {
     let vs = &m.vertices;
-    let tris: Vec<[Vec3; 3]> = m.indices.as_chunks::<3>().0.iter().filter(|t| vs[t[0] as usize].wind[3] & FLAG_ALPHA_TEST == 0).map(|t| t.map(|i| Vec3::from(vs[i as usize].pos))).collect();
+    let tris: Vec<[Vec3; 3]> = m.indices.as_chunks::<3>().0.iter().filter(|t| vs[t[0] as usize].wind[3] & (FLAG_ALPHA_TEST | FLAG_GLASS) == 0).map(|t| t.map(|i| Vec3::from(vs[i as usize].pos))).collect();
     if tris.is_empty() {
         return;
     }
@@ -474,4 +485,41 @@ pub fn bake_ao(m: &mut MeshData, reach: f32, ground: bool, rays: usize, floor: f
         let ao = floor + (1.0 - floor) * open / rays as f32;
         v.params[3] = unorm(ao * v.params[3] as f32 / 255.0);
     });
+}
+
+/// Непрозрачные грани, чья изнанка видна снаружи: (середина, площадь, доля видимого неба с лица и с изнанки, материал).
+/// `ground`: лучи ниже снега (y = 0) не считаются.
+#[cfg(test)]
+pub fn open_backs(m: &MeshData, ground: bool) -> Vec<(Vec3, f32, f32, f32, [u8; 4])> {
+    let p = |i: u32| Vec3::from(m.vertices[i as usize].pos);
+    let solid: Vec<&[u32; 3]> = m.indices.as_chunks::<3>().0.iter().filter(|t| m.vertices[t[0] as usize].wind[3] == 0).collect();
+    let bvh = Bvh::new(m.indices.as_chunks::<3>().0.iter().filter(|t| m.vertices[t[0] as usize].wind[3] & (FLAG_ALPHA_TEST | FLAG_GLASS) == 0).map(|t| t.map(p)).collect());
+    let (lo, hi) = m.bounds();
+    let far = (hi - lo).length() * 2.0;
+    let seen = |a: Vec3, n: Vec3| {
+        let (t, b) = n.any_orthonormal_pair();
+        (0..48)
+            .filter(|&i| {
+                let (u, a2) = ((i as f32 + 0.5) / 48.0, i as f32 * 2.399_963);
+                let (r, z) = (u.sqrt(), (1.0 - u).sqrt());
+                let d = t * r * a2.cos() + b * r * a2.sin() + n * z;
+                let reach = if ground && d.y < 0.0 { return false } else { far };
+                bvh.hit(a + n * 1e-4, d, reach) >= reach
+            })
+            .count() as f32
+            / 48.0
+    };
+    solid
+        .par_iter()
+        .filter_map(|t| {
+            let [a, b, c] = t.map(p);
+            let n = (b - a).cross(c - a);
+            let (mid, area, n) = ((a + b + c) / 3.0, n.length() * 0.5, n.normalize_or_zero());
+            if area < 1e-7 || (ground && mid.y < 0.03) {
+                return None;
+            }
+            let back = seen(mid, -n);
+            (back > 0.0).then(|| (mid, area, seen(mid, n), back, m.vertices[t[0] as usize].albedo))
+        })
+        .collect()
 }

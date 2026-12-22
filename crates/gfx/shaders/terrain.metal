@@ -23,7 +23,7 @@ vertex TV terrain_vs(uint vid [[vertex_id]], uint iid [[instance_id]], constant 
     p -= fract(g * .5) * 2. * n.z * k;
     TV o; float3 h; o.near_edge = 1.;
     if (FAR) {
-        h = bspline(hf, s.far_grid, p);
+        h = bspline(hf, s.far_grid, p) * s.far_range.y; h.x += s.far_range.x;
         // Под играбельной горой дальняя сетка опущена, чтобы не проступать сквозь неё.
         float2 lo = s.near_grid.xy, hi = lo + (s.near_size.xy - 1.) * s.near_grid.w, e = min(p - lo, hi - p);
         float in_ = min(e.x, e.y); h.x -= .6 * smoothstep(2., 12., in_) + 14. * smoothstep(30., 90., in_);
@@ -114,12 +114,17 @@ fragment GOut terrain_fs(TV in [[stage_in]], constant Frame &f [[buffer(1)]], co
         float3 n = normalize(float3(-g.x, 1., -g.y));
         float nz = m.noise.sample(s_two, p.xz * .0016, bias(mb)).r, nz2 = m.noise.sample(s_two, p.zx * .0075, bias(mb)).r;
         float rk = smoothstep(.70, .55, n.y + .20 * (nz - .5) + .16 * (nz2 - .5));
+        if (rk > .01) {
+            // На стене снег держится на полках (узор в проекции сбоку, вытянут вдоль слоёв) и в кулуарах, где рельеф вогнут.
+            float side = dot(p.xz, float2(.8, .6)); float sh = m.noise.sample(s_two, float2(side * .0021 + p.y * .0011, p.y * .0050 - side * .0007), bias(mb)).r, sh2 = m.noise.sample(s_two, float2(side * .0105 - p.y * .003, p.y * .0170 + side * .002), bias(mb)).r;
+            float hold = smoothstep(.44, .60, sh * .55 + sh2 * .45 + (.50 - d1.b) * .80 + (.45 - d2.b) * .45) * smoothstep(.16, .40, n.y); rk *= 1. - .92 * hold;
+        }
         Surf u; u.albedo = float3(.9, .925, .96); u.sss = .35 * (1. - rk); u.rough = .62; u.sheen = 0.; u.ao = 1.; u.emissive = 0.; u.snow = 1. - rk;
         if (rk > .01) u.albedo = mix(u.albedo, rock_albedo(m, p * .12, mb), rk);
         // Лес: рядом его рисуют карточки деревьев, вдали он переходит в тон склона с узором крон.
-        float cov = m.cover.sample(s_cl, uv).r * smoothstep(900., 2100., t);
+        float cov = m.cover.sample(s_cl, half_uv(s.far_grid, s.far_half, p.xz)).r * smoothstep(900., 2100., t);
         if (cov > .01) {
-            float2 c = p.xz / 13.; float4 h = hash24(c); float fw = max(length(fwidth(c)), 1e-3);
+            float2 c = p.xz / 13. + float2(nz, nz2) * 11.; float4 h = hash24(c); float fw = max(length(fwidth(c)), 1e-3);
             float dotp = smoothstep(.55, .18, length((fract(c) - .5 - (h.yz - .5) * .4) * float2(1., .55)));
             float tr = mix(step(h.x, cov) * dotp, cov * .62, saturate(fw * 1.3 - .25));
             u.albedo = mix(u.albedo, float3(.075, .085, .10), tr * .92); u.sss *= 1. - tr;
@@ -134,18 +139,19 @@ fragment GOut terrain_fs(TV in [[stage_in]], constant Frame &f [[buffer(1)]], co
         float nl = max((dot(n, normalize(float3(f.sun_dir.x, .10, f.sun_dir.z))) + .25) / 1.25, 0.);
         rad += u.albedo * s.alpen.rgb * nl * smoothstep(-.02, .03, f.sun_dir.w + lift - max(fh, -.02)) * smoothstep(250., 1000., alt);
     } else {
-        float2 uv = grid_uv(s.near_grid, s.near_size, p.xz);
-        float2 g = mix(in.grad, m.near_grad.sample(s_cl, uv, bias(mb)).rg, smoothstep(12., 30., t));
+        float2 uv = half_uv(s.near_grid, s.near_half, p.xz);
+        float2 g = mix(in.grad, m.near_grad.sample(s_cl, uv, bias(mb)).rg, smoothstep(16., 40., t));
         float4 sf = m.surface.sample(s_cl, uv);
         float groomed = smoothstep(.25, .75, sf.r), rock = sf.b, sky = sf.a;
         float nyb = rsqrt(1. + dot(g, g));
         // Микрорельеф: два поворота одной плитки с несоизмеримыми масштабами и маской, повтор не читается.
         float2 a1 = float2x2(float2(.9, -.42), float2(.42, .9)) * p.xz, a2 = float2x2(float2(.73, .68), float2(-.68, .73)) * p.xz;
         float mask = m.noise.sample(s_two, p.xz * .0065).r;
-        float4 da = unpack(m.detail.sample(s_rep, a1 * .080, bias(mb)), 2.), db = unpack(m.detail.sample(s_two, a2 * .0233, bias(mb)), 2.), dc = unpack(m.detail.sample(s_two, a1.yx * .0041 + .3, bias(mb)), 2.);
+        float4 da = unpack(m.detail.sample(s_rep, a1 * .080, bias(mb)), 2.), db = unpack(m.detail.sample(s_two, a2 * .0233, bias(mb)), 2.);
         float2 dg = float2(.9 * da.r + .42 * -da.g, .42 * da.r + .9 * da.g) * mix(1.7, 1.0, mask);
-        dg += float2(.73 * db.r + .68 * db.g, .73 * db.g - .68 * db.r) * .19 * mix(.4, 1.2, mask);
-        float2 dbig = dc.gr * .12;
+        dg += float2(.73 * db.r + .68 * db.g, .73 * db.g - .68 * db.r) * .16 * mix(.4, 1.2, mask);
+        // Зерно: сантиметровая шероховатость, вдали сама усредняется мипами.
+        float2 gr = m.noise.sample(s_two, p.xz * 1.93, bias(mb)).rg - .485; dg += gr * .40;
         float rough = .6, cav = 1. - .12 * saturate(.5 - da.b);
         // Вельвет: гребни вдоль трассы. Амплитуда гаснет, когда полоса тоньше пикселя.
         if (groomed > .01) {
@@ -153,11 +159,11 @@ fragment GOut terrain_fs(TV in [[stage_in]], constant Frame &f [[buffer(1)]], co
             float cs = rsqrt(1. + ga.y * ga.y); float c = (p.x - ga.x) * cs;
             float lane = c / 5.2 + .013 * sin(p.z * .21), li = floor(lane), lf = lane - li;
             float cc = c + .035 * sin(p.z * .37 + li * 2.1) + li * .07;
-            float ph = cc * (6.2831853 / .17), fw = length(float2(dfdx(ph), dfdy(ph)));
-            float am = exp(-sq(fw * .42)) * (.75 + .5 * da.b);
+            float ph = cc * (6.2831853 / .135), fw = length(float2(dfdx(ph), dfdy(ph)));
+            float am = exp(-sq(fw * .60)) * (.75 + .5 * da.b) * mix(1., .55, smoothstep(6., 45., t));
             float sl = .50 * am * (cos(ph) + .28 * cos(2. * ph));
             float seam = (exp(-sq((lf - .03) / .012)) - exp(-sq((lf - .055) / .012))) * .28 * (1. - smoothstep(20., 70., t));
-            dg = mix(dg, dg * .30, groomed); dbig *= 1. - .6 * groomed;
+            dg = mix(dg, dg * .30, groomed);
             dg += float2(cs, -cs * ga.y) * (sl + seam) * groomed;
             // В канавках вельвета меньше неба: без этого под рассеянным светом он пропадает.
             cav = 1. - (.22 - .22 * sin(ph)) * am * groomed;
@@ -177,17 +183,21 @@ fragment GOut terrain_fs(TV in [[stage_in]], constant Frame &f [[buffer(1)]], co
             tao = 1. - .62 * smoothstep(.05, .60, tc.r);
             // Самозатенение борозды: короткий марш по высоте следа в сторону солнца.
             if (SUN && used + tw.x > .02 && t < 60.) {
-                float2 az = normalize(f.sun_dir.xz); float rel = f.sun_dir.w - dot(g, az), h0 = trail_h(tc) + .004; float occ = 0.;
-                for (int i = 0; i < 5; i++) { float q = (float(i) + noise) * .075 + .02; float hq = trail_h(trail_at(m.tr0, m.tr1, tw, p.xz + az * q)); occ = max(occ, (hq - h0 - rel * q) / (.012 + .05 * q)); }
+                float2 az = normalize(f.sun_dir.xz); float rel = f.sun_dir.w - dot(g, az), h0 = trail_h(tc) + .010; float occ = 0., q = .050;
+                // Шаги растут, а вклад к концу луча сходит на нет: обрыв ровно на длине луча рисовал по краю тени зубцы и колечки вокруг комьев.
+                for (int i = 0; i < 8; i++, q *= 1.5) { float hq = trail_h(trail_at(m.tr0, m.tr1, tw, p.xz + az * q)); occ = max(occ, saturate((hq - h0 - rel * q) / (.018 + .09 * q)) * (1. - smoothstep(.25, 1.1, q))); }
                 ts = 1. - saturate(occ);
             }
         }
-        float2 gd = g + dbig + dg;
+        float2 gd = g + dg;
         // Скалы: открытая порода по карте мира и на крутизне.
-        float rn = m.noise.sample(s_two, p.xz * .071, bias(mb)).r, rn2 = m.noise.sample(s_two, p.zx * .31, bias(mb)).b;
-        float rk = saturate(smoothstep(.30, .55, rock + .55 * (rn - .5) + .20 * (rn2 - .5)) + smoothstep(.66, .52, nyb + .16 * (rn - .5) + .10 * (rn2 - .5)));
-        rk *= 1. - smoothstep(.35, .75, da.b * .6 + rn * .5) * .55 * smoothstep(.45, .8, nyb);
-        if (rk > .01) { float2 r2 = unpack(m.detail.sample(s_two, float2(p.x + p.z, p.y * 1.7) * .11, bias(mb)), 2.).rg; gd = mix(gd, g * 1.05 + r2 * 2.4, rk); }
+        float rk = 0.;
+        if (rock > .02 || nyb < .80) { // на чистом пологом снегу шум породы не нужен
+            float rn = m.noise.sample(s_two, p.xz * .071, bias(mb)).r, rn2 = m.noise.sample(s_two, p.zx * .31, bias(mb)).b;
+            rk = saturate(smoothstep(.30, .55, rock + .55 * (rn - .5) + .20 * (rn2 - .5)) + smoothstep(.66, .52, nyb + .16 * (rn - .5) + .10 * (rn2 - .5)));
+            rk *= 1. - smoothstep(.35, .75, da.b * .6 + rn * .5) * .55 * smoothstep(.45, .8, nyb);
+            if (rk > .01) { float2 r2 = unpack(m.detail.sample(s_two, float2(p.x + p.z, p.y * 1.7) * .11, bias(mb)), 2.).rg; gd = mix(gd, g * 1.05 + r2 * 2.4, rk); }
+        }
         float3 n = normalize(float3(-gd.x, 1., -gd.y)), ng = normalize(float3(-g.x, 1., -g.y));
         // Наклонённые от взгляда микрограни не видны: иначе на касательных углах снег чернеет.
         float nv = dot(n, v); if (nv < .04) n = normalize(n + v * (.04 - nv));
@@ -196,10 +206,20 @@ fragment GOut terrain_fs(TV in [[stage_in]], constant Frame &f [[buffer(1)]], co
         if (rk > .01) { u.albedo = mix(u.albedo, rock_albedo(m, p, mb), rk); u.sss *= 1. - rk; u.rough = mix(u.rough, .8, rk); u.snow = 1. - rk; }
 
         // Контактная тень райдера от неба.
-        float3 rd = p - f.rider.xyz; float ao = u.ao * tao * cav; float r2 = dot(rd.xz, rd.xz);
+        float3 rd = p - f.rider.xyz; float ao = u.ao * tao * cav, shade = 1.; float r2 = dot(rd.xz, rd.xz);
         if (r2 < 9.) { float hgt = max(-rd.y - .55, 0.); ao *= 1. - .55 * exp(-r2 / (.10 + .22 * hgt * hgt + .12)) / (1. + 1.6 * hgt * hgt); }
+        if (s.bear.w > 0.) { float3 bd = p - s.bear.xyz; float b2 = dot(bd.xz, bd.xz); if (b2 < 17.) { float up = max(-bd.y - .1, 0.); ao *= 1. - .60 * exp(-b2 / 1.6) / (1. + 1.6 * up * up); } }
+        // Низкие перила закрывают снегу под собой небо: без этого в темноте они будто висят.
+        if (t < 80.) for (int i = 0; i < 6 && s.rails[i + 1].z > 0.; i += 2) {
+            float2 ra = s.rails[i].xy, rb = s.rails[i].zw - ra, rq = p.xz - ra; float rl2 = dot(rb, rb), ru = dot(rq, rb) / rl2, rc = saturate(ru);
+            float ril = rsqrt(rl2), across = dot(rq, float2(-rb.y, rb.x)) * ril - s.rails[i + 1].x * 4. * rc * (1. - rc), along = (ru - rc) * rl2 * ril;
+            float rx = max(abs(across) - s.rails[i + 1].y, 0.); shade *= 1. - s.rails[i + 1].z * exp(-(rx * rx + along * along) / .15) * (1. - smoothstep(55., 80., t));
+        }
+        ao *= shade;
+        // Стена лавины закрывает полнеба: снег перед ней темнеет и синеет.
+        if (s.slide[2].x > .003) { float3 q = p - s.slide[0].xyz; float ah = dot(q, s.slide[1].xyz), lat = abs(dot(q.xz, float2(-s.slide[1].z, s.slide[1].x))); float k = exp(-max(ah, 0.) / (s.slide[1].w * 1.3)) * smoothstep(s.slide[0].w * 1.7, s.slide[0].w * .8, lat) * s.slide[2].x; ao *= 1. - .55 * k; }
         float3 irr = sky_irr(s, n);
-        rad = u.albedo * irr * ao * mix(float3(1.), mix(float3(.95, .99, 1.05), float3(.86, 1.01, 1.12), saturate(f.sun_color.r * .25)), u.snow);
+        rad = u.albedo * irr * ao * mix(float3(1.), mix(float3(.95, .99, 1.05), float3(.70, .95, 1.16), saturate(f.sun_color.r * .25)), u.snow);
         float vis = 0.;
         if (SUN) {
             float hz = m.sun_h.sample(s_cl0, grid_uv(s.sunh_grid, s.sunh_size, p.xz)).r;
@@ -215,7 +235,7 @@ fragment GOut terrain_fs(TV in [[stage_in]], constant Frame &f [[buffer(1)]], co
                 vis *= far_t * (q.w < 0. ? 1. : shadow_soft(s, m.shadow, q, noise, 5)) * ts;
             }
             // Склоны мира круче, чем в референсе, и стоят почти к солнцу лицом: без поправки снег выгорает.
-            rad += sun_light(f, u, n, v, vis) * mix(1., .80, u.snow);
+            rad += sun_light(f, u, n, v, vis) * mix(float3(1.), float3(.93, .87, .74), u.snow);
             // Свет, прошедший сквозь верхний слой: тень на снегу мягко теплеет у границы.
             if (t < 90. && vis > .01) rad += f.sun_color.rgb * vis * u.snow * (1. - .6 * saturate(tc.r * 4.)) * glints(p.xz, v, f.sun_dir.xyz, t) * s.extra.y * (1. - smoothstep(45., 90., t)) * 3.;
         }
@@ -229,7 +249,7 @@ fragment GOut terrain_fs(TV in [[stage_in]], constant Frame &f [[buffer(1)]], co
                     float ratio = mix(1., min(k1 / k0, 2.6), saturate(length(ld.xyz) * 1.15));
                     // Тень райдера от ближайших фонарей.
                     if (r2 < 100.) {
-                        float ws = 0., wv = 0.; int cnt = min(int(f.wind.w), 5);
+                        float ws = 0., wv = 0.; int cnt = min(int(f.wind.w) - int(s.extra.w), 5);
                         for (int i = 1; i < cnt; i++) {
                             float3 dl = f.near_lamps[i].pos.xyz - p; float d2 = dot(dl, dl), L = sqrt(d2); dl /= L; float w = f.near_lamps[i].pos.w * max(dot(ng, dl), 0.) / d2;
                             float o = min(caps_occ(p + ng * .02, dl, L, body[0].xyz, body[1].xyz, body[0].w), min(caps_occ(p + ng * .02, dl, L, body[2].xyz, body[3].xyz, body[2].w), caps_occ(p + ng * .02, dl, L, body[4].xyz, body[5].xyz, body[4].w)));
@@ -238,10 +258,15 @@ fragment GOut terrain_fs(TV in [[stage_in]], constant Frame &f [[buffer(1)]], co
                         if (ws > 0.) ratio *= mix(1., wv / ws, saturate(ws / max(e, 1e-3)));
                     }
                     float3 E = s.lamp_color.rgb * e * ratio;
-                    rad += u.albedo * E / 3.14159265 * tao * mix(1., cav, .7);
+                    rad += u.albedo * E / 3.14159265 * tao * shade * mix(1., cav, .7);
                     if (t < 40.) rad += E * u.snow * glints(p.xz, v, dir, t) * .9;
                 }
             }
+        }
+        // Огоньки и фары едущего: последние из ближних ламп, в карту света их не запечь.
+        for (int i = max(int(f.wind.w) - int(s.extra.w), 1); i < int(f.wind.w); i++) {
+            float3 d = f.near_lamps[i].pos.xyz - p; float d2 = dot(d, d) + .02; if (d2 > 900.) continue;
+            float nl = max((dot(n, d) * rsqrt(d2) + .12) / 1.12, 0.); rad += u.albedo * f.near_lamps[i].color.rgb * f.near_lamps[i].pos.w * nl / d2 * (1. - smoothstep(300., 900., d2)) / 3.14159265 * tao;
         }
         // Фонарик на рюкзаке.
         {

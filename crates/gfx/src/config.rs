@@ -29,10 +29,12 @@ pub struct RenderConfig {
     pub grain: f32,
     /// Дополнительный множитель экспозиции (затемнение, вспышки).
     pub exposure: f32,
+    /// Размытие к краям кадра на скорости, 0..1. При «уменьшить движение» 0.
+    pub speed_blur: f32,
 }
 impl RenderConfig {
     pub fn preset(q: Quality) -> Self {
-        let base = Self { scale: 0.6, min_scale: 0.42, target_ms: 0.0, lod: 1.0, shadow_size: 2048, volume: [160, 104, 56], metalfx: false, bloom: 0.15, grain: 0.012, exposure: 1.0 };
+        let base = Self { scale: 0.59, min_scale: 0.42, target_ms: 0.0, lod: 1.0, shadow_size: 2048, volume: [144, 92, 48], metalfx: false, bloom: 0.15, grain: 0.012, exposure: 1.0, speed_blur: 1.0 };
         match q {
             Quality::Quiet => Self { scale: 0.5, min_scale: 0.36, lod: 0.7, shadow_size: 1024, volume: [112, 72, 40], ..base },
             Quality::Balanced => base,

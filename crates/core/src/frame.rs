@@ -38,6 +38,8 @@ pub struct BoardContact {
     pub load: f32,
     /// Импульс приземления в этом кадре, м/с (0, если приземления не было).
     pub impact: f32,
+    /// Удар о препятствие в этом кадре, м/с (0, если удара не было).
+    pub crash: f32,
     pub groomed: f32,
     pub powder: f32,
 }

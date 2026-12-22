@@ -9,3 +9,6 @@ core3d.workspace = true
 glam.workspace = true
 bytemuck.workspace = true
 rayon.workspace = true
+
+[dev-dependencies]
+sim.workspace = true

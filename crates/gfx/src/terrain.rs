@@ -20,16 +20,46 @@ fn half(v: f32) -> u16 {
 fn r32(gpu: &Gpu, g: &Grid<f32>) -> Texture {
     gpu.texture_from(MTLPixelFormat::R32Float, g.w, g.h, 4, bytemuck::cast_slice(&g.data), false)
 }
+/// Высота дальних гор: 16 бит на всю их высоту дают шаг в пару сантиметров при ячейке в 16 метров. Возвращает низ и размах.
+fn r16_height(gpu: &Gpu, g: &Grid<f32>) -> (Texture, Vec2) {
+    let (lo, hi) = g.data.iter().fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
+    let k = 65535.0 / (hi - lo).max(1.0);
+    let d: Vec<u16> = g.data.par_iter().map(|v| ((v - lo) * k + 0.5) as u16).collect();
+    (gpu.texture_from(MTLPixelFormat::R16Unorm, g.w, g.h, 2, bytemuck::cast_slice(&d), false), vec2(lo, (hi - lo).max(1.0)))
+}
+/// Каждый `k`-й узел сетки. Узлы остаются на своих местах, меняется только шаг.
+pub fn thin<T: Copy + Send + Sync>(g: &Grid<T>, k: usize) -> Grid<T> {
+    let (w, h) = (g.w.div_ceil(k), g.h.div_ceil(k));
+    Grid { origin: g.origin, cell: g.cell * k as f32, w, h, data: (0..w * h).into_par_iter().map(|i| g.data[i / w * k * g.w + i % w * k]).collect() }
+}
 fn r16(gpu: &Gpu, g: &Grid<f32>) -> Texture {
     let d: Vec<u16> = g.data.par_iter().map(|v| half(*v)).collect();
     gpu.texture_from(MTLPixelFormat::R16Float, g.w, g.h, 2, bytemuck::cast_slice(&d), false)
 }
-/// Градиент поверхности B-сплайна в узлах с мипами.
-fn gradient(gpu: &Gpu, g: &Grid<f32>) -> Texture {
-    let d: Vec<[u16; 2]> = (0..g.w * g.h)
+/// Копия в памяти видеокарты с аппаратным сжатием вдвое. На M1 его нет, там остаётся исходная текстура.
+fn compact(gpu: &Gpu, t: Texture) -> Texture {
+    if !gpu.device.supportsFamily(MTLGPUFamily::Apple8) {
+        return t;
+    }
+    let d = unsafe { MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(t.pixelFormat(), t.width(), t.height(), t.mipmapLevelCount() > 1) };
+    d.setUsage(MTLTextureUsage::ShaderRead);
+    d.setStorageMode(MTLStorageMode::Private);
+    d.setCompressionType(MTLTextureCompressionType::Lossy);
+    let Some(out) = gpu.device.newTextureWithDescriptor(&d) else { return t };
+    let cb = gpu.queue.commandBuffer().unwrap();
+    let e = cb.blitCommandEncoder().unwrap();
+    unsafe { e.copyFromTexture_toTexture(&t, &out) };
+    e.endEncoding();
+    cb.commit();
+    out
+}
+/// Градиент поверхности B-сплайна в каждом `s`-м узле, с мипами.
+fn gradient(gpu: &Gpu, g: &Grid<f32>, s: usize) -> Texture {
+    let (w, h) = (g.w.div_ceil(s), g.h.div_ceil(s));
+    let d: Vec<[u16; 2]> = (0..w * h)
         .into_par_iter()
         .map(|k| {
-            let (i, j) = ((k % g.w) as i32, (k / g.w) as i32);
+            let (i, j) = ((k % w * s) as i32, (k / w * s) as i32);
             // Производная кубического B-сплайна ровно в узле.
             let row = |b: i32| (g.at(i + 1, j + b) - g.at(i - 1, j + b)) * 0.5;
             let col = |a: i32| (g.at(i + a, j + 1) - g.at(i + a, j - 1)) * 0.5;
@@ -37,7 +67,7 @@ fn gradient(gpu: &Gpu, g: &Grid<f32>) -> Texture {
             [half(f(&row)), half(f(&col))]
         })
         .collect();
-    gpu.texture_from(MTLPixelFormat::RG16Float, g.w, g.h, 4, bytemuck::cast_slice(&d), true)
+    gpu.texture_from(MTLPixelFormat::RG16Float, w, h, 4, bytemuck::cast_slice(&d), true)
 }
 
 /// Наименьшие и наибольшие высоты блоками, пирамидой: рамки узлов без обхода сетки в кадре.
@@ -168,6 +198,8 @@ pub struct Terrain {
     pub sparks: Buffer,
     pub spark_count: usize,
     pub valley_y: f32,
+    /// Низ и размах высот в `far_h`.
+    pub far_range: Vec2,
     pub lamp_color: Vec4,
     near: Tree,
     far: Tree,
@@ -186,8 +218,10 @@ impl Terrain {
             v.sort_unstable_by(f32::total_cmp);
             v.get(v.len() / 25).copied().unwrap_or(0.0)
         };
-        let (near_h, near_grad, surface) = (r32(gpu, &w.near), gradient(gpu, &w.near), gpu.texture_from(MTLPixelFormat::RGBA8Unorm, w.surface.w, w.surface.h, 4, &surface_bytes(&w.surface), true));
-        let (far_h, far_grad) = (r32(gpu, &w.far), gradient(gpu, &w.far));
+        // Уклон и поверхность берутся через узел: вблизи нормаль даёт сама сетка рельефа, а память нужна вчетверо меньшая.
+        let sf = thin(&w.surface, 2);
+        let (near_h, near_grad, surface) = (r32(gpu, &w.near), gradient(gpu, &w.near, 2), gpu.texture_from(MTLPixelFormat::RGBA8Unorm, sf.w, sf.h, 4, &surface_bytes(&sf), true));
+        let ((far_h, far_range), far_grad) = (r16_height(gpu, &w.far), compact(gpu, gradient(gpu, &w.far, 1)));
 
         // Плотность леса дальних склонов: та же формула, что farTrees() референса, привязанная к дну этой долины.
         let (lo, hi) = (w.near.origin, w.near.origin + w.near.size());
@@ -205,7 +239,8 @@ impl Terrain {
             })
             .collect();
         let forest = forest(gpu, w, &cover, lo, hi);
-        let cover = gpu.texture_from(MTLPixelFormat::R8Unorm, w.far.w, w.far.h, 1, &cover, true);
+        let cover = thin(&Grid { origin: w.far.origin, cell: w.far.cell, w: w.far.w, h: w.far.h, data: cover }, 2);
+        let cover = gpu.texture_from(MTLPixelFormat::R8Unorm, cover.w, cover.h, 1, &cover.data, true);
 
         // Направление вельвета: сглаженная осевая трассы x(z) и её наклон.
         let gz0 = w.near.origin.y;
@@ -258,6 +293,7 @@ impl Terrain {
             near_grad,
             surface,
             far_h,
+            far_range,
             far_grad,
             cover,
             sun_h: r16(gpu, &w.sun_horizon),

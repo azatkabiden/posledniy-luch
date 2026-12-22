@@ -129,6 +129,8 @@ pub struct Stage {
     height: Texture,
     org: Vec4,
     trees: Vec<[Vec4; 3]>,
+    /// Капсулы событий этого кадра.
+    pub extra: Vec<[Vec4; 3]>,
     psos: [RenderPso; 3],
     post: RenderPso,
     write: DepthState,
@@ -182,6 +184,7 @@ impl Stage {
             height: gpu.texture_from(MTLPixelFormat::R32Float, g.w, g.h, 4, bytemuck::cast_slice(&g.data), false),
             org: Vec4::new(g.origin.x, g.origin.y, g.cell, 0.0),
             trees,
+            extra: vec![],
             psos: [pipe("full_vs", "sky_fs"), pipe("terrain_vs", "terrain_fs"), pipe("cap_vs", "cap_fs")],
             post,
             write: gpu.device.newDepthStencilStateWithDescriptor(&dd).unwrap(),
@@ -219,6 +222,7 @@ impl Stage {
             let e = 0.76 - k.abs() * 0.6;
             v.push([at(Bone::Board, Vec3::new(k, 0.0, -e)).extend(0.022), at(Bone::Board, Vec3::new(k, 0.0, e)).extend(0.022), Vec4::new(0.05, 0.12, 0.16, 0.0)]);
         }
+        v.extend_from_slice(&self.extra);
         let n = v.len() as i32;
         v.extend_from_slice(&self.trees);
         (v, n)

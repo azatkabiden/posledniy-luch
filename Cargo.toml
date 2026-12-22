@@ -17,6 +17,7 @@ gfx = { path = "crates/gfx" }
 fx = { path = "crates/fx" }
 audio = { path = "crates/audio" }
 ui = { path = "crates/ui" }
+quest = { path = "crates/quest" }
 glam = { version = "0.34", features = ["bytemuck"] }
 bytemuck = { version = "1.25", features = ["derive"] }
 rayon = "1.12"

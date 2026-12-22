@@ -1,16 +1,20 @@
-//! Снежные эффекты: след доски, брызги, снегопад, позёмка, дым труб, костёр.
+//! Снежные эффекты: след доски, брызги, снегопад, позёмка, дым труб, костёр, события уровней.
 //!
 //! Всё движение считает GPU. Процессор раз в кадр решает, сколько и откуда летит снега, и помнит только номера
 //! живых частиц, поэтому кадр не выделяет память и ничего не читает обратно.
+mod events;
 mod pool;
 mod spray;
 mod trail;
 
 use bytemuck::{Pod, Zeroable};
 use core3d::{
+    actors::Actors,
     atmosphere::smooth,
-    frame::FrameState,
+    frame::{BoardContact, FrameState},
     grid::Grid,
+    level::LevelData,
+    noise::Rng,
     rig::Bone,
     scene::{PropKind, World},
 };
@@ -20,7 +24,10 @@ use objc2::runtime::ProtocolObject;
 use pool::Pool;
 use spray::{Bursts, Spray};
 use std::{ffi::c_void, ptr::NonNull};
-use trail::Trail;
+use trail::{Strokes, Trail};
+
+pub use events::Grind;
+use events::{AvalancheU, Events};
 
 const GRAINS: u32 = 1 << 15;
 const DUST: u32 = 1 << 12;
@@ -33,8 +40,14 @@ const FLAMES: usize = 10;
 const SPARKS: usize = 36;
 const RIBBONS: u32 = 90;
 /// Слои снегопада: размер коробки, хлопьев при полной силе, размах порхания.
-const FLAKES: [(f32, f32, f32); 3] = [(5.0, 330.0, 0.05), (15.0, 1900.0, 0.12), (42.0, 5200.0, 0.25)];
+const FLAKES: [(f32, f32, f32); 3] = [(5.0, 60.0, 0.05), (16.0, 1150.0, 0.12), (46.0, 5200.0, 0.25)];
 const HOPPERS: (f32, f32) = (24.0, 2600.0);
+/// Совпадают с `STARS` и `SHELL_PUFFS` в events.metal.
+const STARS: usize = 240;
+const SHELL_PUFFS: usize = 7;
+const RUSH: f32 = 300.0;
+/// Во сколько раз картинка лавины меньше кадра по каждой оси.
+const COARSE: f32 = 3.0;
 
 /// Раскладка = `FxU` в particles.metal.
 #[repr(C)]
@@ -49,7 +62,7 @@ struct FxU {
     drift: Vec4,
     drift_prev: Vec4,
     ground: Vec4,
-    breath: Vec4,
+    board: [Vec4; 2],
 }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -80,6 +93,11 @@ fn vbytes<T: bytemuck::NoUninit>(e: &RenderEncoder, slot: usize, v: &[T]) {
     unsafe { e.setVertexBytes_length_atIndex(NonNull::new(b.as_ptr() as *mut c_void).unwrap(), b.len(), slot) }
 }
 
+fn fbytes<T: Pod>(e: &RenderEncoder, slot: usize, v: &T) {
+    let b = bytemuck::bytes_of(v);
+    unsafe { e.setFragmentBytes_length_atIndex(NonNull::new(b.as_ptr() as *mut c_void).unwrap(), b.len(), slot) }
+}
+
 /// Сколько чего живёт сейчас (для отладки и замеров).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Stats {
@@ -91,6 +109,8 @@ struct Pipes {
     emit: ComputePso,
     dust: ComputePso,
     grain: ComputePso,
+    shade: ComputePso,
+    draw_shade: RenderPso,
     draw_dust: RenderPso,
     draw_grain: RenderPso,
     draw_flake: RenderPso,
@@ -98,7 +118,27 @@ struct Pipes {
     draw_smoke: RenderPso,
     draw_fire: RenderPso,
     draw_spark: RenderPso,
+    /// Лавина в свою уменьшенную картинку и её наложение на кадр.
+    cloud: RenderPso,
+    draw_over: RenderPso,
+    draw_clod: RenderPso,
+    draw_star: RenderPso,
+    draw_shell: RenderPso,
+    draw_rush: RenderPso,
     depth: DepthState,
+    always: DepthState,
+}
+
+/// Уменьшенная картинка облака: цвет с альфой и глубина, умноженная на альфу.
+struct Coarse {
+    color: Texture,
+    depth: Texture,
+}
+impl Coarse {
+    fn new(gpu: &Gpu, w: usize, h: usize) -> Self {
+        let make = |f| gpu.texture(f, w, h, MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead, MTLStorageMode::Private, false);
+        Self { color: make(MTLPixelFormat::RGBA16Float), depth: make(MTLPixelFormat::R16Float) }
+    }
 }
 
 pub struct Fx {
@@ -106,10 +146,19 @@ pub struct Fx {
     pub quality: f32,
     /// Множитель силы снегопада (настройка вкуса, 0 выключает).
     pub snowfall: f32,
-    /// Биты: 1 дым, 2 позёмка, 4 пыль, 8 крупинки, 16 костёр, 32 снегопад. Только для замеров.
+    /// Сила снежных струй на скорости (настройка вкуса, 0 выключает).
+    pub speed_lines: f32,
+    /// Биты: 1 дым, 2 позёмка, 4 пыль, 8 крупинки, 16 костёр, 32 снегопад, 64 тень облака, 128 лавина, 256 залпы, 512 струи. Только для замеров.
     #[doc(hidden)]
     pub parts: u32,
+    gpu: Gpu,
     pipes: Pipes,
+    events: Events,
+    /// Правая лыжа; `None` на сноуборде.
+    second: Option<BoardContact>,
+    strokes: Strokes,
+    coarse: Option<Coarse>,
+    avalanche: Option<(AvalancheU, bool)>,
     trail: Trail,
     spray: Spray,
     bursts: Bursts,
@@ -119,11 +168,14 @@ pub struct Fx {
     grain_buf: Buffer,
     /// Две решётки плотности: в одну пишем, прошлую читаем.
     grids: [Buffer; 2],
+    /// Тень облака пыли на снегу.
+    shade: Texture,
     grid_org: Vec4,
     flip: usize,
     quads: Buffer,
     height: Grid<f32>,
     height_tex: Texture,
+    rock_tex: Texture,
     horizon_tex: Texture,
     puff: [Texture; 2],
     noise: Texture,
@@ -137,12 +189,14 @@ pub struct Fx {
     wind: Option<Vec3>,
     drift: Vec3,
     ground: Vec3,
-    /// Дробные остатки счётчиков рождения, чтобы поток не зависел от частоты кадров.
-    carry: [f32; spray::MAX_BURSTS],
+    /// Округляет дробное число рождений случайно: поток не зависит от частоты кадров.
+    dice: Rng,
     back_first: bool,
+    /// Солнце ещё над горизонтом.
+    sun: bool,
 }
 
-const SHADERS: &str = concat!(include_str!("../shaders/trail.metal"), "\n", include_str!("../shaders/bake.metal"), "\n", include_str!("../shaders/particles.metal"), "\n", include_str!("../shaders/air.metal"));
+const SHADERS: &str = concat!(include_str!("../shaders/trail.metal"), "\n", include_str!("../shaders/bake.metal"), "\n", include_str!("../shaders/particles.metal"), "\n", include_str!("../shaders/air.metal"), "\n", include_str!("../shaders/events.metal"));
 
 impl Fx {
     pub fn new(gpu: &Gpu, world: &World) -> Self {
@@ -150,6 +204,9 @@ impl Fx {
         let (puff, noise, curl) = bake(gpu, &lib);
         let h = &world.near;
         let height_tex = gpu.texture_from(MTLPixelFormat::R32Float, h.w, h.h, 4, bytemuck::cast_slice(&h.data), false);
+        let sf = &world.surface;
+        let rock = Grid { origin: sf.origin, cell: sf.cell, w: sf.w, h: sf.h, data: sf.data.iter().map(|s| s.rock).collect::<Vec<u8>>() };
+        let rock_tex = gpu.texture_from(MTLPixelFormat::R8Unorm, rock.w, rock.h, 1, &rock.data, false);
         let hz = &world.sun_horizon;
         let half: Vec<u16> = hz.data.iter().map(|v| core3d::mesh::f16(*v)).collect();
         let horizon_tex = if half.is_empty() {
@@ -175,8 +232,15 @@ impl Fx {
         Self {
             quality: 1.0,
             snowfall: 1.0,
+            speed_lines: 1.0,
             parts: !0,
+            gpu: gpu.clone(),
             pipes: Pipes::new(gpu, &lib),
+            events: Events::new(rock),
+            second: None,
+            strokes: Strokes::new(),
+            coarse: None,
+            avalanche: None,
             trail: Trail::new(gpu, &lib),
             spray: Spray::new(world),
             bursts: Bursts::new(),
@@ -186,16 +250,18 @@ impl Fx {
             grain_buf: gpu.private_buffer(GRAINS as usize * PARTICLE),
             grids: std::array::from_fn(|_| zero(gpu.private_buffer(grid_bytes))),
             grid_org: Vec4::new(0.0, 0.0, 0.0, GRID_CELL),
+            shade: gpu.texture(MTLPixelFormat::R16Float, GRID[0], GRID[2], MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite, MTLStorageMode::Private, false),
             flip: 0,
             quads: gpu.buffer(&quads),
             height: h.clone(),
             height_tex,
+            rock_tex,
             horizon_tex,
             puff,
             noise,
             curl,
             near_smoke: Vec::with_capacity(smoke.len()),
-            near_fires: Vec::with_capacity(fires.len()),
+            near_fires: Vec::with_capacity(16),
             smoke,
             fires,
             u: FxU {
@@ -208,8 +274,9 @@ impl Fx {
             wind: None,
             drift: Vec3::ZERO,
             ground: Vec3::ZERO,
-            carry: [0.0; spray::MAX_BURSTS],
+            dice: Rng(0x7a11),
             back_first: true,
+            sun: false,
         }
     }
 
@@ -219,7 +286,25 @@ impl Fx {
         self.spray.reset();
         self.dust.clear();
         self.grains.clear();
-        self.carry = [0.0; spray::MAX_BURSTS];
+        self.events.reset();
+        self.avalanche = None;
+    }
+
+    /// Предметы уровня: маяки контрольных точек и снежные пушки. Звать после `new` и при смене уровня.
+    pub fn level(&mut self, l: &LevelData) {
+        self.events.level(l);
+    }
+    /// Скольжение по перилам в этом кадре; `None`, когда райдер не на перилах. Звать перед кадром.
+    pub fn grind(&mut self, g: Option<Grind>) {
+        self.events.grind = g;
+    }
+    /// Контакт правой лыжи (левая лежит в `FrameState::contact`); `None` возвращает доску.
+    pub fn ski(&mut self, right: Option<BoardContact>) {
+        self.second = right;
+    }
+    /// Вспышка залпа: цвет и яркость, которыми стоит подсветить снег вокруг. Без фейерверка ноль.
+    pub fn flash(&self) -> Vec3 {
+        self.events.flash()
     }
 
     /// Атлас клубов: посмотреть глазами в примере.
@@ -242,7 +327,7 @@ impl Fx {
         self.drift += (wind * 0.75 + Vec3::NEG_Y * 0.85) * dt;
         self.ground += wind * 2.2 * dt;
         // Хребет сухой и ветреный, к деревне снегопад густеет.
-        let fall = if s.tod < 0.36 { 0.24 + 0.06 * s.tod / 0.36 } else { 0.30 + 0.32 * smooth((s.tod - 0.36) / 0.5) };
+        let fall = if s.tod < 0.36 { 0.24 + 0.06 * s.tod / 0.36 } else { 0.28 + 0.22 * smooth((s.tod - 0.36) / 0.5) };
         let ridge = (1.0 - smooth((s.tod - 0.12) / 0.16)) * (wind.length() / 3.5).clamp(0.0, 1.2);
         let back = s.pose.pos(Bone::Board) - s.velocity.normalize_or_zero() * 4.0;
         let org = (back - Vec3::new(GRID[0] as f32 * 0.5, 6.0, GRID[2] as f32 * 0.5) * GRID_CELL) / GRID_CELL;
@@ -255,6 +340,7 @@ impl Fx {
         u.drift = self.drift.extend(fall * self.snowfall);
         u.drift_prev = prev.extend(dt);
         u.ground = self.ground.extend(ridge);
+        u.board = [Bone::BoardTail, Bone::BoardNose].map(|b| s.pose.pos(b).extend(0.0));
         self.back_first = s.camera.dir.dot(s.velocity) >= 0.0;
         let eye = s.camera.eye;
         self.near_smoke.clear();
@@ -263,7 +349,89 @@ impl Fx {
         self.near_smoke.sort_unstable_by(|a, b| b.truncate().distance_squared(eye).total_cmp(&a.truncate().distance_squared(eye)));
         self.near_smoke.truncate(48);
         self.near_fires.clear();
-        self.near_fires.extend(self.fires.iter().filter(|p| p.truncate().distance(eye) < 260.0).take(8));
+        self.near_fires.extend(self.fires.iter().chain(&self.events.beacons).filter(|p| p.truncate().distance(eye) < 260.0).take(12));
+        // Отрицательный размер: пламени нет, только тёплый свет.
+        self.near_fires.extend(self.events.glows.iter().flatten().map(|(p, t)| p.extend(-(1.0 - t / 0.9).max(0.0).powi(2))));
+    }
+
+    /// Есть ли облако, которому пора отбрасывать тень.
+    fn shaded(&self) -> bool {
+        self.parts & 64 != 0 && self.sun && self.dust.live() > 0
+    }
+
+    /// Вал лавины в уменьшенную картинку.
+    fn roll(&mut self, cb: &CommandBuffer, s: &FrameState, frame: &Frame, frame_buffer: &Buffer) {
+        self.avalanche = if self.parts & 128 != 0 { self.events.avalanche(s, frame.fwd.truncate()) } else { None };
+        let Some((a, true)) = &mut self.avalanche else { return };
+        let k = COARSE / (0.6 + 0.4 * self.quality);
+        let (w, h) = ((frame.viewport.x / k).ceil().max(8.0) as usize, (frame.viewport.y / k).ceil().max(8.0) as usize);
+        if self.coarse.as_ref().is_none_or(|c| c.color.width() < w || c.color.height() < h) {
+            self.coarse = Some(Coarse::new(&self.gpu, w, h));
+        }
+        let c = self.coarse.as_ref().expect("картинка");
+        (a.view.z, a.view.w) = (w as f32 / c.color.width() as f32, h as f32 / c.color.height() as f32);
+        let a = *a;
+        let rp = MTLRenderPassDescriptor::new();
+        for (i, t) in [&c.color, &c.depth].into_iter().enumerate() {
+            let at = unsafe { rp.colorAttachments().objectAtIndexedSubscript(i) };
+            at.setTexture(Some(t));
+            at.setLoadAction(MTLLoadAction::Clear);
+            at.setClearColor(MTLClearColor { red: 0.0, green: 0.0, blue: 0.0, alpha: 0.0 });
+            at.setStoreAction(MTLStoreAction::Store);
+        }
+        let e = cb.renderCommandEncoderWithDescriptor(&rp).expect("энкодер");
+        e.setLabel(Some(&objc2_foundation::NSString::from_str("лавина")));
+        e.setViewport(MTLViewport { originX: 0.0, originY: 0.0, width: w as f64, height: h as f64, znear: 0.0, zfar: 1.0 });
+        e.setRenderPipelineState(&self.pipes.cloud);
+        unsafe {
+            e.setVertexBuffer_offset_atIndex(Some(frame_buffer), 0, slots::FRAME);
+            e.setVertexTexture_atIndex(Some(&self.height_tex), 1);
+            e.setFragmentTexture_atIndex(Some(&self.puff[0]), 0);
+            e.setFragmentTexture_atIndex(Some(&self.puff[1]), 1);
+            e.setFragmentTexture_atIndex(Some(&self.noise), 2);
+        }
+        vbytes(&e, 2, &[a]);
+        vbytes(&e, 3, &[self.u]);
+        self.quads(&e, events::PUFFS);
+        e.endEncoding();
+    }
+
+    /// Наложить картинку лавины или её пелену на кадр.
+    fn over(&self, e: &RenderEncoder, a: AvalancheU) {
+        e.setDepthStencilState(Some(&self.pipes.always));
+        e.setRenderPipelineState(&self.pipes.draw_over);
+        fbytes(e, 2, &a);
+        fbytes(e, 3, &self.u);
+        unsafe {
+            e.setFragmentTexture_atIndex(Some(&self.rock_tex), 5);
+            if let Some(c) = &self.coarse {
+                e.setFragmentTexture_atIndex(Some(&c.color), 3);
+                e.setFragmentTexture_atIndex(Some(&c.depth), 4);
+            } else {
+                e.setFragmentTexture_atIndex(Some(&self.noise), 3);
+                e.setFragmentTexture_atIndex(Some(&self.noise), 4);
+            }
+            e.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
+        }
+    }
+
+    fn snow(&self, e: &RenderEncoder, ridge: f32) {
+        let p = &self.pipes;
+        let air = |size: f32, amount: f32, sway: f32, salt: u32, count: u32, kind: u32| AirU { size, amount, sway, salt, count, kind, _pad: [0.0; 2] };
+        e.setRenderPipelineState(&p.draw_flake);
+        if ridge > 0.02 {
+            let n = (HOPPERS.1 * ridge.min(1.0) * self.quality) as u32;
+            vbytes(e, 2, &[air(HOPPERS.0, ridge.min(1.0), 0.0, 53, n, 1)]);
+            self.quads(e, n);
+        }
+        let fall = self.u.drift.w / 0.62;
+        for (i, (size, count, sway)) in FLAKES.into_iter().enumerate() {
+            let n = (count * fall * (0.3 + 0.7 * self.quality)) as u32;
+            if n > 0 {
+                vbytes(e, 2, &[air(size, 1.0, sway, 11 + 13 * i as u32, n, 0)]);
+                self.quads(e, n);
+            }
+        }
     }
 
     fn quads(&self, e: &RenderEncoder, n: u32) {
@@ -274,17 +442,25 @@ impl Fx {
 }
 
 impl SceneEffects for Fx {
-    fn compute(&mut self, cb: &CommandBuffer, s: &FrameState, _frame: &Frame, frame_buffer: &Buffer) {
+    fn actors(&mut self, a: &Actors) {
+        self.events.set(a);
+    }
+
+    fn compute(&mut self, cb: &CommandBuffer, s: &FrameState, frame: &Frame, frame_buffer: &Buffer) {
         let dt = s.dt.clamp(0.0, 0.05);
         self.update_uniforms(s, dt);
+        self.sun = frame.sun_color.x > 0.01;
         let e = cb.computeCommandEncoder().expect("энкодер");
         e.setLabel(Some(&objc2_foundation::NSString::from_str("fx")));
-        self.trail.encode(&e, s, &self.height);
+        self.bursts.n = 0;
+        self.strokes.clear();
+        self.spray.emit(s, self.second.as_ref(), &self.height, &mut self.bursts);
+        self.events.emit(s, &self.height, &mut self.bursts, &mut self.strokes);
+        self.trail.pen.strokes(s, self.second.as_ref(), &self.height, &mut self.strokes);
+        self.trail.encode(&e, s.pose.pos(Bone::Board), self.strokes.as_slice());
 
         self.dust.expire(self.clock);
         self.grains.expire(self.clock);
-        self.bursts.n = 0;
-        self.spray.emit(s, &self.height, &mut self.bursts);
         let (prev, cur) = (&self.grids[self.flip ^ 1], &self.grids[self.flip]);
         unsafe {
             e.setBuffer_offset_atIndex(Some(frame_buffer), 0, slots::FRAME);
@@ -302,11 +478,8 @@ impl SceneEffects for Fx {
             let b = &mut self.bursts.list[i];
             // Пыль прореживаем осторожнее: клубов мало, и каждый заметен.
             let q = if b.dust { 0.35 + 0.65 * self.quality } else { self.quality };
-            let want = b.count * q + self.carry[i];
             let (pool, buf) = if b.dust { (&mut self.dust, &self.dust_buf) } else { (&mut self.grains, &self.grain_buf) };
-            let whole = want.max(0.0) as u32;
-            self.carry[i] = want - whole as f32;
-            let (first, n) = pool.alloc(whole, self.clock, b.e.life.y);
+            let (first, n) = pool.alloc((b.count * q + self.dice.f()) as u32, self.clock, b.e.life.y);
             if n == 0 {
                 continue;
             }
@@ -329,6 +502,8 @@ impl SceneEffects for Fx {
                 e.setBuffer_offset_atIndex(Some(cur), 0, 6);
                 e.setTexture_atIndex(Some(&self.height_tex), 0);
                 e.setTexture_atIndex(Some(&self.curl), 1);
+                e.setTexture_atIndex(Some(&self.trail.maps[0]), 2);
+                e.setTexture_atIndex(Some(&self.shade), 3);
             }
             bytes(&e, 3, &self.u);
             for (pool, buf, pso) in [(&self.dust, &self.dust_buf, &self.pipes.dust), (&self.grains, &self.grain_buf, &self.pipes.grain)] {
@@ -340,9 +515,14 @@ impl SceneEffects for Fx {
                 unsafe { e.setBuffer_offset_atIndex(Some(buf), 0, 4) };
                 e.dispatchThreads_threadsPerThreadgroup(gpu::size(pool.live() as usize, 1, 1), group);
             }
+            if self.shaded() {
+                e.setComputePipelineState(&self.pipes.shade);
+                e.dispatchThreads_threadsPerThreadgroup(gpu::size(GRID[0], GRID[2], 1), gpu::size(8, 8, 1));
+            }
             e.endEncoding();
         }
         self.flip ^= 1;
+        self.roll(cb, s, frame, frame_buffer);
     }
 
     fn draw(&mut self, e: &RenderEncoder, frame_buffer: &Buffer) {
@@ -361,10 +541,36 @@ impl SceneEffects for Fx {
         vbytes(e, 3, &[self.u]);
         let air = |size: f32, amount: f32, sway: f32, salt: u32, count: u32, kind: u32| AirU { size, amount, sway, salt, count, kind, _pad: [0.0; 2] };
 
+        if self.shaded() {
+            e.setRenderPipelineState(&p.draw_shade);
+            e.setDepthStencilState(Some(&p.always));
+            unsafe {
+                e.setVertexTexture_atIndex(Some(&self.shade), 2);
+                e.setFragmentTexture_atIndex(Some(&self.shade), 3);
+            }
+            fbytes(e, 3, &self.u);
+            self.quads(e, 32 * 32);
+            e.setDepthStencilState(Some(&p.depth));
+        }
         if self.parts & 1 != 0 && !self.near_smoke.is_empty() {
             e.setRenderPipelineState(&p.draw_smoke);
             vbytes(e, 2, &self.near_smoke);
             self.quads(e, (self.near_smoke.len() * SMOKE_PUFFS) as u32);
+        }
+        if let Some((a, true)) = self.avalanche {
+            self.over(e, AvalancheU { view: Vec4::new(a.view.x, 0.0, a.view.z, a.view.w), clock: a.clock.truncate().extend(0.0), ..a });
+            e.setDepthStencilState(Some(&p.depth));
+            e.setRenderPipelineState(&p.draw_clod);
+            vbytes(e, 2, &[a]);
+            self.quads(e, (events::CLODS as f32 * (0.4 + 0.6 * self.quality)) as u32);
+        }
+        if self.parts & 256 != 0 && !self.events.shells.is_empty() {
+            let shells = &self.events.shells;
+            vbytes(e, 2, shells);
+            e.setRenderPipelineState(&p.draw_shell);
+            self.quads(e, (shells.len() * SHELL_PUFFS) as u32);
+            e.setRenderPipelineState(&p.draw_star);
+            self.quads(e, (shells.len() * STARS) as u32);
         }
         let ridge = self.u.ground.w;
         if self.parts & 2 != 0 && ridge > 0.02 {
@@ -394,28 +600,34 @@ impl SceneEffects for Fx {
             e.setRenderPipelineState(&p.draw_spark);
             self.quads(e, (self.near_fires.len() * SPARKS) as u32);
         }
-        if self.parts & 32 == 0 {
-            return;
+        if self.parts & 32 != 0 {
+            self.snow(e, ridge);
         }
-        e.setRenderPipelineState(&p.draw_flake);
-        if ridge > 0.02 {
-            let n = (HOPPERS.1 * ridge.min(1.0) * self.quality) as u32;
-            vbytes(e, 2, &[air(HOPPERS.0, ridge.min(1.0), 0.0, 53, n, 1)]);
-            self.quads(e, n);
+        let rush = self.events.rush.k.y * self.speed_lines;
+        if self.parts & 512 != 0 && rush > 0.01 {
+            e.setRenderPipelineState(&p.draw_rush);
+            let mut u = self.events.rush;
+            u.k.y = rush;
+            vbytes(e, 2, &[u]);
+            self.quads(e, (RUSH * (0.4 + 0.6 * self.quality)) as u32);
         }
-        let fall = self.u.drift.w / 0.62;
-        for (i, (size, count, sway)) in FLAKES.into_iter().enumerate() {
-            let n = (count * fall * (0.3 + 0.7 * self.quality)) as u32;
-            if n > 0 {
-                vbytes(e, 2, &[air(size, 1.0, sway, 11 + 13 * i as u32, n, 0)]);
-                self.quads(e, n);
-            }
+        // Пелена лавины ложится поверх всего.
+        if let Some((a, _)) = self.avalanche.filter(|(a, _)| a.view.y > 0.004) {
+            self.over(e, AvalancheU { clock: Vec4::new(a.clock.x, a.clock.y, 0.0, a.clock.w), ..a });
         }
     }
-
     fn trail(&self) -> [&Texture; 2] {
         [&self.trail.maps[0], &self.trail.maps[1]]
     }
+}
+
+/// Предумноженная альфа и для цвета, и для движения: полупрозрачное смешивает вектор с тем, что за ним.
+fn over_blend(a: &MTLRenderPipelineColorAttachmentDescriptor) {
+    a.setBlendingEnabled(true);
+    a.setSourceRGBBlendFactor(MTLBlendFactor::One);
+    a.setSourceAlphaBlendFactor(MTLBlendFactor::One);
+    a.setDestinationRGBBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
+    a.setDestinationAlphaBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
 }
 
 impl Pipes {
@@ -433,22 +645,32 @@ impl Pipes {
                     a.setWriteMask(MTLColorWriteMask::empty());
                     continue;
                 }
-                // Предумноженная альфа и для цвета, и для движения: полупрозрачное смешивает вектор с тем, что за ним.
-                a.setBlendingEnabled(true);
-                a.setSourceRGBBlendFactor(MTLBlendFactor::One);
-                a.setSourceAlphaBlendFactor(MTLBlendFactor::One);
-                a.setDestinationRGBBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
-                a.setDestinationAlphaBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
+                over_blend(&a);
+            }
+            gpu.render_pipeline(&d)
+        };
+        let cloud = {
+            let d = MTLRenderPipelineDescriptor::new();
+            d.setVertexFunction(Some(&gpu.function(lib, "avalanche_vs")));
+            d.setFragmentFunction(Some(&gpu.function(lib, "avalanche_fs")));
+            for (i, f) in [MTLPixelFormat::RGBA16Float, MTLPixelFormat::R16Float].into_iter().enumerate() {
+                let a = unsafe { d.colorAttachments().objectAtIndexedSubscript(i) };
+                a.setPixelFormat(f);
+                over_blend(&a);
             }
             gpu.render_pipeline(&d)
         };
         let ds = MTLDepthStencilDescriptor::new();
         ds.setDepthCompareFunction(MTLCompareFunction::Greater);
         ds.setDepthWriteEnabled(false);
+        let any = MTLDepthStencilDescriptor::new();
+        any.setDepthCompareFunction(MTLCompareFunction::Always);
         Self {
             emit: gpu.compute(lib, "fx_emit"),
             dust: gpu.compute(lib, "fx_dust"),
             grain: gpu.compute(lib, "fx_grain"),
+            shade: gpu.compute(lib, "fx_shade"),
+            draw_shade: draw("shade_vs", "shade_fs"),
             draw_dust: draw("dust_vs", "dust_fs"),
             draw_grain: draw("grain_vs", "grain_fs"),
             draw_flake: draw("flake_vs", "grain_fs"),
@@ -456,7 +678,14 @@ impl Pipes {
             draw_smoke: draw("smoke_vs", "dust_fs"),
             draw_fire: draw("fire_vs", "fire_fs"),
             draw_spark: draw("spark_vs", "grain_fs"),
+            cloud,
+            draw_over: draw("over_vs", "over_fs"),
+            draw_clod: draw("clod_vs", "clod_fs"),
+            draw_star: draw("star_vs", "grain_fs"),
+            draw_shell: draw("shell_vs", "dust_fs"),
+            draw_rush: draw("rush_vs", "grain_fs"),
             depth: gpu.device.newDepthStencilStateWithDescriptor(&ds).expect("глубина"),
+            always: gpu.device.newDepthStencilStateWithDescriptor(&any).expect("глубина"),
         }
     }
 }

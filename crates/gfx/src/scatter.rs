@@ -4,8 +4,8 @@ use crate::{
     cull::Frustum,
 };
 use bytemuck::{Pod, Zeroable};
-use core3d::scene::*;
-use glam::{Mat4, Vec3, vec3};
+use core3d::{level::*, scene::*};
+use glam::{Mat4, Vec3, Vec3Swizzles, vec3};
 
 /// Раскладка = `struct Inst` в mesh.metal.
 #[repr(C)]
@@ -27,6 +27,8 @@ pub struct Group {
     pub steps: [f32; 3],
     /// Есть ли импостер после последнего уровня.
     pub impostor: Option<u32>,
+    /// Радиус кроны при высоте 1; 0 у того, что не дерево.
+    pub crown: f32,
     /// Предел видимости в тех же единицах.
     pub limit: f32,
 }
@@ -36,6 +38,8 @@ struct Item {
     r: f32,
     scale: f32,
     group: u16,
+    /// Дерево падает или упало: его рисуют среди подвижных.
+    hidden: bool,
 }
 struct Cell {
     lo: Vec3,
@@ -55,9 +59,14 @@ pub struct Batch {
     pub count: u32,
 }
 
+/// Метки в `GpuInst::snow` для того, что не дерево.
+pub const PLAIN: f32 = -1.0;
+/// Свет ламп брать из карты по месту вершины: предмет длинный, одно значение на весь не подходит.
+pub const BY_LAMP_MAP: f32 = -2.0;
+pub const ICE: f32 = -3.0;
+
 pub struct Scatter {
     pub inst: Vec<GpuInst>,
-    pub groups: Vec<Group>,
     items: Vec<Item>,
     cells: Vec<Cell>,
     /// [группа * 8 + уровень * 2 + переход]
@@ -69,10 +78,14 @@ const CELL: f32 = 40.0;
 const FADE: f32 = 0.10;
 
 impl Scatter {
-    /// Экземпляры сортируются по ячейкам, поэтому соседние лежат рядом и в памяти GPU.
-    pub fn new(groups: Vec<Group>, mut raw: Vec<(u16, GpuInst)>) -> Self {
+    /// Экземпляры сортируются по ячейкам, поэтому соседние лежат рядом и в памяти GPU. Второй результат: куда попал каждый.
+    pub fn new(groups: &[Group], raw: Vec<(u16, GpuInst)>) -> (Self, Vec<u32>) {
         let key = |i: &GpuInst| ((i.pos[2] / CELL).floor() as i32, (i.pos[0] / CELL).floor() as i32);
-        raw.sort_by_key(|(g, i)| (key(i), *g));
+        let mut order: Vec<u32> = (0..raw.len() as u32).collect();
+        order.sort_by_key(|&n| (key(&raw[n as usize].1), raw[n as usize].0));
+        let mut place = vec![0; raw.len()];
+        order.iter().enumerate().for_each(|(at, &n)| place[n as usize] = at as u32);
+        let raw: Vec<(u16, GpuInst)> = order.iter().map(|&n| raw[n as usize]).collect();
         let mut cells: Vec<Cell> = vec![];
         let mut items = vec![];
         let mut last = None;
@@ -88,10 +101,14 @@ impl Scatter {
             q.count += 1;
             q.lo = q.lo.min(c - r);
             q.hi = q.hi.max(c + r);
-            items.push(Item { c, r, scale: i.scale, group: *g });
+            items.push(Item { c, r, scale: i.scale, group: *g, hidden: false });
         }
         let lists = (0..groups.len() * 8).map(|_| Vec::with_capacity(256)).collect();
-        Self { inst: raw.into_iter().map(|(_, i)| i).collect(), groups, items, cells, lists }
+        (Self { inst: raw.into_iter().map(|(_, i)| i).collect(), items, cells, lists }, place)
+    }
+    /// Убрать дерево из леса или вернуть. Правда, если что-то изменилось.
+    pub fn hide(&mut self, item: u32, hidden: bool) -> bool {
+        std::mem::replace(&mut self.items[item as usize].hidden, hidden) != hidden
     }
 
     fn flush(&mut self, ids: &mut Vec<u32>, out: &mut Vec<Batch>) {
@@ -104,17 +121,19 @@ impl Scatter {
         }
     }
 
-    /// Видимое камерой. `lod` множитель дальности (с учётом угла обзора).
-    pub fn view(&mut self, fr: &Frustum, eye: Vec3, lod: f32, ids: &mut Vec<u32>, out: &mut Vec<Batch>) {
+    /// Видимое камерой. `lod` множитель дальности (с учётом угла обзора). Деревья вплотную к отрезку от глаза до райдера
+    /// уходят в вызовы с растворением: там шейдер убирает ветки, которые закрывают кадр.
+    #[allow(clippy::too_many_arguments)]
+    pub fn view(&mut self, groups: &[Group], fr: &Frustum, eye: Vec3, rider: Vec3, lod: f32, ids: &mut Vec<u32>, out: &mut Vec<Batch>) {
         for c in &self.cells {
             if !fr.aabb(c.lo, c.hi) {
                 continue;
             }
             for n in c.first..c.first + c.count {
                 let t = &self.items[n as usize];
-                let g = &self.groups[t.group as usize];
+                let g = &groups[t.group as usize];
                 let d = t.c.distance(eye) / (t.scale * lod);
-                if d > g.limit || !fr.sphere(t.c, t.r) {
+                if d > g.limit || t.hidden || !fr.sphere(t.c, t.r) {
                     continue;
                 }
                 let steps = g.lods.len() - 1 + g.impostor.is_some() as usize;
@@ -134,7 +153,8 @@ impl Scatter {
                     self.lists[slot(l) + 1].push(n | f << 24);
                     self.lists[slot(prev) + 1].push(n | (f | 128) << 24);
                 } else {
-                    self.lists[slot(l)].push(n | 127 << 24);
+                    let melts = g.crown > 0.0 && l < g.lods.len() && off_line(eye, rider, t.c) < g.crown * t.scale + NEAR_FADE;
+                    self.lists[slot(l) + melts as usize].push(n | 127 << 24);
                 }
             }
         }
@@ -143,7 +163,7 @@ impl Scatter {
 
     #[allow(clippy::too_many_arguments)]
     /// Тени одного каскада: квадрат в пространстве света, заслоны вверх по лучу не дальше `reach` метров.
-    pub fn shadow(&mut self, m: Mat4, size: f32, depth: f32, reach: f32, eye: Vec3, lod: f32, min_lod: usize, ids: &mut Vec<u32>, out: &mut Vec<Batch>) {
+    pub fn shadow(&mut self, groups: &[Group], m: Mat4, size: f32, depth: f32, reach: f32, eye: Vec3, lod: f32, min_lod: usize, ids: &mut Vec<u32>, out: &mut Vec<Batch>) {
         for c in &self.cells {
             let (mid, r) = ((c.lo + c.hi) * 0.5, (c.hi - c.lo).length() * 0.5);
             if !in_cascade(m, mid, r, size, depth, reach) {
@@ -151,10 +171,10 @@ impl Scatter {
             }
             for n in c.first..c.first + c.count {
                 let t = &self.items[n as usize];
-                if !in_cascade(m, t.c, t.r, size, depth, reach) {
+                if t.hidden || !in_cascade(m, t.c, t.r, size, depth, reach) {
                     continue;
                 }
-                let g = &self.groups[t.group as usize];
+                let g = &groups[t.group as usize];
                 let d = t.c.distance(eye) / (t.scale * lod);
                 let mut l = min_lod.min(g.lods.len() - 1);
                 while l < g.lods.len() - 1 && d > g.steps[l] {
@@ -167,7 +187,15 @@ impl Scatter {
     }
 }
 
-fn in_cascade(m: Mat4, c: Vec3, r: f32, size: f32, depth: f32, reach: f32) -> bool {
+/// Ближе этого до ветки она начинает таять, м. Верхняя граница `near_fade` в mesh.metal.
+const NEAR_FADE: f32 = 3.2;
+/// Расстояние в плане от точки до отрезка.
+fn off_line(a: Vec3, b: Vec3, p: Vec3) -> f32 {
+    let (d, q) = ((b - a).xz(), (p - a).xz());
+    (q - d * (q.dot(d) / d.length_squared().max(1e-6)).clamp(0.0, 1.0)).length()
+}
+
+pub fn in_cascade(m: Mat4, c: Vec3, r: f32, size: f32, depth: f32, reach: f32) -> bool {
     let q = m.transform_point3(c);
     let k = r / size;
     q.x > -k && q.x < 1.0 + k && q.y > -k && q.y < 1.0 + k && q.z * depth > -reach - r && q.z * depth < depth + r
@@ -208,6 +236,17 @@ pub fn prop_inst(w: &World, p: &PropInstance) -> GpuInst {
         lamp = lamp.max(4.0);
     }
     GpuInst { pos: p.pos.to_array(), scale: p.scale, rot: [p.yaw.cos(), p.yaw.sin()], snow: 1.0, on_at: on_at(w, p.pos + Vec3::Y * up), lamp_dir: dir.to_array(), lamp }
+}
+pub fn stage_inst(w: &World, p: &StageInstance) -> GpuInst {
+    let snow = match p.kind {
+        StageProp::IceBlock => ICE,
+        // Длинный предмет освещён лампами неравномерно.
+        StageProp::RopeBridge => BY_LAMP_MAP,
+        _ => PLAIN,
+    };
+    // В цеху свет горит весь день: внутри иначе темно, а соседние фонари зажигаются ровно тогда, когда в него въезжают.
+    let on_at = if matches!(p.kind, StageProp::SawmillHall) { 0.58 } else { on_at(w, p.pos + Vec3::Y * 2.0) };
+    GpuInst { pos: p.pos.to_array(), scale: p.scale, rot: [p.yaw.cos(), p.yaw.sin()], snow, on_at, lamp_dir: p.lamp_dir.to_array(), lamp: p.lamp }
 }
 
 /// Провод, провисающий параболой. Раскладка = `GpuCable` в sky.metal.

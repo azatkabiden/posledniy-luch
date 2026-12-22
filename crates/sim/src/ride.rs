@@ -4,24 +4,27 @@
 //! игрок управляет наклоном, наклон требует боковой силы, кант её даёт, и траектория искривляется.
 use crate::Input;
 use crate::math::*;
-use crate::obstacles::{Obstacles, contact};
+pub use crate::air::Flight;
+use crate::grind::{Rails, Slide};
+use crate::obstacles::{Hazards, contact};
 use core3d::glam::{Quat, Vec3};
 use core3d::rig::{BOARD_SIDECUT_RADIUS, BOARD_WAIST};
 use core3d::scene::World;
+use std::f32::consts::TAU;
 
 pub const G: f32 = 9.81;
 pub const MASS: f32 = 82.0;
 /// Длина ног (таз над доской): предел, спокойная стойка, присед.
 pub const LEG_MAX: f32 = 0.86;
 pub const LEG_RIDE: f32 = 0.71;
-pub const LEG_TUCK: f32 = 0.54;
+pub const LEG_TUCK: f32 = 0.49;
 pub const LEG_LOAD: f32 = 0.47;
 pub const LEG_MIN: f32 = 0.38;
 /// Половина рабочего канта.
 pub const HALF_EDGE: f32 = 0.60;
-/// Предельный наклон тела в дуге при полном отклонении руля, рад.
-const LEAN_MAX: f32 = 0.86;
-const AIR_DENSITY: f32 = 1.05;
+/// Предельный наклон тела в дуге при полном отклонении руля, рад: в целине и на вельвете.
+const LEAN_MAX: [f32; 2] = [0.84, 0.97];
+pub const AIR_DENSITY: f32 = 1.05;
 
 /// Снег под доской, сглаженный по времени.
 #[derive(Clone, Copy, Default, Debug)]
@@ -30,23 +33,6 @@ pub struct Snow {
     /// Глубина рыхлого снега, м.
     pub powder: f32,
     pub rock: f32,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct Flight {
-    pub time: f32,
-    /// Прогноз времени до касания, м/с и нормаль склона в точке приземления.
-    pub left: f32,
-    pub total: f32,
-    pub normal: Vec3,
-    /// Набранный угол вращения и сальто, рад.
-    pub spin: f32,
-    pub flip: f32,
-    /// Направление сальто: +1 вперёд, -1 назад, 0 нет.
-    pub flip_dir: f32,
-    pub flip_rate: f32,
-    predict_in: u32,
-    pub popped: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -83,22 +69,43 @@ pub struct Ride {
     pub path_rate: f32,
     pub parked: bool,
     pub flight: Option<Flight>,
+    /// Едет по перилам.
+    pub slide: Option<Slide>,
+    /// С каких перил сошёл и как давно, с.
+    pub last_rail: (usize, f32),
+    pub off_rail: f32,
+    /// Встал на перила после сальто или бочки.
+    pub landed: bool,
+    /// Перебирается через лежащее: сколько ещё тянуться вперёд, с.
+    climb: f32,
     /// Сколько времени на снегу после последнего полёта.
     pub ground_time: f32,
-    steer: f32,
-    crouch: bool,
+    /// Руль игрока, чуть сглаженный; по нему же заранее закручиваются плечи и взгляд.
+    pub steer: f32,
+    /// Качание с канта на кант, пока игрок просто едет прямо.
+    sway: f32,
+    sway_t: f32,
+    pub crouch: bool,
     /// Был ли разгон в приседе до прыжка: тогда «вперёд» не означает сальто.
-    was_tucked: bool,
+    pub(crate) was_tucked: bool,
     pub crouch_time: f32,
     pub popping: f32,
-    pop_steer: f32,
-    pop_flip: f32,
-    brake_side: f32,
+    pub(crate) pop_steer: f32,
+    /// Что было нажато в момент толчка: сальто и бочка, -1, 0, 1.
+    pub(crate) pop_trick: [f32; 2],
+    pub(crate) brake_side: f32,
     pub brake: f32,
     pub tuck: f32,
-    spin_momentum: f32,
+    pub(crate) spin_momentum: f32,
     /// Приземление, м/с, копится до конца кадра.
     pub impact: f32,
+    /// Удар о препятствие, м/с, копится до конца кадра.
+    pub crash: f32,
+    /// Две лыжи вместо доски: всегда носками вперёд, тормозят плугом или боком.
+    pub ski: bool,
+    /// Насколько лыжи разведены плугом, 0..1. Чем тормозить, решается в начале торможения.
+    pub plough: f32,
+    plough_to: Option<bool>,
     /// Задел препятствие: импульс, который видит анимация.
     pub bump: Vec3,
 }
@@ -115,12 +122,13 @@ pub fn surface(world: &World, x: f32, z: f32) -> (Vec3, Vec3) {
 }
 
 impl Ride {
-    pub fn new(world: &World, at: Vec3, travel: Vec3, speed: f32) -> Self {
+    pub fn new(world: &World, at: Vec3, travel: Vec3, speed: f32, ski: bool) -> Self {
         let (pos, n) = surface(world, at.x, at.z);
         let heading = ortho(travel, n);
         let parked = speed < 0.3;
         // На старте доска стоит поперёк склона, райдер лицом вниз по спуску, на заднем канте.
-        let fwd = if parked { Quat::from_axis_angle(n, 1.25) * heading } else { heading };
+        // Лыжник ждёт плугом, носками вниз.
+        let fwd = if parked && !ski { Quat::from_axis_angle(n, 1.25) * heading } else { heading };
         let up = if parked { Vec3::Y } else { n };
         let leg = LEG_RIDE;
         let mut out = Self {
@@ -146,19 +154,30 @@ impl Ride {
             path_rate: 0.0,
             parked,
             flight: None,
+            slide: None,
+            last_rail: (usize::MAX, 0.0),
+            off_rail: 10.0,
+            landed: false,
+            climb: 0.0,
             ground_time: 10.0,
             steer: 0.0,
+            sway: 0.0,
+            sway_t: 0.0,
             crouch: false,
             was_tucked: false,
             crouch_time: 0.0,
             popping: 0.0,
             pop_steer: 0.0,
-            pop_flip: 0.0,
+            pop_trick: [0.0; 2],
             brake_side: 0.0,
             brake: 0.0,
             tuck: 0.0,
             spin_momentum: 0.0,
             impact: 0.0,
+            crash: 0.0,
+            ski,
+            plough: if ski && parked { 1.0 } else { 0.0 },
+            plough_to: None,
             bump: Vec3::ZERO,
         };
         out.snow = out.sample_snow(world);
@@ -180,32 +199,66 @@ impl Ride {
         self.vel.length()
     }
 
-    fn sample_snow(&self, world: &World) -> Snow {
+    pub(crate) fn sample_snow(&self, world: &World) -> Snow {
         let s = world.surface_at(self.pos.x, self.pos.z);
         Snow { groomed: s.groomed as f32 / 255.0, powder: s.powder as f32 / 255.0, rock: s.rock as f32 / 255.0 }
     }
 
-    /// Инерция вращения вокруг оси тела: сгруппировался, крутится быстрее.
-    fn spin_inertia(&self) -> f32 {
-        lerp(2.2, 4.2, smooth((self.leg - 0.42) / 0.42))
-    }
-
-    pub fn step(&mut self, world: &World, obstacles: &Obstacles, input: &Input, dt: f32) -> Outcome {
-        self.steer += (input.steer.clamp(-1.0, 1.0) - self.steer) * ease(16.0, dt);
+    pub fn step(&mut self, world: &World, hazards: &Hazards, rails: &Rails, input: &Input, dt: f32) -> Outcome {
+        self.steer += (input.steer.clamp(-1.0, 1.0) - self.steer) * ease(32.0, dt);
         let pitch = input.pitch.clamp(-1.0, 1.0);
         let grounded = self.flight.is_none();
         // Пока заряжается прыжок, «назад» значит сальто, а не тормоз.
         let brake = if self.crouch || self.popping > 0.0 { 0.0 } else { (-pitch).max(0.0) };
         self.brake += (brake - self.brake) * ease(7.0, dt);
         self.tuck += (pitch.max(0.0) - self.tuck) * ease(5.0, dt);
+        let hop = self.climb(world, hazards, dt) || !input.jump && self.hop(world, rails);
+        let input = &Input { jump: input.jump || hop, ..*input };
         self.jump_state(input, pitch, grounded, dt);
         self.bump *= 1.0 - ease(6.0, dt);
 
-        let mut out = if grounded { self.step_ground(world, input, dt) } else { self.step_air(world, input, dt) };
+        if self.slide.is_none() {
+            self.meet_rails(rails, input, dt);
+        }
+        let mut out = if self.slide.is_some() {
+            self.step_rail(world, rails, input, dt)
+        } else if self.flight.is_none() {
+            self.step_ground(world, input, dt)
+        } else {
+            self.step_air(world, input, dt)
+        };
         if let Outcome::Riding = out {
-            out = self.collide(world, obstacles);
+            out = self.collide(world, hazards, rails, dt);
         }
         out
+    }
+
+    /// На малом ходу лежащий ствол не стена: райдер сам приседает и перепрыгивает. Возвращает, приседать ли сейчас.
+    fn climb(&mut self, world: &World, hazards: &Hazards, dt: f32) -> bool {
+        self.climb = (self.climb - dt).max(0.0);
+        let speed = Vec3::new(self.vel.x, 0.0, self.vel.z).length();
+        let ahead = norm_or(Vec3::new(self.heading.x, 0.0, self.heading.z), Vec3::Z);
+        if self.climb > 0.0 && (self.flight.is_some() || self.popping > 0.0) {
+            let slow = 2.8 - self.vel.dot(ahead);
+            self.vel += ahead * slow.clamp(0.0, 14.0 * dt);
+        }
+        if speed > 5.0 || self.flight.is_some() || self.slide.is_some() || self.popping > 0.0 || self.brake > 0.3 || self.parked || hazards.live.is_empty() {
+            return false;
+        }
+        let low = |d: f32| {
+            let p = self.pos + ahead * d;
+            let p = Vec3::new(p.x, world.height(p.x, p.z) + 0.32, p.z);
+            let hit = |p: Vec3| hazards.live.iter().any(|(c, v)| v.length_squared() < 1.0 && contact(c, p, 0.16).is_some());
+            hit(p) && !hit(p + Vec3::Y * 0.62)
+        };
+        match (1..11).map(|i| i as f32 * 0.28).find(|&d| low(d)) {
+            Some(d) if self.crouch && self.crouch_time > 0.2 && d < 0.8 + 0.34 * speed => {
+                self.climb = 0.9;
+                false
+            }
+            Some(_) => true,
+            None => false,
+        }
     }
 
     fn jump_state(&mut self, input: &Input, pitch: f32, grounded: bool, dt: f32) {
@@ -227,7 +280,8 @@ impl Ride {
                 self.crouch_time = 0.0;
                 self.popping = 0.34;
                 self.pop_steer = self.steer;
-                self.pop_flip = if pitch < -0.6 { -1.0 } else { 0.0 };
+                let pitch = if pitch < -0.6 { -1.0 } else if pitch > 0.6 && !self.was_tucked { 1.0 } else { 0.0 };
+                self.pop_trick = [pitch, if input.roll.abs() > 0.5 { input.roll.signum() } else { 0.0 }];
             }
         }
         self.popping = (self.popping - dt).max(0.0);
@@ -237,11 +291,43 @@ impl Ride {
         if self.crouch {
             return LEG_LOAD;
         }
+        if let Some(s) = &self.slide {
+            return LEG_RIDE - 0.08 - 0.10 * s.tilt.x.abs();
+        }
         let lean = self.up.dot(self.base).clamp(0.3, 1.0).acos();
-        let ride = lerp(LEG_RIDE, LEG_TUCK, smooth(self.tuck));
+        // На большой скорости стойка ниже сама по себе: ногам нужен запас на неровности.
+        let fast = smooth((self.speed() - 12.0) / 12.0);
+        let ride = lerp(LEG_RIDE - 0.05 * fast, LEG_TUCK, smooth(self.tuck));
         // В глубокой дуге ноги согнуты сильнее, на заднем канте райдер «садится на стул».
-        let heel = smooth(-self.lean_roll() / 0.8);
-        ride - 0.05 * smooth(lean / 0.8) - 0.05 * heel + if self.parked { 0.09 } else { 0.0 }
+        let heel = if self.ski { 0.5 * smooth(self.lean_roll().abs() / 0.8) } else { smooth(-self.lean_roll() / 0.8) };
+        // На твёрдом вельвете дуга глубже, поэтому и посадка ниже; в перекладке ноги чуть разгружаются.
+        let deep = lerp(0.05, 0.11, self.snow.groomed) * smooth(lean / 0.8);
+        let rise = 0.035 * smooth(self.up_v.length() / 2.5) * smooth(1.0 - lean / 0.5);
+        ride - deep - 0.05 * heel + rise + if self.parked { 0.09 } else { 0.0 }
+    }
+
+    /// Сила ног: пружина с демпфером, толчок прыжка и упор глубокого приседа. `h` масса над опорой, `vn` её скорость.
+    pub(crate) fn legs(&self, h: f32, cos: f32, vn: f32, gn: f32) -> f32 {
+        let (mut omega, mut zeta) = (9.5, 0.8);
+        if self.ground_time < 0.7 {
+            // После приземления тянемся вверх мягче, чтобы не подбрасывало.
+            zeta = lerp(1.6, zeta, self.ground_time / 0.7);
+            omega = lerp(7.5, omega, self.ground_time / 0.7);
+        }
+        let mut lift = if self.popping > 0.0 {
+            let pop = lerp(15.5, 12.0, self.snow.powder * (1.0 - self.snow.groomed));
+            if vn < 3.3 { gn + pop * smooth((0.34 - self.popping) / 0.05) } else { gn }
+        } else {
+            gn + omega * omega * (self.leg_target() * cos - h) - 2.0 * zeta * omega * vn
+        };
+        lift = lift.clamp(0.0, 5.2 * G);
+        let leg = h / cos;
+        if leg < LEG_MIN + 0.05 {
+            // Глубокий присед упирается, но не пружинит обратно: мышцы гасят удар, а не возвращают его.
+            let stiff = if vn < 0.0 { 2200.0 } else { 150.0 };
+            lift = (lift + (LEG_MIN + 0.05 - leg) * stiff * cos - vn.min(0.0) * 25.0).min(16.0 * G);
+        }
+        lift
     }
 
     fn step_ground(&mut self, world: &World, input: &Input, dt: f32) -> Outcome {
@@ -269,9 +355,10 @@ impl Ride {
         self.heading = ortho(self.heading + (want - self.heading) * k, n);
         let e = self.heading;
         let right = e.cross(n);
-        self.fwd = ortho(self.fwd, n);
+        // Доска ещё не легла на склон: курс переносим поворотом, проекция увела бы нос вбок.
+        self.fwd = ortho(Quat::from_rotation_arc(self.base, n) * self.fwd, n);
         let along = self.fwd.dot(e);
-        if along * self.dir < -0.2 {
+        if along * self.dir < -0.2 && !self.ski {
             self.dir = -self.dir;
         }
         let f = self.fwd * self.dir;
@@ -291,10 +378,14 @@ impl Ride {
         let carve = flex / (BOARD_SIDECUT_RADIUS * edge.min(1.2).cos());
         // На малой скорости доску можно довернуть ногами со скольжением.
         let pivot = 1.0 + 1.6 * smooth((6.0 - speed) / 4.0);
-        let limit = soft_min(gn * LEAN_MAX.tan() * lerp(1.0, 0.7, snow.rock), (speed * speed + 0.4) * carve * pivot);
+        let limit = soft_min(gn * lerp(LEAN_MAX[0], LEAN_MAX[1], snow.groomed).tan() * lerp(1.0, 0.7, snow.rock), (speed * speed + 0.4) * carve * pivot);
         // В приседе перед прыжком руль в основном закручивает плечи, а не уводит с линии вылета.
         let shaped = self.steer * (0.6 + 0.4 * self.steer.abs()) * if self.crouch { 0.4 } else { 1.0 };
-        let mut lat = shaped * limit;
+        // Прямо никто не едет на плоской доске: лёгкие переезды с канта на кант, пока руль свободен.
+        let free = smooth(1.0 - self.steer.abs() / 0.15) * smooth((speed - 5.0) / 5.0) * (1.0 - self.brake) * (1.0 - 0.6 * self.tuck);
+        self.sway += (if self.crouch || self.ground_time < 0.6 { 0.0 } else { free } - self.sway) * ease(2.0, dt);
+        self.sway_t += dt * (2.3 + 0.4 * wobble(self.sway_t * 0.3, 3.0));
+        let mut lat = shaped * limit + 0.18 * gn * self.sway * self.sway_t.sin();
         // Поворот от линии склона не уводит в гору: дуга сама переходит в траверс.
         let off = e.dot(fall.cross(n)).atan2(e.dot(fall));
         if lat * off > 0.0 {
@@ -304,7 +395,9 @@ impl Ride {
         }
         let brake = 0.62 * gn * self.brake * smooth((speed - 0.2) / 1.6);
         let ask = if self.parked { -gt } else { right * lat - e * brake };
-        self.lean_to(norm_or(n + ask / gn, n), 6.4, 0.92, dt);
+        // Из дуги в дугу тело перебрасывается энергичнее: помогает разгрузка доски.
+        let cross = smooth(-self.up.dot(right) * self.steer / 0.5);
+        self.lean_to(norm_or(n + ask / gn, n), 8.6 + 2.6 * cross, 0.92, 5.0, dt);
 
         // --- что реально требует текущий наклон ---
         let lean = self.up / self.up.dot(n).max(0.3) - n;
@@ -312,17 +405,27 @@ impl Ride {
         let need = (lean + lead) * gn;
         let (lat, slow) = (need.dot(right), (-need.dot(e)).max(0.0) * smooth(self.brake * 5.0).max(if self.parked { 1.0 } else { 0.0 }));
         let toe = self.fwd.cross(n);
+        if self.ski {
+            self.choose_brake(speed, dt);
+        }
 
         // Закантовка: наклон плюс работа коленей и голеностопа, ведут кант раньше корпуса.
         let roll = ((lean + lead * 1.6).dot(toe)).atan();
-        let extra = 0.13 * (roll / 0.3).tanh();
-        self.edge.step((roll + extra).clamp(-1.15, 1.15), 17.0, 1.0, dt);
+        // Голеностоп отвечает на руль первым, ещё до того как ляжет тело.
+        let ankle = shaped * right.dot(toe) * 0.16 * smooth(speed / 5.0);
+        let extra = 0.13 * (roll / 0.3).tanh() + ankle * (1.0 - smooth(roll * ankle.signum() / 0.6));
+        self.edge.step((roll + extra).clamp(-1.18, 1.18), 22.0, 1.0, dt);
         let edge = self.edge.x;
         let mu = 0.07 + 0.10 * snow.powder + grip * edge.abs().min(1.15).tan();
 
         // --- курс доски ---
         let mut beta = f.dot(right).atan2(f.dot(e));
-        beta = beta.clamp(-1.6, 1.6);
+        if !self.ski {
+            beta = beta.clamp(-1.6, 1.6);
+        } else if beta.abs() > 2.4 && beta * self.yaw_rate > 0.5 {
+            // Лыжи развернуло пятками вперёд: докручиваются туда же, куда крутились.
+            beta -= TAU * beta.signum();
+        }
         if self.brake < 0.08 && !self.parked {
             self.brake_side = 0.0;
         } else if lat.abs() > 0.16 * gn && speed > 2.0 {
@@ -330,12 +433,12 @@ impl Ride {
             self.brake_side = lat.signum();
         } else if self.brake_side == 0.0 {
             // Сторона торможения: куда уже повёрнута доска, а с прямой на задний кант, лицом вниз.
-            self.brake_side = if lat.abs() > 0.12 * gn { lat.signum() } else if beta.abs() > 0.25 { beta.signum() } else { -self.dir };
+            self.brake_side = if lat.abs() > 0.12 * gn { lat.signum() } else if beta.abs() > 0.25 { beta.signum() } else if self.ski { self.sway_t.sin().signum() } else { -self.dir };
         }
         // Угол увода, при котором кант держит полную силу: на вельвете почти чистый рез.
         let slip = lerp(0.105, 0.060, snow.groomed) + 0.05 * snow.rock;
         let ratio = (lat.abs() / (gn * mu)).min(0.94);
-        let across = slow.atan2(lat.abs() + 0.08 * gn);
+        let across = slow.atan2(lat.abs() + 0.08 * gn) * (1.0 - self.plough);
         let side = if self.brake_side != 0.0 { self.brake_side } else { lat.signum() };
         let mut aim = (slip * ratio.atanh() * lat.signum() + across * side).clamp(-1.5, 1.5);
         if self.parked {
@@ -355,27 +458,7 @@ impl Ride {
         let cos = self.up.dot(n).max(0.35);
         let h = (self.mass - self.pos).dot(n);
         let vn = self.vel.dot(n);
-        let (mut omega, mut zeta) = (9.5, 0.8);
-        let target = self.leg_target();
-        if self.ground_time < 0.7 {
-            // После приземления тянемся вверх мягче, чтобы не подбрасывало.
-            zeta = lerp(1.6, zeta, self.ground_time / 0.7);
-            omega = lerp(7.5, omega, self.ground_time / 0.7);
-        }
-        let mut lift;
-        if self.popping > 0.0 {
-            let pop = lerp(15.5, 12.0, self.snow.powder * (1.0 - self.snow.groomed));
-            lift = if vn < 3.3 { gn + pop * smooth((0.34 - self.popping) / 0.05) } else { gn };
-        } else {
-            lift = gn + omega * omega * (target * cos - h) - 2.0 * zeta * omega * vn;
-        }
-        lift = lift.clamp(0.0, 5.2 * G);
-        let leg = h / cos;
-        if leg < LEG_MIN + 0.05 {
-            // Глубокий присед упирается, но не пружинит обратно: мышцы гасят удар, а не возвращают его.
-            let stiff = if vn < 0.0 { 2200.0 } else { 150.0 };
-            lift = (lift + (LEG_MIN + 0.05 - leg) * stiff * cos - vn.min(0.0) * 25.0).min(16.0 * G);
-        }
+        let lift = self.legs(h, cos, vn, gn);
         let load = lift / gn;
 
         // --- силы снега ---
@@ -386,6 +469,10 @@ impl Ride {
         let held = mu * lerp(0.3, 1.0, right_edge);
         let stiff = (slide / (slip * speed.max(3.0))).tanh();
         let mut push = toe * (-lift * held * stiff);
+        if self.plough > 0.01 && !self.parked {
+            // Плуг: внутренние канты обеих лыж скребут навстречу ходу.
+            push -= e * (0.62 * lift * self.brake * self.plough).min(speed / dt);
+        }
 
         // Всплытие: на малой скорости доска тонет, на большой глиссирует.
         let float = 1.0 / (1.0 + (speed / 7.5).powi(2));
@@ -397,8 +484,8 @@ impl Ride {
         push -= self.fwd * (rub * vf.signum());
 
         // Воздух: присед уменьшает площадь; у предела скорости куртку раздувает.
-        let area = lerp(0.62, 0.36, smooth(self.tuck)) - 0.05 * smooth(edge.abs());
-        let over = (speed - 25.0).max(0.0);
+        let area = lerp(0.62, 0.30, smooth(self.tuck)) - 0.05 * smooth(edge.abs());
+        let over = (speed - 27.0).max(0.0);
         let air = 0.5 * AIR_DENSITY * area / MASS * speed * speed + 0.10 * over * over;
         let mut acc = gt + push - e * air;
         // С места райдер подталкивается корпусом: и старт бодрее, и на ровном не застрять.
@@ -433,6 +520,7 @@ impl Ride {
         }
         let h = (self.mass - p).dot(m);
         self.pos = p;
+        self.fwd = ortho(Quat::from_rotation_arc(n, self.base) * self.fwd, self.base);
         self.follow_base(m, 32.0, dt);
         let leg = h / self.up.dot(m).max(0.35);
         self.leg_v = (leg - self.leg) / dt;
@@ -451,244 +539,88 @@ impl Ride {
         Outcome::Riding
     }
 
+    /// Тихий ход гасит плуг, быстрый только лыжи поперёк. Выбранное держится до конца торможения.
+    fn choose_brake(&mut self, speed: f32, dt: f32) {
+        if self.brake < 0.08 && !self.parked {
+            self.plough_to = None;
+        } else if self.plough_to.is_none() {
+            self.plough_to = Some(speed < 8.5 || self.parked);
+        }
+        let to = if self.plough_to == Some(true) { 1.0 } else { 0.0 };
+        self.plough += (to - self.plough) * ease(if to > 0.0 { 7.0 } else { 4.5 }, dt);
+    }
+
     /// Поворот оси тела к цели: пружина на сфере, угловая скорость непрерывна.
-    fn lean_to(&mut self, target: Vec3, omega: f32, zeta: f32, dt: f32) {
+    pub(crate) fn lean_to(&mut self, target: Vec3, omega: f32, zeta: f32, most: f32, dt: f32) {
+        // Быстрое вращение, оставшееся от переворота, гаснет за несколько шагов, а не обрывается.
+        let most = most.max(self.up_v.length() - 700.0 * dt);
         let k = omega * omega * dt;
         self.up_v = (self.up_v + (target - self.up) * k) / (1.0 + 2.0 * zeta * omega * dt + k * dt);
-        self.up_v = self.up_v.clamp_length_max(5.0);
+        self.up_v = self.up_v.clamp_length_max(most);
         let up = (self.up + self.up_v * dt).normalize();
         self.up_v -= up * self.up_v.dot(up);
         self.up = up;
     }
 
     /// Основание доски догоняет нормаль склона быстро, но без скачка.
-    fn follow_base(&mut self, n: Vec3, rate: f32, dt: f32) {
+    pub(crate) fn follow_base(&mut self, n: Vec3, rate: f32, dt: f32) {
         let mut s = S3 { x: self.base, v: self.base_rate };
         s.step(n, rate, 1.0, dt);
-        s.v = s.v.clamp_length_max(9.0);
+        s.v = s.v.clamp_length_max((self.base_rate.length() - 700.0 * dt).max(9.0));
         self.base = norm_or(self.base + s.v * dt, n);
         self.base_rate = s.v - self.base * s.v.dot(self.base);
         self.fwd = ortho(self.fwd, self.base);
     }
 
-    fn take_off(&mut self, world: &World, input: &Input) {
-        self.mass = self.pos + self.up * self.leg;
-        let (left, normal, _) = self.predict(world);
-        let popped = self.popping > 0.0 || self.pop_flip != 0.0;
-        let mut fl = Flight {
-            time: 0.0,
-            left,
-            total: left,
-            normal,
-            spin: 0.0,
-            flip: 0.0,
-            flip_dir: 0.0,
-            flip_rate: 0.0,
-            predict_in: 0,
-            popped,
-        };
-        // Вращение закручено ещё на снегу: руль в момент толчка задаёт момент импульса.
-        let wind = if popped { self.pop_steer } else { 0.0 };
-        self.yaw_rate = self.yaw_rate.clamp(-2.0, 2.0);
-        if left > 0.45 && wind.abs() > 0.3 {
-            self.yaw_rate += 4.2 * wind;
-        }
-        if left > 1.05 {
-            if popped && self.pop_flip < 0.0 {
-                fl.flip_dir = -1.0;
-            } else if popped && input.pitch > 0.6 && !self.was_tucked {
-                // «Вперёд» нажали уже в приседе: это сальто, а не разгон.
-                fl.flip_dir = 1.0;
-            }
-        }
-        self.pop_flip = 0.0;
-        self.spin_momentum = self.yaw_rate * self.spin_inertia();
-        self.crouch = false;
-        self.crouch_time = 0.0;
-        self.parked = false;
-        self.load = 0.0;
-        self.push = Vec3::ZERO;
-        self.flight = Some(fl);
-    }
-
-    /// Баллистический прогноз: время до касания, нормаль и скорость в точке приземления.
-    pub fn predict(&self, world: &World) -> (f32, Vec3, Vec3) {
-        let feet = self.mass - self.base * 0.74;
-        let mut last = 0.02f32;
-        let step = 0.06;
-        let mut t = 0.0;
-        while t < 4.0 {
-            t += step;
-            let p = feet + self.vel * t - Vec3::Y * (0.5 * G * t * t);
-            let gap = p.y - world.height(p.x, p.z);
-            if gap <= 0.0 && t > 0.1 {
-                t -= step * (-gap / (last - gap).max(1e-3)).clamp(0.0, 1.0);
-                break;
-            }
-            last = gap.max(0.0);
-        }
-        let p = feet + self.vel * t;
-        (t.max(0.02), world.normal(p.x, p.z), self.vel - Vec3::Y * (G * t))
-    }
-
-    fn step_air(&mut self, world: &World, input: &Input, dt: f32) -> Outcome {
-        let mut fl = self.flight.unwrap();
-        fl.time += dt;
-        fl.left -= dt;
-        if fl.predict_in == 0 {
-            let (left, normal, _) = self.predict(world);
-            fl.left = left;
-            fl.normal = normal;
-            fl.total = fl.time + left;
-            fl.predict_in = 6;
-        }
-        fl.predict_in -= 1;
-
-        // Баллистика точная, воздух тормозит слегка.
-        let speed = self.vel.length();
-        let acc = -Vec3::Y * G - self.vel * (0.5 * AIR_DENSITY * 0.5 / MASS * speed);
-        self.mass += self.vel * dt + acc * (0.5 * dt * dt);
-        self.vel += acc * dt;
-        let e = norm_or(Vec3::new(self.vel.x, 0.0, self.vel.z), self.heading);
-        self.heading = ortho(e, self.base);
-
-        // --- сальто ---
-        let n_land = norm_or(fl.normal * 0.85 + Vec3::Y * 0.15, Vec3::Y);
-        let mut flipping = false;
-        if fl.flip_dir == 0.0 && fl.time < 0.3 && fl.left > 1.05 && input.pitch.abs() > 0.75 && !self.was_tucked && fl.popped {
-            fl.flip_dir = input.pitch.signum();
-        }
-        if fl.flip_dir != 0.0 && fl.flip < std::f32::consts::TAU {
-            flipping = true;
-            let rem = std::f32::consts::TAU - fl.flip;
-            let want = (rem / (fl.left - 0.16).max(0.10)).clamp(0.8, 8.5).min(0.6 + rem * 7.0);
-            fl.flip_rate += (want - fl.flip_rate) * ease(9.0, dt);
-            let da = (fl.flip_rate * dt).min(rem);
-            fl.flip += da;
-            let axis = Vec3::Y.cross(e) * fl.flip_dir;
-            let q = Quat::from_axis_angle(axis, da);
-            self.up = q * self.up;
-            self.base = q * self.base;
-            self.fwd = q * self.fwd;
-            self.up_v = q * self.up_v;
-            self.base_rate = q * self.base_rate;
-        }
-
-        // --- вращение вокруг оси тела ---
-        let inertia = self.spin_inertia();
-        self.yaw_rate = self.spin_momentum / inertia;
-        let flat = ortho(e, self.base);
-        let f = self.fwd;
-        let beta = f.dot(flat.cross(self.base)).atan2(f.dot(flat));
-        let pi = std::f32::consts::PI;
-        let settle = fl.left - 0.10;
-        let steer = if fl.total > 0.5 { self.steer } else { 0.0 };
-        // Куда довернётся доска к касанию, если ничего не менять, и ближайшее ровное положение.
-        let end = beta + self.yaw_rate * settle.max(0.0);
-        let mut goal = (end / pi).round() * pi;
-        if steer.abs() > 0.3 && (goal - end) * steer < -0.7 && fl.left > 0.35 {
-            goal += pi * steer.signum();
-        }
-        let guided = ((goal - beta) / settle.max(0.08)).clamp(-9.0, 9.0);
-        let free = if steer.abs() > 0.2 { steer * 6.6 } else { self.yaw_rate };
-        let spinning = self.yaw_rate.abs() > 1.5 || steer.abs() > 0.2;
-        let help = if spinning { smooth((0.75 - fl.left) / 0.45) } else { 1.0 };
-        let want = lerp(free, guided, help);
-        // Доворот корпусом и руками: конечный момент, не мгновенная скорость.
-        let torque = lerp(11.0, 34.0, help);
-        self.yaw_rate += (want - self.yaw_rate).clamp(-torque * dt, torque * dt);
-        self.spin_momentum = self.yaw_rate * inertia;
-        fl.spin += self.yaw_rate * dt;
-        // Тело и доска крутятся как целое вокруг оси тела.
-        let q = Quat::from_axis_angle(self.up, -self.yaw_rate * dt);
-        self.fwd = q * self.fwd;
-        self.base = q * self.base;
-        self.base_rate = q * self.base_rate;
-
-        // --- положение тела к приземлению ---
-        if !flipping {
-            let near = smooth((0.7 - fl.left) / 0.6);
-            let omega = lerp(2.6, 9.0, near);
-            self.lean_to(norm_or(n_land + Vec3::Y * 0.25 * (1.0 - near), Vec3::Y), omega, 1.0, dt);
-            // Доска в полёте смотрит вдоль траектории, к касанию ложится на склон.
-            let path = ortho(Vec3::Y, norm_or(self.vel, e));
-            let n = norm_or(path * 0.6 * (1.0 - near) + n_land * (0.4 + near), n_land);
-            self.follow_base(n, lerp(5.0, 15.0, near), dt);
-        }
-        self.fwd = ortho(self.fwd, self.base);
-        self.edge.step(self.lean_roll() * 0.6, 8.0, 1.0, dt);
-
-        // --- ноги ---
-        let reach = smooth((0.42 - fl.left) / 0.30);
-        let tucked = if input.grab && fl.left > 0.32 { 0.37 } else if flipping { 0.46 } else { lerp(0.66, 0.54, smooth(fl.total / 0.9)) };
-        let mut leg = S1 { x: self.leg, v: self.leg_v };
-        leg.step(lerp(tucked, 0.79, reach), 9.0, 1.0, dt);
-        self.leg = leg.x.clamp(0.34, LEG_MAX);
-        self.leg_v = leg.v;
-        self.pos = self.mass - self.up * self.leg;
-        self.depth *= 1.0 - ease(20.0, dt);
-        self.skid = self.vel.dot(self.toe());
-        self.path_rate *= 1.0 - ease(4.0, dt);
-        self.flight = Some(fl);
-
-        // --- касание ---
-        let (s, n) = surface(world, self.pos.x, self.pos.z);
-        let gap = (self.pos - s).dot(n);
-        if gap <= 0.0 && self.vel.dot(n) < 0.0 { self.touch_down(world, fl, s, n) } else { Outcome::Riding }
-    }
-
-    fn touch_down(&mut self, world: &World, fl: Flight, at: Vec3, n: Vec3) -> Outcome {
-        let hit = -self.vel.dot(n);
-        let tilt = self.up.dot(n);
-        let flat = self.base.dot(n);
-        let unfinished = fl.flip_dir != 0.0 && fl.flip < 5.4;
-        self.flight = None;
-        self.ground_time = 0.0;
-        self.impact = self.impact.max(hit);
-        self.pos = at;
-        self.mass = at + n * (self.leg * tilt.max(0.35));
-        self.snow = self.sample_snow(world);
-        let v = self.vel + n * hit;
-        self.heading = ortho(norm_or(v, self.heading), n);
-        let fwd = ortho(self.fwd, n);
-        let along = fwd.dot(self.heading);
-        self.dir = if along < 0.0 { -1.0 } else { 1.0 };
-        self.popping = 0.0;
-        self.brake_side = 0.0;
-        // Рыхлый снег прощает больше.
-        let limit = 10.5 + 3.0 * self.snow.powder;
-        if hit > limit || tilt < 0.5 || flat < 0.4 || unfinished || (along.abs() < 0.42 && v.length() > 8.0) {
-            return Outcome::Crash(n * hit.min(4.0));
-        }
-        // Доска поперёк скорости скребёт, пока не выправится.
-        self.vel -= v * (0.22 * (1.0 - along * along));
-        self.yaw_rate = self.yaw_rate.clamp(-3.0, 3.0);
-        Outcome::Riding
-    }
-
-    fn collide(&mut self, world: &World, obstacles: &Obstacles) -> Outcome {
+    fn collide(&mut self, world: &World, hazards: &Hazards, rails: &Rails, dt: f32) -> Outcome {
         let body = self.pos + self.up * (self.leg + 0.12);
         let shin = self.pos + self.up * 0.30;
+        let mut moved = false;
         for (p, r) in [(body, 0.36), (shin, 0.24)] {
-            for c in obstacles.near(p) {
+            for (c, drive) in hazards.around(p) {
                 let Some((n, depth)) = contact(c, p, r) else { continue };
-                let vn = -self.vel.dot(n);
-                self.mass += n * depth;
-                self.pos += n * depth;
+                // Ствол сверху не вдавливает в снег: из-под него выбирается вбок.
+                let n = if n.y < -0.2 { ortho(if n.x.abs() + n.z.abs() > 0.1 { n } else { self.heading }, Vec3::Y) } else { n };
+                // Вплотную лежащее выталкивает плавно, летящее навстречу сразу.
+                let out = depth.min(0.02 + 5.0 * dt + (drive - self.vel).dot(n).max(0.0) * dt);
+                self.mass += n * out;
+                self.pos += n * out;
+                moved = true;
+                let vn = (drive - self.vel).dot(n);
                 if vn <= 0.0 {
                     continue;
                 }
-                let speed = self.vel.length();
-                if n.y < 0.6 && vn > 4.5 && vn > 0.5 * speed {
+                self.crash = self.crash.max(vn);
+                let speed = (self.vel - drive).length();
+                if n.y < 0.6 && vn > 4.5 && vn > 0.5 * speed && self.climb <= 0.0 {
                     return Outcome::Crash(n * vn);
                 }
                 // Скользящий удар: гасим встречную составляющую, чуть отталкиваемся, теряем немного хода.
                 self.vel += n * (vn * 1.25);
-                self.vel *= 1.0 - (0.025 * vn).min(0.25);
+                self.vel -= (self.vel - drive) * (0.025 * vn).min(0.25);
                 self.bump += n * vn;
             }
         }
-        if self.flight.is_none() {
+        if self.slide.is_none()
+            && let Some((n, depth)) = self.rail_wall(rails, shin, 0.18)
+        {
+            self.mass += n * depth.min(0.03);
+            self.pos += n * depth.min(0.03);
+            moved = true;
+            let vn = -self.vel.dot(n);
+            if vn > 0.0 {
+                self.crash = self.crash.max(0.6 * vn);
+                self.vel += n * (vn * 1.2);
+                self.bump += n * (0.8 * vn);
+            }
+        }
+        if let Some(s) = &mut self.slide {
+            if moved {
+                // Задели на перилах: ход и равновесие меняются, линия остаётся.
+                s.v = self.vel.dot(s.tangent).max(0.0);
+                s.tilt.v += self.bump.dot(s.tangent.cross(s.normal)).clamp(-3.0, 3.0) * 0.3;
+            }
+        } else if self.flight.is_none() && moved {
             // Отвод вбок уводит доску с поверхности: возвращаем её на снег.
             let (p, n) = surface(world, self.pos.x, self.pos.z);
             self.mass = p + n * (self.mass - self.pos).dot(n);
@@ -697,7 +629,12 @@ impl Ride {
         Outcome::Riding
     }
 
-    /// Рабочий кант в мире: (хвост, нос).
+    /// Перестать раскачиваться с канта на кант: перила требуют ровной доски.
+    pub(crate) fn sway_off(&mut self) {
+        self.sway = 0.0;
+    }
+
+    /// Рабочий кант доски в мире: (хвост, нос).
     pub fn edge_line(&self) -> (Vec3, Vec3) {
         let side = if self.edge.x >= 0.0 { 1.0 } else { -1.0 };
         let across = self.toe() * (side * BOARD_WAIST * 0.53);
