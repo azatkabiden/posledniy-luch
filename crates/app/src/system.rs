@@ -68,20 +68,50 @@ static ALLOCS: AtomicU64 = AtomicU64::new(0);
 pub fn allocations() -> u64 {
     ALLOCS.load(Relaxed)
 }
+/// Блоки от этого размера берутся у системы напрямую. Куча macOS после освобождения держит их в кеше,
+/// и буферы загрузки (больше 100 МБ) до конца игры числились бы за процессом.
+const BIG: usize = 1 << 20;
+
+/// Страницы mmap выровнены по 16 КБ: большего выравнивания в игре никто не просит, а если попросит, отдаст куча.
+fn big(l: &Layout) -> bool {
+    l.size() >= BIG && l.align() <= 16384
+}
+
+fn map(size: usize) -> *mut u8 {
+    // SAFETY: новая анонимная область, чужой памяти вызов не касается.
+    let p = unsafe { libc::mmap(std::ptr::null_mut(), size, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANON, -1, 0) };
+    if p == libc::MAP_FAILED { std::ptr::null_mut() } else { p.cast() }
+}
+
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
         ALLOCS.fetch_add(1, Relaxed);
-        unsafe { System.alloc(l) }
+        if big(&l) { map(l.size()) } else { unsafe { System.alloc(l) } }
     }
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
-        unsafe { System.dealloc(p, l) }
+        if big(&l) {
+            unsafe { libc::munmap(p.cast(), l.size()) };
+        } else {
+            unsafe { System.dealloc(p, l) }
+        }
     }
     unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
         ALLOCS.fetch_add(1, Relaxed);
-        unsafe { System.alloc_zeroed(l) }
+        if big(&l) { map(l.size()) } else { unsafe { System.alloc_zeroed(l) } }
     }
     unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
-        ALLOCS.fetch_add(1, Relaxed);
-        unsafe { System.realloc(p, l, n) }
+        let to = unsafe { Layout::from_size_align_unchecked(n, l.align()) };
+        if !big(&l) && !big(&to) {
+            ALLOCS.fetch_add(1, Relaxed);
+            return unsafe { System.realloc(p, l, n) };
+        }
+        unsafe {
+            let q = self.alloc(to);
+            if !q.is_null() {
+                std::ptr::copy_nonoverlapping(p, q, l.size().min(n));
+                self.dealloc(p, l);
+            }
+            q
+        }
     }
 }
