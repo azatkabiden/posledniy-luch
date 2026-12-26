@@ -2,7 +2,7 @@ name: Сборка
 
 on:
   push:
-    branches: [main]
+    branches: [main, sborka]
     tags: ["v*"]
     paths-ignore: ["**.md", "docs/**", "references/**"]
   pull_request:
@@ -51,9 +51,6 @@ jobs:
         run: tools/pack.sh ${{ matrix.pack }}
       - name: Кадры игры на программной видеокарте
         run: tools/smoke.sh ${{ matrix.pack }}
-      - name: Тесты
-        if: success() || failure()
-        run: cargo test --workspace --no-fail-fast
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -67,10 +64,41 @@ jobs:
           path: dist/*
           retention-days: 7
 
+  test:
+    name: Тесты ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, os: windows-2022 }
+          - { name: Linux, os: ubuntu-22.04 }
+          - { name: macOS, os: macos-15 }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Библиотеки Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy libasound2-dev libudev-dev pkg-config mesa-vulkan-drivers
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          if [ "$RUNNER_OS" = macOS ]; then rustup target add x86_64-apple-darwin; fi
+          if [ "$RUNNER_OS" = Windows ]; then echo "RUSTFLAGS=-C target-feature=+crt-static" >> "$GITHUB_ENV"; fi
+      - uses: Swatinem/rust-cache@v2
+      - name: Тесты
+        run: cargo test --workspace --no-fail-fast
+
   release:
     name: Выпуск
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, test]
     runs-on: ubuntu-latest
     permissions:
       contents: write
