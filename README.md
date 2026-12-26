@@ -71,8 +71,10 @@ cd posledniy-luch-linux
 ```sh
 sudo apt install mesa-vulkan-drivers libasound2 libudev1   # Ubuntu, Debian
 sudo dnf install mesa-vulkan-drivers alsa-lib systemd-libs # Fedora
-sudo pacman -S vulkan-icd-loader vulkan-radeon alsa-lib    # Arch с AMD, для Intel vulkan-intel, для NVIDIA nvidia-utils
+sudo pacman -S vulkan-icd-loader vulkan-radeon alsa-lib    # Arch
 ```
+
+На Arch пакет `vulkan-radeon` нужен для AMD, для Intel это `vulkan-intel`, для NVIDIA `nvidia-utils`.
 
 ### Что нужно от компьютера
 
@@ -120,10 +122,12 @@ cd posledniy-luch
 
 ```sh
 ./play --windowed 1440x900    # в окне
-./play --level 3 --rider ski  # сразу третий уровень на лыжах (уровни 1..5 и free, герои board и ski)
+./play --level 3 --rider ski  # сразу третий уровень на лыжах
 ./play --auto                 # едет автопилот, можно просто смотреть
 ./play --mute                 # без звука
 ```
+
+Уровни: от `1` до `5` и `free`. Герои: `board` и `ski`.
 
 На Mac `./bundle` собирает «Последний луч.app» в этой папке.
 
