@@ -45,6 +45,7 @@ pub fn power(x: &[f64]) -> Vec<f64> {
     (0..n / 2).map(|i| (re[i] * re[i] + im[i] * im[i]) * 16.0 / (n * n) as f64).collect()
 }
 /// Процессорное время этого потока, с: соседние сборки на машине его не портят.
+#[cfg(unix)]
 pub fn cpu() -> f64 {
     #[repr(C)]
     struct Spec(i64, i64);
@@ -52,9 +53,15 @@ pub fn cpu() -> f64 {
         fn clock_gettime(id: i32, t: *mut Spec) -> i32;
     }
     let mut t = Spec(0, 0);
-    // SAFETY: 16 = CLOCK_THREAD_CPUTIME_ID в macOS, структура совпадает с системной.
-    unsafe { clock_gettime(16, &mut t) };
+    let id = if cfg!(target_os = "macos") { 16 } else { 3 };
+    // SAFETY: это CLOCK_THREAD_CPUTIME_ID, структура совпадает с системной.
+    unsafe { clock_gettime(id, &mut t) };
     t.0 as f64 + t.1 as f64 * 1e-9
+}
+#[cfg(not(unix))]
+pub fn cpu() -> f64 {
+    static START: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now);
+    START.elapsed().as_secs_f64()
 }
 pub fn db(p: f64) -> f64 {
     10.0 * p.max(1e-14).log10()
