@@ -2,7 +2,7 @@ name: Сборка
 
 on:
   push:
-    branches: [main, sborka]
+    branches: [main]
     tags: ["v*"]
     paths-ignore: ["**.md", "docs/**", "references/**"]
   pull_request:

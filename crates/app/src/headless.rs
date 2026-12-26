@@ -23,6 +23,10 @@ use ui::{RideInfo, Screen, Settings, Ui};
 const DT: f32 = 1.0 / 60.0;
 /// Столько секунд перед снимком рисуется вхолостую: наполняются след, частицы и временное накопление.
 const WARM: f32 = 3.0;
+/// Без видеокарты кадр рисуется секундами, поэтому проверка на сервере укорачивает разогрев: LUCH_WARM=0.5.
+fn warm() -> f32 {
+    std::env::var("LUCH_WARM").ok().and_then(|v| v.parse().ok()).unwrap_or(WARM)
+}
 /// Дольше спуск не бывает: предохранитель от застрявшего автопилота.
 const LIMIT: f32 = 900.0;
 
@@ -97,9 +101,10 @@ pub fn shot(gpu: &Gpu, args: &Args, out: &Path, at: At, screen: Option<Screen>) 
         return shot_ui(gpu, args, out, at, s, game, settings, &t);
     }
     let when = find(&mut game, at);
-    skip_to(&mut game, when - WARM);
+    let warm = warm();
+    skip_to(&mut game, when - warm);
     let mut r = Runner { gpu, game, tod: args.tod, first: true };
-    for _ in 0..(when.min(WARM) / DT).round().max(12.0) as u32 {
+    for _ in 0..(when.min(warm) / DT).round().max(12.0) as u32 {
         r.frame(DT, &t);
     }
     save(gpu, &t, out);
@@ -131,10 +136,13 @@ fn shot_ui(gpu: &Gpu, args: &Args, out: &Path, at: At, screen: Screen, mut game:
     if screen != Screen::Loading {
         s.stage(screen);
     }
-    for _ in 0..150 {
+    let skip = 150 - (warm() / DT).round().clamp(1.0, 150.0) as u32;
+    for i in 0..150 {
         s.touch();
         s.tick(DT);
-        draw(gpu, |cb| s.render(gpu, cb, t));
+        if i >= skip {
+            draw(gpu, |cb| s.render(gpu, cb, t));
+        }
     }
     save(gpu, t, out);
 }

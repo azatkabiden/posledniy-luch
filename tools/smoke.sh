@@ -6,6 +6,8 @@ bin=target/release/luch
 [ "$1" = macos ] && bin=target/release/luch-universal
 mkdir -p shots/ci
 export RUST_BACKTRACE=1
+# Процессор вместо видеокарты рисует кадр секундами: разогрев короче обычного.
+export LUCH_WARM=0.5
 bad=0
 run() {
 	local name=$1
