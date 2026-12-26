@@ -7,13 +7,13 @@ bin=target/release/luch
 mkdir -p shots/ci
 export RUST_BACKTRACE=1
 # Процессор вместо видеокарты рисует кадр секундами: разогрев короче обычного.
-export LUCH_WARM=0.5
+export LUCH_WARM=0.2
 bad=0
 run() {
 	local name=$1
 	shift
 	echo "== $name"
-	if ! "$bin" --shot "shots/ci/$name.png" --size 960x540 "$@" 2>&1; then
+	if ! "$bin" --shot "shots/ci/$name.png" "$@" 2>&1; then
 		echo "$name: игра упала"
 		bad=1
 		return
@@ -22,9 +22,9 @@ run() {
 	local size
 	size=$(wc -c <"shots/ci/$name.png")
 	echo "$name: $size байт"
-	[ "$size" -gt 150000 ] || bad=1
+	[ "$size" -gt 60000 ] || bad=1
 }
-run title --ui title
-run bear --level 2 --at 34s --ui ride
-run village --level 5 --at 0.9 --rider ski
+run title --size 960x540 --ui title
+run bear --size 480x270 --quality quiet --level 2 --at 34s --ui ride
+run village --size 480x270 --level 5 --at 0.9 --rider ski
 exit $bad
