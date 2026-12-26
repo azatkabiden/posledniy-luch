@@ -17,5 +17,5 @@ run() {
 	[ "$size" -gt 150000 ]
 }
 run title --ui title
-run bear --level 2 --at 35s --ui ride
+run bear --level 2 --at 34s --ui ride
 run village --level 5 --at 0.9 --rider ski

@@ -332,4 +332,12 @@ pub fn flush_denormals() {
         f |= 1 << 24;
         std::arch::asm!("msr fpcr, {}", in(reg) f);
     }
+    #[cfg(target_arch = "x86_64")]
+    // SAFETY: регистр режима есть у каждого x86_64; биты 15 и 6 сбрасывают денормалы на выходе и входе.
+    unsafe {
+        let mut m = 0u32;
+        std::arch::asm!("stmxcsr [{}]", in(reg) &mut m, options(nostack));
+        m |= 1 << 15 | 1 << 6;
+        std::arch::asm!("ldmxcsr [{}]", in(reg) &m, options(nostack));
+    }
 }
