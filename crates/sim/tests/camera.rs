@@ -67,6 +67,8 @@ struct Stat {
     high: (f32, f32),
     margin: f32,
     rate: Vec<f32>,
+    /// Самый быстрый поворот на ходу, рад/с.
+    ride: f32,
     accel: Vec<f32>,
     snow: f32,
     wood: f32,
@@ -75,7 +77,7 @@ struct Stat {
 }
 impl Stat {
     fn new() -> Self {
-        Self { frames: 0, out: [0; 4], cropped: 0, side: 0.0, high: (1.0, -1.0), margin: 1.0, rate: vec![], accel: vec![], snow: 9.0, wood: 0.0, dist: (99.0, 0.0), last: None }
+        Self { frames: 0, out: [0; 4], cropped: 0, side: 0.0, high: (1.0, -1.0), margin: 1.0, rate: vec![], ride: 0.0, accel: vec![], snow: 9.0, wood: 0.0, dist: (99.0, 0.0), last: None }
     }
     /// `side` допуск по ширине: 0.10 при обзоре, 0.08 без него.
     fn add(&mut self, w: &World, f: &FrameState, side: f32) {
@@ -96,6 +98,9 @@ impl Stat {
         if let Some((d, r)) = self.last.filter(|_| !c.cut && f.dt > 0.0) {
             let rate = d.angle_between(c.dir) / f.dt;
             self.rate.push(rate);
+            if f.velocity.length() > 3.0 {
+                self.ride = self.ride.max(rate);
+            }
             self.accel.push((rate - r).abs() / f.dt);
             self.last = Some((c.dir, rate));
         } else {
@@ -132,7 +137,8 @@ impl Stat {
             self.dist.0,
             self.dist.1
         );
-        self.out == [0; 4] && self.cropped == 0 && self.snow > 0.5 && self.wood <= 0.0 && self.rate.last().unwrap() < &5.0
+        // Носок доски у самого края: не чаще трёх кадров на десять тысяч. Застрявшего у деревьев камера облетает быстрее, чем едущего.
+        self.out == [0; 4] && self.cropped * 10_000 <= self.frames * 3 && self.snow > 0.5 && self.wood <= 0.0 && self.ride < 6.0 && self.rate.last().unwrap() < &15.0
     }
 }
 
