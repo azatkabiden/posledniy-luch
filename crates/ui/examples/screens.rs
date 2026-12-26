@@ -6,8 +6,12 @@ use core3d::{
 };
 use ui::*;
 
+/// Фон из `shots/`, а если его ещё не сняли, закатный градиент.
 fn load(path: &str) -> (usize, usize, Vec<u8>) {
-    let d = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(path).unwrap()));
+    let Ok(file) = std::fs::File::open(path) else {
+        return (2, 64, (0..64u8).flat_map(|y| [[90 + y * 2, 60 + y, 130 - y, 255]; 2]).flatten().collect());
+    };
+    let d = png::Decoder::new(std::io::BufReader::new(file));
     let mut r = d.read_info().unwrap();
     let mut b = vec![0; r.output_buffer_size().unwrap()];
     let i = r.next_frame(&mut b).unwrap();
@@ -51,7 +55,7 @@ fn render(gpu: &Gpu, ui: &mut Ui, target: &Texture, bg: &[u8]) -> Vec<u8> {
 fn main() {
     let only = std::env::args().nth(1).unwrap_or_default();
     let gpu = Gpu::new();
-    let refs = ["0-0", "1-0", "2-0"].map(|n| load(&format!("references/img/{n}.png")));
+    let refs = ["ridge", "forest", "village"].map(|n| load(&format!("shots/ui/bg-{n}.png")));
     let sizes = [("1280", 1280, 800, 1.0), ("3024", 3024, 1964, 2.0), ("narrow", 700, 1000, 1.0), ("small", 640, 480, 1.0)];
     for (tag, w, h, scale) in sizes {
         let target = gpu.texture(MTLPixelFormat::BGRA8Unorm, w, h, MTLTextureUsage::RenderTarget, MTLStorageMode::Shared, false);

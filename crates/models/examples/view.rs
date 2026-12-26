@@ -121,7 +121,10 @@ impl Viewer {
         let msaa = |f| {
             let t = unsafe { MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(f, w, h, false) };
             t.setTextureType(MTLTextureType::Type2DMultisample);
-            unsafe { t.setSampleCount(4) };
+            #[allow(unused_unsafe)]
+            unsafe {
+                t.setSampleCount(4)
+            };
             t.setUsage(MTLTextureUsage::RenderTarget);
             t.setStorageMode(MTLStorageMode::Private);
             g.device.newTextureWithDescriptor(&t).unwrap()

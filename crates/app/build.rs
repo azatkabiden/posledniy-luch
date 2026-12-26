@@ -5,4 +5,12 @@ fn main() {
     if var("CARGO_CFG_TARGET_OS") == "macos" && var("CARGO_CFG_TARGET_ARCH") == "aarch64" && std::env::var_os("CARGO_FEATURE_PORTABLE").is_none() {
         println!("cargo:rustc-cfg=metal");
     }
+    #[cfg(windows)]
+    if var("CARGO_CFG_TARGET_OS") == "windows" {
+        let mut r = winresource::WindowsResource::new();
+        r.set_icon("assets/luch.ico").set("ProductName", "Последний луч").set("FileDescription", "Последний луч");
+        if let Err(e) = r.compile() {
+            println!("cargo:warning=игра соберётся без значка: {e}");
+        }
+    }
 }

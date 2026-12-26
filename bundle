@@ -1,13 +1,23 @@
 #!/bin/sh
 # Собрать «Последний луч.app» здесь же, в папке проекта.
+# ./bundle --universal: одно приложение для Apple Silicon и Intel.
 set -e
 cd "$(dirname "$0")"
 app="Последний луч.app"
-./x build --release -q -p app
-bin="${CARGO_TARGET_DIR:-target}/release/luch"
+out="${CARGO_TARGET_DIR:-target}"
+if [ "$1" = "--universal" ]; then
+	for t in aarch64 x86_64; do ./x build --release -q -p app --target "$t-apple-darwin"; done
+	mkdir -p "$out/release"
+	bin="$out/release/luch-universal"
+	lipo -create -output "$bin" "$out/aarch64-apple-darwin/release/luch" "$out/x86_64-apple-darwin/release/luch"
+else
+	./x build --release -q -p app
+	bin="$out/release/luch"
+fi
 
 # Сборка идёт рядом и подменяет готовое приложение только целиком.
 new="cache/bundle.app"
+mkdir -p cache
 rm -rf "$new"
 mkdir -p "$new/Contents/MacOS" "$new/Contents/Resources"
 cp "$bin" "$new/Contents/MacOS/luch"

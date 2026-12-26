@@ -48,3 +48,6 @@ libc = "0.2"
 [target.'cfg(not(all(target_os = "macos", target_arch = "aarch64")))'.dependencies]
 winit = "0.30"
 gilrs = "0.11"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"

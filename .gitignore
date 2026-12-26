@@ -1,9 +1,9 @@
 /target
 /target-*
+/dist
 /.cargo-home
 /cache
-/shots/*
-!/shots/audio
-!/shots/ref
+/shots
+/Снимки
 .DS_Store
 *.app
