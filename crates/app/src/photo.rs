@@ -1,12 +1,8 @@
 //! Запись снимков: GPU дорисовывает, отдельный поток сжимает PNG. Игра в это время не ждёт.
 use crate::session::Photo;
-use block2::RcBlock;
+#[allow(unused_imports)]
 use gpu::{CommandBuffer, Gpu, mtl::*};
-use objc2::runtime::ProtocolObject;
-use std::{
-    ptr::NonNull,
-    sync::atomic::{AtomicU8, AtomicUsize, Ordering::*},
-};
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering::*};
 
 static PENDING: AtomicUsize = AtomicUsize::new(0);
 /// Чем закончилась последняя запись: 1 записан, 2 нет. 0 означает, что новостей нет.
@@ -27,7 +23,7 @@ unsafe impl Send for Ready {}
 pub fn save_when_ready(gpu: &Gpu, cb: &CommandBuffer, photo: Photo) {
     PENDING.fetch_add(1, AcqRel);
     let slot = std::cell::Cell::new(Some(Ready(gpu.clone(), photo)));
-    let done = RcBlock::new(move |_: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
+    gpu::on_done(cb, move |_| {
         let Some(ready) = slot.take() else { return };
         std::thread::spawn(move || {
             let Ready(gpu, p) = { ready };
@@ -40,12 +36,12 @@ pub fn save_when_ready(gpu: &Gpu, cb: &CommandBuffer, photo: Photo) {
             PENDING.fetch_sub(1, AcqRel);
         });
     });
-    unsafe { cb.addCompletedHandler(RcBlock::as_ptr(&done).cast()) };
 }
 
 /// Перед выходом дописать начатое.
-pub fn wait_all() {
+pub fn wait_all(gpu: &Gpu) {
     while PENDING.load(Acquire) > 0 {
+        gpu.poll();
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }

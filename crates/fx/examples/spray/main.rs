@@ -75,13 +75,15 @@ fn main() {
             let c0 = std::time::Instant::now();
             fx.compute(&cb, &s, &frame, &fb);
             cpu.push(c0.elapsed().as_secs_f64() * 1e3);
-            cb.commit();
+            if flag("--bench") {
+                g_compute.push(scene::finish_ms(&cb));
+            } else {
+                cb.commit();
+            }
             let t = i as f32 * dt;
             let shot = shots.iter().position(|q| (q - t).abs() < dt * 0.5);
             let in_strip = strip && shots.first().is_some_and(|q| t >= *q && t < q + 8.0 / 30.0 && ((t - q) * 30.0).fract() < dt * 30.0 - 1e-3);
             if flag("--bench") {
-                cb.waitUntilCompleted();
-                g_compute.push((cb.GPUEndTime() - cb.GPUStartTime()) * 1e3);
                 // Видеокарту делят другие программы: один и тот же кадр рисуем несколько раз и берём лучший.
                 let (mut without, mut with) = (f64::MAX, f64::MAX);
                 for _ in 0..6 {

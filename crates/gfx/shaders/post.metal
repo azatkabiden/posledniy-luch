@@ -35,7 +35,7 @@ kernel void rays_far(uint2 id [[thread_position_in_grid]], constant RayU &u [[bu
 
 struct FV { float4 pos [[position]]; };
 vertex FV full_vs(uint v [[vertex_id]]) { float2 p = float2((v << 1) & 2, v & 2); return { float4(p * 2. - 1., 0, 1) }; }
-struct PostU { float exposure, bloom, vignette, grain; float2 size, uv_scale; float frame; packed_float3 rays; float4 blur, hero; };
+struct PostU { float exposure, bloom, vignette, grain; float2 size, uv_scale; float4 rays, blur, hero; }; // rays.w: номер кадра
 fragment float4 final_fs(FV in [[stage_in]], constant PostU &u [[buffer(0)]], texture2d<half> src [[texture(0)]], texture2d<half> bloom [[texture(1)]], texture2d<half> rays [[texture(2)]], texture2d<float> bn [[texture(3)]]) {
     float2 uv = in.pos.xy / u.size; half3 e = src.read(uint2(in.pos.xy)).rgb;
     // Собственный апскейл мягче MetalFX: на ходу историю размывает билинейная выборка. Резкость возвращается здесь, в сжатом цвете, где яркие точки не дают ореолов.
@@ -51,7 +51,7 @@ fragment float4 final_fs(FV in [[stage_in]], constant PostU &u [[buffer(0)]], te
         float2 o = (uv - mix(float2(.5), u.blur.xy, .35)) * float2(u.blur.w, 1.), hd = (uv - u.hero.xy) * u.hero.zw; edge = smoothstep(.38, 1.0, length(o)) * u.blur.z;
         float m = edge * smoothstep(1., 1.7, dot(hd, hd));
         if (m > .025) {
-            float2 d = (uv - u.blur.xy) * .032 * m; float j = blue(bn, in.pos.xy, u.frame); half3 a = 0.h, w = 0.h;
+            float2 d = (uv - u.blur.xy) * .032 * m; float j = blue(bn, in.pos.xy, u.rays.w); half3 a = 0.h, w = 0.h;
             for (int i = 0; i < 6; i++) {
                 float k = (float(i) + j) / 6.; float2 q = uv - d * (k - .35), h = (q - u.hero.xy) * u.hero.zw;
                 // Выборка, попавшая на райдера, не считается: иначе он размазывался бы по снегу. Красный тянется дальше синего.
@@ -62,11 +62,11 @@ fragment float4 final_fs(FV in [[stage_in]], constant PostU &u [[buffer(0)]], te
     }
     float3 c = float3(decode(e)), b = float3(bloom.sample(s_cl0, uv).rgb);
     // Лучи ложатся на тёмное: небо у солнца и так яркое, добавка там дала бы только белёсое пятно.
-    if (u.rays.x > 0.) { float r = rays.sample(s_cl0, uv).r; c += float3(u.rays) * r / (1. + 1.6 * max(c.r, max(c.g, c.b))); }
+    if (u.rays.x > 0.) { float r = rays.sample(s_cl0, uv).r; c += u.rays.xyz * r / (1. + 1.6 * max(c.r, max(c.g, c.b))); }
     c = mix(c, b, u.bloom); float2 q = uv - .5; c *= 1. - dot(q, q) * (u.vignette + .32 * edge); c = grade(c * u.exposure);
     // Зерно заодно прячет ступени 8-битного вывода.
     // Два независимых отсчёта синего шума: у градиентного шума есть решётка, и на ровных тёмных скалах она читалась как мелкие точки.
-    float g = blue(bn, in.pos.xy, u.frame) + blue(bn, in.pos.yx + float2(23., 41.), u.frame + 37.) - 1.;
+    float g = blue(bn, in.pos.xy, u.rays.w) + blue(bn, in.pos.yx + float2(23., 41.), u.rays.w + 37.) - 1.;
     return float4(saturate(c + g * u.grain * .35 + g / 255.), 1);
 }
 

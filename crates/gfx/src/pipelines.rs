@@ -1,9 +1,7 @@
 //! Сборка шейдеров и состояний конвейера. Всё собирается параллельно: это самая долгая часть запуска.
 use core3d::{actors::BEAR_BONES, rig::BONES};
 use gpu::{mtl::*, *};
-use objc2_foundation::NSString;
 use rayon::prelude::*;
-use std::{ffi::c_void, ptr::NonNull};
 
 const SCENE: &str = include_str!("../shaders/scene.metal");
 const SOURCES: [(&str, &str); 6] = [
@@ -53,22 +51,13 @@ pub fn libraries(gpu: &Gpu) -> Libraries {
     Libraries(SOURCES.par_iter().map(|(n, s)| gpu.library(n, &format!("constant int BONES = {BONES}, BEAR_BONES = {BEAR_BONES};\n{SCENE}\n#line 1 \"{n}\"\n{s}"))).collect())
 }
 
-pub fn specialized(lib: &Library, name: &str, consts: &[bool]) -> Function {
-    let v = MTLFunctionConstantValues::new();
-    for (i, c) in consts.iter().enumerate() {
-        let b = *c as u8;
-        unsafe { v.setConstantValue_type_atIndex(NonNull::from(&b).cast::<c_void>(), MTLDataType::Bool, i) };
-    }
-    lib.newFunctionWithName_constantValues_error(&NSString::from_str(name), &v).unwrap_or_else(|e| panic!("функция {name}: {}", e.localizedDescription()))
-}
-
 pub fn render(gpu: &Gpu, libs: &Libraries, lib: usize, vs: &str, fs: Option<&str>, consts: &[bool], pass: Pass) -> RenderPso {
     let l = &libs.0[lib];
     let d = MTLRenderPipelineDescriptor::new();
     d.setLabel(Some(&NSString::from_str(vs)));
-    d.setVertexFunction(Some(&specialized(l, vs, consts)));
+    d.setVertexFunction(Some(&gpu.specialized(l, vs, consts)));
     if let Some(fs) = fs {
-        d.setFragmentFunction(Some(&specialized(l, fs, consts)));
+        d.setFragmentFunction(Some(&gpu.specialized(l, fs, consts)));
     }
     let ca = |i: usize| unsafe { d.colorAttachments().objectAtIndexedSubscript(i) };
     match pass {
@@ -242,7 +231,7 @@ impl Pipelines {
         let mut r = r.into_iter();
         let mut k = k.into_iter();
         let rays = ["rays_near", "rays_far"].map(|name| gpu.compute(&libs.0[POST], name));
-        let bloom_down = [false, true].map(|own| gpu.device.newComputePipelineStateWithFunction_error(&specialized(&libs.0[POST], "bloom_down", &[own])).unwrap());
+        let bloom_down = [false, true].map(|own| gpu.compute_with(&gpu.specialized(&libs.0[POST], "bloom_down", &[own])));
         let mut n = || r.next().unwrap();
         let mut c = || k.next().unwrap();
         Self {

@@ -1,5 +1,5 @@
 //! Простой просмотрщик модели в PNG: проверять геометрию без остального рендера.
-use crate::*;
+use crate::{mtl::*, *};
 use core3d::mesh::MeshData;
 use glam::{Mat4, Vec3};
 

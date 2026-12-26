@@ -88,6 +88,9 @@ pub struct Game {
     gpu: Gpu,
     cache: PathBuf,
     renderer: Renderer,
+    /// Высота кадра и качество, под которые подобран масштаб рендера.
+    height: usize,
+    look: Quality,
     builder: LevelBuilder,
     audio: Option<audio::Audio>,
     who: Character,
@@ -146,6 +149,16 @@ fn config(q: Quality, blur: f32) -> RenderConfig {
     });
     RenderConfig { speed_blur: blur, ..preset }
 }
+/// Масштабы подобраны под экран MacBook, где пикселей почти две тысячи строк. На обычном мониторе те же доли дали бы
+/// мыло, поэтому там они растут настолько, чтобы рисовалось столько же пикселей, но не больше самого экрана.
+fn fit(c: RenderConfig, q: Quality, out: usize) -> RenderConfig {
+    if cfg!(metal) {
+        return c;
+    }
+    let base = config(q, 0.0);
+    let k = (1964.0 / out.max(1) as f32).clamp(1.0, 2.0);
+    RenderConfig { scale: (base.scale * k).min(1.0), min_scale: (base.min_scale * k.min(1.4)).min(1.0), ..c }
+}
 
 const PUSH: f32 = 1.6;
 /// Скорость, с которой возвращаются на трассу, м/с.
@@ -192,6 +205,8 @@ impl Game {
             cache: cache.into(),
             builder: renderer.builder(),
             renderer,
+            height: out.1,
+            look: settings.quality,
             audio,
             who,
             stage: Some(stage),
@@ -205,6 +220,7 @@ impl Game {
             trick: None,
             cost: Cost::default(),
         };
+        g.resize(out.0, out.1);
         g.apply(settings, false, false);
         g
     }
@@ -327,13 +343,16 @@ impl Game {
     }
 
     pub fn resize(&mut self, w: usize, h: usize) {
+        self.height = h;
+        self.renderer.set_config(fit(self.renderer.config, self.look, h));
         self.renderer.resize(w, h);
     }
     pub fn apply(&mut self, s: &Settings, quality: bool, reduce_motion: bool) {
         let blur = s.blur(reduce_motion) as f32 / 10.0;
         let now = self.renderer.config;
         if quality {
-            self.renderer.set_config(RenderConfig { target_ms: now.target_ms, ..config(s.quality, blur) });
+            self.renderer.set_config(fit(RenderConfig { target_ms: now.target_ms, ..config(s.quality, blur) }, s.quality, self.height));
+            self.look = s.quality;
         } else if now.speed_blur != blur {
             self.renderer.set_config(RenderConfig { speed_blur: blur, ..now });
         }

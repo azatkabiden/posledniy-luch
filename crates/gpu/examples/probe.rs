@@ -1,9 +1,9 @@
-//! Проверка окружения: Metal, сборка шейдеров, чтение кадра. `./x run -p gpu --example probe`
+//! Проверка окружения: видеокарта, сборка шейдеров, чтение кадра. `./x run -p gpu --example probe`
 use core3d::{glam::Vec3, mesh::*};
-use gpu::{Gpu, mtl::*, viewer::render_mesh};
+use gpu::{Gpu, viewer::render_mesh};
 fn main() {
     let g = Gpu::new();
-    println!("{} | Metal 4: {} | трассировка: {} | Apple9: {}", g.device.name(), g.device.supportsFamily(MTLGPUFamily::Metal4), g.device.supportsRaytracing(), g.device.supportsFamily(MTLGPUFamily::Apple9));
+    println!("{}", g.describe());
     let mut m = MeshData::default();
     let (nu, nv) = (48u32, 24u32);
     for j in 0..=nv {

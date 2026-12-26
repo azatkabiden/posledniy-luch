@@ -2,6 +2,7 @@
 //!
 //! Кадр (всё в одном командном буфере): тени солнца -> объём лучей -> основной проход в тайловой памяти
 //! (непрозрачное, небо, дымка, ореолы, эффекты) -> временной апскейл -> блум -> вывод с интерфейсом.
+#![cfg_attr(not(metal), allow(unused_unsafe))]
 mod actors;
 mod assets;
 mod bake;
@@ -15,6 +16,8 @@ mod terrain;
 mod timing;
 mod uniforms;
 mod upscale;
+#[cfg(metal)]
+mod metalfx;
 
 pub use assets::{Assets, Image, RendererAssets, StoryAssets};
 pub use config::{Quality, RenderConfig};
@@ -44,6 +47,11 @@ pub(crate) fn set_vertex_bytes<T: bytemuck::NoUninit>(e: &RenderEncoder, v: &T, 
 pub(crate) fn set_fragment_bytes<T: bytemuck::NoUninit>(e: &RenderEncoder, v: &T, i: usize) {
     let b = bytemuck::bytes_of(v);
     unsafe { e.setFragmentBytes_length_atIndex(NonNull::new(b.as_ptr() as *mut c_void).unwrap(), b.len(), i) };
+}
+
+/// Кусок общего буфера индексов много раз, начиная с экземпляра `first`: шейдер видит номер вместе с ним.
+fn instances(e: &RenderEncoder, s: Span, indices: &Buffer, first: usize, count: usize) {
+    unsafe { e.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset_instanceCount_baseVertex_baseInstance(MTLPrimitiveType::Triangle, s.count, MTLIndexType::UInt32, indices, s.first * 4, count, 0, first) };
 }
 
 /// Текстуры, зависящие от размера кадра.
@@ -606,8 +614,8 @@ impl Renderer {
                 e.setRenderPipelineState(pso);
                 unsafe {
                     e.setVertexBuffer_offset_atIndex(Some(data), 0, 3);
-                    e.setVertexBuffer_offset_atIndex(Some(&ids), list.0 * 4, 4);
-                    e.drawPrimitives_vertexStart_vertexCount_instanceCount(MTLPrimitiveType::TriangleStrip, 0, verts, list.1);
+                    e.setVertexBuffer_offset_atIndex(Some(&ids), 0, 4);
+                    e.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(MTLPrimitiveType::TriangleStrip, 0, verts, list.1, list.0);
                 }
             }
         };
@@ -651,7 +659,7 @@ impl Renderer {
         let e = cb.renderCommandEncoderWithDescriptor(&rp).unwrap();
         e.setRenderPipelineState(&self.p.output[own]);
         let (blur, hero) = self.rush(state, &f, out);
-        let post = PostU { exposure: atm.exposure * cfg.exposure, bloom: cfg.bloom, vignette: 0.55, grain: cfg.grain, size: vec2(out.0 as f32, out.1 as f32), uv_scale: Vec2::ONE, frame: (self.index % 4096) as f32, rays: if rays.is_some() { [3.0 * k, 1.45 * k, 0.58 * k] } else { [0.0; 3] }, blur, hero };
+        let post = PostU { exposure: atm.exposure * cfg.exposure, bloom: cfg.bloom, vignette: 0.55, grain: cfg.grain, size: vec2(out.0 as f32, out.1 as f32), uv_scale: Vec2::ONE, rays: (if rays.is_some() { Vec3::new(3.0, 1.45, 0.58) * k } else { Vec3::ZERO }).extend((self.index % 4096) as f32), blur, hero };
         set_fragment_bytes(&e, &post, 0);
         unsafe {
             e.setFragmentTexture_atIndex(Some(&full), 0);
@@ -778,10 +786,7 @@ impl Renderer {
             if s.count == 0 {
                 return;
             }
-            unsafe {
-                e.setVertexBufferOffset_atIndex(x.first as usize * 4, 4);
-                e.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset_instanceCount(tri, s.count, u32_, &self.bank.1, s.first * 4, x.count as usize);
-            }
+            instances(e, s, &self.bank.1, x.first as usize, x.count as usize);
             info.draws += 1;
             info.triangles += s.count / 3 * x.count as usize;
         };
@@ -794,11 +799,8 @@ impl Renderer {
             if !alpha && !dither {
                 if bulbs.1 > 0 {
                     e.setRenderPipelineState(&p.bulb);
-                    unsafe {
-                        e.setVertexBuffer_offset_atIndex(Some(&lv.bulbs.0), 0, 3);
-                        e.setVertexBufferOffset_atIndex(bulbs.0 * 4, 4);
-                        e.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset_instanceCount(tri, self.bulb.solid.count, u32_, &self.bank.1, self.bulb.solid.first * 4, bulbs.1);
-                    }
+                    unsafe { e.setVertexBuffer_offset_atIndex(Some(&lv.bulbs.0), 0, 3) };
+                    instances(e, self.bulb.solid, &self.bank.1, bulbs.0, bulbs.1);
                     info.triangles += self.bulb.triangles() * bulbs.1;
                 }
                 self.draw_cast(e, lv, slot, light, false, info);
@@ -812,8 +814,7 @@ impl Renderer {
                     }
                     e.setRenderPipelineState(pso);
                     unsafe {
-                        e.setVertexBufferOffset_atIndex(first * 16, 3);
-                        e.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset_instanceCount(tri, t.index_count, MTLIndexType::UInt16, &t.indices, 0, count);
+                        e.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset_instanceCount_baseVertex_baseInstance(tri, t.index_count, MTLIndexType::UInt16, &t.indices, 0, count, 0, first);
                     }
                     info.draws += 1;
                     info.triangles += t.index_count / 3 * count;
@@ -831,10 +832,7 @@ impl Renderer {
             e.setRenderPipelineState(&p.impostor[dither as usize][light]);
             for x in self.batches.iter().filter(|x| x.lod == 3 && x.dither == dither) {
                 set_vertex_bytes(e, &(groups[x.group as usize].impostor.unwrap_or(0)), 6);
-                unsafe {
-                    e.setVertexBufferOffset_atIndex(x.first as usize * 4, 4);
-                    e.drawPrimitives_vertexStart_vertexCount_instanceCount(MTLPrimitiveType::TriangleStrip, 0, 4, x.count as usize);
-                }
+                unsafe { e.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(MTLPrimitiveType::TriangleStrip, 0, 4, x.count as usize, x.first as usize) };
                 info.draws += 1;
                 info.triangles += 2 * x.count as usize;
             }
@@ -843,10 +841,7 @@ impl Renderer {
             e.setRenderPipelineState(&p.fartree[(light == 2) as usize]);
             unsafe { e.setVertexBuffer_offset_atIndex(Some(&lv.terrain.forest.buffer), 0, 3) };
             for (first, count) in &self.far_runs {
-                unsafe {
-                    e.setVertexBufferOffset_atIndex(*first as usize * 16, 3);
-                    e.drawPrimitives_vertexStart_vertexCount_instanceCount(MTLPrimitiveType::TriangleStrip, 0, 4, *count as usize);
-                }
+                unsafe { e.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(MTLPrimitiveType::TriangleStrip, 0, 4, *count as usize, *first as usize) };
                 info.draws += 1;
                 info.triangles += 2 * *count as usize;
             }
@@ -904,7 +899,7 @@ impl Renderer {
             return;
         }
         let mut draw = |s: Span, count: usize, first: usize| {
-            unsafe { e.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset_instanceCount_baseVertex_baseInstance(MTLPrimitiveType::Triangle, s.count, MTLIndexType::UInt32, &self.bank.1, s.first * 4, count, 0, first) };
+            instances(e, s, &self.bank.1, first, count);
             info.draws += 1;
             info.triangles += s.count / 3 * count;
         };
@@ -916,8 +911,7 @@ impl Renderer {
                 e.setVertexBuffer_offset_atIndex(Some(ids), 0, 4);
             }
             for x in self.batches.iter().filter(|x| still(x).count > 0) {
-                unsafe { e.setVertexBufferOffset_atIndex(x.first as usize * 4, 4) };
-                draw(still(x), x.count as usize, 0);
+                draw(still(x), x.count as usize, x.first as usize);
             }
         }
         if any[1] {
@@ -1007,10 +1001,7 @@ impl Renderer {
                 let m = &self.builder.kit.groups[x.group as usize].lods[x.lod as usize];
                 let s = if alpha { m.alpha } else { m.solid };
                 if s.count > 0 {
-                    unsafe {
-                        e.setVertexBufferOffset_atIndex(x.first as usize * 4, 4);
-                        e.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset_instanceCount(tri, s.count, u32_, &self.bank.1, s.first * 4, x.count as usize);
-                    }
+                    instances(&e, s, &self.bank.1, x.first as usize, x.count as usize);
                     info.draws += 1;
                     info.triangles += s.count / 3 * x.count as usize;
                 }
@@ -1041,8 +1032,8 @@ impl Renderer {
             unsafe {
                 e.setTexture_atIndex(Some(a), 0);
                 e.setTexture_atIndex(Some(b), 1);
-                if c.is_some() {
-                    e.setTexture_atIndex(c.map(|v| &**v), 2);
+                if let Some(c) = c {
+                    e.setTexture_atIndex(Some(c), 2);
                 }
             }
             e.dispatchThreads_threadsPerThreadgroup(size(b.width(), b.height(), 1), size(8, 8, 1));

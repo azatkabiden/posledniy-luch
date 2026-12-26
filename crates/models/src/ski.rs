@@ -402,12 +402,13 @@ fn pole(lod1: bool) -> MeshData {
     let p = Vec2::new;
     // Рукоятка с упорами под пальцы: спереди волна, сечение чуть овальное.
     let rubber = |q: Vec3| worn(if (q.y + 0.066).abs() < 0.0045 { GOLD } else { RUBBER }, q, 0.12);
+    // Нижний край сведён к древку, чтобы изнутри не было видно пустоты.
     let grip = |a: f32, y: f32| {
         let body = mix(0.0140, 0.0162, smoothstep(-0.07, 0.05, y)) + 0.0062 * smoothstep(0.052, 0.070, y) + 0.0045 * smoothstep(-0.062, -0.074, y);
         let fingers = 0.0022 * (y * TAU / 0.024 + 1.0).cos() * smoothstep(-0.060, -0.050, y) * smoothstep(0.052, 0.042, y);
         let r = body + fingers * (0.5 + 0.5 * a.cos());
         let end = (1.0 - ((y - 0.070) / 0.0101).clamp(0.0, 1.0).powi(2)).max(0.0).sqrt();
-        v(a.sin() * r * 0.90, y, a.cos() * r * 1.10 + 0.0025 * smoothstep(0.03, 0.07, y)) * v(end, 1.0, end)
+        v(a.sin() * r * 0.90, y, a.cos() * r * 1.10 + 0.0025 * smoothstep(0.03, 0.07, y)) * v(end, 1.0, end) * if y < -0.0815 { v(0.45, 1.0, 0.45) } else { Vec3::ONE }
     };
     let (nu, nv) = if lod1 { (6, 5) } else { (14, 26) };
     g.grid(nu, nv, |u, t| grip(if u >= 1.0 { 0.0 } else { u * TAU }, mix(-0.082, 0.0801, t)), |_, _, q| rubber(q));

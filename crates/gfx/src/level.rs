@@ -13,7 +13,7 @@ use core3d::{
     scene::*,
 };
 use glam::{Mat4, Vec3, Vec4, vec2, vec4};
-use gpu::{mtl::{MTLDevice, MTLPixelFormat, MTLTexture}, *};
+use gpu::{mtl::*, *};
 use std::sync::Arc;
 
 /// Модели в общем буфере: какая группа чему соответствует. Одинаковы для всех уровней.

@@ -655,6 +655,8 @@ fn belt(p: Vec3) -> f32 {
 fn pack(p: Vec3) -> f32 {
     let q = p - PK;
     let d = rbox(v(q.x, q.y, q.z * (1.0 + 0.10 * q.y)), v(0.082, 0.195, 0.140), 0.055) + sag(p);
+    // Фляга чуть вминает бок.
+    let d = if p.z > 0.0 { smax(d, 0.031 - flask_axis(p, -0.030), 0.008) } else { d };
     // Кант по бокам, полотно для подвески снаряжения сзади.
     d - 0.003 * smoothstep(0.004, 0.0, (q.x - 0.030 + 0.1 * q.y).abs()) * smoothstep(0.115, 0.13, q.z.abs())
 }
@@ -671,8 +673,25 @@ fn pack_pocket(p: Vec3) -> f32 {
     let zip = (q.y - 0.055 + 0.25 * (q.x - 0.04)).abs();
     rbox(q, v(0.044, 0.094, 0.102), 0.030) + sag(p) * 0.8 + 0.004 * smoothstep(0.004, 0.0, zip) - if q.y > 0.02 { belt(p) } else { 0.0 }
 }
+/// Дно фляги в боковом кармане.
+const FLASK: Vec3 = v(PK.x + 0.012, PK.y - 0.158, 0.151);
+const FLASK_R: f32 = 0.0275;
+/// Расстояние до оси фляги: от дна и до `top` над серединой рюкзака.
+fn flask_axis(p: Vec3, top: f32) -> f32 {
+    let q = p - FLASK;
+    v(q.x, q.y - q.y.clamp(0.0, PK.y + top - FLASK.y), q.z).length()
+}
+/// Открытый карман под флягу: стенка обнимает её кругом, сверху резинка.
+fn flask_cup(p: Vec3) -> f32 {
+    let q = p - v(FLASK.x, PK.y - 0.110, 0.141);
+    let top = q.y - 0.046;
+    let d = rbox(q, v(0.045, 0.072, 0.048), 0.036) + sag(p) * 0.5 - 0.003 * smoothstep(-0.016, -0.012, top) * smoothstep(0.0, -0.003, top);
+    let hole = if p.y < FLASK.y - 0.002 { -1.0 } else { FLASK_R + 0.002 - Vec2::new(p.x - FLASK.x, p.z - FLASK.z).length() };
+    smax(smax(d, top, 0.006), hole, 0.004)
+}
+/// Глухой карман с другого бока.
 fn pack_side(p: Vec3) -> f32 {
-    let q = flip(p) - PK - v(0.004, -0.112, 0.128);
+    let q = v(p.x, p.y, -p.z) - PK - v(0.004, -0.112, 0.128);
     let d = rbox(q, v(0.054, 0.066, 0.032), 0.022) + sag(p) * 0.8;
     // Резинка по верху кармана.
     d - 0.003 * smoothstep(0.010, 0.007, (q.y - 0.052).abs())
@@ -930,10 +949,10 @@ fn trinkets(lod1: bool) -> Vec<Built> {
     out.push((mesh, w));
     // Фляга в боковом кармане и карабин.
     let mut g = Geo::default();
-    g.at(Affine3A::from_rotation_translation(Quat::from_rotation_x(0.06), PK + v(0.004, -0.135, 0.136)));
+    g.at(Affine3A::from_translation(FLASK));
     let steel = Material::new(0.70, 0.62, 0.48, 0.35);
-    g.lathe(&[p(0.0, 0.0), p(0.030, 0.0), p(0.032, 0.01), p(0.032, 0.120), p(0.029, 0.136), p(0.019, 0.148), p(0.019, 0.152), p(0.0, 0.152)], 16, steel);
-    g.lathe(&[p(0.0, 0.150), p(0.019, 0.150), p(0.021, 0.152), p(0.021, 0.172), p(0.018, 0.177), p(0.0, 0.178)], 16, Material::new(0.60, 0.145, 0.045, 0.5));
+    g.lathe(&[p(0.0, 0.0), p(0.0245, 0.0), p(FLASK_R, 0.006), p(FLASK_R, 0.118), p(0.0262, 0.128), p(0.0228, 0.139), p(0.018, 0.148), p(0.018, 0.152), p(0.0, 0.152)], 18, steel);
+    g.lathe(&[p(0.0, 0.150), p(0.019, 0.150), p(0.0205, 0.152), p(0.0205, 0.172), p(0.018, 0.177), p(0.0, 0.178)], 18, Material::new(0.60, 0.145, 0.045, 0.5));
     g.home();
     let c = PK + v(0.060, 0.02, -0.147);
     let ring: Vec<Vec3> = (0..=14).map(|i| { let a = i as f32 / 14.0 * TAU; c + v(a.cos() * 0.013, a.sin() * 0.026, 0.0) }).collect();
@@ -1262,8 +1281,17 @@ let ring_w = |p: Vec3| W::one(Bone::Chest).mix(W::one(Bone::Neck), smoothstep(1.
                     .mat(|r, p, _| { let mut m = [PACK, STRAP, DARK][r as usize]; if r == 0 { m.albedo *= 1.18 } worn(m, p, 0.14) })
                     .skin(pack_w)
                     .build(l),
-                Piece::sdf(pack_side, PK + v(-0.07, -0.19, -0.19), PK + v(0.07, -0.03, 0.19), 0.0060, 900, false, l)
+                Piece::sdf(pack_side, PK + v(-0.07, -0.19, -0.19), PK + v(0.07, -0.03, -0.07), 0.0060, 360, false, l)
                     .mat(|_, p, _| { let mut m = PACK; m.albedo *= mix(1.1, 0.6, smoothstep(0.040, 0.046, p.y - PK.y + 0.112)); worn(m, p, 0.14) })
+                    .skin(pack_w)
+                    .build(l),
+                Piece::sdf(flask_cup, PK + v(-0.06, -0.20, 0.09), PK + v(0.07, -0.05, 0.225), 0.0044, 560, false, l)
+                    .mat(|_, p, _| {
+                        let mut m = PACK;
+                        let inside = Vec2::new(p.x - FLASK.x, p.z - FLASK.z).length() < FLASK_R + 0.004;
+                        m.albedo *= if inside { 0.35 } else { mix(1.1, 0.6, smoothstep(-0.082, -0.078, p.y - PK.y)) };
+                        worn(m, p, 0.14)
+                    })
                     .skin(pack_w)
                     .build(l),
                 Piece::raw(if l { sleeve(8, 8, roll_point) } else { sleeve(20, 46, roll_point) }, Normal::Crease(0.5))

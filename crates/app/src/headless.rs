@@ -7,17 +7,14 @@ use crate::{
     stats::{self, Cost, Costs, GpuClock, Part, Series, Summary},
     system,
 };
-use block2::RcBlock;
 use core3d::{
     glam::vec2,
     level::{LevelId, STORY},
     rig::Bone,
 };
 use gpu::{Gpu, Texture, mtl::*};
-use objc2::{rc::autoreleasepool, runtime::ProtocolObject};
 use std::{
     path::Path,
-    ptr::NonNull,
     sync::{Arc, Mutex, atomic::Ordering::*, mpsc},
     time::{Duration, Instant},
 };
@@ -66,14 +63,10 @@ fn target(gpu: &Gpu, (w, h): (usize, usize)) -> Texture {
     gpu.texture(MTLPixelFormat::BGRA8Unorm, w, h, MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead, MTLStorageMode::Shared, false)
 }
 fn draw(gpu: &Gpu, f: impl FnOnce(&gpu::CommandBuffer)) {
-    autoreleasepool(|_| {
+    gpu::pool(|| {
         let cb = gpu.queue.commandBuffer().unwrap();
         f(&cb);
-        cb.commit();
-        cb.waitUntilCompleted();
-        if let Some(e) = cb.error() {
-            panic!("GPU: {}", e.localizedDescription());
-        }
+        gpu::finish(&cb);
     });
 }
 fn save(gpu: &Gpu, t: &Texture, path: &Path) {
@@ -97,6 +90,7 @@ impl Runner<'_> {
 }
 
 pub fn shot(gpu: &Gpu, args: &Args, out: &Path, at: At, screen: Option<Screen>) {
+    eprintln!("видеокарта: {}", gpu.describe());
     let (mut game, settings) = load(gpu, args);
     let t = target(gpu, args.size);
     if let Some(s) = screen {
@@ -148,7 +142,7 @@ fn shot_ui(gpu: &Gpu, args: &Args, out: &Path, at: At, screen: Screen, mut game:
 /// Игра целиком без окна. Её настройки и прогресс живут отдельно от игрока.
 fn session(gpu: &Gpu, args: &Args, settings: Settings, game: Option<Game>) -> Session {
     let (tx, rx) = mpsc::channel();
-    let paths = Paths { root: std::env::temp_dir().join("luch-shot") };
+    let paths = Paths::at(std::env::temp_dir().join("luch-shot"));
     let _ = std::fs::create_dir_all(paths.cache());
     let _ = std::fs::remove_file(paths.progress());
     let mut s = Session::new(gpu, paths, Settings { seen: 0, ..settings }, (rx, Arc::default()));
@@ -313,6 +307,7 @@ fn measure(gpu: &Gpu, args: &Args, game: &mut Game, settings: Settings, seconds:
         for i in 0..per + SETTLE {
             let measured = i >= SETTLE;
             while clock.in_flight.load(Acquire) >= gpu::FRAMES_IN_FLIGHT {
+                gpu.poll();
                 std::thread::sleep(Duration::from_micros(100));
             }
             next = (next + Duration::from_secs_f32(STEP)).max(Instant::now());
@@ -332,21 +327,18 @@ fn measure(gpu: &Gpu, args: &Args, game: &mut Game, settings: Settings, seconds:
             let building = Instant::now();
             ui.frame(STEP, vec2(args.size.0 as f32, args.size.1 as f32), args.scale);
             game.cost.add(Part::Ui, building);
-            autoreleasepool(|_| {
+            gpu::pool(|| {
                 let opening = Instant::now();
                 let cb = gpu.queue.commandBuffer().unwrap();
                 game.cost.add(Part::Commit, opening);
                 game.render(&cb, &v, Some(&mut ui), &t);
                 let (c, times) = (clock.clone(), times.clone());
-                let done = RcBlock::new(move |cb: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
-                    let cb = unsafe { cb.as_ref() };
-                    let ms = ((cb.GPUEndTime() - cb.GPUStartTime()) * 1e3) as f32;
+                gpu::on_done(&cb, move |ms| {
                     if measured {
                         times.lock().unwrap().push((place, ms));
                     }
                     c.finished(ms);
                 });
-                unsafe { cb.addCompletedHandler(RcBlock::as_ptr(&done).cast()) };
                 clock.in_flight.fetch_add(1, AcqRel);
                 game.cost.time(Part::Commit, || cb.commit());
             });
@@ -364,6 +356,7 @@ fn measure(gpu: &Gpu, args: &Args, game: &mut Game, settings: Settings, seconds:
         }
     }
     while clock.in_flight.load(Acquire) > 0 {
+        gpu.poll();
         std::thread::sleep(Duration::from_millis(1));
     }
 
@@ -390,13 +383,17 @@ fn print(args: &Args, game: &Game, r: &Result, load_s: f32) {
     println!("из него по частям:");
     r.costs.print();
     let n = r.frames.max(1) as f64;
-    println!(
-        "CPU, все потоки: {:.2} мс на кадр, {:.2} млн инструкций, частота {:.1} ГГц, на быстрых ядрах {:.0}%",
-        busy * 1e3 / n,
-        spent.instructions / n * 1e-6,
-        spent.cycles / busy * 1e-9,
-        spent.fast_cycles / spent.cycles * 100.0
-    );
+    print!("CPU, все потоки: {:.2} мс на кадр", busy * 1e3 / n);
+    // Счётчики процессора отдаёт только macOS.
+    if spent.cycles > 0.0 {
+        print!(
+            ", {:.2} млн инструкций, частота {:.1} ГГц, на быстрых ядрах {:.0}%",
+            spent.instructions / n * 1e-6,
+            spent.cycles / busy * 1e-9,
+            spent.fast_cycles / spent.cycles * 100.0
+        );
+    }
+    println!();
     let a = r.allocs;
     println!("выделений памяти в кадре: медиана {:.0}, p99 {:.0}, максимум {:.0}", a.median, a.p99, a.max);
     let (peak, now) = system::memory_mb();

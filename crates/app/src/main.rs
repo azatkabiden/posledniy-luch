@@ -1,15 +1,27 @@
 //! «Последний луч»: точка входа. Режимы описаны в `args::HELP`.
+// Игра запускается двойным щелчком: лишнее чёрное окно консоли на Windows ни к чему.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+#![cfg_attr(not(metal), allow(unused_unsafe))]
 mod args;
 mod director;
 mod game;
 mod headless;
+#[cfg(metal)]
+mod host;
+#[cfg(not(metal))]
+#[path = "desktop/host.rs"]
 mod host;
 mod icon;
 mod input;
 mod moves;
+#[cfg(metal)]
+mod pad;
+#[cfg(not(metal))]
+#[path = "desktop/pad.rs"]
 mod pad;
 mod paths;
 mod photo;
+mod rumble;
 mod session;
 mod stats;
 mod system;
@@ -23,6 +35,7 @@ use std::sync::{Arc, mpsc};
 static ALLOC: system::Counting = system::Counting;
 
 fn main() {
+    system::console();
     let args = match Args::parse(std::env::args().skip(1)) {
         Ok(a) => a,
         Err(e) => {
@@ -32,7 +45,7 @@ fn main() {
     };
     match &args.mode {
         Mode::Help => print!("{}", args::HELP),
-        Mode::Icon { out } => std::fs::write(out, icon::icns()).expect("не записать иконку"),
+        Mode::Icon { out } => std::fs::write(out, icon::file(out)).expect("не записать иконку"),
         Mode::Play => play(&args),
         Mode::Shot { out, at, ui } => headless::shot(&gpu::Gpu::new(), &args, out, *at, *ui),
         Mode::Film { dir, from, to, fps, ui } => headless::film(&gpu::Gpu::new(), &args, dir, *from, *to, *fps, *ui),
@@ -41,11 +54,17 @@ fn main() {
 }
 
 fn play(args: &Args) {
+    // Без окна консоли упавшая игра исчезла бы молча.
+    #[cfg(not(metal))]
+    std::panic::set_hook(Box::new(|i| gpu::fail(&format!("Игра остановилась из-за ошибки:\n{i}"))));
     let gpu = gpu::Gpu::new();
     let paths = paths::Paths::find();
     let mut settings = paths.load_settings();
     if let Some(q) = args.quality {
         settings.quality = q;
+    } else if !paths.settled() && gpu.weak() {
+        // Первый запуск на встроенной видеокарте: лучше ровно и попроще. В настройках можно вернуть.
+        settings.quality = ui::Quality::Quiet;
     }
     // Мир собирается в фоне, окно с названием появляется сразу.
     let progress = Arc::new(Progress::default());

@@ -1,5 +1,5 @@
 //! Геймпад через GameController и лёгкая вибрация от снега через CoreHaptics.
-use crate::input::Pad;
+use crate::{input::Pad, rumble::Feel};
 use core3d::{frame::FrameState, glam::vec2};
 use objc2::{AnyThread, msg_send, rc::Retained, runtime::ProtocolObject};
 use objc2_core_haptics::*;
@@ -58,10 +58,9 @@ impl PadReader {
 struct Rumble {
     _engine: Retained<CHHapticEngine>,
     player: Retained<ProtocolObject<dyn CHHapticPatternPlayer>>,
-    level: f32,
+    feel: Feel,
     sent: f32,
     wait: f32,
-    knock: f32,
     playing: bool,
     /// Сколько звучит текущее событие.
     age: f32,
@@ -81,25 +80,13 @@ impl Rumble {
             let event = CHHapticEvent::initWithEventType_parameters_relativeTime_duration(CHHapticEvent::alloc(), CHHapticEventTypeHapticContinuous, &params, 0.0, LONG as f64 + 2.0);
             let pattern = CHHapticPattern::initWithEvents_parameters_error(CHHapticPattern::alloc(), &NSArray::from_retained_slice(&[event]), &NSArray::new()).ok()?;
             let player = engine.createPlayerWithPattern_error(&pattern).ok()?;
-            Some(Self { _engine: engine, player, level: 0.0, sent: -1.0, wait: 0.0, knock: 0.0, playing: false, age: 0.0 })
+            Some(Self { _engine: engine, player, feel: Feel::default(), sent: -1.0, wait: 0.0, playing: false, age: 0.0 })
         }
     }
     fn update(&mut self, s: Option<(&FrameState, f32)>, dt: f32) {
-        let mut want = 0.0;
-        if let Some((s, ground)) = s {
-            let c = &s.contact;
-            if c.grounded {
-                // Шорох снега чуть слышен рукой, соскальзывание заметнее, приземление это короткий толчок.
-                want = (c.speed * 0.0035 + c.skid.abs() * 0.045 + c.edge.abs() * c.load * 0.05).min(0.38);
-                self.knock = self.knock.max((c.impact * 0.10).min(0.8));
-            }
-            want = (want + ground * 0.5).min(0.7);
-        }
-        self.knock *= (-dt * 9.0).exp();
-        self.level += (want - self.level) * (1.0 - (-dt * 14.0).exp());
+        let out = self.feel.update(s, dt);
         self.wait += dt;
         self.age += dt;
-        let out = (self.level + self.knock).min(1.0);
         // 30 раз в секунду достаточно: каждая отправка это объект и вызов в чужой процесс.
         if self.wait < 1.0 / 30.0 && self.playing {
             return;

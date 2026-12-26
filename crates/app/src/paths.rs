@@ -1,4 +1,5 @@
-//! Где лежат кеш, настройки и снимки: в папке проекта, а если её нет или туда нельзя писать, в ~/Library/Caches.
+//! Где лежат кеш, настройки и снимки. У собранной из исходников игры всё в папке проекта. У скачанной кеш и настройки
+//! там, где система хранит данные программ, а снимки в «Изображениях».
 use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicU32, Ordering::Relaxed},
@@ -8,7 +9,10 @@ use ui::Settings;
 #[derive(Clone)]
 pub struct Paths {
     pub root: PathBuf,
+    photos: PathBuf,
 }
+
+const NAME: &str = "Последний луч";
 
 fn writable(dir: &Path) -> bool {
     let probe = dir.join(".probe");
@@ -22,24 +26,36 @@ fn project(exe: &Path) -> Option<PathBuf> {
 }
 
 impl Paths {
+    /// Всё в одной папке.
+    pub fn at(root: PathBuf) -> Self {
+        Self { photos: root.join("Снимки"), root }
+    }
     pub fn find() -> Self {
         // Запуск «с нуля» и проверки в стороне от своих настроек: LUCH_ROOT=/куда/угодно ./play
         if let Some(root) = std::env::var_os("LUCH_ROOT").map(PathBuf::from).filter(|r| writable(&r.join("cache"))) {
-            return Self { root };
+            return Self::at(root);
         }
         let exe = std::env::current_exe().and_then(|p| p.canonicalize()).unwrap_or_default();
-        let root = project(&exe).filter(|r| writable(&r.join("cache"))).unwrap_or_else(|| {
-            let home = std::env::var_os("HOME").map_or_else(std::env::temp_dir, PathBuf::from);
-            home.join("Library/Caches/Последний луч")
-        });
+        if let Some(root) = project(&exe).filter(|r| writable(&r.join("cache"))) {
+            return Self::at(root);
+        }
+        let root = dirs::data_local_dir().unwrap_or_else(std::env::temp_dir).join(NAME);
         let _ = std::fs::create_dir_all(root.join("cache"));
-        Self { root }
+        Self { photos: dirs::picture_dir().map_or_else(|| root.join("Снимки"), |p| p.join(NAME)), root }
+    }
+    /// Что сказать игроку о готовом снимке.
+    pub fn saved_to(&self) -> &'static str {
+        if self.photos.starts_with(&self.root) { "Снимок сохранён в папку «Снимки»" } else { "Снимок сохранён в «Изображения»" }
     }
     pub fn cache(&self) -> PathBuf {
         self.root.join("cache")
     }
     fn settings_file(&self) -> PathBuf {
         self.cache().join("settings.txt")
+    }
+    /// Настройки уже сохранялись: это не первый запуск.
+    pub fn settled(&self) -> bool {
+        self.settings_file().exists()
     }
     pub fn load_settings(&self) -> Settings {
         // Испорченный байт не должен стоить всех настроек сразу.
@@ -59,7 +75,7 @@ impl Paths {
     /// Свободное имя для нового снимка. Файл появится позже, поэтому выданные номера не повторяются.
     pub fn next_photo(&self) -> PathBuf {
         static GIVEN: AtomicU32 = AtomicU32::new(0);
-        let name = |i| self.root.join("Снимки").join(format!("Последний луч {i:03}.png"));
+        let name = |i| self.photos.join(format!("{NAME} {i:03}.png"));
         let i = (GIVEN.load(Relaxed) + 1..).find(|i| !name(*i).exists()).unwrap();
         GIVEN.store(i, Relaxed);
         name(i)
@@ -71,7 +87,7 @@ mod tests {
     use super::*;
     #[test]
     fn broken_byte_keeps_settings_and_photos_do_not_collide() {
-        let p = Paths { root: std::env::temp_dir().join("luch-test-paths") };
+        let p = Paths::at(std::env::temp_dir().join("luch-test-paths"));
         let _ = std::fs::remove_dir_all(&p.root);
         std::fs::create_dir_all(p.cache()).unwrap();
         std::fs::write(p.cache().join("settings.txt"), b"volume = 3\n\xff\xfe\nmusic = 1\n").unwrap();

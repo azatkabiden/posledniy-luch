@@ -226,7 +226,7 @@ impl Session {
             self.nav(Nav::Back);
         }
     }
-    /// Полноэкранный режим сменили не из меню (зелёная кнопка, Cmd+Ctrl+F).
+    /// Полноэкранный режим сменили не из меню (зелёная кнопка, Cmd+Ctrl+F, F11).
     pub fn fullscreen_changed(&mut self, on: bool) {
         self.dirty = true;
         if self.ui.menu.settings.fullscreen != on {
@@ -493,7 +493,7 @@ impl Session {
         }
         self.arrive();
         if let Some(saved) = crate::photo::outcome() {
-            self.ui.hud.say(if saved { "Снимок сохранён в папку «Снимки»" } else { "Снимок не записался. Проверь место на диске" });
+            self.ui.hud.say(if saved { self.paths.saved_to() } else { "Снимок не записался. Проверь место на диске" });
             self.dirty = true;
         }
         let screen = self.ui.menu.screen();
@@ -707,7 +707,7 @@ mod tests {
         let game = Game::load(&gpu, &Paths::find().cache(), &settings, id, Character::default(), (640, 400), true, &Progress::default());
         let (tx, rx) = mpsc::channel();
         tx.send(game).unwrap_or_else(|_| panic!());
-        let mut s = Session::new(&gpu, Paths { root: root.clone() }, settings, (rx, Arc::default()));
+        let mut s = Session::new(&gpu, Paths::at(root.clone()), settings, (rx, Arc::default()));
         s.resize(640, 400, 1.0);
         run(&mut s, 0.5);
         assert_eq!(s.ui.menu.screen(), Screen::Title);
@@ -849,7 +849,7 @@ mod tests {
         }
         assert!(returned >= STORY.len() as u16);
         // Второй запуск: герой помнится, продолжение на последнем открытом уровне.
-        let saved = quest::Progress::load(&Paths { root: root.clone() }.progress());
+        let saved = quest::Progress::load(&Paths::at(root.clone()).progress());
         assert_eq!((saved.character, saved.current()), (Character::Skier, LevelId::Village));
         let _ = std::fs::remove_dir_all(root);
     }

@@ -2,6 +2,7 @@
 //!
 //! Всё движение считает GPU. Процессор раз в кадр решает, сколько и откуда летит снега, и помнит только номера
 //! живых частиц, поэтому кадр не выделяет память и ничего не читает обратно.
+#![cfg_attr(not(metal), allow(unused_unsafe))]
 mod events;
 mod pool;
 mod spray;
@@ -19,8 +20,7 @@ use core3d::{
     scene::{PropKind, World},
 };
 use glam::{IVec4, Vec3, Vec4};
-use gpu::{Buffer, CommandBuffer, ComputeEncoder, ComputePso, DepthState, Frame, Gpu, RenderEncoder, RenderPso, SceneEffects, Texture, mtl::*, slots, targets};
-use objc2::runtime::ProtocolObject;
+use gpu::{NSString, Buffer, CommandBuffer, ComputeEncoder, ComputePso, DepthState, Frame, Gpu, RenderEncoder, RenderPso, SceneEffects, Texture, mtl::*, slots, targets};
 use pool::Pool;
 use spray::{Bursts, Spray};
 use std::{ffi::c_void, ptr::NonNull};
@@ -380,7 +380,7 @@ impl Fx {
             at.setStoreAction(MTLStoreAction::Store);
         }
         let e = cb.renderCommandEncoderWithDescriptor(&rp).expect("энкодер");
-        e.setLabel(Some(&objc2_foundation::NSString::from_str("лавина")));
+        e.setLabel(Some(&NSString::from_str("лавина")));
         e.setViewport(MTLViewport { originX: 0.0, originY: 0.0, width: w as f64, height: h as f64, znear: 0.0, zfar: 1.0 });
         e.setRenderPipelineState(&self.pipes.cloud);
         unsafe {
@@ -451,7 +451,7 @@ impl SceneEffects for Fx {
         self.update_uniforms(s, dt);
         self.sun = frame.sun_color.x > 0.01;
         let e = cb.computeCommandEncoder().expect("энкодер");
-        e.setLabel(Some(&objc2_foundation::NSString::from_str("fx")));
+        e.setLabel(Some(&NSString::from_str("fx")));
         self.bursts.n = 0;
         self.strokes.clear();
         self.spray.emit(s, self.second.as_ref(), &self.height, &mut self.bursts);
@@ -634,7 +634,7 @@ impl Pipes {
     fn new(gpu: &Gpu, lib: &gpu::Library) -> Self {
         let draw = |vs: &str, fs: &str| {
             let d = MTLRenderPipelineDescriptor::new();
-            d.setLabel(Some(&objc2_foundation::NSString::from_str(vs)));
+            d.setLabel(Some(&NSString::from_str(vs)));
             d.setVertexFunction(Some(&gpu.function(lib, vs)));
             d.setFragmentFunction(Some(&gpu.function(lib, fs)));
             d.setDepthAttachmentPixelFormat(targets::DEPTH);
@@ -712,7 +712,7 @@ fn bake(gpu: &Gpu, lib: &gpu::Library) -> ([Texture; 2], Texture, Texture) {
     let noise = gpu.texture(MTLPixelFormat::RGBA8Unorm, 256, 256, rw, MTLStorageMode::Private, true);
     let cb = gpu.queue.commandBuffer().unwrap();
     let e = cb.computeCommandEncoder().unwrap();
-    let run = |name: &str, t: &[&ProtocolObject<dyn MTLTexture>], size: MTLSize, group: MTLSize| {
+    let run = |name: &str, t: &[&Texture], size: MTLSize, group: MTLSize| {
         e.setComputePipelineState(&gpu.compute(lib, name));
         for (i, t) in t.iter().enumerate() {
             unsafe { e.setTexture_atIndex(Some(t), i) };

@@ -8,7 +8,6 @@ use core3d::scene::World;
 use fx::Fx;
 use gfx::{RenderConfig, Renderer, RendererAssets};
 use gpu::{Gpu, Texture, mtl::*};
-use objc2::rc::autoreleasepool;
 use sim::{Autopilot, Input, Sim};
 
 const DT: f32 = 1.0 / 60.0;
@@ -247,7 +246,7 @@ fn main() {
             e.y = e.y.max(world.height(e.x, e.z) + 0.4);
             view.camera.dir = if game { view.camera.dir } else { (attention(&f, cam) - *e).normalize() };
             view.camera.cut |= t < from - 1.0 + DT;
-            autoreleasepool(|_| {
+            gpu::pool(|| {
                 let cb = gpu.queue.commandBuffer().unwrap();
                 renderer.render(&cb, &view, Some(&mut fx), None, &target);
                 cb.commit();

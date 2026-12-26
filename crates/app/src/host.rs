@@ -602,7 +602,7 @@ impl Host {
         while self.clock.in_flight.load(Acquire) > 0 {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        crate::photo::wait_all();
+        crate::photo::wait_all(&self.gpu);
         if self.print {
             println!("{}", stats::HEADER);
             for (n, s) in ["CPU, главный поток", "GPU", "между кадрами"].iter().zip(&self.times) {

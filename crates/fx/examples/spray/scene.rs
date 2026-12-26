@@ -273,9 +273,7 @@ impl Stage {
             fx.draw(&e, fb);
         }
         e.endEncoding();
-        cb.commit();
-        cb.waitUntilCompleted();
-        (cb.GPUEndTime() - cb.GPUStartTime()) * 1e3
+        finish_ms(&cb)
     }
 
     /// Блум, экспозиция, тонмаппинг.
@@ -300,4 +298,14 @@ impl Stage {
         cb.waitUntilCompleted();
         gpu.read_rgba8(&self.out)
     }
+}
+
+/// Отправить, дождаться и вернуть время видеокарты в миллисекундах.
+pub fn finish_ms(cb: &gpu::CommandBuffer) -> f64 {
+    let (tx, rx) = std::sync::mpsc::channel();
+    gpu::on_done(cb, move |ms| {
+        tx.send(ms).ok();
+    });
+    gpu::finish(cb);
+    rx.recv_timeout(std::time::Duration::from_secs(1)).unwrap_or(0.0) as f64
 }

@@ -4,12 +4,26 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
+[features]
+# Второй движок вывода и на Mac с Apple Silicon: так картинка сверяется с Metal на одной машине.
+portable = ["dep:wgpu", "dep:naga", "dep:pollster"]
+
 [dependencies]
 core3d.workspace = true
 glam.workspace = true
 bytemuck.workspace = true
+wgpu = { workspace = true, optional = true }
+naga = { workspace = true, optional = true }
+pollster = { workspace = true, optional = true }
+
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
 objc2.workspace = true
 objc2-foundation.workspace = true
 objc2-metal.workspace = true
 block2.workspace = true
 dispatch2.workspace = true
+
+[target.'cfg(not(all(target_os = "macos", target_arch = "aarch64")))'.dependencies]
+wgpu.workspace = true
+naga.workspace = true
+pollster.workspace = true

@@ -22,7 +22,7 @@ pub mod slots {
 }
 /// Цветовые вложения основного прохода.
 pub mod targets {
-    use objc2_metal::MTLPixelFormat;
+    use crate::mtl::MTLPixelFormat;
     /// Линейный HDR до экспозиции.
     pub const COLOR: MTLPixelFormat = MTLPixelFormat::RG11B10Float;
     /// Вектор движения в пикселях рендера (prev - cur), для MetalFX.

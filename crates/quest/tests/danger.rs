@@ -138,3 +138,43 @@ fn any_speed_finishes_every_level_uncaught() {
         }
     }
 }
+
+/// Лапы бегущего медведя не тонут в мехе: ни в галопе, ни в прыжке, ни на перегибах склона.
+#[test]
+fn paws_of_the_running_bear_stay_out_of_the_fur() {
+    use core3d::actors::{BEAR_BIND, BEAR_SCALE};
+    let l = level(LevelId::BearForest);
+    for cruise in [12.0f32, 15.5] {
+        // Доли времени, когда из туши выступают 0, 1, 2, 3 и 4 лапы, и самый долгий срок без каждой из них.
+        let (mut seen, mut gone, mut worst) = ([0.0f32; 5], [0.0f32; 4], [0.0f32; 4]);
+        let mut low = f32::MAX;
+        descend(&l, cruise, |s| {
+            let Some(b) = s.quest.actors().bear.as_ref().filter(|b| b.vel.length() > 6.0) else { return };
+            let mut n = 0;
+            let chest = b.bones[BearBone::Chest as usize].w_axis.truncate();
+            for (i, paw) in [BearBone::PawL, BearBone::PawR, BearBone::FootL, BearBone::FootR].into_iter().enumerate() {
+                // Середина лапы в позе стойки туловища: внутри ли она груди, шеи, живота или крупа вместе с мехом.
+                let paw = b.bones[paw as usize].transform_point3(Vec3::new(0.0, -0.01, 0.06) * BEAR_SCALE);
+                let inside = |bone: BearBone, c: [f32; 3], r: [f32; 3]| {
+                    let q = (b.bones[bone as usize].inverse().transform_point3(paw) + BEAR_BIND[bone as usize]) / BEAR_SCALE;
+                    ((q - Vec3::from(c)) / (Vec3::from(r) + 0.05)).length() < 1.0
+                };
+                let hidden = inside(BearBone::Chest, [0.0, 0.73, 0.19], [0.322, 0.365, 0.35])
+                    || inside(BearBone::Chest, [0.0, 0.79, 0.42], [0.225, 0.27, 0.17])
+                    || inside(BearBone::Spine, [0.0, 0.695, -0.17], [0.325, 0.35, 0.44])
+                    || inside(BearBone::Hips, [0.0, 0.782, -0.455], [0.305, 0.315, 0.29]);
+                let out = if hidden { 0.0 } else { 1.0 };
+                if hidden && i < 2 && std::env::var_os("PAWS").is_some() { println!("{cruise} {:.2} лапа {i} {} {:?}", s.t, s.quest.mood(), (b.bones[4].inverse().transform_point3(paw))) }
+                n += (out > 0.0) as usize;
+                gone[i] = if out > 0.0 { 0.0 } else { gone[i] + 1.0 / 60.0 };
+                worst[i] = worst[i].max(gone[i]);
+            }
+            low = low.min(chest.y - l.world.height(chest.x, chest.z));
+            seen[n] += 1.0;
+        });
+        let all: f32 = seen.iter().sum();
+        let share = (seen[3] + seen[4]) / all;
+        assert!(share > 0.97 && worst.iter().all(|w| *w < 0.25), "{cruise}: видно три лапы и больше {share:.3} времени, прячутся {worst:.2?} с");
+        println!("{cruise}: лап видно {:.2?}, дольше всего прячутся {worst:.2?} с, грудь над снегом {low:.2}", seen.map(|x| x / all));
+    }
+}

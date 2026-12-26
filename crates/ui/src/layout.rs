@@ -215,7 +215,7 @@ pub const CONTROLS: [(&str, &[&str], &str); 12] = [
     ("Вернуться на трассу", &["R"], "Y"),
     ("Режим фото", &["F"], "крестовина вверх"),
     ("Пауза", &["Esc"], "Menu"),
-    ("Полный экран", &["⌃", "⌘", "F"], ""),
+    ("Полный экран", if cfg!(metal) { &["⌃", "⌘", "F"] } else { &["F11"] }, ""),
 ];
 pub const CONTROL_STEP: f32 = 33.0;
 const CONTROLS_HEIGHT: f32 = CONTROL_STEP * (CONTROLS.len() + 1) as f32 + 12.0;

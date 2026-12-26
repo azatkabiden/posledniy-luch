@@ -13,6 +13,8 @@ use std::f32::consts::TAU;
 /// Высоты таза и груди в стойке, вынос опорных точек рельефа вперёд и назад от начала координат.
 const HIPS: f32 = b(BearBone::Hips).y;
 const CHEST: f32 = b(BearBone::Chest).y;
+/// Самая низкая посадка на бегу: под животом остаётся просвет, лапы видно.
+const LOW: f32 = 0.87 * S;
 const FRONT: f32 = b(BearBone::PawL).z + 0.05 * S;
 const BACK: f32 = 0.02 * S - b(BearBone::FootL).z;
 /// Порядок лап везде: перед Л, перед П, зад Л, зад П (как в `Bear::steps`).
@@ -391,7 +393,7 @@ impl Gait {
         self.air = (y - self.ground.x).max(0.0);
         let air = self.air;
         self.body.pos.y = y;
-        let squash = self.squash.step(0.0, 13.0, 0.6, dt).clamp(-0.22 * S, 0.10 * S);
+        let squash = self.squash.step(0.0, 13.0, 0.6, dt).clamp(-0.11 * S, 0.08 * S);
 
         // --- ритм ---
         let old = self.phase;
@@ -418,10 +420,11 @@ impl Gait {
         let walk = (1.0 - g) * moving;
         let full = g * smooth(air * -8.0 + 1.6).max(0.25);
         let power = lerp(0.65, 1.0, smooth((v - 5.0) / 8.0));
-        let hips = HIPS - S * (0.02 * moving + 0.02 * g + 0.060 * power * wave(0.15) * full + 0.012 * walk * ((self.phase * 2.0) * TAU).cos());
-        let chest = CHEST - S * (0.06 * moving + 0.05 * g + 0.062 * power * wave(0.55) * full + 0.012 * walk * ((self.phase * 2.0 + 0.5) * TAU).cos() + 0.10 * self.body.pitch.clamp(0.0, 0.5));
-        self.body.hips = hips + squash * 0.8;
-        self.body.chest = chest + squash;
+        let hips = HIPS - S * (0.02 * moving + 0.01 * g + 0.045 * power * wave(0.15) * full + 0.012 * walk * ((self.phase * 2.0) * TAU).cos());
+        let chest = CHEST - S * (0.04 * moving + 0.01 * g + 0.045 * power * wave(0.55) * full + 0.012 * walk * ((self.phase * 2.0 + 0.5) * TAU).cos() + 0.06 * self.body.pitch.clamp(0.0, 0.5));
+        // Ниже этого туша легла бы на снег и спрятала лапы.
+        self.body.hips = (hips + squash * 0.8).max(LOW);
+        self.body.chest = (chest + squash).max(LOW);
         self.body.flex = g * power * (0.06 + 0.42 * wave(0.87)) * (1.0 - self.leap.0) + self.leap.0 * lerp(-0.30, 0.22, smooth(self.leap.1 * 1.3 - 0.15));
         self.body.sway = 0.055 * S * walk * (self.phase * TAU).sin();
         self.slope.step(gs, 13.0, 1.0, dt);
@@ -502,8 +505,11 @@ impl Gait {
             let u = if moving { u } else { 0.35 };
             angle = if fore { lerp(-0.62, 0.42, u) } else { lerp(-0.92, 0.38, u * u) };
         } else {
-            let left = if moving && hz > 0.0 { ((1.0 - ph) / hz).max(dt) } else { ((1.0 - s.t) * 0.26).max(dt) };
-            s.t = if wrapped && moving { 1.0 } else { (s.t + (1.0 - s.t) * dt / left).min(1.0) };
+            // Перенос не короче 0.09 с: лапа, оторвавшаяся у самого касания, шагает, а не скачет на новое место.
+            let least = (1.0 - s.t) * 0.09;
+            let late = moving && s.t < 0.6 && (wrapped || ph < 0.2);
+            let left = if late { least } else if moving && hz > 0.0 { ((1.0 - ph) / hz).max(least) } else { (1.0 - s.t) * 0.26 }.max(dt);
+            s.t = if wrapped && moving && !late { 1.0 } else { (s.t + (1.0 - s.t) * dt / left).min(1.0) };
             let t = s.t;
             let (h1, h2) = (t * t * (3.0 - 2.0 * t), t * (1.0 - t));
             let pull = g * moving as u8 as f32;
@@ -512,7 +518,7 @@ impl Gait {
             let q = s.from + (goal - s.from) * h1 + Vec2::Y * pull * S * h2 * (ahead * t - 0.45 * (1.0 - t));
             let p = self.place(q);
             let arch = if fore { 2.6 * t.powf(0.75) * (1.0 - t).powf(1.2) } else { 3.4 * t * (1.0 - t).powf(1.3) };
-            let high = S * lerp(0.11, if fore { 0.36 } else { 0.30 }, g) * arch + s.lift * (1.0 - smooth(t * 1.4));
+            let high = S * lerp(0.11, if fore { 0.24 } else { 0.24 }, g) * arch + s.lift * (1.0 - smooth(t * 1.4));
             let floor = world.height(p.x, p.y) + PAW;
             let mut at = Vec3::new(p.x, floor + high + (self.air - 0.04).max(0.0), p.y);
             let fold = if fore { 1.75 } else { 0.95 };
@@ -523,9 +529,9 @@ impl Gait {
                 // толкнулись, вытянулись назад и к приземлению подбираются под живот.
                 let u = self.leap.1;
                 let (fwd, lift, bent) = if fore {
-                    (lerp(0.34, 0.80, smooth(u * 1.4 - 0.2)), lerp(0.36, 0.06, smooth(u * 1.5 - 0.4)), lerp(1.7, -0.5, smooth(u * 1.6 - 0.2)))
+                    (lerp(0.34, 0.80, smooth(u * 1.4 - 0.2)), lerp(0.17, 0.05, smooth(u * 1.5 - 0.4)), lerp(1.7, -0.5, smooth(u * 1.6 - 0.2)))
                 } else {
-                    (lerp(-1.18, -0.48, smooth(u * 1.3 - 0.25)), lerp(0.16, 0.36, smooth(u * 2.0)), lerp(0.9, 0.2, u))
+                    (lerp(-1.18, -0.48, smooth(u * 1.3 - 0.25)), lerp(0.10, 0.14, smooth(u * 2.0)), lerp(0.9, 0.2, u))
                 };
                 let (fwd, lift) = (fwd * S, lift * S);
                 let q = self.place(Vec2::new(home.x, fwd + S * if i % 2 == 0 { 0.06 } else { -0.06 }));

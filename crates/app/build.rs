@@ -1,6 +1,8 @@
-//! Info.plist внутри самой программы: и без бандла система знает имя игры и включает игровой режим.
+// `metal`: прямой путь через Metal. Везде, кроме Mac с Apple Silicon, работает переносимый движок.
 fn main() {
-    let plist = concat!(env!("CARGO_MANIFEST_DIR"), "/Info.plist");
-    println!("cargo:rerun-if-changed={plist}");
-    println!("cargo:rustc-link-arg-bins=-Wl,-sectcreate,__TEXT,__info_plist,{plist}");
+    println!("cargo:rustc-check-cfg=cfg(metal)");
+    let var = |k: &str| std::env::var(k).unwrap_or_default();
+    if var("CARGO_CFG_TARGET_OS") == "macos" && var("CARGO_CFG_TARGET_ARCH") == "aarch64" && std::env::var_os("CARGO_FEATURE_PORTABLE").is_none() {
+        println!("cargo:rustc-cfg=metal");
+    }
 }

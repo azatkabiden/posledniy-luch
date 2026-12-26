@@ -265,6 +265,9 @@ impl Trail {
                 let b = (hi / w.texel).ceil().as_ivec2().min(all.org + all.size);
                 if (b - a).min_element() > 0 {
                     crate::bytes(e, 3, k);
+                    // Мазок читает то, что уже лежит под ним. Metal умеет это сам, остальным нужен снимок участка.
+                    #[cfg(not(metal))]
+                    e.snapshot(map, a.into(), (b - a).into(), w.n);
                     Self::fill(e, w, &Rect { org: a, size: b - a });
                 }
             }

@@ -91,8 +91,32 @@ fn png(size: usize) -> Vec<u8> {
     out
 }
 
+/// Файл иконки по расширению: .icns для Mac, .ico для Windows, .png для Linux.
+pub fn file(out: &std::path::Path) -> Vec<u8> {
+    match out.extension().and_then(|e| e.to_str()) {
+        Some("ico") => ico(),
+        Some("png") => png(512),
+        _ => icns(),
+    }
+}
+fn ico() -> Vec<u8> {
+    let sizes = [16, 24, 32, 48, 64, 256];
+    let pngs = sizes.map(png);
+    let mut out = [0u16, 1, sizes.len() as u16].map(u16::to_le_bytes).concat();
+    let mut at = 6 + 16 * sizes.len() as u32;
+    for (size, data) in sizes.iter().zip(&pngs) {
+        // 256 записывается нулём.
+        out.extend([*size as u8, *size as u8, 0, 0, 1, 0, 32, 0]);
+        out.extend((data.len() as u32).to_le_bytes());
+        out.extend(at.to_le_bytes());
+        at += data.len() as u32;
+    }
+    out.extend(pngs.concat());
+    out
+}
+
 /// Файл .icns: заголовок и PNG всех размеров подряд.
-pub fn icns() -> Vec<u8> {
+fn icns() -> Vec<u8> {
     let kinds: [(&[u8; 4], usize); 8] = [(b"ic11", 32), (b"ic12", 64), (b"ic07", 128), (b"ic13", 256), (b"ic08", 256), (b"ic14", 512), (b"ic09", 512), (b"ic10", 1024)];
     let pngs = [32, 64, 128, 256, 512, 1024].map(|s| (s, png(s)));
     let mut body = Vec::new();

@@ -2,7 +2,7 @@
 use crate::text::{Style, Text};
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, vec2};
-use gpu::{Buffer, FRAMES_IN_FLIGHT, Gpu, RenderEncoder, RenderPso, mtl::*};
+use gpu::{Buffer, FRAMES_IN_FLIGHT, Gpu, NSString, RenderEncoder, RenderPso, mtl::*};
 
 /// Прямая альфа, гамма экрана.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -180,23 +180,37 @@ pub fn cord_at(a: Vec2, b: Vec2, sag: f32, t: f32) -> Vec2 {
 
 /// Конвейер и буферы. Отдельно от списка, чтобы список собирался и проверялся сам по себе.
 pub struct Pass {
-    pso: RenderPso,
+    /// Metal рисует всё одним вызовом: шейдер сам видит цвет под собой.
+    /// Остальные движки делят список на куски: фигуры, свечение, подложки.
+    pso: Vec<RenderPso>,
     buffers: [Buffer; FRAMES_IN_FLIGHT],
     index: usize,
 }
 impl Pass {
     pub fn new(gpu: &Gpu) -> Self {
         let lib = gpu.library("ui.metal", include_str!("../shaders/ui.metal"));
-        let d = MTLRenderPipelineDescriptor::new();
-        d.setLabel(Some(&objc2_foundation::NSString::from_str("ui")));
-        d.setVertexFunction(Some(&gpu.function(&lib, "ui_vs")));
-        d.setFragmentFunction(Some(&gpu.function(&lib, "ui_fs")));
-        unsafe { d.colorAttachments().objectAtIndexedSubscript(0) }.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
-        Self {
-            pso: gpu.render_pipeline(&d),
-            buffers: std::array::from_fn(|_| gpu.empty_buffer(MAX * size_of::<Inst>())),
-            index: 0,
-        }
+        let make = |fs: &str, blend: Option<MTLBlendFactor>| {
+            let d = MTLRenderPipelineDescriptor::new();
+            d.setLabel(Some(&NSString::from_str("ui")));
+            d.setVertexFunction(Some(&gpu.function(&lib, "ui_vs")));
+            d.setFragmentFunction(Some(&gpu.function(&lib, fs)));
+            let c = unsafe { d.colorAttachments().objectAtIndexedSubscript(0) };
+            c.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
+            if let Some(under) = blend {
+                c.setBlendingEnabled(true);
+                c.setSourceRGBBlendFactor(MTLBlendFactor::One);
+                c.setDestinationRGBBlendFactor(under);
+                c.setSourceAlphaBlendFactor(MTLBlendFactor::Zero);
+                c.setDestinationAlphaBlendFactor(MTLBlendFactor::One);
+            }
+            gpu.render_pipeline(&d)
+        };
+        let pso = if cfg!(metal) {
+            vec![make("ui_fs", None)]
+        } else {
+            vec![make("ui_shape_fs", Some(MTLBlendFactor::OneMinusSourceAlpha)), make("ui_glow_fs", Some(MTLBlendFactor::OneMinusSourceColor)), make("ui_scrim_fs", None)]
+        };
+        Self { pso, buffers: std::array::from_fn(|_| gpu.empty_buffer(MAX * size_of::<Inst>())), index: 0 }
     }
     pub fn draw(&mut self, paint: &Paint, enc: &RenderEncoder, size: Vec2) {
         if paint.list.is_empty() {
@@ -205,14 +219,29 @@ impl Pass {
         self.index = (self.index + 1) % FRAMES_IN_FLIGHT;
         let b = &self.buffers[self.index];
         gpu::write(b, 0, &paint.list);
-        enc.setRenderPipelineState(&self.pso);
+        enc.setRenderPipelineState(&self.pso[0]);
         enc.setCullMode(MTLCullMode::None);
         unsafe {
             enc.setVertexBuffer_offset_atIndex(Some(b), 0, 0);
             enc.setVertexBytes_length_atIndex(std::ptr::NonNull::from(&size).cast(), size_of::<Vec2>(), 1);
             enc.setFragmentBuffer_offset_atIndex(Some(b), 0, 0);
             enc.setFragmentTexture_atIndex(Some(&paint.text.atlas), 0);
-            enc.drawPrimitives_vertexStart_vertexCount_instanceCount(MTLPrimitiveType::TriangleStrip, 0, 4, paint.list.len());
+        }
+        let draw = |first: usize, n: usize| unsafe { enc.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(MTLPrimitiveType::TriangleStrip, 0, 4, n, first) };
+        if self.pso.len() == 1 {
+            return draw(0, paint.list.len());
+        }
+        let part = |i: &Inst| match i.kind {
+            GLOW => 1,
+            SCRIM | SIDE => 2,
+            _ => 0,
+        };
+        let mut first = 0;
+        // Подложки могут лежать друг на друге, поэтому каждая идёт отдельно и видит всё, что под ней.
+        for run in paint.list.chunk_by(|a, b| part(a) == part(b) && part(a) != 2) {
+            enc.setRenderPipelineState(&self.pso[part(&run[0])]);
+            draw(first, run.len());
+            first += run.len();
         }
     }
 }

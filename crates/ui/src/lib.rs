@@ -2,6 +2,7 @@
 //!
 //! Порядок: ввод меняет [`Menu`] и [`Hud`], [`Ui::frame`] собирает список фигур,
 //! [`Ui::draw`] рисует его в последнем проходе кадра (BGRA8, без глубины).
+#![cfg_attr(not(metal), allow(unused_unsafe))]
 pub mod draw;
 pub mod hud;
 pub mod layout;

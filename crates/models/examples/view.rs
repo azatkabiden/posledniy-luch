@@ -344,17 +344,23 @@ fn bear_poses() -> Vec<(&'static str, [Mat4; BEAR_BONES])> {
     ]
 }
 
-/// Позы из настоящей походки: галоп по фазам, прыжок, поворот, шаг, рык, взгляд с места.
-fn quest_poses() -> Vec<[Mat4; BEAR_BONES]> {
+/// Ровное поле без препятствий.
+fn flat() -> World {
     use glam::Vec2;
-    use quest::gait::{Gait, Will};
     let grid = |v: f32| core3d::grid::Grid::filled(Vec2::new(-400.0, -100.0), 100.0, 9, 9, v);
-    let world = World {
+    World {
         surface: core3d::grid::Grid::filled(Vec2::new(-400.0, -100.0), 100.0, 9, 9, Surface { groomed: 60, powder: 60, rock: 0, sky: 255 }),
         near: grid(0.0), far: grid(0.0), sun_horizon: grid(0.0), far_sun_horizon: grid(0.0), lamp_map: grid(0.0),
         trees: vec![], props: vec![], lamps: vec![], garlands: vec![], cables: vec![], smoke: vec![], colliders: vec![], landmarks: vec![],
         spawn: Vec3::ZERO, spawn_yaw: 0.0, finish: Vec3::Z * 300.0, route: vec![Vec3::ZERO, Vec3::Z * 300.0],
-    };
+    }
+}
+
+/// Позы из настоящей походки: галоп по фазам, прыжок, поворот, шаг, рык, взгляд с места.
+fn quest_poses() -> Vec<[Mat4; BEAR_BONES]> {
+    use glam::Vec2;
+    use quest::gait::{Gait, Will};
+    let world = flat();
     let mut out = Vec::new();
     let mut take = |g: &Gait| {
         let b = g.body;
@@ -406,6 +412,28 @@ fn quest_poses() -> Vec<[Mat4; BEAR_BONES]> {
     out
 }
 
+/// Галоп на ровном снегу по двенадцатым долям шага: видно, не прячутся ли лапы в мех.
+fn gallop_poses() -> Vec<[Mat4; BEAR_BONES]> {
+    use glam::Vec2;
+    use quest::gait::{Gait, Will};
+    let world = flat();
+    let dt = 1.0 / 240.0;
+    let mut g = Gait::new(&world, Vec2::ZERO, 0.0);
+    for i in 0..960 {
+        g.step(&world, &Will { speed: (i as f32 * 0.03).min(13.0), ears: 1.0, jaw: 0.3, ..Default::default() }, dt);
+    }
+    (0..12)
+        .map(|k| {
+            while (g.phase - k as f32 / 12.0).rem_euclid(1.0) > 0.02 {
+                g.step(&world, &Will { speed: 13.0, ears: 1.0, jaw: 0.3, ..Default::default() }, dt);
+            }
+            let (b, s) = (g.body, g.body.solve());
+            let home = Mat4::from_rotation_y(-b.yaw) * Mat4::from_translation(-Vec3::new(b.pos.x, 0.0, b.pos.z));
+            std::array::from_fn(|i| home * s[i] * Mat4::from_translation(-BEAR_BIND[i]))
+        })
+        .collect()
+}
+
 fn main() {
     let v = Viewer::new();
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -433,7 +461,13 @@ fn main() {
             let r = if p.starts_with('1') { models::bear_lod1() } else { models::bear() };
             let want = p.trim_start_matches(['1', '-']);
             let ps = bear_poses();
-            if want == "quest" {
+            if want == "gallop" {
+                let ms: Vec<MeshData> = gallop_poses().iter().map(|p| bear_skin(&r, p)).collect();
+                let far = models::bear_lod1();
+                let dark: Vec<MeshData> = gallop_poses().iter().map(|p| bear_skin(&far, p)).collect();
+                let shots: Vec<Shot> = ms.iter().map(|_| orbit(Vec3::new(0., 0.8, 0.), -90., 4., 4.4, 0.6)).collect();
+                v.sheet(&format!("{dir}/bear-gallop{suffix}.png"), &ms.iter().collect::<Vec<_>>(), &dark.iter().collect::<Vec<_>>(), &shots, 4, 480, 360, night, true);
+            } else if want == "quest" {
                 let ms: Vec<MeshData> = quest_poses().iter().map(|p| bear_skin(&r, p)).collect();
                 let views = [(-90., 4.), (-40., 8.)];
                 let shots: Vec<Shot> = views.iter().flat_map(|&(a, e)| ms.iter().map(move |m| { let (lo, hi) = m.bounds(); orbit(Vec3::new(0., (lo.y + hi.y).max(1.55) * 0.5, 0.), a, e, 6.0, 0.6) })).collect();

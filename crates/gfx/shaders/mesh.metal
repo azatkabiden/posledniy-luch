@@ -102,10 +102,10 @@ vertex MV actor_vs(uint vid [[vertex_id]], uint iid [[instance_id]], const devic
 }
 
 struct BearU { float4x4 cur[BEAR_BONES], prev[BEAR_BONES]; };
-inline float3 bear_pos(constant float4x4 *m, float4 l, uchar4 j, float4 wt) { float3 w = 0.; for (int a = 0; a < 4; a++) if (wt[a] > 0.) w += wt[a] * (m[j[a]] * l).xyz; return w; }
+inline float3 bear_pos(constant BearU &k, bool old, float4 l, uchar4 j, float4 wt) { float3 w = 0.; for (int a = 0; a < 4; a++) if (wt[a] > 0.) w += wt[a] * ((old ? k.prev[j[a]] : k.cur[j[a]]) * l).xyz; return w; }
 vertex MV bear_vs(uint vid [[vertex_id]], const device VertexIn *vb [[buffer(0)]], constant Frame &f [[buffer(1)]], constant Scene &s [[buffer(2)]], constant BearU &k [[buffer(3)]], const device uchar4 *skin [[buffer(4)]], texture2d<float> sun_h [[texture(7)]]) {
     VertexIn v = vb[vid]; float4 l = float4(float3(v.pos), 1); uchar4 j = skin[vid * 2]; float4 wt = float4(skin[vid * 2 + 1]) / 255.;
-    float3 w = bear_pos(k.cur, l, j, wt), pw = bear_pos(k.prev, l, j, wt), n = normalize(bear_pos(k.cur, float4(vn(v), 0), j, wt));
+    float3 w = bear_pos(k, false, l, j, wt), pw = bear_pos(k, true, l, j, wt), n = normalize(bear_pos(k, false, float4(vn(v), 0), j, wt));
     MV o; o.w = w; o.n = half3(n); float4 al = float4(uchar4(v.albedo)) / 255.; o.albedo = half3(al.rgb * al.rgb); o.params = half4(float4(uchar4(v.params)) / 255.);
     float vis = 1.; if (SUN) vis = horizon_vis(f.sun_dir.w, sun_h.sample(s_cl0, grid_uv(s.sunh_grid, s.sunh_size, s.bear.xz), level(0)).r, .014);
     o.misc = half4(al.a, float(max(int(v.normal[3]), 0)) / 127., vis, 1.); o.lamp = 0.; o.uv = float2(half2(v.uv));
@@ -254,7 +254,7 @@ vertex SV rider_shadow_vs(uint vid [[vertex_id]], const device VertexIn *vb [[bu
     SV o; o.pos = shadow_clip(f.shadow[cas], w); o.uv = 0.; return o;
 }
 vertex SV bear_shadow_vs(uint vid [[vertex_id]], const device VertexIn *vb [[buffer(0)]], constant Frame &f [[buffer(1)]], constant BearU &k [[buffer(3)]], const device uchar4 *skin [[buffer(4)]], constant uint &cas [[buffer(5)]]) {
-    SV o; o.pos = shadow_clip(f.shadow[cas], bear_pos(k.cur, float4(float3(vb[vid].pos), 1), skin[vid * 2], float4(skin[vid * 2 + 1]) / 255.)); o.uv = float2(half2(vb[vid].uv)); return o;
+    SV o; o.pos = shadow_clip(f.shadow[cas], bear_pos(k, false, float4(float3(vb[vid].pos), 1), skin[vid * 2], float4(skin[vid * 2 + 1]) / 255.)); o.uv = float2(half2(vb[vid].uv)); return o;
 }
 vertex SV rail_shadow_vs(uint vid [[vertex_id]], uint iid [[instance_id]], const device VertexIn *vb [[buffer(0)]], constant Frame &f [[buffer(1)]], const device Inst *insts [[buffer(3)]], constant uint &cas [[buffer(5)]]) {
     SV o; o.pos = shadow_clip(f.shadow[cas], float3(insts[iid].pos) + float3(vb[vid].pos)); o.uv = 0.; return o;
