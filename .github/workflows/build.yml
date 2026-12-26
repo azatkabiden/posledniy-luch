@@ -65,12 +65,17 @@ jobs:
           retention-days: 7
 
   test:
-    name: Тесты ${{ matrix.name }}
+    name: Тесты ${{ matrix.name }}, ${{ matrix.part.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
+        name: [Windows, Linux, macOS]
+        # Физика проверяется дольше всего остального, поэтому идёт отдельно.
+        part:
+          - { name: физика, run: "-p sim" }
+          - { name: остальное, run: "--workspace --exclude sim" }
         include:
           - { name: Windows, os: windows-2022 }
           - { name: Linux, os: ubuntu-22.04 }
@@ -93,7 +98,7 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then echo "RUSTFLAGS=-C target-feature=+crt-static" >> "$GITHUB_ENV"; fi
       - uses: Swatinem/rust-cache@v2
       - name: Тесты
-        run: cargo test --workspace --no-fail-fast
+        run: cargo test ${{ matrix.part.run }} --no-fail-fast
 
   release:
     name: Выпуск
