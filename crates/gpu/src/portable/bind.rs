@@ -169,4 +169,37 @@ mod tests {
         }
         assert!(bad.is_empty(), "{}", bad.join("\n"));
     }
+
+    /// Перевод в язык Vulkan и DirectX 12 обычно виден только на Linux и Windows, поэтому проверяется здесь.
+    #[test]
+    fn every_shader_translates_for_vulkan_and_dx12() {
+        use naga::{back, proc::BoundsCheckPolicy as P};
+        let mut bad = vec![];
+        for (lib, name, src) in super::super::shaders::SHADERS {
+            let (module, reflect) = super::parse(name, src);
+            let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&module).unwrap();
+            let (stage, entry) = (module.entry_points[0].stage, module.entry_points[0].name.clone());
+            for on in [0.0, 1.0] {
+                let consts = reflect.consts.iter().map(|i| (i.to_string(), on)).collect();
+                let (module, info) = back::pipeline_constants::process_overrides(&module, &info, Some((stage, &entry)), &consts).unwrap();
+                for (policy, version) in [(P::Restrict, (1, 0)), (P::Unchecked, (1, 6))] {
+                    let bounds_check_policies = naga::proc::BoundsCheckPolicies { index: P::Restrict, buffer: policy, image_load: policy, binding_array: policy };
+                    let options = back::spv::Options { lang_version: version, bounds_check_policies, ..Default::default() };
+                    let pipeline = back::spv::PipelineOptions { shader_stage: stage, entry_point: entry.clone() };
+                    let done = std::panic::catch_unwind(|| back::spv::write_vec(&module, &info, &options, Some(&pipeline)).map(|_| ()).map_err(|e| e.to_string()));
+                    if !matches!(done, Ok(Ok(()))) {
+                        bad.push(format!("{lib}: {name}, Vulkan: {done:?}"));
+                    }
+                }
+                let done = std::panic::catch_unwind(|| {
+                    let (options, pipeline) = (back::hlsl::Options { shader_model: back::hlsl::ShaderModel::V5_1, ..Default::default() }, back::hlsl::PipelineOptions { entry_point: Some((stage, entry.clone())), multisampled: false });
+                    back::hlsl::Writer::new(String::new(), &options, &pipeline).write(&module, &info, None).map(|_| ()).map_err(|e| e.to_string())
+                });
+                if !matches!(done, Ok(Ok(()))) {
+                    bad.push(format!("{lib}: {name}, DirectX 12: {done:?}"));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
 }

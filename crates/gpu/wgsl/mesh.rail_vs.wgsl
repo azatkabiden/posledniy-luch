@@ -127,9 +127,9 @@ struct Scene_std140_0
 
 @binding(28) @group(0) var lamp_dir_1 : texture_2d<f32>;
 
-fn vector_x24init_0( p_0 : ptr<function, PF3_std430_0>) -> vec3<f32>
+fn vector_x24init_0( p_0 : PF3_std430_0) -> vec3<f32>
 {
-    return vec3<f32>((*p_0).x_0, (*p_0).y_0, (*p_0).z_0);
+    return vec3<f32>(p_0.x_0, p_0.y_0, p_0.z_0);
 }
 
 fn s8_0( w_0 : u32,  i_0 : i32) -> i32
@@ -232,7 +232,7 @@ fn lamp_wave_0( _S3 : f32) -> f32
 
 fn mesh_out_0( _S4 : ptr<function, VertexIn_std430_0>,  _S5 : ptr<function, Inst_std430_0>,  _S6 : texture_2d<f32>,  _S7 : texture_2d<f32>,  _S8 : texture_2d<f32>) -> MV_0
 {
-    var _S9 : vec3<f32> = vector_x24init_0(&((*_S4).pos_0));
+    var _S9 : vec3<f32> = vector_x24init_0(((*_S4).pos_0));
     var _S10 : vec3<f32> = vn_0(&((*_S4)));
     var c_0 : f32 = (*_S5).rot_0.x;
     var sn_0 : f32 = (*_S5).rot_0.y;
@@ -241,7 +241,7 @@ fn mesh_out_0( _S4 : ptr<function, VertexIn_std430_0>,  _S5 : ptr<function, Inst
     var _S13 : f32 = - sn_0;
     var _S14 : f32 = (*_S5).scale_0;
     var r_0 : vec3<f32> = vec3<f32>(c_0 * _S11 + sn_0 * _S12, _S9.y, _S13 * _S11 + c_0 * _S12) * vec3<f32>((*_S5).scale_0);
-    var _S15 : vec3<f32> = vector_x24init_0(&((*_S5).pos_1));
+    var _S15 : vec3<f32> = vector_x24init_0(((*_S5).pos_1));
     var w_6 : vec3<f32> = _S15 + r_0;
     var _S16 : u32 = u8_0((*_S4).wind_0, i32(0));
     var _S17 : u32 = u8_0((*_S4).wind_0, i32(1));
@@ -293,7 +293,7 @@ fn mesh_out_0( _S4 : ptr<function, VertexIn_std430_0>,  _S5 : ptr<function, Inst
         vis_0 = 1.0f;
     }
     o_0.misc_1 = vec4<f32>(al_0.w, f32(max(s8_0((*_S4).normal_0, i32(3)), i32(0))) / 127.0f, vis_0, on_0);
-    var _S26 : vec3<f32> = vector_x24init_0(&((*_S5).lamp_dir_0));
+    var _S26 : vec3<f32> = vector_x24init_0(((*_S5).lamp_dir_0));
     o_0.lamp_1 = vec4<f32>(_S26, (*_S5).lamp_0 * on_0);
     var _S27 : f32 = (*_S5).snow_0;
     var mapped_0 : bool;

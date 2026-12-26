@@ -69,9 +69,9 @@ struct Frame_std140_0
 };
 
 @binding(1) @group(0) var<uniform> f_0 : Frame_std140_0;
-fn vector_x24init_0( p_0 : ptr<function, PF3_std430_0>) -> vec3<f32>
+fn vector_x24init_0( p_0 : PF3_std430_0) -> vec3<f32>
 {
-    return vec3<f32>((*p_0).x_0, (*p_0).y_0, (*p_0).z_0);
+    return vec3<f32>(p_0.x_0, p_0.y_0, p_0.z_0);
 }
 
 fn x2A_0( m_0 : mat4x4<f32>,  v_0 : vec4<f32>) -> vec4<f32>
@@ -92,7 +92,7 @@ struct OV_0
 fn orb_vs(@builtin(vertex_index) vid_0 : u32, @builtin(instance_index) iid_0 : u32) -> OV_0
 {
     var _S1 : GpuHalo_std430_0 = l_0[iid_0];
-    var _S2 : vec3<f32> = vector_x24init_0(&(_S1.pos_0));
+    var _S2 : vec3<f32> = vector_x24init_0((_S1.pos_0));
     var d_0 : vec3<f32> = _S2 - f_0.eye_0.xyz;
     var dist_0 : f32 = length(d_0);
     var px_0 : f32 = dist_0 * 2.0f * f_0.up_0.w * f_0.viewport_0.w;
@@ -100,7 +100,7 @@ fn orb_vs(@builtin(vertex_index) vid_0 : u32, @builtin(instance_index) iid_0 : u
     var q_1 : vec2<f32> = vec2<f32>(f32((vid_0 & (u32(1)))), f32((vid_0 >> (u32(1))))) * vec2<f32>(2.0f) - vec2<f32>(1.0f);
     var o_0 : OV_0;
     o_0.q_0 = q_1;
-    var _S3 : vec3<f32> = vector_x24init_0(&(_S1.color_0));
+    var _S3 : vec3<f32> = vector_x24init_0((_S1.color_0));
     o_0.c_0 = _S3 * vec3<f32>(_S1.power_0) * vec3<f32>(exp(- dist_0 * 0.0040000001899898052f));
     o_0.k_0 = vec2<f32>(_S1.on_at_0 + f_0.eye_0.w * 0.69999998807907104f, max(0.045000001788139343f, 1.2999999523162842f * px_0) / r_0);
     o_0.pos_2 = x2A_0(mat4x4<f32>(f_0.view_proj_0.data_0[i32(0)][i32(0)], f_0.view_proj_0.data_0[i32(0)][i32(1)], f_0.view_proj_0.data_0[i32(0)][i32(2)], f_0.view_proj_0.data_0[i32(0)][i32(3)], f_0.view_proj_0.data_0[i32(1)][i32(0)], f_0.view_proj_0.data_0[i32(1)][i32(1)], f_0.view_proj_0.data_0[i32(1)][i32(2)], f_0.view_proj_0.data_0[i32(1)][i32(3)], f_0.view_proj_0.data_0[i32(2)][i32(0)], f_0.view_proj_0.data_0[i32(2)][i32(1)], f_0.view_proj_0.data_0[i32(2)][i32(2)], f_0.view_proj_0.data_0[i32(2)][i32(3)], f_0.view_proj_0.data_0[i32(3)][i32(0)], f_0.view_proj_0.data_0[i32(3)][i32(1)], f_0.view_proj_0.data_0[i32(3)][i32(2)], f_0.view_proj_0.data_0[i32(3)][i32(3)]), vec4<f32>(_S2 + (f_0.right_0.xyz * vec3<f32>(q_1.x) + f_0.up_0.xyz * vec3<f32>(q_1.y)) * vec3<f32>(r_0), 1.0f));

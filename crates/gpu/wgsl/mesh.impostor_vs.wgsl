@@ -118,9 +118,9 @@ struct Scene_std140_0
 
 @binding(24) @group(0) var tree_h_0 : texture_2d<f32>;
 
-fn vector_x24init_0( p_0 : ptr<function, PF3_std430_0>) -> vec3<f32>
+fn vector_x24init_0( p_0 : PF3_std430_0) -> vec3<f32>
 {
-    return vec3<f32>((*p_0).x_0, (*p_0).y_0, (*p_0).z_0);
+    return vec3<f32>(p_0.x_0, p_0.y_0, p_0.z_0);
 }
 
 fn smooth_step_0( a_0 : f32,  b_0 : f32,  x_1 : f32) -> f32
@@ -194,7 +194,7 @@ fn impostor_vs(@builtin(vertex_index) vid_0 : u32, @builtin(instance_index) iid_
     var _S3 : vec4<f32> = box_0[i32(variant_0)];
     var _S4 : f32 = f32((vid_0 & (u32(1))));
     var _S5 : f32 = f32((vid_0 >> (u32(1))));
-    var _S6 : vec3<f32> = vector_x24init_0(&(_S2.pos_0));
+    var _S6 : vec3<f32> = vector_x24init_0((_S2.pos_0));
     var dh_0 : vec2<f32> = normalize((f_0.eye_0.xyz - _S6).xz);
     var _S7 : f32 = dh_0.y;
     var _S8 : f32 = dh_0.x;
@@ -215,7 +215,7 @@ fn impostor_vs(@builtin(vertex_index) vid_0 : u32, @builtin(instance_index) iid_
     o_0.tint_0 = 0.85000002384185791f + 0.30000001192092896f * hash_0;
     o_0.rot_1 = vec4<f32>(_S13, _S12, _S2.snow_0, 1.0f);
     var _S14 : f32 = lamp_wave_0(_S2.on_at_0);
-    var _S15 : vec3<f32> = vector_x24init_0(&(_S2.lamp_dir_0));
+    var _S15 : vec3<f32> = vector_x24init_0((_S2.lamp_dir_0));
     o_0.lamp_1 = vec4<f32>(_S15, _S2.lamp_0 * _S14);
     var vis_1 : f32;
     if(SUN_0)

@@ -124,9 +124,9 @@ struct Scene_std140_0
 
 @binding(4) @group(1) var s_cl0_0 : sampler;
 
-fn vector_x24init_0( p_0 : ptr<function, PF3_std430_0>) -> vec3<f32>
+fn vector_x24init_0( p_0 : PF3_std430_0) -> vec3<f32>
 {
-    return vec3<f32>((*p_0).x_0, (*p_0).y_0, (*p_0).z_0);
+    return vec3<f32>(p_0.x_0, p_0.y_0, p_0.z_0);
 }
 
 fn u8x4_0( w_0 : u32) -> vec4<u32>
@@ -242,7 +242,7 @@ fn bear_pos_0( _S1 : bool,  _S2 : vec4<f32>,  _S3 : vec4<u32>,  _S4 : vec4<f32>)
 fn bear_vs(@builtin(vertex_index) vid_0 : u32) -> MV_0
 {
     var _S8 : VertexIn_std430_0 = vb_0[vid_0];
-    var _S9 : vec3<f32> = vector_x24init_0(&(_S8.pos_0));
+    var _S9 : vec3<f32> = vector_x24init_0((_S8.pos_0));
     var l_2 : vec4<f32> = vec4<f32>(_S9, 1.0f);
     var _S10 : u32 = vid_0 * u32(2);
     var j_0 : vec4<u32> = u8x4_0(skin_0[_S10]);

@@ -108,9 +108,9 @@ struct Scene_std140_0
 
 @binding(4) @group(1) var s_cl0_0 : sampler;
 
-fn vector_x24init_0( p_0 : ptr<function, PF3_std430_0>) -> vec3<f32>
+fn vector_x24init_0( p_0 : PF3_std430_0) -> vec3<f32>
 {
-    return vec3<f32>((*p_0).x_0, (*p_0).y_0, (*p_0).z_0);
+    return vec3<f32>(p_0.x_0, p_0.y_0, p_0.z_0);
 }
 
 fn smooth_step_0( a_0 : f32,  b_0 : f32,  x_1 : f32) -> f32
@@ -180,7 +180,7 @@ fn fartree_vs(@builtin(vertex_index) vid_0 : u32, @builtin(instance_index) iid_0
     var b_1 : vec4<f32> = box_0[variant_0];
     var _S2 : f32 = f32((vid_0 & (u32(1))));
     var _S3 : f32 = f32((vid_0 >> (u32(1))));
-    var _S4 : vec3<f32> = vector_x24init_0(&(_S1.pos_0));
+    var _S4 : vec3<f32> = vector_x24init_0((_S1.pos_0));
     var d_0 : vec3<f32> = f_0.eye_0.xyz - _S4;
     var dist_0 : f32 = length(d_0);
     var dh_0 : vec2<f32> = normalize(d_0.xz);

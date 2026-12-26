@@ -83,9 +83,9 @@ struct Frame_std140_0
 };
 
 @binding(1) @group(0) var<uniform> f_0 : Frame_std140_0;
-fn vector_x24init_0( p_0 : ptr<function, PF3_std430_0>) -> vec3<f32>
+fn vector_x24init_0( p_0 : PF3_std430_0) -> vec3<f32>
 {
-    return vec3<f32>((*p_0).x_0, (*p_0).y_0, (*p_0).z_0);
+    return vec3<f32>(p_0.x_0, p_0.y_0, p_0.z_0);
 }
 
 fn smooth_step_0( a_0 : f32,  b_0 : f32,  x_1 : f32) -> f32
@@ -121,9 +121,9 @@ fn lamp_wave_0( _S1 : f32) -> f32
 fn bulb_vs(@builtin(vertex_index) vid_0 : u32, @builtin(instance_index) iid_0 : u32) -> LV_0
 {
     var _S2 : Bulb_std430_0 = bulbs_0[list_0[iid_0]];
-    var _S3 : vec3<f32> = vector_x24init_0(&(_S2.pos_0));
+    var _S3 : vec3<f32> = vector_x24init_0((_S2.pos_0));
     var _S4 : VertexIn_std430_0 = vb_0[vid_0];
-    var _S5 : vec3<f32> = vector_x24init_0(&(_S4.pos_1));
+    var _S5 : vec3<f32> = vector_x24init_0((_S4.pos_1));
     var _S6 : f32 = max(1.0f, 0.85000002384185791f * (distance(_S3, f_0.eye_0.xyz) * 2.0f * f_0.up_0.w * f_0.viewport_0.w) / 0.039999999105930328f);
     var w_1 : vec3<f32> = _S3 + _S5 * vec3<f32>(_S6);
     var _S7 : f32 = lamp_wave_0(_S2.on_at_0);
@@ -136,7 +136,7 @@ fn bulb_vs(@builtin(vertex_index) vid_0 : u32, @builtin(instance_index) iid_0 : 
     if(((f32(u8_0(v_1.params_0, i32(1))) / 255.0f) > 0.0099999997764825821f))
     {
         const _S9 : vec3<f32> = vec3<f32>(0.05000000074505806f, 0.035000000149011612f, 0.02500000037252903f);
-        var _S10 : vec3<f32> = vector_x24init_0(&(_S2.color_0));
+        var _S10 : vec3<f32> = vector_x24init_0((_S2.color_0));
         _S8 = mix(_S9, _S10 * vec3<f32>(9.0f) * vec3<f32>(tw_0) / vec3<f32>(min(_S6 * _S6, 9.0f)), vec3<f32>(_S7));
     }
     else

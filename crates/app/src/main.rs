@@ -76,6 +76,7 @@ fn play(args: &Args) {
     let id = args.level.unwrap_or(if settings.free { LevelId::Free } else { story.current() });
     std::thread::Builder::new()
         .name("загрузка".into())
+        .stack_size(16 << 20)
         .spawn(move || {
             let _ = tx.send(Game::load(&g, &cache, &settings, id, who, (1920, 1200), mute, &p));
             Game::fill_cache(cache);

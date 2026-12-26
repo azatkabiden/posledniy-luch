@@ -87,9 +87,9 @@ struct Frame_std140_0
 };
 
 @binding(1) @group(0) var<uniform> f_0 : Frame_std140_0;
-fn vector_x24init_0( p_0 : ptr<function, PF3_std430_0>) -> vec3<f32>
+fn vector_x24init_0( p_0 : PF3_std430_0) -> vec3<f32>
 {
-    return vec3<f32>((*p_0).x_0, (*p_0).y_0, (*p_0).z_0);
+    return vec3<f32>(p_0.x_0, p_0.y_0, p_0.z_0);
 }
 
 fn u8_0( w_0 : u32,  i_0 : i32) -> u32
@@ -134,10 +134,10 @@ fn mesh_shadow_vs(@builtin(vertex_index) vid_0 : u32, @builtin(instance_index) i
 {
     var _S3 : VertexIn_std430_0 = vb_0[vid_0];
     var _S4 : Inst_std430_0 = insts_0[(list_0[iid_0] & (u32(16777215)))];
-    var _S5 : vec3<f32> = vector_x24init_0(&(_S3.pos_0));
+    var _S5 : vec3<f32> = vector_x24init_0((_S3.pos_0));
     var c_0 : f32 = _S4.rot_0.x;
     var sn_0 : f32 = _S4.rot_0.y;
-    var _S6 : vec3<f32> = vector_x24init_0(&(_S4.pos_1));
+    var _S6 : vec3<f32> = vector_x24init_0((_S4.pos_1));
     var _S7 : f32 = _S5.x;
     var _S8 : f32 = _S5.z;
     var _S9 : f32 = _S4.scale_0;

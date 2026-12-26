@@ -24,9 +24,9 @@ struct BakeU_std140_0
 };
 
 @binding(2) @group(0) var<uniform> b_0 : BakeU_std140_0;
-fn vector_x24init_0( p_0 : ptr<function, PF3_std430_0>) -> vec3<f32>
+fn vector_x24init_0( p_0 : PF3_std430_0) -> vec3<f32>
 {
-    return vec3<f32>((*p_0).x_0, (*p_0).y_0, (*p_0).z_0);
+    return vec3<f32>(p_0.x_0, p_0.y_0, p_0.z_0);
 }
 
 fn s8_0( w_0 : u32,  i_0 : i32) -> i32
@@ -63,7 +63,7 @@ struct BV_0
 fn bake_vs(@builtin(vertex_index) vid_0 : u32) -> BV_0
 {
     var _S1 : VertexIn_std430_0 = vb_0[vid_0];
-    var _S2 : vec3<f32> = vector_x24init_0(&(_S1.pos_0));
+    var _S2 : vec3<f32> = vector_x24init_0((_S1.pos_0));
     var c_0 : f32 = b_0.view_0.x;
     var sn_0 : f32 = b_0.view_0.y;
     var o_0 : BV_0;

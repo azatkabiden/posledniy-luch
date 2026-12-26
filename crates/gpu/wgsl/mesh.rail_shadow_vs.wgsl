@@ -85,9 +85,9 @@ struct VertexIn_std430_0
 
 @binding(0) @group(0) var<storage, read> vb_0 : array<VertexIn_std430_0>;
 
-fn vector_x24init_0( p_0 : ptr<function, PF3_std430_0>) -> vec3<f32>
+fn vector_x24init_0( p_0 : PF3_std430_0) -> vec3<f32>
 {
-    return vec3<f32>((*p_0).x_0, (*p_0).y_0, (*p_0).z_0);
+    return vec3<f32>(p_0.x_0, p_0.y_0, p_0.z_0);
 }
 
 fn x2A_0( m_0 : mat4x4<f32>,  v_0 : vec4<f32>) -> vec4<f32>
@@ -113,9 +113,9 @@ fn rail_shadow_vs(@builtin(vertex_index) vid_0 : u32, @builtin(instance_index) i
     var o_0 : SV_0;
     var _S1 : mat4x4<f32> = mat4x4<f32>(f_0.shadow_0.data_1[i32(cas_0)].data_0[i32(0)][i32(0)], f_0.shadow_0.data_1[i32(cas_0)].data_0[i32(0)][i32(1)], f_0.shadow_0.data_1[i32(cas_0)].data_0[i32(0)][i32(2)], f_0.shadow_0.data_1[i32(cas_0)].data_0[i32(0)][i32(3)], f_0.shadow_0.data_1[i32(cas_0)].data_0[i32(1)][i32(0)], f_0.shadow_0.data_1[i32(cas_0)].data_0[i32(1)][i32(1)], f_0.shadow_0.data_1[i32(cas_0)].data_0[i32(1)][i32(2)], f_0.shadow_0.data_1[i32(cas_0)].data_0[i32(1)][i32(3)], f_0.shadow_0.data_1[i32(cas_0)].data_0[i32(2)][i32(0)], f_0.shadow_0.data_1[i32(cas_0)].data_0[i32(2)][i32(1)], f_0.shadow_0.data_1[i32(cas_0)].data_0[i32(2)][i32(2)], f_0.shadow_0.data_1[i32(cas_0)].data_0[i32(2)][i32(3)], f_0.shadow_0.data_1[i32(cas_0)].data_0[i32(3)][i32(0)], f_0.shadow_0.data_1[i32(cas_0)].data_0[i32(3)][i32(1)], f_0.shadow_0.data_1[i32(cas_0)].data_0[i32(3)][i32(2)], f_0.shadow_0.data_1[i32(cas_0)].data_0[i32(3)][i32(3)]);
     var _S2 : Inst_std430_0 = insts_0[iid_0];
-    var _S3 : vec3<f32> = vector_x24init_0(&(_S2.pos_1));
+    var _S3 : vec3<f32> = vector_x24init_0((_S2.pos_1));
     var _S4 : VertexIn_std430_0 = vb_0[vid_0];
-    var _S5 : vec3<f32> = vector_x24init_0(&(_S4.pos_2));
+    var _S5 : vec3<f32> = vector_x24init_0((_S4.pos_2));
     o_0.pos_3 = shadow_clip_0(_S1, _S3 + _S5);
     o_0.uv_1 = vec2<f32>(0.0f);
     return o_0;

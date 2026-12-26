@@ -29,9 +29,9 @@ struct U_std140_0
 };
 
 @binding(1) @group(0) var<uniform> u_0 : U_std140_0;
-fn vector_x24init_0( p_0 : ptr<function, PF3_std430_0>) -> vec3<f32>
+fn vector_x24init_0( p_0 : PF3_std430_0) -> vec3<f32>
 {
-    return vec3<f32>((*p_0).x_0, (*p_0).y_0, (*p_0).z_0);
+    return vec3<f32>(p_0.x_0, p_0.y_0, p_0.z_0);
 }
 
 fn x2A_0( m_0 : mat4x4<f32>,  v_0 : vec4<f32>) -> vec4<f32>
@@ -79,7 +79,7 @@ fn vs(@builtin(vertex_index) i_2 : u32) -> V_0
 {
     var _S1 : VertexIn_std430_0 = vb_0[i_2];
     var o_0 : V_0;
-    var _S2 : vec3<f32> = vector_x24init_0(&(_S1.pos_0));
+    var _S2 : vec3<f32> = vector_x24init_0((_S1.pos_0));
     o_0.w_4 = _S2;
     o_0.pos_1 = x2A_0(mat4x4<f32>(u_0.vp_0.data_0[i32(0)][i32(0)], u_0.vp_0.data_0[i32(0)][i32(1)], u_0.vp_0.data_0[i32(0)][i32(2)], u_0.vp_0.data_0[i32(0)][i32(3)], u_0.vp_0.data_0[i32(1)][i32(0)], u_0.vp_0.data_0[i32(1)][i32(1)], u_0.vp_0.data_0[i32(1)][i32(2)], u_0.vp_0.data_0[i32(1)][i32(3)], u_0.vp_0.data_0[i32(2)][i32(0)], u_0.vp_0.data_0[i32(2)][i32(1)], u_0.vp_0.data_0[i32(2)][i32(2)], u_0.vp_0.data_0[i32(2)][i32(3)], u_0.vp_0.data_0[i32(3)][i32(0)], u_0.vp_0.data_0[i32(3)][i32(1)], u_0.vp_0.data_0[i32(3)][i32(2)], u_0.vp_0.data_0[i32(3)][i32(3)]), vec4<f32>(_S2, 1.0f));
     o_0.n_0 = vec3<f32>(vec3<i32>(s8_0(_S1.normal_0, i32(0)), s8_0(_S1.normal_0, i32(1)), s8_0(_S1.normal_0, i32(2)))) / vec3<f32>(127.0f);

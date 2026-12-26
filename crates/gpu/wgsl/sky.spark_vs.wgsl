@@ -104,9 +104,9 @@ struct Scene_std140_0
 };
 
 @binding(2) @group(0) var<uniform> s_0 : Scene_std140_0;
-fn vector_x24init_0( p_0 : ptr<function, PF3_std430_0>) -> vec3<f32>
+fn vector_x24init_0( p_0 : PF3_std430_0) -> vec3<f32>
 {
-    return vec3<f32>((*p_0).x_0, (*p_0).y_0, (*p_0).z_0);
+    return vec3<f32>(p_0.x_0, p_0.y_0, p_0.z_0);
 }
 
 fn smooth_step_0( a_0 : f32,  b_0 : f32,  x_1 : f32) -> f32
@@ -158,7 +158,7 @@ fn fog_amount_0( _S2 : vec3<f32>,  _S3 : f32) -> f32
 fn spark_vs(@builtin(vertex_index) vid_0 : u32, @builtin(instance_index) iid_0 : u32) -> PV_0
 {
     var _S5 : Spark_std430_0 = l_0[iid_0];
-    var _S6 : vec3<f32> = vector_x24init_0(&(_S5.pos_0));
+    var _S6 : vec3<f32> = vector_x24init_0((_S5.pos_0));
     var d_0 : vec3<f32> = _S6 - f_0.eye_0.xyz;
     var dist_0 : f32 = length(d_0);
     var _S7 : f32 = max(_S5.size_0, 1.1499999761581421f * (dist_0 * 2.0f * f_0.up_0.w * f_0.viewport_0.w));
@@ -168,7 +168,7 @@ fn spark_vs(@builtin(vertex_index) vid_0 : u32, @builtin(instance_index) iid_0 :
     var o_0 : PV_0;
     o_0.q_0 = q_1 * vec2<f32>(1.6000000238418579f);
     var od_0 : f32 = - log(max(1.0f - fog_amount_0(d_0 / vec3<f32>(dist_0), dist_0), 9.9999997473787516e-05f)) + smooth_step_0(500.0f, 2600.0f, dist_0) * saturate(1.0f - (_S6.y - s_0.valley_0.x) / s_0.valley_0.y) * s_0.valley_0.z * 0.55000001192092896f;
-    var _S9 : vec3<f32> = vector_x24init_0(&(_S5.color_0));
+    var _S9 : vec3<f32> = vector_x24init_0((_S5.color_0));
     o_0.c_0 = _S9 * vec3<f32>(_S8) * vec3<f32>(exp(- od_0)) * vec3<f32>(min(1.0f, 0.30000001192092896f + sq_0(_S5.size_0 / _S7))) * vec3<f32>((0.93000000715255737f + 0.070000000298023224f * sin(f_0.eye_0.w * 1.7000000476837158f + _S6.x)));
     var _S10 : vec4<f32>;
     if((_S8 > 0.0f))

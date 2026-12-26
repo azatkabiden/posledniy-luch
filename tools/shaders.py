@@ -392,8 +392,8 @@ def polish(s):
             e = close(s, a)
             s = f"{s[:i]}textureSampleLevel({s[a + 1:e]}, 0.0){s[e + 1:]}"
             at = a
-    # Указатель на uniform в функцию не передать: пусть будет значение.
-    while m := re.search(r"fn (\w+)\(([^)]*?)(\w+) : ptr<uniform, (\w+)>", s):
+    # Указатель на uniform в функцию не передать, а указатель на поле структуры naga не переводит для Vulkan: пусть будет значение.
+    while m := re.search(r"fn (\w+)\(([^)]*?)(\w+) : ptr<(?:uniform, |function, (?=PF3_))(\w+)>", s):
         fn, before, var, ty = m.groups()
         k = before.count(" : ")
         e = s.index("\n}\n", m.end())

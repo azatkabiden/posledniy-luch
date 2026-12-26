@@ -146,9 +146,9 @@ fn DustV_x24init_0( pos_3 : vec4<f32>,  uv_1 : vec2<f32>,  duv_1 : vec2<f32>,  z
     return _S1;
 }
 
-fn vector_x24init_0( p_0 : ptr<function, PF3_std430_0>) -> vec3<f32>
+fn vector_x24init_0( p_0 : PF3_std430_0) -> vec3<f32>
 {
-    return vec3<f32>((*p_0).x_0, (*p_0).y_0, (*p_0).z_0);
+    return vec3<f32>(p_0.x_0, p_0.y_0, p_0.z_0);
 }
 
 fn smooth_step_0( a_0 : f32,  b_0 : f32,  x_1 : f32) -> f32
@@ -279,8 +279,8 @@ fn dust_vs(@builtin(vertex_index) vid_0 : u32) -> DustV_0
     {
         return o_0;
     }
-    var _S25 : vec3<f32> = vector_x24init_0(&(_S22.pos_0));
-    var _S26 : vec3<f32> = vector_x24init_0(&(_S22.vel_0));
+    var _S25 : vec3<f32> = vector_x24init_0((_S22.pos_0));
+    var _S26 : vec3<f32> = vector_x24init_0((_S22.vel_0));
     var e_1 : vec3<f32> = _S25 - f_0.eye_0.xyz;
     var z_3 : f32 = dot(e_1, f_0.fwd_0.xyz);
     var _S27 : f32 = _S22.size_0;

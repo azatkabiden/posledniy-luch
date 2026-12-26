@@ -5,6 +5,10 @@ fn main() {
     if var("CARGO_CFG_TARGET_OS") == "macos" && var("CARGO_CFG_TARGET_ARCH") == "aarch64" && std::env::var_os("CARGO_FEATURE_PORTABLE").is_none() {
         println!("cargo:rustc-cfg=metal");
     }
+    // Windows даёт главному потоку 1 МБ стека против 8 МБ на Mac и Linux: загрузке этого мало.
+    if var("CARGO_CFG_TARGET_OS") == "windows" && var("CARGO_CFG_TARGET_ENV") == "msvc" {
+        println!("cargo:rustc-link-arg-bins=/STACK:16777216");
+    }
     #[cfg(windows)]
     if var("CARGO_CFG_TARGET_OS") == "windows" {
         let mut r = winresource::WindowsResource::new();

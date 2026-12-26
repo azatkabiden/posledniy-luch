@@ -27,3 +27,6 @@ dispatch2.workspace = true
 wgpu.workspace = true
 naga.workspace = true
 pollster.workspace = true
+
+[dev-dependencies]
+naga = { workspace = true, features = ["spv-out", "hlsl-out"] }

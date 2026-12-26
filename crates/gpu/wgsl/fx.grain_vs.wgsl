@@ -128,9 +128,9 @@ fn GrainV_x24init_0( pos_3 : vec4<f32>,  q_1 : vec2<f32>,  c_1 : vec4<f32>,  asp
     return _S1;
 }
 
-fn vector_x24init_0( p_0 : ptr<function, PF3_std430_0>) -> vec3<f32>
+fn vector_x24init_0( p_0 : PF3_std430_0) -> vec3<f32>
 {
-    return vec3<f32>((*p_0).x_0, (*p_0).y_0, (*p_0).z_0);
+    return vec3<f32>(p_0.x_0, p_0.y_0, p_0.z_0);
 }
 
 fn x2A_0( m_0 : mat4x4<f32>,  v_0 : vec4<f32>) -> vec4<f32>
@@ -268,7 +268,7 @@ fn grain_vs(@builtin(vertex_index) vid_0 : u32) -> GrainV_0
     {
         return o_0;
     }
-    var _S32 : vec3<f32> = vector_x24init_0(&(_S29.pos_0));
+    var _S32 : vec3<f32> = vector_x24init_0((_S29.pos_0));
     var _S33 : vec4<f32> = vec4<f32>(_S32, 1.0f);
     var cn_0 : vec4<f32> = x2A_0(mat4x4<f32>(f_0.view_proj_nj_0.data_0[i32(0)][i32(0)], f_0.view_proj_nj_0.data_0[i32(0)][i32(1)], f_0.view_proj_nj_0.data_0[i32(0)][i32(2)], f_0.view_proj_nj_0.data_0[i32(0)][i32(3)], f_0.view_proj_nj_0.data_0[i32(1)][i32(0)], f_0.view_proj_nj_0.data_0[i32(1)][i32(1)], f_0.view_proj_nj_0.data_0[i32(1)][i32(2)], f_0.view_proj_nj_0.data_0[i32(1)][i32(3)], f_0.view_proj_nj_0.data_0[i32(2)][i32(0)], f_0.view_proj_nj_0.data_0[i32(2)][i32(1)], f_0.view_proj_nj_0.data_0[i32(2)][i32(2)], f_0.view_proj_nj_0.data_0[i32(2)][i32(3)], f_0.view_proj_nj_0.data_0[i32(3)][i32(0)], f_0.view_proj_nj_0.data_0[i32(3)][i32(1)], f_0.view_proj_nj_0.data_0[i32(3)][i32(2)], f_0.view_proj_nj_0.data_0[i32(3)][i32(3)]), _S33);
     var _S34 : f32 = cn_0.w;
@@ -288,7 +288,7 @@ fn grain_vs(@builtin(vertex_index) vid_0 : u32) -> GrainV_0
         s_1 = 1.0f;
     }
     var rp_0 : f32 = _S29.size_0 * s_1 / (_S34 * f_0.up_0.w) * f_0.viewport_0.y * 0.5f;
-    var _S36 : vec3<f32> = vector_x24init_0(&(_S29.vel_0));
+    var _S36 : vec3<f32> = vector_x24init_0((_S29.vel_0));
     var _S37 : vec2<f32> = motion_px_0(cn_0, _S32 - _S36 * vec3<f32>(u_0.drift_prev_0.w));
     var pn_0 : vec4<f32> = x2A_0(mat4x4<f32>(f_0.view_proj_nj_0.data_0[i32(0)][i32(0)], f_0.view_proj_nj_0.data_0[i32(0)][i32(1)], f_0.view_proj_nj_0.data_0[i32(0)][i32(2)], f_0.view_proj_nj_0.data_0[i32(0)][i32(3)], f_0.view_proj_nj_0.data_0[i32(1)][i32(0)], f_0.view_proj_nj_0.data_0[i32(1)][i32(1)], f_0.view_proj_nj_0.data_0[i32(1)][i32(2)], f_0.view_proj_nj_0.data_0[i32(1)][i32(3)], f_0.view_proj_nj_0.data_0[i32(2)][i32(0)], f_0.view_proj_nj_0.data_0[i32(2)][i32(1)], f_0.view_proj_nj_0.data_0[i32(2)][i32(2)], f_0.view_proj_nj_0.data_0[i32(2)][i32(3)], f_0.view_proj_nj_0.data_0[i32(3)][i32(0)], f_0.view_proj_nj_0.data_0[i32(3)][i32(1)], f_0.view_proj_nj_0.data_0[i32(3)][i32(2)], f_0.view_proj_nj_0.data_0[i32(3)][i32(3)]), vec4<f32>(_S32 - _S36 * vec3<f32>(u_0.drift_prev_0.w), 1.0f));
     var st_0 : vec2<f32> = (cn_0.xy / vec2<f32>(_S34) - pn_0.xy / vec2<f32>(max(pn_0.w, 0.10000000149011612f))) * vec2<f32>(0.5f, -0.5f) * f_0.viewport_0.xy * vec2<f32>(min(0.0040000001899898052f / max(u_0.drift_prev_0.w, 9.9999997473787516e-05f), 1.0f));

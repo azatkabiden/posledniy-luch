@@ -71,9 +71,9 @@ struct Frame_std140_0
 };
 
 @binding(1) @group(0) var<uniform> f_0 : Frame_std140_0;
-fn vector_x24init_0( p_0 : ptr<function, PF3_std430_0>) -> vec3<f32>
+fn vector_x24init_0( p_0 : PF3_std430_0) -> vec3<f32>
 {
-    return vec3<f32>((*p_0).x_0, (*p_0).y_0, (*p_0).z_0);
+    return vec3<f32>(p_0.x_0, p_0.y_0, p_0.z_0);
 }
 
 fn smooth_step_0( a_0 : f32,  b_0 : f32,  x_1 : f32) -> f32
@@ -103,13 +103,13 @@ fn lamp_wave_0( _S1 : f32) -> f32
 fn halo_vs(@builtin(vertex_index) vid_0 : u32, @builtin(instance_index) iid_0 : u32) -> HV_0
 {
     var _S2 : GpuHalo_std430_0 = l_0[list_0[iid_0]];
-    var _S3 : vec3<f32> = vector_x24init_0(&(_S2.pos_0));
+    var _S3 : vec3<f32> = vector_x24init_0((_S2.pos_0));
     var d_0 : vec3<f32> = _S3 - f_0.eye_0.xyz;
     var dist_0 : f32 = length(d_0);
     var o_0 : HV_0;
     o_0.lp_0 = _S3;
     var _S4 : f32 = lamp_wave_0(_S2.on_at_0);
-    var _S5 : vec3<f32> = vector_x24init_0(&(_S2.color_0));
+    var _S5 : vec3<f32> = vector_x24init_0((_S2.color_0));
     o_0.c_0 = _S5 * vec3<f32>(_S2.power_0) * vec3<f32>(_S4) * vec3<f32>(exp(-0.012000000104308128f * dist_0)) * vec3<f32>(0.0074999998323619366f) * vec3<f32>(0.17000000178813934f);
     var q_0 : vec2<f32> = vec2<f32>(f32((vid_0 & (u32(1)))), f32((vid_0 >> (u32(1))))) * vec2<f32>(2.0f) - vec2<f32>(1.0f);
     if((dist_0 < 11.25f))

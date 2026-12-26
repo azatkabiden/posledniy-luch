@@ -124,9 +124,9 @@ struct Scene_std140_0
 
 @binding(4) @group(1) var s_cl0_0 : sampler;
 
-fn vector_x24init_0( p_1 : ptr<function, PF3_std430_0>) -> vec3<f32>
+fn vector_x24init_0( p_1 : PF3_std430_0) -> vec3<f32>
 {
-    return vec3<f32>((*p_1).x_0, (*p_1).y_0, (*p_1).z_0);
+    return vec3<f32>(p_1.x_0, p_1.y_0, p_1.z_0);
 }
 
 fn x2A_0( m_0 : mat4x4<f32>,  v_0 : vec4<f32>) -> vec4<f32>
@@ -222,7 +222,7 @@ struct MV_0
 
 fn actor_pos_0( _S3 : u32,  _S4 : ptr<function, VertexIn_std430_0>,  _S5 : f32,  _S6 : ptr<function, vec3<f32>>) -> vec3<f32>
 {
-    var _S7 : vec3<f32> = vector_x24init_0(&((*_S4).pos_0));
+    var _S7 : vec3<f32> = vector_x24init_0(((*_S4).pos_0));
     var l_2 : vec4<f32> = vec4<f32>(_S7, 1.0f);
     var _S8 : mat4x4<f32> = mat4x4<f32>(insts_0[_S3].cur_0.data_0[i32(0)][i32(0)], insts_0[_S3].cur_0.data_0[i32(0)][i32(1)], insts_0[_S3].cur_0.data_0[i32(0)][i32(2)], insts_0[_S3].cur_0.data_0[i32(0)][i32(3)], insts_0[_S3].cur_0.data_0[i32(1)][i32(0)], insts_0[_S3].cur_0.data_0[i32(1)][i32(1)], insts_0[_S3].cur_0.data_0[i32(1)][i32(2)], insts_0[_S3].cur_0.data_0[i32(1)][i32(3)], insts_0[_S3].cur_0.data_0[i32(2)][i32(0)], insts_0[_S3].cur_0.data_0[i32(2)][i32(1)], insts_0[_S3].cur_0.data_0[i32(2)][i32(2)], insts_0[_S3].cur_0.data_0[i32(2)][i32(3)], insts_0[_S3].cur_0.data_0[i32(3)][i32(0)], insts_0[_S3].cur_0.data_0[i32(3)][i32(1)], insts_0[_S3].cur_0.data_0[i32(3)][i32(2)], insts_0[_S3].cur_0.data_0[i32(3)][i32(3)]);
     var w_6 : vec3<f32> = x2A_0(_S8, l_2).xyz;

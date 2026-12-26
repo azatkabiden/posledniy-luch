@@ -132,9 +132,9 @@ struct Scene_std140_0
 
 @binding(4) @group(1) var s_cl0_0 : sampler;
 
-fn vector_x24init_0( p_0 : ptr<function, PF3_std430_0>) -> vec3<f32>
+fn vector_x24init_0( p_0 : PF3_std430_0) -> vec3<f32>
 {
-    return vec3<f32>((*p_0).x_0, (*p_0).y_0, (*p_0).z_0);
+    return vec3<f32>(p_0.x_0, p_0.y_0, p_0.z_0);
 }
 
 fn u8x4_0( w_0 : u32) -> vec4<u32>
@@ -184,7 +184,7 @@ fn flutter_0( c_0 : Cloth_std140_0,  v_2 : ptr<function, VertexIn_std430_0>,  w_
     var _S5 : vec3<f32> = c_0.flow_0.xyz;
     var s_1 : f32 = dot(w_3 - c_0.root_0.xyz, _S5);
     var _S6 : f32 = f32(u8_0(_S1, i32(2))) / 255.0f;
-    var _S7 : vec3<f32> = vector_x24init_0(&((*v_2).pos_0));
+    var _S7 : vec3<f32> = vector_x24init_0(((*v_2).pos_0));
     var ph_0 : f32 = _S6 + dot(_S7, vec3<f32>(1.1000000238418579f, 0.69999998807907104f, 0.89999997615814209f));
     const k_1 : vec3<f32> = vec3<f32>(1.8999999761581421f, 3.0999999046325684f, 5.1999998092651367f);
     var a_0 : vec3<f32> = vec3<f32>(6.2831854820251465f) * (k_1 * vec3<f32>(s_1) + vec3<f32>(ph_0, ph_0 * 1.7000000476837158f, ph_0 * 2.2999999523162842f) - vec3<f32>(_S4.w) * vec3<f32>(1.0f, 1.625f, 2.625f));
@@ -250,7 +250,7 @@ struct MV_0
 fn rider_vs(@builtin(vertex_index) vid_0 : u32) -> MV_0
 {
     var _S9 : VertexIn_std430_0 = vb_0[vid_0];
-    var _S10 : vec3<f32> = vector_x24init_0(&(_S9.pos_0));
+    var _S10 : vec3<f32> = vector_x24init_0((_S9.pos_0));
     var _S11 : vec4<f32> = vec4<f32>(_S10, 1.0f);
     var _S12 : u32 = vid_0 * u32(2);
     var _S13 : vec4<u32> = u8x4_0(skin_0[_S12]);

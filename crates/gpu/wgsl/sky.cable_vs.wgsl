@@ -71,9 +71,9 @@ struct Frame_std140_0
 };
 
 @binding(1) @group(0) var<uniform> f_0 : Frame_std140_0;
-fn vector_x24init_0( p_0 : ptr<function, PF3_std430_0>) -> vec3<f32>
+fn vector_x24init_0( p_0 : PF3_std430_0) -> vec3<f32>
 {
-    return vec3<f32>((*p_0).x_0, (*p_0).y_0, (*p_0).z_0);
+    return vec3<f32>(p_0.x_0, p_0.y_0, p_0.z_0);
 }
 
 fn x2A_0( m_0 : mat4x4<f32>,  v_0 : vec4<f32>) -> vec4<f32>
@@ -97,8 +97,8 @@ fn cable_vs(@builtin(vertex_index) vid_0 : u32, @builtin(instance_index) iid_0 :
 {
     var _S1 : GpuCable_std430_0 = cs_0[list_0[iid_0]];
     var u_0 : f32 = f32((vid_0 >> (u32(1)))) / 24.0f;
-    var _S2 : vec3<f32> = vector_x24init_0(&(_S1.a_0));
-    var _S3 : vec3<f32> = vector_x24init_0(&(_S1.b_0));
+    var _S2 : vec3<f32> = vector_x24init_0((_S1.a_0));
+    var _S3 : vec3<f32> = vector_x24init_0((_S1.b_0));
     var p_1 : vec3<f32> = mix(_S2, _S3, vec3<f32>(u_0));
     var _S4 : f32 = _S1.sag_0 * 4.0f;
     p_1[i32(1)] = p_1[i32(1)] - _S4 * u_0 * (1.0f - u_0);
