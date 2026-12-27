@@ -106,7 +106,7 @@ impl Engine {
             while let Some(e) = sh.ring.pop() {
                 match e {
                     Event::Cue(q) => {
-                        self.hits.chime(q, self.music.now, self.music.grid(0.5));
+                        self.hits.chime(q, self.music.now, self.music.grid(0.5), self.music.grid(0.25));
                         if q == Cue::Caught {
                             // Под снегом не слышно ничего, медведь отпускает быстрее.
                             self.buried = if ctl.slide > 0.0 { 2.6 } else { 1.3 };

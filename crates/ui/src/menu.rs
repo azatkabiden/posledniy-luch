@@ -3,7 +3,7 @@
 use crate::{
     ending::Finds,
     layout::Layout,
-    settings::{Captions, Quality, Rate, Settings},
+    settings::{Captions, Quality, Rate, Reach, Settings, View},
 };
 use core3d::lang::{Lang, Text, same, t};
 use core3d::level::{Character, LEVELS, LevelId, STORY};
@@ -27,6 +27,8 @@ pub enum Screen {
     Ride,
     Pause,
     Settings,
+    /// Настройки камеры: открываются из настроек, как и управление.
+    Camera,
     Controls,
     Photo,
     Finish,
@@ -70,6 +72,10 @@ pub enum Item {
     Music,
     Effects,
     Blur,
+    /// Экран настроек камеры.
+    Camera,
+    Reach,
+    View,
     Shake,
     Invert,
     Captions,
@@ -124,6 +130,9 @@ impl Item {
             Item::Music => t("Музыка", "Music"),
             Item::Effects => t("Снег и ветер", "Snow and wind"),
             Item::Blur => t("Размытие на скорости", "Speed blur"),
+            Item::Camera => t("Камера", "Camera"),
+            Item::Reach => t("Расстояние", "Distance"),
+            Item::View => t("Угол обзора", "Field of view"),
             Item::Shake => t("Тряска камеры", "Camera shake"),
             Item::Invert => t("Инверсия обзора", "Invert look"),
             Item::Captions => t("Надписи", "Captions"),
@@ -145,6 +154,8 @@ impl Item {
             Item::Hour => Kind::Choice(const { &[t("Обычное", "Usual"), t("Ночь", "Night")] }),
             // Порядок как в `Weather::ALL`.
             Item::Sky => Kind::Choice(const { &[t("Ясно", "Clear"), t("Снег", "Snow"), t("Облака", "Clouds"), t("Туман", "Fog"), t("Метель", "Storm")] }),
+            Item::Reach => Kind::Choice(const { &[t("Ближе", "Near"), t("Обычно", "Usual"), t("Дальше", "Far")] }),
+            Item::View => Kind::Choice(const { &[t("Уже", "Narrow"), t("Обычно", "Usual"), t("Шире", "Wide")] }),
             Item::Fullscreen | Item::Invert | Item::Shake | Item::Large | Item::Still => Kind::Choice(const { &[t("Нет", "Off"), t("Да", "On")] }),
             // Язык называет себя сам: так его найдёт и тот, кто не читает на текущем.
             Item::Language => Kind::Choice(const { &[same("Русский"), same("English")] }),
@@ -165,7 +176,8 @@ impl Screen {
             Screen::Levels => &MAP,
             Screen::Modes => &WAYS,
             Screen::Pause => &[Resume, Photo, Settings, Restart, Home, Quit],
-            Screen::Settings => &[Quality, Rate, Fullscreen, Master, Music, Effects, Blur, Shake, Still, Invert, Captions, Large, Language, Controls, Back],
+            Screen::Settings => &[Quality, Rate, Fullscreen, Master, Music, Effects, Blur, Still, Captions, Large, Language, Camera, Controls, Back],
+            Screen::Camera => &[Reach, View, Shake, Invert, Back],
             Screen::Controls => &[Back],
             Screen::Finish if next => &[Next, Again, Home, Settings],
             // Внизу, в деревне, есть костёр.
@@ -220,7 +232,7 @@ pub enum Action {
     Opened,
 }
 
-/// Самый длинный список: настройки. Карте горы с двенадцатью уровнями, выбором режима и выходом хватает четырнадцати.
+/// Настройкам и карте горы с двенадцатью уровнями, выбором режима и выходом хватает четырнадцати.
 pub const MAX_ROWS: usize = 15;
 /// Журнал длиннее: он прокручивается.
 const MAX_LIST: usize = 40;
@@ -383,7 +395,7 @@ impl Menu {
     pub fn resting(&self) -> bool {
         match self.screen {
             Screen::Pause => true,
-            Screen::Settings | Screen::Controls => self.origin == Screen::Pause,
+            Screen::Settings | Screen::Camera | Screen::Controls => self.origin == Screen::Pause,
             Screen::Photo => matches!(self.photo_origin, Screen::Pause | Screen::Ride),
             _ => false,
         }
@@ -429,7 +441,7 @@ impl Menu {
             return;
         }
         let from = self.screen;
-        if to == Screen::Settings && from != Screen::Controls {
+        if to == Screen::Settings && !matches!(from, Screen::Camera | Screen::Controls) {
             self.origin = from;
         }
         if to == Screen::Photo {
@@ -449,6 +461,7 @@ impl Menu {
             Screen::Modes => Item::Modes,
             _ if to == Screen::Modes => Item::Mode(self.settings.mode),
             _ if to == Screen::Levels => Item::Level(self.target()),
+            Screen::Camera => Item::Camera,
             Screen::Controls => Item::Controls,
             Screen::Photo => Item::Photo,
             Screen::Rest => Item::Rest,
@@ -498,7 +511,7 @@ impl Menu {
                     self.open(Screen::Ride);
                     Some(Action::Resume)
                 }
-                Screen::Settings | Screen::Controls | Screen::Hero | Screen::Levels | Screen::Modes | Screen::Journal => self.accept(Item::Back),
+                Screen::Settings | Screen::Camera | Screen::Controls | Screen::Hero | Screen::Levels | Screen::Modes | Screen::Journal => self.accept(Item::Back),
                 // На старте и у костра назад идти некуда: случайный Esc не должен закрывать игру.
                 _ => None,
             },
@@ -544,10 +557,11 @@ impl Menu {
             Item::Home => (Screen::Title, Action::Home),
             Item::Photo => (Screen::Photo, Action::EnterPhoto),
             Item::Settings => (Screen::Settings, Action::Opened),
+            Item::Camera => (Screen::Camera, Action::Opened),
             Item::Controls => (Screen::Controls, Action::Opened),
             Item::Rest => (Screen::Rest, Action::Opened),
             Item::Quit => return Some(Action::Quit),
-            Item::Back if self.screen == Screen::Controls => (Screen::Settings, Action::Opened),
+            Item::Back if matches!(self.screen, Screen::Camera | Screen::Controls) => (Screen::Settings, Action::Opened),
             Item::Back if self.screen == Screen::Modes => (Screen::Levels, Action::Opened),
             Item::Back if matches!(self.screen, Screen::Hero | Screen::Levels | Screen::Journal) => (Screen::Title, Action::Opened),
             Item::Back => (self.origin, Action::Opened),
@@ -601,6 +615,8 @@ impl Menu {
             Item::Blur => s.blur(self.reduce_motion) as usize,
             Item::Shake => s.shake(self.reduce_motion) as usize,
             Item::Invert => s.invert as usize,
+            Item::Reach => s.reach as usize,
+            Item::View => s.view as usize,
             Item::Captions => s.captions as usize,
             Item::Large => s.large as usize,
             Item::Still => self.reduce_motion as usize,
@@ -624,6 +640,8 @@ impl Menu {
             Item::Blur => s.blur = Some(v as u8),
             Item::Shake => s.shake = Some(v == 1),
             Item::Invert => s.invert = v == 1,
+            Item::Reach => s.reach = Reach::ALL[v],
+            Item::View => s.view = View::ALL[v],
             Item::Captions => s.captions = Captions::ALL[v],
             Item::Large => s.large = v == 1,
             Item::Still => (s.still, self.reduce_motion) = (Some(v == 1), v == 1),
@@ -844,6 +862,12 @@ mod tests {
         assert_eq!(m.screen(), Screen::Controls);
         m.nav(Back);
         assert_eq!((m.screen(), m.focused()), (Screen::Settings, Some(Item::Controls)));
+        m.nav(Up);
+        m.nav(Accept);
+        assert_eq!((m.screen(), m.focused(), m.nav(Right)), (Screen::Camera, Some(Item::Reach), Some(Action::Changed(Item::Reach))));
+        assert_eq!((m.settings.reach, m.settings.view), (Reach::Far, View::Usual));
+        m.nav(Back);
+        assert_eq!((m.screen(), m.focused()), (Screen::Settings, Some(Item::Camera)));
         m.nav(Back);
         assert_eq!((m.screen(), m.focused()), (Screen::Pause, Some(Item::Settings)));
         m.nav(Down);
@@ -922,7 +946,7 @@ mod tests {
             let mut m = Menu::new(Settings::default());
             m.open(from);
             assert_eq!(m.resting(), quiet, "{from:?}");
-            for s in [Screen::Settings, Screen::Controls, Screen::Settings] {
+            for s in [Screen::Settings, Screen::Camera, Screen::Settings, Screen::Controls, Screen::Settings] {
                 m.open(s);
                 assert_eq!(m.resting(), quiet, "{from:?} → {s:?}");
             }
@@ -964,7 +988,7 @@ mod tests {
 
     #[test]
     fn every_row_is_reachable() {
-        for s in [Screen::Title, Screen::Hero, Screen::Levels, Screen::Modes, Screen::Pause, Screen::Settings, Screen::Controls, Screen::Finish] {
+        for s in [Screen::Title, Screen::Hero, Screen::Levels, Screen::Modes, Screen::Pause, Screen::Settings, Screen::Camera, Screen::Controls, Screen::Finish] {
             let mut m = at(s);
             m.focus = 0;
             let mut seen = vec![m.focused().unwrap()];

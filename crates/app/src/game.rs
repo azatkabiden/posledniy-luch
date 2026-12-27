@@ -408,6 +408,11 @@ impl Game {
         self.still = reduce_motion;
         self.renderer.calm = reduce_motion;
         self.quality(s.quality, blur);
+        if let Some(stage) = &mut self.stage {
+            let distance = [0.86, 1.0, 1.3][s.reach as usize];
+            let fov = [-0.1, 0.0, 0.14][s.view as usize];
+            stage.sim.set_framing(sim::Framing { distance, fov, still: reduce_motion });
+        }
         if let Some(a) = &mut self.audio {
             let v = |n: u8| n as f32 / 10.0;
             a.set_volumes(v(s.master), v(s.music), v(s.effects));

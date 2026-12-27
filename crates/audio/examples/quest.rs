@@ -34,6 +34,7 @@ fn main() {
         let dt = 1.0 / FPS as f32;
         let mut f = sim.update(w, &sim::Input::default(), dt);
         let (mut after, mut spent, mut n) = (0.0, 0.0, 0);
+        let (mut air, mut flights) = (0.0f32, vec![]);
         println!("\n{} ({} с перил, {} событий)", id.title(), l.data.rails.len(), l.data.events.len());
         while after < 18.0 && n < 300 * FPS {
             let t = n as f32 * dt;
@@ -73,6 +74,12 @@ fn main() {
                 a.render(&mut out[at..]);
                 spent += if i == 0 { cpu() - c } else { 0.0 };
             }
+            // Длительность последнего полёта известна только на касании.
+            match sim.air_time() {
+                a if a > 0.0 => air = a,
+                _ if air > 1.0 => flights.push((t - air, std::mem::take(&mut air))),
+                _ => air = 0.0,
+            }
             n += 1;
         }
         let secs = n as f64 * dt as f64;
@@ -86,6 +93,10 @@ fn main() {
             *seen.entry(e.split([' ', '(']).next().unwrap_or("").to_string()).or_insert(0) += 1;
         }
         println!("  события {seen:?}");
+        let lights: Vec<f32> = outs[0].0.events.iter().flatten().filter(|(_, e)| e.contains("Light")).map(|(t, _)| *t).collect();
+        println!("  цепочки огоньков: {}", lights.chunk_by(|a, b| b - a < 3.5).map(|c| format!("{:.1}+{}", c[0], c.len())).collect::<Vec<_>>().join(" "));
+        println!("  паузы между огоньками: {}", lights.windows(2).map(|w| w[1] - w[0]).filter(|d| *d < 3.5).map(|d| format!("{d:.2}")).collect::<Vec<_>>().join(" "));
+        println!("  полёты от секунды: {}", flights.iter().map(|(t, d)| format!("{t:.1}+{d:.1}")).collect::<Vec<_>>().join(" "));
         let name = format!("level-{}{}", k + 1, if has("лень") { "-caught" } else { "" });
         let dir = root.join("shots/audio");
         wav(&dir.join(format!("{name}.wav")), &outs[0].1);

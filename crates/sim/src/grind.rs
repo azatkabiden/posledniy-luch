@@ -106,6 +106,10 @@ impl Rails {
     pub fn new(data: &LevelData) -> Self {
         Self(data.rails.iter().filter_map(|r| Track::new(r.kind, &r.points, r.width)).collect())
     }
+    /// Начала перил и их горизонтальные направления.
+    pub fn starts(&self) -> impl Iterator<Item = (Vec3, Vec3)> {
+        self.0.iter().map(|r| (r.points[0], Vec3::new(r.tangents[0].x, 0.0, r.tangents[0].z)))
+    }
 }
 
 /// Уже расставленных ног: лыжам вдоль не уместиться.

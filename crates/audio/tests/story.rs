@@ -166,24 +166,47 @@ fn caught_goes_quiet() {
     assert!(during < before - 20.0 && after > during + 15.0);
 }
 
-/// В полёте верх музыки уходит, после касания возвращается за десятую долю секунды.
+/// Короткий прыжок музыку не меняет. В долгом она уходит вглубь, а после касания мягко, без скачка, возвращается.
 #[test]
 fn music_holds_its_breath() {
-    let hold = |air: bool| play(LevelId::BearForest, 5, layer::MUSIC, 24.0, move |t| Beat {
+    let hold = |long: f32| play(LevelId::BearForest, 5, layer::MUSIC, 24.0, move |t| Beat {
         a: chased(LevelId::BearForest, t, 2.0, 24.0),
-        m: Moment { speed: 16.0, air: if air && (18.0..20.0).contains(&t) { 2.0 } else { 0.0 }, ..Default::default() },
+        m: Moment { speed: 16.0, air: if (18.0..18.0 + long).contains(&t) { 2.0 } else { 0.0 }, ..Default::default() },
         ..Default::default()
     }).0;
-    let (flying, plain) = (hold(true), hold(false));
+    let (long, hop, plain) = (hold(2.2), hold(0.8), hold(0.0));
+    assert!(hop == plain, "короткий прыжок тронул музыку");
     // Пара первых разностей оставляет верх спектра.
     let top = |x: &[f32], a: f32, b: f32| {
         let y: Vec<f32> = x.windows(5).map(|w| w[4] - 2.0 * w[2] + w[0]).collect();
         level_db(&y, a, b)
     };
-    let drop = top(&flying, 19.0, 20.0) - top(&plain, 19.0, 20.0);
-    let back = top(&flying, 20.12, 21.0) - top(&plain, 20.12, 21.0);
-    println!("в полёте {drop:.1} дБ, после касания {back:.1} дБ");
-    assert!(drop < -10.0 && back > -3.0);
+    let all = |a: f32, b: f32| level_db(&long, a, b) - level_db(&plain, a, b);
+    let drop = top(&long, 19.6, 20.2) - top(&plain, 19.6, 20.2);
+    let (deep, soft, back) = (all(19.6, 20.2), all(20.2, 20.45), all(21.4, 23.0));
+    println!("в полёте верх {drop:.1} дБ, вся {deep:.1} дБ; сразу после касания {soft:.1}, через секунду {back:.1} дБ");
+    assert!(drop < -18.0 && deep < -6.0 && soft < -1.0 && back > -1.0);
+}
+
+/// На открытой вершине музыка отступает на пару децибел, у деревни снова играет полно.
+#[test]
+fn music_steps_back_on_the_open_summit() {
+    let w = world();
+    // Первые 1000 м мира открыты, деревня начинается за 2600 м.
+    let take = |z: f32| {
+        let mut a = Offline::new(&w, 5);
+        a.set_level(&w, &level(LevelId::Summit, &[]));
+        a.set_layers(layer::MUSIC);
+        let mut out = vec![0.0; 30 * 96_000];
+        for (i, b) in out.chunks_mut(800).enumerate() {
+            a.update(&frame(&Moment::default(), i as f32 * DT, DT, 0.0, z, 0.1), &nobody(), &w);
+            a.render(b);
+        }
+        level_db(&out, 12.0, 30.0)
+    };
+    let (open, village) = (take(500.0), take(3200.0));
+    println!("вершина {open:.1} дБ, деревня {village:.1} дБ");
+    assert!((-4.0..-1.5).contains(&(open - village)));
 }
 
 /// Медведь слышен с той стороны, где он есть, и тем громче, чем ближе.

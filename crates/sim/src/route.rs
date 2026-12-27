@@ -52,6 +52,19 @@ pub fn point(route: &[Vec3], at: f32) -> Vec3 {
     }
 }
 
+/// Направление маршрута на `far` метров впереди.
+pub fn ahead(route: &[Vec3], at: f32, far: f32) -> Vec3 {
+    let n = route.len();
+    if n < 3 {
+        return Vec3::Z;
+    }
+    let i = (at as usize).min(n - 2);
+    let cell = xz(route[i + 1] - route[i]).length().max(0.5);
+    let at = at + far / cell;
+    let d = point(route, at + 1.0) - point(route, (at - 1.0).min((n - 3) as f32));
+    norm_or(Vec3::new(d.x, 0.0, d.z), Vec3::Z)
+}
+
 /// Время суток в точке маршрута: по пройденной доле спуска вдоль Z.
 pub fn tod(world: &World, at: f32) -> f32 {
     let (Some(a), Some(b)) = (world.route.first(), world.route.last()) else { return 0.0 };

@@ -119,7 +119,7 @@ pub fn menu(p: &mut Paint, l: &Layout, m: &Menu, current: bool) {
         let style = match r.item {
             Item::Begin | Item::Continue => st.prompt(),
             Item::Hour | Item::Sky => st.row(),
-            _ if l.screen == Screen::Settings => st.row(),
+            _ if matches!(l.screen, Screen::Settings | Screen::Camera) => st.row(),
             _ => st.item(),
         };
         let shut = matches!(r.item, Item::Level(id) if !m.story.is_open(id));

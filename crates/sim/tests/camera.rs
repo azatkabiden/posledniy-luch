@@ -5,7 +5,7 @@ use core3d::frame::{Camera, FrameState};
 use core3d::glam::{Vec2, Vec3};
 use core3d::rig::{Bone, RiderPose};
 use core3d::scene::{Collider, World};
-use sim::{Autopilot, Input};
+use sim::{Autopilot, Framing, Input};
 
 struct Rng(u64);
 impl Rng {
@@ -143,8 +143,12 @@ impl Stat {
 }
 
 /// Спуск автопилота с обзором `look(время, dt)`.
-fn descend(w: &World, time: f32, dt: f32, mut look: impl FnMut(f32) -> Vec2, side: f32) -> Stat {
+fn descend(w: &World, time: f32, dt: f32, look: impl FnMut(f32) -> Vec2, side: f32) -> Stat {
+    framed(w, Framing::default(), time, dt, look, side)
+}
+fn framed(w: &World, taste: Framing, time: f32, dt: f32, mut look: impl FnMut(f32) -> Vec2, side: f32) -> Stat {
     let (mut s, mut a) = (common::hero(w), Autopilot::new(w));
+    s.set_framing(taste);
     let mut st = Stat::new();
     let mut f = s.update(w, &Input::default(), dt);
     let mut t = 0.0;
@@ -208,6 +212,27 @@ fn rider_never_leaves_the_frame() {
         }
     });
     assert!(ok, "райдер вышел из рамки или камера в препятствии");
+}
+
+/// Настройки камеры меняют крупность, но не правило: райдер у центра, камера не в снегу и не в стволе.
+#[test]
+fn every_setting_keeps_the_rider_in_the_frame() {
+    let w = &mountain();
+    let mut ok = true;
+    std::thread::scope(|s| {
+        let jobs = [(0.86, -0.1, false), (0.86, 0.14, true), (1.3, -0.1, true), (1.3, 0.14, false)].map(|(distance, fov, still)| {
+            s.spawn(move || {
+                let mut r = Rng(5);
+                let st = framed(w, Framing { distance, fov, still }, 200.0, 1.0 / 60.0, |t| if (t * 0.2).fract() < 0.5 { Vec2::new(r.s(), r.s()) * 0.6 } else { Vec2::ZERO }, 0.10);
+                (format!("расстояние {distance}, угол {fov}, спокойно {still}"), st)
+            })
+        });
+        for j in jobs {
+            let (name, mut st) = j.join().unwrap();
+            ok &= st.show(&name);
+        }
+    });
+    assert!(ok, "при какой-то настройке райдер вышел из рамки или камера в препятствии");
 }
 
 /// Угол, на который камера повёрнута от хода райдера вокруг вертикали.
