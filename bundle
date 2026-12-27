@@ -1,6 +1,6 @@
 #!/bin/sh
-# Собрать «Последний луч.app» здесь же, в папке проекта.
-# ./bundle --universal: одно приложение для Apple Silicon и Intel.
+# Build «Последний луч.app» right here, in the project folder.
+# ./bundle --universal: one app for Apple Silicon and Intel.
 set -e
 cd "$(dirname "$0")"
 app="Последний луч.app"
@@ -15,7 +15,7 @@ else
 	bin="$out/release/luch"
 fi
 
-# Сборка идёт рядом и подменяет готовое приложение только целиком.
+# The app is put together on the side and replaces the finished one only as a whole.
 new="cache/bundle.app"
 mkdir -p cache
 rm -rf "$new"
@@ -29,4 +29,4 @@ codesign --force --sign - "$new"
 rm -rf "$app"
 mv "$new" "$app"
 touch "$app"
-echo "Готово: $PWD/$app"
+echo "Done: $PWD/$app"

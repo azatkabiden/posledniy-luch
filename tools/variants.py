@@ -1,7 +1,7 @@
-"""Таблица состояний конвейеров для запасной графики: crates/gpu/src/portable/variants.rs.
+"""The table of pipeline states for portable graphics: crates/gpu/src/portable/variants.rs.
 
-Запуск из корня: python3 tools/variants.py путь/к/luch
-Прогоняет уровни, экраны и настройки качества без окна и добавляет в таблицу то, чего в ней ещё нет.
+Run from the root: python3 tools/variants.py path/to/luch
+Goes through levels, screens and quality settings without a window and adds what the table does not have yet.
 """
 import os
 import re
@@ -11,8 +11,8 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 OUT = "crates/gpu/src/portable/variants.rs"
-HEAD = """//! Состояния, с которыми игра рисует каждым шейдером: по ним конвейеры собираются при загрузке.
-//! Таблицу собирает `tools/variants.py`, недостающие строки печатает `LUCH_VARIANTS=1 luch …`.
+HEAD = """//! The states the game draws with for each shader: pipelines are built from them on loading.
+//! `tools/variants.py` puts the table together, `LUCH_VARIANTS=1 luch …` prints the missing rows.
 use super::format::{MTLCompareFunction as C, MTLCullMode as M, MTLPrimitiveType as P};
 use super::pipeline::{DepthStateObj, State};
 
@@ -41,10 +41,10 @@ def main():
         for r, p in ThreadPoolExecutor(3).map(run, enumerate(runs)):
             if p.returncode:
                 sys.exit(f"{r}: {p.stderr[-500:]}")
-            for line in re.findall(r"ВАРИАНТ (.*)", p.stderr):
+            for line in re.findall(r"(?:VARIANT|ВАРИАНТ) (.*)", p.stderr):
                 name, compare, write, prim, cull, ccw, clamp, bias = line.split("|")
                 found.add(f'    ("{name}", s(C::{compare}, {write}, P::{prim}, M::{cull}, {ccw}, {clamp}, {bias})),')
-    print(f"новых {len(found - old)}, всего {len(found | old)}")
+    print(f"{len(found - old)} new, {len(found | old)} in total")
     with open(OUT, "w") as f:
         f.write(HEAD + "\n".join(sorted(found | old)) + "\n];\n")
 

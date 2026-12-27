@@ -1,4 +1,4 @@
-name: Сборка
+name: Build
 
 on:
   push:
@@ -35,7 +35,7 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
-      - name: Библиотеки Linux
+      - name: Linux libraries
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -q
@@ -47,9 +47,9 @@ jobs:
           if [ "$RUNNER_OS" = macOS ]; then rustup target add x86_64-apple-darwin; fi
           if [ "$RUNNER_OS" = Windows ]; then echo "RUSTFLAGS=-C target-feature=+crt-static" >> "$GITHUB_ENV"; fi
       - uses: Swatinem/rust-cache@v2
-      - name: Собрать и упаковать
+      - name: Build and package
         run: tools/pack.sh ${{ matrix.pack }}
-      - name: Кадры игры на программной видеокарте
+      - name: Game frames on a software renderer
         run: tools/smoke.sh ${{ matrix.pack }}
       - uses: actions/upload-artifact@v4
         if: always()
@@ -65,17 +65,17 @@ jobs:
           retention-days: 7
 
   test:
-    name: Тесты ${{ matrix.name }}, ${{ matrix.part.name }}
+    name: Tests ${{ matrix.name }}, ${{ matrix.part.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         name: [Windows, Linux, macOS]
-        # Физика проверяется дольше всего остального, поэтому идёт отдельно.
+        # Physics tests take longer than everything else, so they run separately.
         part:
-          - { name: физика, run: "-p sim" }
-          - { name: остальное, run: "--workspace --exclude sim" }
+          - { name: physics, run: "-p sim" }
+          - { name: the rest, run: "--workspace --exclude sim" }
         include:
           - { name: Windows, os: windows-2022 }
           - { name: Linux, os: ubuntu-22.04 }
@@ -85,7 +85,7 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
-      - name: Библиотеки Linux
+      - name: Linux libraries
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -q
@@ -97,11 +97,11 @@ jobs:
           if [ "$RUNNER_OS" = macOS ]; then rustup target add x86_64-apple-darwin; fi
           if [ "$RUNNER_OS" = Windows ]; then echo "RUSTFLAGS=-C target-feature=+crt-static" >> "$GITHUB_ENV"; fi
       - uses: Swatinem/rust-cache@v2
-      - name: Тесты
+      - name: Tests
         run: cargo test ${{ matrix.part.run }} --no-fail-fast
 
   release:
-    name: Выпуск
+    name: Release
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [build, test]
     runs-on: ubuntu-latest
@@ -111,7 +111,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { pattern: "game-*", path: dist, merge-multiple: true }
-      - name: Выложить
+      - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --title "Последний луч ${GITHUB_REF_NAME#v}" --notes-file docs/release/NOTES.md
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "Last Light ${GITHUB_REF_NAME#v}" --notes-file docs/release/NOTES.md
