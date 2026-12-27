@@ -100,7 +100,7 @@ fn main() {
                 s.camera.cut = i == 0;
                 let t = Instant::now();
                 let cb = gpu.queue.commandBuffer().unwrap();
-                r.render(&cb, &s, Some(&mut fx), None, &out);
+                r.render(&cb, &s, Some(&mut fx.over(&world)), None, &out);
                 cb.commit();
                 worst = worst.max(t.elapsed().as_secs_f32() * 1000.0);
                 cb.waitUntilCompleted();
@@ -174,7 +174,7 @@ fn main() {
             q.velocity = q.velocity.normalize() * num("v", 14.0);
             q.camera.eye.x += drift * (i as f32 - warm as f32) / 60.0;
             let cb = gpu.queue.commandBuffer().unwrap();
-            r.render(&cb, &q, use_fx.then_some(&mut fx as &mut dyn SceneEffects), None, &out);
+            r.render(&cb, &q, use_fx.then_some(&mut fx.over(&world) as &mut dyn SceneEffects), None, &out);
             cb.commit();
             queue.push_back(cb);
             if queue.len() >= FRAMES_IN_FLIGHT {
@@ -239,7 +239,7 @@ fn bench(gpu: &Gpu, world: &World, r: &mut Renderer, fx: &mut fx::Fx, v: &View, 
         r.set_actors(&cast(s.pose.pos(core3d::rig::Bone::Board), time));
         let t = Instant::now();
         let cb = gpu.queue.commandBuffer().unwrap();
-        r.render(&cb, &s, Some(&mut *fx), None, &out);
+        r.render(&cb, &s, Some(&mut fx.over(world)), None, &out);
         cb.commit();
         cpu.push(t.elapsed().as_secs_f32() * 1000.0);
         queue.push_back(cb);

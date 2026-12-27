@@ -13,7 +13,6 @@ use core3d::{
     actors::Actors,
     atmosphere::smooth,
     frame::{BoardContact, FrameState},
-    grid::Grid,
     level::LevelData,
     noise::Rng,
     rig::Bone,
@@ -23,7 +22,7 @@ use glam::{IVec4, Vec3, Vec4};
 use gpu::{NSString, Buffer, CommandBuffer, ComputeEncoder, ComputePso, DepthState, Frame, Gpu, RenderEncoder, RenderPso, SceneEffects, Texture, mtl::*, slots, targets};
 use pool::Pool;
 use spray::{Bursts, Spray};
-use std::{ffi::c_void, ptr::NonNull};
+use std::{ffi::c_void, ptr::NonNull, sync::Arc};
 use trail::{Strokes, Trail};
 
 pub use events::Grind;
@@ -141,6 +140,30 @@ impl Coarse {
     }
 }
 
+/// Конвейеры и запечённые картинки: одни на все уровни. Собирать их заново при каждой смене уровня долго.
+pub struct Kit {
+    pipes: Pipes,
+    trail: trail::Pipes,
+    puff: [Texture; 2],
+    noise: Texture,
+    curl: Texture,
+    quads: Buffer,
+}
+// Объекты Metal можно передавать между потоками; objc2 просто не объявляет этого для ресурсов.
+unsafe impl Send for Kit {}
+unsafe impl Sync for Kit {}
+impl Kit {
+    pub fn new(gpu: &Gpu) -> Arc<Self> {
+        let lib = gpu.library("fx", SHADERS);
+        let (puff, noise, curl) = bake(gpu, &lib);
+        let mut quads = Vec::with_capacity(GRAINS as usize * 6);
+        for i in 0..GRAINS {
+            quads.extend([0, 1, 2, 2, 1, 3].map(|k| i * 4 + k));
+        }
+        Arc::new(Self { pipes: Pipes::new(gpu, &lib), trail: trail::Pipes::new(gpu, &lib), puff, noise, curl, quads: gpu.buffer(&quads) })
+    }
+}
+
 pub struct Fx {
     /// Доля частиц: 1 полная картина, 0.5 экономно. Можно менять на ходу.
     pub quality: f32,
@@ -152,7 +175,7 @@ pub struct Fx {
     #[doc(hidden)]
     pub parts: u32,
     gpu: Gpu,
-    pipes: Pipes,
+    kit: Arc<Kit>,
     events: Events,
     /// Правая лыжа; `None` на сноуборде.
     second: Option<BoardContact>,
@@ -172,14 +195,9 @@ pub struct Fx {
     shade: Texture,
     grid_org: Vec4,
     flip: usize,
-    quads: Buffer,
-    height: Grid<f32>,
-    height_tex: Texture,
+    /// Высота и горизонт солнца: те же текстуры, по которым рельеф рисует рендер.
+    ground_tex: Option<[Texture; 2]>,
     rock_tex: Texture,
-    horizon_tex: Texture,
-    puff: [Texture; 2],
-    noise: Texture,
-    curl: Texture,
     smoke: Vec<Vec4>,
     fires: Vec<Vec4>,
     near_smoke: Vec<Vec4>,
@@ -200,24 +218,13 @@ const SHADERS: &str = concat!(include_str!("../shaders/trail.metal"), "\n", incl
 
 impl Fx {
     pub fn new(gpu: &Gpu, world: &World) -> Self {
-        let lib = gpu.library("fx", SHADERS);
-        let (puff, noise, curl) = bake(gpu, &lib);
-        let h = &world.near;
-        let height_tex = gpu.texture_from(MTLPixelFormat::R32Float, h.w, h.h, 4, bytemuck::cast_slice(&h.data), false);
-        let sf = &world.surface;
-        let rock = Grid { origin: sf.origin, cell: sf.cell, w: sf.w, h: sf.h, data: sf.data.iter().map(|s| s.rock).collect::<Vec<u8>>() };
-        let rock_tex = gpu.texture_from(MTLPixelFormat::R8Unorm, rock.w, rock.h, 1, &rock.data, false);
-        let hz = &world.sun_horizon;
-        let half: Vec<u16> = hz.data.iter().map(|v| core3d::mesh::f16(*v)).collect();
-        let horizon_tex = if half.is_empty() {
-            gpu.texture_from(MTLPixelFormat::R16Float, 1, 1, 2, bytemuck::cast_slice(&[core3d::mesh::f16(-1.0)]), false)
-        } else {
-            gpu.texture_from(MTLPixelFormat::R16Float, hz.w, hz.h, 2, bytemuck::cast_slice(&half), false)
-        };
-        let mut quads = Vec::with_capacity(GRAINS as usize * 6);
-        for i in 0..GRAINS {
-            quads.extend([0, 1, 2, 2, 1, 3].map(|k| i * 4 + k));
-        }
+        Self::with(gpu, Kit::new(gpu), world)
+    }
+    /// Эффекты уровня на готовых конвейерах прошлого.
+    pub fn with(gpu: &Gpu, kit: Arc<Kit>, world: &World) -> Self {
+        let (h, hz, sf) = (&world.near, &world.sun_horizon, &world.surface);
+        let rock: Vec<u8> = sf.data.iter().map(|s| s.rock).collect();
+        let rock_tex = gpu.texture_from(MTLPixelFormat::R8Unorm, sf.w, sf.h, 1, &rock, false);
         let smoke: Vec<Vec4> = world.smoke.iter().enumerate().map(|(i, p)| p.extend((i as f32 * 0.618).fract())).collect();
         let fires: Vec<Vec4> = world.props.iter().filter(|p| p.kind == PropKind::FirePit).map(|p| (p.pos + Vec3::Y * 0.12 * p.scale).extend(p.scale)).collect();
         let grid_bytes = GRID.iter().product::<usize>() * 4;
@@ -235,13 +242,12 @@ impl Fx {
             speed_lines: 1.0,
             parts: !0,
             gpu: gpu.clone(),
-            pipes: Pipes::new(gpu, &lib),
-            events: Events::new(rock),
+            events: Events::new(sf.origin, sf.cell),
             second: None,
             strokes: Strokes::new(),
             coarse: None,
             avalanche: None,
-            trail: Trail::new(gpu, &lib),
+            trail: Trail::new(gpu),
             spray: Spray::new(world),
             bursts: Bursts::new(),
             dust: Pool::new(DUST),
@@ -252,14 +258,9 @@ impl Fx {
             grid_org: Vec4::new(0.0, 0.0, 0.0, GRID_CELL),
             shade: gpu.texture(MTLPixelFormat::R16Float, GRID[0], GRID[2], MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite, MTLStorageMode::Private, false),
             flip: 0,
-            quads: gpu.buffer(&quads),
-            height: h.clone(),
-            height_tex,
+            kit,
+            ground_tex: None,
             rock_tex,
-            horizon_tex,
-            puff,
-            noise,
-            curl,
             near_smoke: Vec::with_capacity(smoke.len()),
             near_fires: Vec::with_capacity(16),
             smoke,
@@ -278,6 +279,15 @@ impl Fx {
             back_first: true,
             sun: false,
         }
+    }
+
+    /// Конвейеры для следующего уровня.
+    pub fn kit(&self) -> Arc<Kit> {
+        self.kit.clone()
+    }
+    /// Эффекты над этим миром: в таком виде их принимает рендер. Свою копию рельефа `Fx` не держит.
+    pub fn over<'a>(&'a mut self, world: &'a World) -> Over<'a> {
+        Over { fx: self, world }
     }
 
     /// Респаун: стереть след и всё, что летит.
@@ -310,7 +320,7 @@ impl Fx {
     /// Атлас клубов: посмотреть глазами в примере.
     #[doc(hidden)]
     pub fn atlas(&self) -> [&Texture; 2] {
-        [&self.puff[0], &self.puff[1]]
+        [&self.kit.puff[0], &self.kit.puff[1]]
     }
 
     pub fn stats(&self) -> Stats {
@@ -382,13 +392,13 @@ impl Fx {
         let e = cb.renderCommandEncoderWithDescriptor(&rp).expect("энкодер");
         e.setLabel(Some(&NSString::from_str("лавина")));
         e.setViewport(MTLViewport { originX: 0.0, originY: 0.0, width: w as f64, height: h as f64, znear: 0.0, zfar: 1.0 });
-        e.setRenderPipelineState(&self.pipes.cloud);
+        e.setRenderPipelineState(&self.kit.pipes.cloud);
         unsafe {
             e.setVertexBuffer_offset_atIndex(Some(frame_buffer), 0, slots::FRAME);
-            e.setVertexTexture_atIndex(Some(&self.height_tex), 1);
-            e.setFragmentTexture_atIndex(Some(&self.puff[0]), 0);
-            e.setFragmentTexture_atIndex(Some(&self.puff[1]), 1);
-            e.setFragmentTexture_atIndex(Some(&self.noise), 2);
+            e.setVertexTexture_atIndex(Some(&self.ground()[0]), 1);
+            e.setFragmentTexture_atIndex(Some(&self.kit.puff[0]), 0);
+            e.setFragmentTexture_atIndex(Some(&self.kit.puff[1]), 1);
+            e.setFragmentTexture_atIndex(Some(&self.kit.noise), 2);
         }
         vbytes(&e, 2, &[a]);
         vbytes(&e, 3, &[self.u]);
@@ -397,9 +407,9 @@ impl Fx {
     }
 
     /// Наложить картинку лавины или её пелену на кадр.
-    fn over(&self, e: &RenderEncoder, a: AvalancheU) {
-        e.setDepthStencilState(Some(&self.pipes.always));
-        e.setRenderPipelineState(&self.pipes.draw_over);
+    fn veil(&self, e: &RenderEncoder, a: AvalancheU) {
+        e.setDepthStencilState(Some(&self.kit.pipes.always));
+        e.setRenderPipelineState(&self.kit.pipes.draw_over);
         fbytes(e, 2, &a);
         fbytes(e, 3, &self.u);
         unsafe {
@@ -408,15 +418,15 @@ impl Fx {
                 e.setFragmentTexture_atIndex(Some(&c.color), 3);
                 e.setFragmentTexture_atIndex(Some(&c.depth), 4);
             } else {
-                e.setFragmentTexture_atIndex(Some(&self.noise), 3);
-                e.setFragmentTexture_atIndex(Some(&self.noise), 4);
+                e.setFragmentTexture_atIndex(Some(&self.kit.noise), 3);
+                e.setFragmentTexture_atIndex(Some(&self.kit.noise), 4);
             }
             e.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
         }
     }
 
     fn snow(&self, e: &RenderEncoder, ridge: f32) {
-        let p = &self.pipes;
+        let p = &self.kit.pipes;
         let air = |size: f32, amount: f32, sway: f32, salt: u32, count: u32, kind: u32| AirU { size, amount, sway, salt, count, kind, _pad: [0.0; 2] };
         e.setRenderPipelineState(&p.draw_flake);
         if ridge > 0.02 {
@@ -436,17 +446,40 @@ impl Fx {
 
     fn quads(&self, e: &RenderEncoder, n: u32) {
         unsafe {
-            e.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset(MTLPrimitiveType::Triangle, n.min(GRAINS) as usize * 6, MTLIndexType::UInt32, &self.quads, 0);
+            e.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset(MTLPrimitiveType::Triangle, n.min(GRAINS) as usize * 6, MTLIndexType::UInt32, &self.kit.quads, 0);
         }
     }
 }
 
-impl SceneEffects for Fx {
+/// `Fx` вместе с миром, над которым они идут.
+pub struct Over<'a> {
+    fx: &'a mut Fx,
+    world: &'a World,
+}
+impl SceneEffects for Over<'_> {
     fn actors(&mut self, a: &Actors) {
-        self.events.set(a);
+        self.fx.events.set(a);
+    }
+    fn ground(&mut self, height: &Texture, horizon: &Texture) {
+        self.fx.ground_tex = Some([height.clone(), horizon.clone()]);
+    }
+    fn compute(&mut self, cb: &CommandBuffer, state: &FrameState, frame: &Frame, frame_buffer: &Buffer) {
+        self.fx.compute(self.world, cb, state, frame, frame_buffer);
+    }
+    fn draw(&mut self, enc: &RenderEncoder, frame_buffer: &Buffer) {
+        self.fx.draw(enc, frame_buffer);
+    }
+    fn trail(&self) -> [&Texture; 2] {
+        [&self.fx.trail.maps[0], &self.fx.trail.maps[1]]
+    }
+}
+
+impl Fx {
+    fn ground(&self) -> &[Texture; 2] {
+        self.ground_tex.as_ref().expect("рендер отдаёт рельеф до первого кадра")
     }
 
-    fn compute(&mut self, cb: &CommandBuffer, s: &FrameState, frame: &Frame, frame_buffer: &Buffer) {
+    fn compute(&mut self, world: &World, cb: &CommandBuffer, s: &FrameState, frame: &Frame, frame_buffer: &Buffer) {
         let dt = s.dt.clamp(0.0, 0.05);
         self.update_uniforms(s, dt);
         self.sun = frame.sun_color.x > 0.01;
@@ -454,10 +487,10 @@ impl SceneEffects for Fx {
         e.setLabel(Some(&NSString::from_str("fx")));
         self.bursts.n = 0;
         self.strokes.clear();
-        self.spray.emit(s, self.second.as_ref(), &self.height, &mut self.bursts);
-        self.events.emit(s, &self.height, &mut self.bursts, &mut self.strokes);
-        self.trail.pen.strokes(s, self.second.as_ref(), &self.height, &mut self.strokes);
-        self.trail.encode(&e, s.pose.pos(Bone::Board), self.strokes.as_slice());
+        self.spray.emit(s, self.second.as_ref(), &world.near, &mut self.bursts);
+        self.events.emit(s, &world.near, &world.surface, &mut self.bursts, &mut self.strokes);
+        self.trail.pen.strokes(s, self.second.as_ref(), &world.near, &mut self.strokes);
+        self.trail.encode(&self.kit.trail, &e, s.pose.pos(Bone::Board), self.strokes.as_slice());
 
         self.dust.expire(self.clock);
         self.grains.expire(self.clock);
@@ -466,13 +499,13 @@ impl SceneEffects for Fx {
             e.setBuffer_offset_atIndex(Some(frame_buffer), 0, slots::FRAME);
             e.setBuffer_offset_atIndex(Some(prev), 0, 5);
             e.setBuffer_offset_atIndex(Some(cur), 0, 6);
-            e.setTexture_atIndex(Some(&self.height_tex), 0);
-            e.setTexture_atIndex(Some(&self.curl), 1);
+            e.setTexture_atIndex(Some(&self.ground()[0]), 0);
+            e.setTexture_atIndex(Some(&self.kit.curl), 1);
         }
         bytes(&e, 3, &self.u);
         let group = gpu::size(64, 1, 1);
         if self.bursts.n > 0 {
-            e.setComputePipelineState(&self.pipes.emit);
+            e.setComputePipelineState(&self.kit.pipes.emit);
         }
         for i in 0..self.bursts.n {
             let b = &mut self.bursts.list[i];
@@ -500,13 +533,13 @@ impl SceneEffects for Fx {
                 e.setBuffer_offset_atIndex(Some(frame_buffer), 0, slots::FRAME);
                 e.setBuffer_offset_atIndex(Some(prev), 0, 5);
                 e.setBuffer_offset_atIndex(Some(cur), 0, 6);
-                e.setTexture_atIndex(Some(&self.height_tex), 0);
-                e.setTexture_atIndex(Some(&self.curl), 1);
+                e.setTexture_atIndex(Some(&self.ground()[0]), 0);
+                e.setTexture_atIndex(Some(&self.kit.curl), 1);
                 e.setTexture_atIndex(Some(&self.trail.maps[0]), 2);
                 e.setTexture_atIndex(Some(&self.shade), 3);
             }
             bytes(&e, 3, &self.u);
-            for (pool, buf, pso) in [(&self.dust, &self.dust_buf, &self.pipes.dust), (&self.grains, &self.grain_buf, &self.pipes.grain)] {
+            for (pool, buf, pso) in [(&self.dust, &self.dust_buf, &self.kit.pipes.dust), (&self.grains, &self.grain_buf, &self.kit.pipes.grain)] {
                 if pool.live() == 0 {
                     continue;
                 }
@@ -516,7 +549,7 @@ impl SceneEffects for Fx {
                 e.dispatchThreads_threadsPerThreadgroup(gpu::size(pool.live() as usize, 1, 1), group);
             }
             if self.shaded() {
-                e.setComputePipelineState(&self.pipes.shade);
+                e.setComputePipelineState(&self.kit.pipes.shade);
                 e.dispatchThreads_threadsPerThreadgroup(gpu::size(GRID[0], GRID[2], 1), gpu::size(8, 8, 1));
             }
             e.endEncoding();
@@ -526,17 +559,17 @@ impl SceneEffects for Fx {
     }
 
     fn draw(&mut self, e: &RenderEncoder, frame_buffer: &Buffer) {
-        let p = &self.pipes;
+        let p = &self.kit.pipes;
         e.setDepthStencilState(Some(&p.depth));
         e.setCullMode(MTLCullMode::None);
         unsafe {
             e.setVertexBuffer_offset_atIndex(Some(frame_buffer), 0, slots::FRAME);
             e.setFragmentBuffer_offset_atIndex(Some(frame_buffer), 0, slots::FRAME);
-            e.setVertexTexture_atIndex(Some(&self.horizon_tex), 0);
-            e.setVertexTexture_atIndex(Some(&self.height_tex), 1);
-            e.setFragmentTexture_atIndex(Some(&self.puff[0]), 0);
-            e.setFragmentTexture_atIndex(Some(&self.puff[1]), 1);
-            e.setFragmentTexture_atIndex(Some(&self.noise), 2);
+            e.setVertexTexture_atIndex(Some(&self.ground()[1]), 0);
+            e.setVertexTexture_atIndex(Some(&self.ground()[0]), 1);
+            e.setFragmentTexture_atIndex(Some(&self.kit.puff[0]), 0);
+            e.setFragmentTexture_atIndex(Some(&self.kit.puff[1]), 1);
+            e.setFragmentTexture_atIndex(Some(&self.kit.noise), 2);
         }
         vbytes(e, 3, &[self.u]);
         let air = |size: f32, amount: f32, sway: f32, salt: u32, count: u32, kind: u32| AirU { size, amount, sway, salt, count, kind, _pad: [0.0; 2] };
@@ -558,7 +591,7 @@ impl SceneEffects for Fx {
             self.quads(e, (self.near_smoke.len() * SMOKE_PUFFS) as u32);
         }
         if let Some((a, true)) = self.avalanche {
-            self.over(e, AvalancheU { view: Vec4::new(a.view.x, 0.0, a.view.z, a.view.w), clock: a.clock.truncate().extend(0.0), ..a });
+            self.veil(e, AvalancheU { view: Vec4::new(a.view.x, 0.0, a.view.z, a.view.w), clock: a.clock.truncate().extend(0.0), ..a });
             e.setDepthStencilState(Some(&p.depth));
             e.setRenderPipelineState(&p.draw_clod);
             vbytes(e, 2, &[a]);
@@ -613,11 +646,8 @@ impl SceneEffects for Fx {
         }
         // Пелена лавины ложится поверх всего.
         if let Some((a, _)) = self.avalanche.filter(|(a, _)| a.view.y > 0.004) {
-            self.over(e, AvalancheU { clock: Vec4::new(a.clock.x, a.clock.y, 0.0, a.clock.w), ..a });
+            self.veil(e, AvalancheU { clock: Vec4::new(a.clock.x, a.clock.y, 0.0, a.clock.w), ..a });
         }
-    }
-    fn trail(&self) -> [&Texture; 2] {
-        [&self.trail.maps[0], &self.trail.maps[1]]
     }
 }
 

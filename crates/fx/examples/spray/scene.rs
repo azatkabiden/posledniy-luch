@@ -126,7 +126,7 @@ pub struct Stage {
     linear: Texture,
     depth: Texture,
     out: Texture,
-    height: Texture,
+    pub height: Texture,
     org: Vec4,
     trees: Vec<[Vec4; 3]>,
     /// Капсулы событий этого кадра.

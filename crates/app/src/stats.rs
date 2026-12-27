@@ -80,6 +80,12 @@ impl Cost {
         self.add(p, t);
         r
     }
+    /// Самая долгая часть, без автопилота.
+    pub fn heaviest(&self) -> (&'static str, f32) {
+        let auto = Part::Auto as usize;
+        let i = (0..PARTS).filter(|&i| i != auto).max_by(|&a, &b| self.0[a].total_cmp(&self.0[b])).unwrap_or(0);
+        (PART_NAMES[i], self.0[i])
+    }
     pub fn add(&mut self, p: Part, since: Instant) {
         self.0[p as usize] += since.elapsed().as_secs_f32() * 1e3;
     }

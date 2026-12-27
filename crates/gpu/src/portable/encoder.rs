@@ -22,9 +22,12 @@ const ALIGN: usize = 256;
 
 type Done = Box<dyn Fn(f32) + Send>;
 
+/// Кусок на видеокарте и его черновик в памяти: переиспользуются вместе.
+pub(super) type Chunk = (wgpu::Buffer, Vec<u8>);
+
 /// Мелкие данные кадра: копятся в памяти и уходят на видеокарту одним куском перед отправкой.
 struct Arena {
-    full: Vec<(wgpu::Buffer, Vec<u8>)>,
+    full: Vec<Chunk>,
     buf: Option<wgpu::Buffer>,
     data: Vec<u8>,
 }
@@ -35,12 +38,15 @@ pub struct CommandBuffer {
     arena: RefCell<Arena>,
     done: RefCell<Vec<Done>>,
     timer: RefCell<Option<Timer>>,
+    /// Начало кадра уже отмечено меткой первого прохода.
+    begun: Cell<bool>,
     sent: RefCell<Option<wgpu::SubmissionIndex>>,
 }
 impl CommandBuffer {
     pub(super) fn new(core: Arc<Core>) -> Self {
         let enc = core.device.create_command_encoder(&Default::default());
-        Self { core, enc: RefCell::new(Some(enc)), arena: RefCell::new(Arena { full: vec![], buf: None, data: vec![] }), done: Default::default(), timer: Default::default(), sent: Default::default() }
+        let core_timer = core.pass_marks().then(|| core.timer());
+        Self { core, enc: RefCell::new(Some(enc)), arena: RefCell::new(Arena { full: vec![], buf: None, data: vec![] }), done: Default::default(), timer: RefCell::new(core_timer), begun: Default::default(), sent: Default::default() }
     }
     fn with<R>(&self, f: impl FnOnce(&mut wgpu::CommandEncoder) -> R) -> R {
         f(self.enc.borrow_mut().as_mut().expect("командный буфер уже отправлен"))
@@ -48,13 +54,7 @@ impl CommandBuffer {
     pub(super) fn on_done(&self, f: Done) {
         let mut done = self.done.borrow_mut();
         if done.is_empty() && self.core.features.contains(wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS) {
-            let d = &self.core.device;
-            let buffer = |usage| d.create_buffer(&wgpu::BufferDescriptor { label: Some("время"), size: 16, usage, mapped_at_creation: false });
-            let t = self.core.timers.lock().unwrap().pop().unwrap_or_else(|| Timer {
-                set: d.create_query_set(&wgpu::QuerySetDescriptor { label: Some("время"), ty: wgpu::QueryType::Timestamp, count: 2 }),
-                resolve: buffer(wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC),
-                read: buffer(wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ),
-            });
+            let (d, t) = (&self.core.device, self.core.timer());
             // Обработчик ставят после записи кадра, поэтому начало меряется отдельным коротким буфером перед ним.
             let mut e = d.create_command_encoder(&Default::default());
             e.write_timestamp(&t.set, 0);
@@ -62,6 +62,14 @@ impl CommandBuffer {
             *self.timer.borrow_mut() = Some(t);
         }
         done.push(f);
+    }
+    /// Номера меток очередного прохода: начало пишет только первый, конец каждый, и остаётся последний.
+    fn mark(&self) -> Option<(wgpu::QuerySet, Option<u32>)> {
+        if !self.core.pass_marks() {
+            return None;
+        }
+        let set = self.timer.borrow().as_ref()?.set.clone();
+        Some((set, (!self.begun.replace(true)).then_some(0)))
     }
     /// Положить данные в кусок. Возвращает смещение в текущем буфере.
     fn bytes(&self, b: &[u8]) -> (wgpu::Buffer, u64) {
@@ -73,15 +81,16 @@ impl CommandBuffer {
                 let data = std::mem::take(&mut a.data);
                 a.full.push((old, data));
             }
-            let fresh = self.core.chunks.lock().unwrap().pop().unwrap_or_else(|| {
-                self.core.device.create_buffer(&wgpu::BufferDescriptor {
+            let (fresh, data) = self.core.chunks.lock().unwrap().pop().unwrap_or_else(|| {
+                let b = self.core.device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("данные кадра"),
                     size: CHUNK as u64,
                     usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
                     mapped_at_creation: false,
-                })
+                });
+                (b, vec![])
             });
-            a.buf = Some(fresh);
+            (a.buf, a.data) = (Some(fresh), data);
         }
         let at = a.data.len();
         a.data.extend_from_slice(b);
@@ -92,22 +101,30 @@ impl CommandBuffer {
     pub fn commit(&self) {
         let core = &self.core;
         let mut enc = self.enc.borrow_mut().take().expect("командный буфер уже отправлен");
-        let timer = self.timer.borrow_mut().take();
+        let mut timer = self.timer.borrow_mut().take();
+        let passes = core.pass_marks();
+        if passes && (!self.begun.get() || self.done.borrow().is_empty()) {
+            // Проходов не было или время никому не нужно.
+            core.timers.lock().unwrap().extend(timer.take());
+        }
         if let Some(t) = &timer {
-            enc.write_timestamp(&t.set, 1);
+            if !passes {
+                enc.write_timestamp(&t.set, 1);
+            }
             enc.resolve_query_set(&t.set, 0..2, &t.resolve, 0);
             enc.copy_buffer_to_buffer(&t.resolve, 0, &t.read, 0, 16);
         }
         {
             let mut a = self.arena.borrow_mut();
             let last = a.buf.take().map(|b| (b, std::mem::take(&mut a.data)));
-            let all: Vec<_> = a.full.drain(..).chain(last).collect();
-            for (b, data) in &all {
+            a.full.extend(last);
+            for (b, data) in &mut a.full {
                 core.queue.write_buffer(b, 0, data);
+                data.clear();
             }
             *self.sent.borrow_mut() = core.queue.submit([enc.finish()]);
             // Запись в буфер встаёт в ту же очередь, поэтому кусок свободен сразу после отправки.
-            core.chunks.lock().unwrap().extend(all.into_iter().map(|a| a.0));
+            core.chunks.lock().unwrap().append(&mut a.full);
         }
         let done = std::mem::take(&mut *self.done.borrow_mut());
         if done.is_empty() {
@@ -172,7 +189,7 @@ impl CommandBuffer {
             pso: Default::default(),
             view: Cell::new(MTLViewport { originX: 0.0, originY: 0.0, width: w as f64, height: h as f64, znear: 0.0, zfar: 1.0 }),
             scissor: Cell::new(None),
-            draws: Default::default(),
+            draws: RefCell::new(self.core.draws.lock().unwrap().pop().unwrap_or_default()),
         })
     }
     pub fn computeCommandEncoder(&self) -> Option<ComputeEncoder<'_>> {
@@ -214,82 +231,100 @@ struct Extra<'a> {
     grid: Option<(wgpu::Buffer, u64)>,
 }
 
-fn group(core: &Core, l: &Layout, t: &Table, x: &Extra) -> (wgpu::BindGroup, Vec<u32>) {
-    let mut key = Vec::with_capacity(l.slots.len() * 2 + 1);
-    let mut offsets = vec![];
-    key.push(l.id);
-    let blank = |s: &Slot| {
-        let b = core.blank.get().unwrap();
-        match s.entry.ty {
-            wgpu::BindingType::Texture { view_dimension: wgpu::TextureViewDimension::D3, .. } => b[2].clone(),
-            wgpu::BindingType::Texture { view_dimension: wgpu::TextureViewDimension::D2Array, .. } => b[1].clone(),
-            _ => b[0].clone(),
-        }
-    };
-    enum Res {
-        Buf(wgpu::Buffer, u64, Option<std::num::NonZeroU64>),
-        Tex(Texture, bool),
+/// Смещения uniform-буферов прямо в вызове: в кадре их сотни, и куча тут ни к чему.
+#[derive(Clone, Copy, PartialEq, Default)]
+struct Offsets {
+    all: [u32; 12],
+    n: usize,
+}
+impl Offsets {
+    fn push(&mut self, v: u64) {
+        self.all[self.n] = v as u32;
+        self.n += 1;
     }
-    let mut res = Vec::with_capacity(l.slots.len());
+}
+impl std::ops::Deref for Offsets {
+    type Target = [u32];
+    fn deref(&self) -> &[u32] {
+        &self.all[..self.n]
+    }
+}
+
+fn group(core: &Core, l: &Layout, t: &Table, x: &Extra) -> (wgpu::BindGroup, Offsets) {
+    let mut g = core.groups.lock().unwrap();
+    let super::core::Groups { map, frame, key } = &mut *g;
+    let mut offsets = Offsets::default();
+    key.clear();
+    key.push(l.id);
+    let bound = |i: usize, stage: usize| t.buffers[stage][i].as_ref().unwrap_or_else(|| panic!("не задан буфер {i} (этап {stage})"));
+    let texture = |s: &Slot| {
+        let own = match s.kind {
+            Kind::Texture(i) => t.textures[s.fragment as usize][i].as_ref(),
+            Kind::Fetch(i) => x.fetch[i].as_ref(),
+            _ => x.old,
+        };
+        own.unwrap_or_else(|| {
+            let b = core.blank.get().unwrap();
+            match s.entry.ty {
+                wgpu::BindingType::Texture { view_dimension: wgpu::TextureViewDimension::D3, .. } => &b[2],
+                wgpu::BindingType::Texture { view_dimension: wgpu::TextureViewDimension::D2Array, .. } => &b[1],
+                _ => &b[0],
+            }
+        })
+    };
+    let whole = |n: u64| std::num::NonZeroU64::new(n.next_multiple_of(16));
     for s in &l.slots {
-        let stage = s.fragment as usize;
-        res.push(match s.kind {
+        match s.kind {
             Kind::Buffer(i, uniform) => {
-                let b = t.buffers[stage][i].as_ref().unwrap_or_else(|| panic!("не задан буфер {i} (этап {stage})"));
-                let (buf, at, name, size) = match b {
-                    Bound::Buffer(b, at) => (b.buf.clone(), *at, b.id, None),
+                let (at, name, size) = match bound(i, s.fragment as usize) {
+                    Bound::Buffer(b, at) => (*at, b.id, None),
                     // Куски переиспользуются, но сам объект буфера один и тот же: его адрес и есть имя.
-                    Bound::Bytes(b, at, n) => (b.clone(), *at, chunk_id(b), std::num::NonZeroU64::new(n.next_multiple_of(16))),
+                    Bound::Bytes(b, at, n) => (*at, chunk_id(b), whole(*n)),
                 };
                 key.push(name);
-                if let Some(n) = uniform {
-                    offsets.push(at as u32);
-                    Res::Buf(buf, 0, Some(n))
+                if uniform.is_some() {
+                    offsets.push(at);
                 } else {
                     key.extend([at, size.map_or(0, |n| n.get())]);
-                    Res::Buf(buf, at, size)
                 }
             }
             Kind::Grid => {
-                let (b, at) = x.grid.clone().expect("размер сетки");
-                key.push(chunk_id(&b));
-                offsets.push(at as u32);
-                Res::Buf(b, 0, std::num::NonZeroU64::new(16))
+                let (b, at) = x.grid.as_ref().expect("размер сетки");
+                key.push(chunk_id(b));
+                offsets.push(*at);
             }
-            Kind::Texture(_) | Kind::Old(_) | Kind::Fetch(_) => {
-                let tex = match s.kind {
-                    Kind::Texture(i) => t.textures[stage][i].clone(),
-                    Kind::Fetch(i) => x.fetch[i].clone(),
-                    _ => x.old.cloned(),
-                };
-                let tex = tex.unwrap_or_else(|| blank(s));
-                let store = matches!(s.entry.ty, wgpu::BindingType::StorageTexture { .. });
-                key.push(tex.id);
-                Res::Tex(tex, store)
-            }
-        });
+            Kind::Texture(_) | Kind::Old(_) | Kind::Fetch(_) => key.push(texture(s).id),
+        }
     }
-    let mut g = core.groups.lock().unwrap();
-    let now = g.frame;
-    if let Some(v) = g.map.get_mut(&key[..]) {
+    let now = *frame;
+    if let Some(v) = map.get_mut(&key[..]) {
         v.1 = now;
         return (v.0.clone(), offsets);
     }
+    let buffer = |buffer, offset, size| wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer, offset, size });
     let entries: Vec<_> = l
         .slots
         .iter()
-        .zip(&res)
-        .map(|(s, r)| wgpu::BindGroupEntry {
+        .map(|s| wgpu::BindGroupEntry {
             binding: s.entry.binding,
-            resource: match r {
-                Res::Buf(b, offset, size) => wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: b, offset: *offset, size: *size }),
-                Res::Tex(t, true) => wgpu::BindingResource::TextureView(t.store.as_ref().expect("в текстуру нельзя писать")),
-                Res::Tex(t, false) => wgpu::BindingResource::TextureView(&t.view),
+            resource: match s.kind {
+                Kind::Buffer(i, uniform) => match (bound(i, s.fragment as usize), uniform) {
+                    (Bound::Buffer(b, _), Some(_)) => buffer(&b.buf, 0, uniform),
+                    (Bound::Bytes(b, ..), Some(_)) => buffer(b, 0, uniform),
+                    (Bound::Buffer(b, at), None) => buffer(&b.buf, *at, None),
+                    (Bound::Bytes(b, at, n), None) => buffer(b, *at, whole(*n)),
+                },
+                Kind::Grid => buffer(&x.grid.as_ref().expect("размер сетки").0, 0, std::num::NonZeroU64::new(16)),
+                _ => {
+                    let t = texture(s);
+                    let store = matches!(s.entry.ty, wgpu::BindingType::StorageTexture { .. });
+                    wgpu::BindingResource::TextureView(if store { t.store.as_ref().expect("в текстуру нельзя писать") } else { &t.view })
+                }
             },
         })
         .collect();
     let b = core.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &l.group, entries: &entries });
-    g.map.insert(key.into(), (b.clone(), now));
+    map.insert(key.as_slice().into(), (b.clone(), now));
     (b, offsets)
 }
 fn chunk_id(b: &wgpu::Buffer) -> u64 {
@@ -305,11 +340,11 @@ struct Part {
     color: MTLClearColor,
     depth: f64,
 }
-struct Draw {
+pub(super) struct Draw {
     pso: RenderPso,
     pipeline: wgpu::RenderPipeline,
     group: wgpu::BindGroup,
-    offsets: Vec<u32>,
+    offsets: Offsets,
     view: MTLViewport,
     scissor: Option<MTLScissorRect>,
     index: Option<(Buffer, wgpu::IndexFormat)>,
@@ -445,7 +480,7 @@ impl RenderEncoder<'_> {
     }
 
     pub fn endEncoding(&self) {
-        let draws = std::mem::take(&mut *self.draws.borrow_mut());
+        let mut draws = std::mem::take(&mut *self.draws.borrow_mut());
         self.cb.with(|e| {
             let mut i = 0;
             let mut first = true;
@@ -475,6 +510,8 @@ impl RenderEncoder<'_> {
                 (i, first) = (j, false);
             }
         });
+        draws.clear();
+        self.cb.core.draws.lock().unwrap().push(draws);
     }
     fn pass(&self, e: &mut wgpu::CommandEncoder, draws: &[Draw], late: bool, first: bool) {
         let keep = wgpu::StoreOp::Store;
@@ -494,7 +531,9 @@ impl RenderEncoder<'_> {
             depth_ops: Some(wgpu::Operations { load: if first && d.clear { wgpu::LoadOp::Clear(d.depth as f32) } else { wgpu::LoadOp::Load }, store: keep }),
             stencil_ops: None,
         });
-        let mut p = e.begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &colors, depth_stencil_attachment: depth, ..Default::default() });
+        let mark = self.cb.mark();
+        let timestamp_writes = mark.as_ref().map(|(query_set, first)| wgpu::RenderPassTimestampWrites { query_set, beginning_of_pass_write_index: *first, end_of_pass_write_index: Some(1) });
+        let mut p = e.begin_render_pass(&wgpu::RenderPassDescriptor { color_attachments: &colors, depth_stencil_attachment: depth, timestamp_writes, ..Default::default() });
         p.set_bind_group(1, &self.cb.core.samplers.1, &[]);
         let mut last: Option<&Draw> = None;
         for d in draws {
@@ -526,6 +565,19 @@ impl RenderEncoder<'_> {
     }
 }
 impl Core {
+    /// Метки времени только на границах проходов: так устроены видеокарты Apple.
+    fn pass_marks(&self) -> bool {
+        self.features.contains(wgpu::Features::TIMESTAMP_QUERY) && !self.features.contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS)
+    }
+    fn timer(&self) -> Timer {
+        let d = &self.device;
+        let buffer = |usage| d.create_buffer(&wgpu::BufferDescriptor { label: Some("время"), size: 16, usage, mapped_at_creation: false });
+        self.timers.lock().unwrap().pop().unwrap_or_else(|| Timer {
+            set: d.create_query_set(&wgpu::QuerySetDescriptor { label: Some("время"), ty: wgpu::QueryType::Timestamp, count: 2 }),
+            resolve: buffer(wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC),
+            read: buffer(wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ),
+        })
+    }
     /// Место под снимок вложения такого же размера.
     fn copy_of(self: &Arc<Self>, t: &Texture) -> Texture {
         let (f, w, h) = (t.tex.format(), t.tex.width(), t.tex.height());
@@ -553,7 +605,7 @@ impl Core {
 }
 
 enum Op {
-    Run { pso: ComputePso, group: wgpu::BindGroup, offsets: Vec<u32>, count: [u32; 3] },
+    Run { pso: ComputePso, group: wgpu::BindGroup, offsets: Offsets, count: [u32; 3] },
     Copy(Texture, Texture, Vec<[u32; 4]>),
 }
 pub struct ComputeEncoder<'a> {
@@ -626,7 +678,9 @@ impl ComputeEncoder<'_> {
                     i += 1;
                     continue;
                 }
-                let mut p = e.begin_compute_pass(&Default::default());
+                let mark = self.cb.mark();
+                let timestamp_writes = mark.as_ref().map(|(query_set, first)| wgpu::ComputePassTimestampWrites { query_set, beginning_of_pass_write_index: *first, end_of_pass_write_index: Some(1) });
+                let mut p = e.begin_compute_pass(&wgpu::ComputePassDescriptor { label: None, timestamp_writes });
                 p.set_bind_group(1, &self.cb.core.samplers.1, &[]);
                 while let Some(Op::Run { pso, group, offsets, count }) = ops.get(i) {
                     p.set_pipeline(&pso.pipeline);

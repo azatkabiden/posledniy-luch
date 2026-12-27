@@ -27,6 +27,11 @@ fn main() {
     println!("Fx::new {:.0} мс", t1.elapsed().as_secs_f64() * 1e3);
     fx.quality = quality;
     fx.level(&events::level(&world));
+    // В игре рельеф отдаёт рендер.
+    let hz = &world.sun_horizon;
+    let half: Vec<u8> = hz.data.iter().flat_map(|v| core3d::mesh::f16(*v).to_le_bytes()).collect();
+    let horizon = gpu.texture_from(MTLPixelFormat::R16Float, hz.w, hz.h, 2, &half, false);
+    fx.over(&world).ground(&stage.height, &horizon);
     fx.parts = value("--parts=").map_or(!0, |v| v.parse().unwrap());
     if flag("--atlas") {
         for (i, t) in fx.atlas().into_iter().enumerate() {
@@ -73,7 +78,7 @@ fn main() {
             let fb = ring.write(index as usize, &[frame]).clone();
             let cb = gpu.queue.commandBuffer().unwrap();
             let c0 = std::time::Instant::now();
-            fx.compute(&cb, &s, &frame, &fb);
+            fx.over(&world).compute(&cb, &s, &frame, &fb);
             cpu.push(c0.elapsed().as_secs_f64() * 1e3);
             if flag("--bench") {
                 g_compute.push(scene::finish_ms(&cb));
@@ -87,13 +92,13 @@ fn main() {
                 // Видеокарту делят другие программы: один и тот же кадр рисуем несколько раз и берём лучший.
                 let (mut without, mut with) = (f64::MAX, f64::MAX);
                 for _ in 0..6 {
-                    without = without.min(stage.render(&gpu, &s, &fb, &mut fx, false));
-                    with = with.min(stage.render(&gpu, &s, &fb, &mut fx, true));
+                    without = without.min(stage.render(&gpu, &s, &fb, &mut fx.over(&world), false));
+                    with = with.min(stage.render(&gpu, &s, &fb, &mut fx.over(&world), true));
                 }
                 g_without.push(without);
                 g_with.push(with);
             } else if shot.is_some() || in_strip {
-                stage.render(&gpu, &s, &fb, &mut fx, true);
+                stage.render(&gpu, &s, &fb, &mut fx.over(&world), true);
                 let px = stage.finish(&gpu, &fb);
                 let file = if in_strip { format!("shots/fx/strip/{name}-{:02}.png", ((t - shots[0]) * 30.0).round()) } else { format!("shots/fx/{name}-{}.png", shot.unwrap()) };
                 core3d::image::save_rgba8(&file, SIZE.x, SIZE.y, &px).unwrap();

@@ -67,10 +67,12 @@ impl Gpu {
         self.compute_with(&self.function(lib, name))
     }
     pub fn compute_with(&self, f: &Function) -> ComputePso {
+        crate::built();
         self.device.newComputePipelineStateWithFunction_error(f).unwrap_or_else(|e| panic!("{}: {}", f.name(), e.localizedDescription()))
     }
 
     pub fn render_pipeline(&self, d: &MTLRenderPipelineDescriptor) -> RenderPso {
+        crate::built();
         self.device
             .newRenderPipelineStateWithDescriptor_error(d)
             .unwrap_or_else(|e| panic!("конвейер {:?}: {}", d.label(), e.localizedDescription()))

@@ -19,6 +19,15 @@ pub use uniforms::*;
 /// Сколько кадров может быть в полёте. Динамические буферы держат столько копий.
 pub const FRAMES_IN_FLIGHT: usize = 3;
 
+/// Сколько конвейеров собрано за жизнь процесса. После загрузки число расти не должно: сборка на ходу это рывок.
+pub fn pipelines_built() -> u64 {
+    BUILT.load(std::sync::atomic::Ordering::Relaxed)
+}
+static BUILT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+fn built() {
+    BUILT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Общий заголовок всех шейдеров: структуры, шум, небо, дымка, тонмаппинг.
 pub const COMMON_METAL: &str = include_str!("../shaders/common.metal");
 
@@ -41,6 +50,8 @@ impl Ring {
 pub trait SceneEffects {
     /// Всё живое в уровне. Вызывается перед `compute` каждый кадр.
     fn actors(&mut self, _: &core3d::actors::Actors) {}
+    /// Текстуры уровня: высота снега (R32) и тангенс горизонта солнца (R16F). Вызывается перед `compute` каждый кадр.
+    fn ground(&mut self, _height: &Texture, _horizon: &Texture) {}
     /// До основного прохода: симуляция частиц, обновление следа. Энкодеры создаёт сам.
     fn compute(&mut self, cb: &CommandBuffer, state: &core3d::frame::FrameState, frame: &Frame, frame_buffer: &Buffer);
     /// Внутри основного прохода, после всей непрозрачной геометрии и неба.

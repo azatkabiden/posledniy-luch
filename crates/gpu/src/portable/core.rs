@@ -1,5 +1,5 @@
 //! Устройство, буферы, текстуры.
-use super::{CommandBuffer, ComputePso, DepthState, Function, Library, RenderPso, Retained, bind, blit::Blitter, desc::*, format::*, pipeline::Shaders};
+use super::{CommandBuffer, ComputePso, DepthState, Function, Library, RenderPso, Retained, bind, blit::Blitter, desc::*, encoder::{Chunk, Draw}, format::*, pipeline::Shaders};
 use crate::COMMON_METAL;
 use std::{
     collections::HashMap,
@@ -22,6 +22,18 @@ static PACKED: OnceLock<bool> = OnceLock::new();
 pub(super) fn packed_hdr() -> bool {
     *PACKED.get().unwrap_or(&false)
 }
+static SMALL: OnceLock<Small> = OnceLock::new();
+/// Экономичные форматы, которые есть не у всех видеокарт. Без них картинка та же, а памяти уходит вдвое больше.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Small {
+    /// Шейдер пишет в RGB10A2.
+    pub packed: bool,
+    /// 16-битные целые доли.
+    pub norm: bool,
+}
+pub(super) fn small() -> Small {
+    SMALL.get().copied().unwrap_or_default()
+}
 static NEXT: AtomicU64 = AtomicU64::new(1);
 pub(super) fn id() -> u64 {
     NEXT.fetch_add(1, Relaxed)
@@ -32,6 +44,8 @@ pub(super) fn id() -> u64 {
 pub(super) struct Groups {
     pub map: HashMap<Box<[u64]>, (wgpu::BindGroup, u64)>,
     pub frame: u64,
+    /// Черновик имени группы.
+    pub key: Vec<u64>,
 }
 
 pub struct Core {
@@ -45,7 +59,9 @@ pub struct Core {
     pub(super) blit: Blitter,
     pub(super) groups: Mutex<Groups>,
     /// Куски для мелких данных кадра.
-    pub(super) chunks: Mutex<Vec<wgpu::Buffer>>,
+    pub(super) chunks: Mutex<Vec<Chunk>>,
+    /// Списки вызовов прошлых проходов: память под них уже есть.
+    pub(super) draws: Mutex<Vec<Vec<Draw>>>,
     pub(super) timers: Mutex<Vec<Timer>>,
     /// Снимки вложений для шейдеров, которые их читают.
     pub(super) copies: Mutex<HashMap<(wgpu::TextureFormat, u32, u32), Texture>>,
@@ -127,7 +143,17 @@ impl Gpu {
         let instance = wgpu::Instance::new(d);
         let adapter = adapter(&instance);
         let like = Ft::RG11B10UFLOAT_RENDERABLE | Ft::DEPTH_CLIP_CONTROL | Ft::TIMESTAMP_QUERY | Ft::TIMESTAMP_QUERY_INSIDE_ENCODERS;
-        let features = NEEDED | (adapter.features() & like);
+        let mut features = NEEDED | (adapter.features() & like);
+        let can = |f, usage| {
+            let has = adapter.get_texture_format_features(f);
+            has.allowed_usages.contains(usage) && has.flags.contains(wgpu::TextureFormatFeatureFlags::FILTERABLE)
+        };
+        let own = Ft::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES;
+        let read = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC;
+        let packed = adapter.features().contains(own) && can(wgpu::TextureFormat::Rgb10a2Unorm, read | wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT);
+        let norm = adapter.features().contains(Ft::TEXTURE_FORMAT_16BIT_NORM) && can(wgpu::TextureFormat::R16Unorm, read);
+        features.set(own, packed);
+        features.set(Ft::TEXTURE_FORMAT_16BIT_NORM, norm);
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("Последний луч"),
             required_features: features,
@@ -142,6 +168,7 @@ impl Gpu {
                 fail(&format!("Видеокарта перестала отвечать. Обновите её драйвер и запустите игру снова.\n{text}"));
             }
         });
+        let _ = SMALL.set(Small { packed, norm });
         let _ = PACKED.set(features.contains(Ft::RG11B10UFLOAT_RENDERABLE));
         let core = Arc::new(Core {
             samplers: bind::samplers(&device),
@@ -149,6 +176,7 @@ impl Gpu {
             blit: Blitter::new(&device),
             groups: Default::default(),
             chunks: Default::default(),
+            draws: Default::default(),
             timers: Default::default(),
             copies: Default::default(),
             blank: OnceLock::new(),
@@ -361,6 +389,8 @@ pub struct TextureObj {
     pub(super) view: wgpu::TextureView,
     /// Для записи из шейдера: только нулевой мип.
     pub(super) store: Option<wgpu::TextureView>,
+    /// Слои нулевого мипа как цели рендера: каждый кадр они одни и те же.
+    targets: Box<[OnceLock<wgpu::TextureView>]>,
     format: MTLPixelFormat,
 }
 impl TextureObj {
@@ -372,17 +402,21 @@ impl TextureObj {
         };
         let view = tex.create_view(&wgpu::TextureViewDescriptor { dimension: Some(dim), ..Default::default() });
         let store = tex.usage().contains(wgpu::TextureUsages::STORAGE_BINDING).then(|| tex.create_view(&wgpu::TextureViewDescriptor { dimension: Some(dim), mip_level_count: Some(1), ..Default::default() }));
-        Self { core, id: id(), tex, view, store, format }
+        let layers = if kind == MTLTextureType::Type3D { 0 } else { tex.depth_or_array_layers() };
+        Self { core, id: id(), tex, view, store, targets: (0..layers).map(|_| OnceLock::new()).collect(), format }
     }
     /// Один слой нулевого мипа как цель рендера.
     pub(super) fn target(&self, slice: usize) -> wgpu::TextureView {
-        self.tex.create_view(&wgpu::TextureViewDescriptor {
-            dimension: Some(wgpu::TextureViewDimension::D2),
-            base_array_layer: slice as u32,
-            array_layer_count: Some(1),
-            mip_level_count: Some(1),
-            ..Default::default()
-        })
+        let make = || {
+            self.tex.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2),
+                base_array_layer: slice as u32,
+                array_layer_count: Some(1),
+                mip_level_count: Some(1),
+                ..Default::default()
+            })
+        };
+        self.targets[slice].get_or_init(make).clone()
     }
     pub fn width(&self) -> usize {
         self.tex.width() as usize
@@ -399,7 +433,7 @@ impl TextureObj {
     pub(super) fn put(&self, r: MTLRegion, level: usize, texel: usize, data: &[u8]) {
         let (w, h) = (r.size.width, r.size.height);
         let wide: Vec<u8>;
-        let (texel, data) = if self.format == MTLPixelFormat::R16Unorm {
+        let (texel, data) = if self.format == MTLPixelFormat::R16Unorm && self.tex.format() == wgpu::TextureFormat::R32Float {
             wide = data.as_chunks::<2>().0.iter().flat_map(|b| (u16::from_le_bytes(*b) as f32 / 65535.0).to_le_bytes()).collect();
             (4, &wide[..])
         } else {

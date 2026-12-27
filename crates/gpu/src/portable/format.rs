@@ -25,6 +25,8 @@ impl MTLPixelFormat {
     /// поэтому берётся ближайший, который умеет всегда. Те же форматы вписаны в шейдеры: tools/shaders.py.
     pub(super) fn wgpu(self, write: bool) -> F {
         match (self, write) {
+            (Self::RGB10A2Unorm, true) if core::small().packed => F::Rgb10a2Unorm,
+            (Self::R16Unorm, false) if core::small().norm => F::R16Unorm,
             (Self::RGB10A2Unorm | Self::RG11B10Float | Self::R16Float | Self::RGBA16Float, true) => F::Rgba16Float,
             (Self::R8Unorm | Self::RGBA8Unorm, true) => F::Rgba8Unorm,
             (Self::RG32Float, _) => F::Rg32Float,
@@ -34,7 +36,7 @@ impl MTLPixelFormat {
             (Self::RGBA8Unorm, false) => F::Rgba8Unorm,
             (Self::RGB10A2Unorm, false) => F::Rgb10a2Unorm,
             (Self::R16Float, false) => F::R16Float,
-            // 16-битные целые доли есть не на всех видеокартах: такие карты хранятся в R32Float.
+            // 16-битные целые доли есть не на всех видеокартах: без них карты хранятся в R32Float.
             (Self::R16Unorm | Self::R32Float, _) => F::R32Float,
             (Self::RG16Float, _) => F::Rg16Float,
             (Self::BGRA8Unorm, _) => F::Bgra8Unorm,

@@ -16,7 +16,8 @@ pub enum Mode {
     /// `ui`: со всей игрой вокруг, с надписями, погоней и её камерой.
     Film { dir: PathBuf, from: At, to: At, fps: f32, ui: bool },
     /// `all`: по очереди все уровни, `seconds` на каждый.
-    Bench { seconds: f32, all: bool },
+    /// `check`: то же короче и с кодом ошибки, если нарушены пределы памяти и выделений.
+    Bench { seconds: f32, all: bool, check: bool },
     Icon { out: PathBuf },
     Help,
 }
@@ -55,6 +56,7 @@ pub const HELP: &str = "\
   --film папка --from 0.2 --to 0.25 --fps 30    последовательность кадров
   --bench 30                            замер по всей трассе, 30 секунд рендера
   --bench all                           таблица по всем уровням
+  --bench check                         минутная проверка: нет выделений и рывков сборки, память в пределе
 
 Уровень и герой (и для игры, и для проверки): --level 1..5|free, --rider board|ski.
 Для всех трёх: --size 1920x1080, --quality quiet|balanced|beautiful.
@@ -139,8 +141,9 @@ impl Args {
                 "--film" => a.mode = Mode::Film { dir: v()?.into(), from, to, fps, ui: false },
                 "--bench" => {
                     a.mode = match v()?.as_str() {
-                        "all" => Mode::Bench { seconds: 12.0, all: true },
-                        s => Mode::Bench { seconds: number(s)?.clamp(1.0, 3600.0), all: false },
+                        "all" => Mode::Bench { seconds: 12.0, all: true, check: false },
+                        "check" => Mode::Bench { seconds: 3.0, all: true, check: true },
+                        s => Mode::Bench { seconds: number(s)?.clamp(1.0, 3600.0), all: false, check: false },
                     }
                 }
                 "--level" => a.level = Some(level(&v()?)?),
@@ -205,8 +208,9 @@ mod tests {
         assert_eq!(p("--at 42 --shot a.png").unwrap().mode, Mode::Shot { out: "a.png".into(), at: At::Seconds(42.0), ui: None });
         assert_eq!(p("--shot a.png --at 0.8s").unwrap().mode, Mode::Shot { out: "a.png".into(), at: At::Seconds(0.8), ui: None });
         assert_eq!(p("--fps 60 --from 10s --film d --to 0.3").unwrap().mode, Mode::Film { dir: "d".into(), from: At::Seconds(10.0), to: At::Progress(0.3), fps: 60.0, ui: false });
-        assert_eq!(p("--bench 30").unwrap().mode, Mode::Bench { seconds: 30.0, all: false });
-        assert!(matches!(p("--bench all").unwrap().mode, Mode::Bench { all: true, .. }));
+        assert_eq!(p("--bench 30").unwrap().mode, Mode::Bench { seconds: 30.0, all: false, check: false });
+        assert!(matches!(p("--bench all").unwrap().mode, Mode::Bench { all: true, check: false, .. }));
+        assert!(matches!(p("--bench check").unwrap().mode, Mode::Bench { all: true, check: true, .. }));
         let a = p("--shot a.png --level 3 --rider ski").unwrap();
         assert_eq!((a.level, a.rider), (Some(LevelId::Avalanche), Some(Character::Skier)));
         assert_eq!(p("--level free").unwrap().level, Some(LevelId::Free));
