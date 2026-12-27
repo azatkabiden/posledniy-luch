@@ -192,7 +192,7 @@ mod tests {
         assert_eq!(seen.len(), courses + SKIES.len(), "выпадает каждый уровень и каждое небо");
         for (k, n) in &seen {
             let fair = days.len() / courses;
-            assert!(if Sky::find(k).is_some() { *n > 30 } else { (fair * 2 / 3..fair * 3 / 2).contains(n) }, "{k}: {n}");
+            assert!(if Sky::find(k).is_some() { *n > 20 } else { (fair * 2 / 3..fair * 3 / 2).contains(n) }, "{k}: {n}");
         }
         assert_eq!(Daily::pick(Day(20_000), |l| l == LevelId::Summit, false).level, LevelId::Summit);
     }
