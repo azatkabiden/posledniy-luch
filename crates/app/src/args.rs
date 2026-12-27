@@ -363,7 +363,7 @@ mod tests {
 
     #[test]
     fn mistakes_are_explained() {
-        for bad in ["--shot", "--size 10", "--size axb", "--size 0x0", "--at -1", "--wat", "--at x", "--ui x", "--tod nan", "--level 0", "--level 7", "--rider cat", "--outfit tuxedo", "--weather rain", "--weather snow:x", "--aurora", "--mode race", "--say x", "--captions few", "--bench x", "--lang de", "--day 2026-02-30"] {
+        for bad in ["--shot", "--size 10", "--size axb", "--size 0x0", "--at -1", "--wat", "--at x", "--ui x", "--tod nan", "--level 0", "--level 99", "--rider cat", "--outfit tuxedo", "--weather rain", "--weather snow:x", "--aurora", "--mode race", "--say x", "--captions few", "--bench x", "--lang de", "--day 2026-02-30"] {
             assert!(p(bad).is_err(), "{bad}");
         }
         assert!(p("-psn_0_12345").is_ok());

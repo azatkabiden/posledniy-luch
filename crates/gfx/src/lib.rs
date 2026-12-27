@@ -795,7 +795,7 @@ impl Renderer {
     /// Небо и воздух этого кадра с учётом погоды. В ясный вечер это ровно `Atmosphere::at`.
     fn weather(&self, lv: &LevelScene, state: &FrameState) -> Sky {
         use core3d::atmosphere::{Air, moon, smooth};
-        let c = &self.ride.conditions;
+        let c = &self.ride.now(state.storm);
         let clouds = if lv.bank.y > 0.0 { c.amount(Weather::Clouds) } else { 0.0 };
         let (y, deep) = (state.camera.eye.y - lv.bank.x, lv.bank.y);
         let edge = deep * 0.34;

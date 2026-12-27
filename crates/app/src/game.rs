@@ -534,7 +534,8 @@ impl Game {
         });
         let progress = st.sim.progress(world);
         s.tod = self.ride.tod(s.tod, progress);
-        s.wind += s.wind.with_y(0.0).normalize_or(glam::Vec3::X) * gale(&self.ride.conditions, s.time, self.still);
+        s.storm = self.ride.storm(progress);
+        s.wind += s.wind.with_y(0.0).normalize_or(glam::Vec3::X) * gale(&self.ride.now(s.storm), s.time, self.still);
         let grind = moves::grind(&st.sim);
         let (facts, trick) = st.moves.update(&st.sim, grind.as_ref(), progress, dt);
         self.cost.time(Part::Quest, || st.quest.update(&st.level, &s, &facts, dt));

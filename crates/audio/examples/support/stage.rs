@@ -123,6 +123,7 @@ pub fn frame(m: &Moment, t: f32, dt: f32, x: f32, z: f32, tod: f32) -> FrameStat
         },
         tumbling: m.tumbling,
         wind: Vec3::new(1.5, 0.0, -1.0),
+        storm: 0.0,
     }
 }
 

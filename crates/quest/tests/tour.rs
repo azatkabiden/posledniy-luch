@@ -1,7 +1,7 @@
 //! Весь сюжет автопилотом, за каждого героя: доезжает, не врезается в технику, а камера не теряет его за хвоей.
 use core3d::frame::FrameState;
 use core3d::glam::{Vec2, Vec3};
-use core3d::level::{Character, Level, LevelId, STORY, StageProp};
+use core3d::level::{Character, Level, LEVELS, LevelId, StageProp};
 use core3d::rig::Bone;
 use core3d::scene::World;
 use quest::{Order, Quest, RideFacts};
@@ -112,7 +112,8 @@ fn trip(l: &Level, who: Character, cruise: f32, sweep: f32) -> Trip {
 fn tour(who: Character) {
     let mut bad = vec![];
     let (mut falls, mut caught, mut lost) = (0, 0, 0.0);
-    for id in STORY.into_iter().filter(|_| std::env::var("LEVEL").is_err()).chain(std::env::var("LEVEL").ok().map(|v| STORY[v.parse::<usize>().unwrap() - 1])) {
+    // LEVEL=pass или имя любой другой трассы: только она.
+    for id in LEVELS.iter().filter(|l| l.course && std::env::var("LEVEL").map_or(true, |v| v == l.key)).map(|l| l.id) {
         let l = world::load_level(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../cache"), id);
         for cruise in [15.5, 12.0] {
             let t = trip(&l, who, cruise, 6.0);

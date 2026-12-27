@@ -218,7 +218,7 @@ impl Tracker {
         let roll = ok(right.y, -1.0, 1.0);
         c.lean = ok(-roll * 2.5, -1.0, 1.0);
         // Метель гудит отдельно и низко, поэтому её ветер не разгоняет свист встречного потока.
-        let storm = self.ride.conditions.amount(Weather::Storm);
+        let storm = self.ride.now(fs.storm).amount(Weather::Storm);
         c.storm = if storm > 0.0 { storm * (0.35 + 0.65 * core3d::atmosphere::gust(fs.time, false)) } else { 0.0 };
         let wind = if storm > 0.0 { fs.wind.clamp_length_max(5.0) } else { fs.wind };
         let flow = wind - fs.velocity;

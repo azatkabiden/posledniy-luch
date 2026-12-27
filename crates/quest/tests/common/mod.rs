@@ -124,6 +124,7 @@ pub fn frame(w: &World, p: Vec3, v: Vec3, dt: f32, cut: bool) -> FrameState {
         contact: BoardContact { grounded: p.y - w.height(p.x, p.z) < 0.2, speed: v.length(), ..Default::default() },
         tumbling: false,
         wind: Vec3::ZERO,
+        storm: 0.0,
     }
 }
 

@@ -95,7 +95,7 @@ fn records_are_per_hero_and_zen_only_opens_the_way() {
     // Пройден дальний уровень: всё до него открыто, даже если строки о нём пропали.
     let mut b = Progress::default();
     b.record(&mut report(LevelId::Avalanche, board, Mode::Usual, 90.0, 5));
-    assert!(b.is_open(LevelId::BearForest) && b.current() == LevelId::Sawmill && !b.is_open(LevelId::Village));
+    assert!(b.is_open(LevelId::BearForest) && b.current() == LevelId::Pass && !b.is_open(LevelId::Village));
 }
 
 /// Файл первой версии, какой лежит у игроков: общий рекорд цел, а «Продолжить» ведёт туда, где до целей ближе всего.
@@ -103,7 +103,7 @@ fn records_are_per_hero_and_zen_only_opens_the_way() {
 fn finished_story_leads_to_what_is_left() {
     let p = path("left");
     std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-    let text = "luch-progress 1\ncharacter skier\nsummit time=137.330 lights=4 goals=6\nglacier time=141.000 lights=5 goals=1\nbear-forest time=117.843 lights=8 goals=0\navalanche time=97.690 lights=6 goals=2\n\
+    let text = "luch-progress 1\ncharacter skier\nsummit time=137.330 lights=4 goals=6\nglacier time=141.000 lights=5 goals=1\nbear-forest time=117.843 lights=8 goals=0\navalanche time=97.690 lights=6 goals=2\npass time=126.400 lights=9 goals=1\n\
                 sawmill time=130.365 lights=14 goals=3\nvillage time=114.319 lights=8 goals=4\n";
     std::fs::write(&p, text).unwrap();
     let mut a = Progress::load(&p);
@@ -163,6 +163,12 @@ fn a_level_in_the_middle_locks_nobody() {
     // История пройдена до того, как появился ледник: зовём на него.
     [LevelId::Avalanche, LevelId::Sawmill, LevelId::Village].iter().for_each(|l| _ = old.record(&mut report(*l, Character::Skier, Mode::Usual, 90.0, 5)));
     assert_eq!(old.current(), LevelId::Glacier);
+    // С перевалом так же: лесопилку лавина открывает сама, а перевал ждёт своей очереди.
+    old.record(&mut report(LevelId::Glacier, Character::Skier, Mode::Usual, 90.0, 5));
+    assert!(old.current() == LevelId::Pass && old.is_open(LevelId::Pass) && !old.best(LevelId::Pass).done);
+    let mut old = Progress::default();
+    [LevelId::Summit, LevelId::Glacier, LevelId::BearForest, LevelId::Avalanche].iter().for_each(|l| _ = old.record(&mut report(*l, Character::Skier, Mode::Usual, 90.0, 5)));
+    assert!(old.is_open(LevelId::Pass) && old.is_open(LevelId::Sawmill) && !old.is_open(LevelId::Village));
 }
 
 /// Наряды считаются по тому, что уже найдено: старый файл открывает их сразу, без отдельной записи.
