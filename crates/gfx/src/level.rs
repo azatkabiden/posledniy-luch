@@ -14,6 +14,7 @@ use core3d::{
 };
 use glam::{Mat4, Vec2, Vec3, Vec4, vec2, vec4};
 use gpu::{mtl::*, *};
+use rayon::prelude::*;
 use std::sync::Arc;
 
 /// Модели в общем буфере: какая группа чему соответствует. Одинаковы для всех уровней.
@@ -210,9 +211,10 @@ fn cloud_sea(w: &World, id: LevelId) -> Vec4 {
 fn rails(gpu: &Gpu, kit: &Kit, w: &World, data: &LevelData) -> Rails {
     let (mut vs, mut ix, mut inst, mut list): (Vec<Vertex>, Vec<u32>, Vec<GpuInst>, Vec<_>) = Default::default();
     let mut arcs = vec![];
-    for r in &data.rails {
-        let Some(make) = kit.rail else { break };
-        let m = make(r);
+    let Some(make) = kit.rail else { return Rails { vertices: gpu.buffer(&vs), indices: gpu.buffer(&ix), inst: gpu.buffer(&inst), list, arcs } };
+    // Меши перил это почти вся сборка уровня, а друг от друга они не зависят.
+    let made: Vec<MeshData> = data.rails.par_iter().map(make).collect();
+    for (r, m) in data.rails.iter().zip(made) {
         if m.indices.is_empty() {
             continue;
         }

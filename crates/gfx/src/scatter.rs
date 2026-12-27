@@ -299,10 +299,11 @@ pub fn halos(w: &World) -> Vec<GpuPoint> {
 /// Первый список для лампочек, второй для ореолов.
 pub fn festive(w: &World) -> [Vec<GpuPoint>; 2] {
     let (mut bulbs, mut halos) = (vec![], vec![]);
-    let homes = || w.props.iter().filter(|p| matches!(p.kind, PropKind::CabinSmall | PropKind::CabinLarge | PropKind::Chapel));
+    // Домов десятки, а предметов тысячи: перебирать их все у каждой ели дольше, чем собрать остальной уровень.
+    let homes: Vec<Vec3> = w.props.iter().filter(|p| matches!(p.kind, PropKind::CabinSmall | PropKind::CabinLarge | PropKind::Chapel)).map(|p| p.pos).collect();
     // Из елей у домов берутся те, что ближе к пути: их и увидят. Наряженные не стоят вплотную друг к другу.
     let aside = |p: Vec3| w.route.iter().map(|r| r.xz().distance(p.xz())).fold(f32::MAX, f32::min);
-    let by_home = |p: Vec3| homes().any(|h| h.pos.distance(p) < 34.0);
+    let by_home = |p: Vec3| homes.iter().any(|h| h.distance(p) < 34.0);
     let mut near: Vec<(f32, &TreeInstance)> = w.trees.iter().filter(|t| (4.0..15.0).contains(&t.height) && by_home(t.pos)).map(|t| (aside(t.pos), t)).collect();
     near.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
     let mut lit: Vec<&TreeInstance> = Vec::with_capacity(TREES_LIT);
