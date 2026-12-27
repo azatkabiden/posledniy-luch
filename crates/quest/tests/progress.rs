@@ -1,4 +1,4 @@
-//! Файл прогресса: запись, чтение, порча.
+//! The progress file: writing, reading, damage.
 use core3d::daily::{Daily, Day};
 use core3d::level::{Character, LevelId, STORY};
 use core3d::outfits::{Need, OUTFITS};
@@ -25,7 +25,7 @@ fn survives_round_trip_and_garbage() {
     assert_eq!(Progress::load(&p), a);
     assert!(!p.with_extension("tmp").exists());
 
-    // Испорченная строка не стирает остальное, мусор вместо файла даёт чистый лист.
+    // A damaged line does not erase the rest, and garbage in place of the file gives a clean sheet.
     std::fs::write(&p, "summit time=nan lights=999 goals=x\n\u{0}\u{1}\navalanche time=80 lights=4 goals=1\nbear-fo").unwrap();
     let b = Progress::load(&p);
     assert!(b.is_open(LevelId::Sawmill) && !b.is_open(LevelId::Village));
@@ -58,7 +58,7 @@ fn old_file_loses_nothing() {
 fn unknown_keys_survive() {
     let p = path("new");
     std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-    // Файл из будущего: чужая версия, уровень, поле, герой и целая строка.
+    // A file from the future: a foreign version, level, field, rider and a whole line.
     let text = "luch-progress 7\ncharacter skier\nsummit time=80.000 lights=4 goals=1 medal=gold\nrecord summit skier time=80.000 lights=4 wind=3\nfind thermos\nfind red-kite\noutfit skier yellow-parka\n\
                 moonwalk time=50.000 lights=1 goals=0\nrecord moonwalk skier time=50.000 lights=1\noutfit sledger blue\nghost summit 1,2,3\n";
     std::fs::write(&p, text).unwrap();
@@ -85,20 +85,22 @@ fn records_are_per_hero_and_zen_only_opens_the_way() {
     assert!(!a.record(&mut report(LevelId::Summit, board, Mode::Zen, 10.0, 12)));
     assert!(a.is_open(LevelId::BearForest) && a.best(LevelId::Summit).time.is_none() && a.best(LevelId::Summit).lights == 0);
     assert!(a.record(&mut report(LevelId::Summit, board, Mode::Usual, 90.0, 5)));
-    // Лыжник здесь впервые: сравнивать не с чем, кроме общего лучшего. Дальше у него свой счёт.
+    // The skier is here for the first time: there is nothing to compare with but the shared best. After that
+    // they have a tally of their own.
     let mut slow = report(LevelId::Summit, ski, Mode::Usual, 95.0, 7);
     assert!(!a.record(&mut slow) && slow.best_time == Some(90.0) && slow.pace == Some(5.0));
     assert_eq!(a.record_of(LevelId::Summit, board), Record { time: Some(90.0), lights: 5, ..Default::default() });
     assert_eq!(a.record_of(LevelId::Summit, ski), Record { time: Some(95.0), lights: 7, ..Default::default() });
     let mut own = report(LevelId::Summit, ski, Mode::Usual, 93.0, 1);
     assert!(a.record(&mut own) && own.best_time == Some(93.0) && own.pace == Some(-2.0) && a.best(LevelId::Summit).time == Some(90.0));
-    // Пройден дальний уровень: всё до него открыто, даже если строки о нём пропали.
+    // A later level is finished: everything before it is open, even if the lines about it are gone.
     let mut b = Progress::default();
     b.record(&mut report(LevelId::Avalanche, board, Mode::Usual, 90.0, 5));
     assert!(b.is_open(LevelId::BearForest) && b.current() == LevelId::Pass && !b.is_open(LevelId::Village));
 }
 
-/// Файл первой версии, какой лежит у игроков: общий рекорд цел, а «Продолжить» ведёт туда, где до целей ближе всего.
+/// A first-version file as players have it: the shared record is intact, and "Continue" leads to where the
+/// goals are closest.
 #[test]
 fn finished_story_leads_to_what_is_left() {
     let p = path("left");
@@ -107,20 +109,20 @@ fn finished_story_leads_to_what_is_left() {
                 sawmill time=130.365 lights=14 goals=3\nvillage time=114.319 lights=8 goals=4\n";
     std::fs::write(&p, text).unwrap();
     let mut a = Progress::load(&p);
-    assert_eq!(a.current(), LevelId::Torchlight, "спуск с факелами появился позже и зовёт первым");
+    assert_eq!(a.current(), LevelId::Torchlight, "the torchlight descent appeared later and invites first");
     assert_eq!(a.rival(LevelId::Village, Character::Snowboarder), Some(114.319));
     a.save(&p).unwrap();
     assert_eq!(std::fs::read_to_string(&p).unwrap(), text.replace("progress 1", "progress 2"));
     a.record(&mut report(LevelId::Torchlight, Character::Skier, Mode::Usual, 150.0, 0));
-    assert_eq!(a.current(), LevelId::Sawmill, "осталась одна цель");
+    assert_eq!(a.current(), LevelId::Sawmill, "one goal is left");
 
     let all = |level: LevelId| {
         let mut r = report(level, Character::Skier, Mode::Usual, 200.0, 1);
         level.info().goals.iter().for_each(|g| r.goals.push(quest::Aim { goal: *g, have: 1.0, of: 1.0, done: true }));
         r
     };
-    STORY.iter().for_each(|l| assert!(!a.record(&mut all(*l)), "старый общий рекорд лучше"));
-    assert_eq!(a.current(), LevelId::Summit, "цели сделаны, журнал ещё пуст");
+    STORY.iter().for_each(|l| assert!(!a.record(&mut all(*l)), "the old shared record is better"));
+    assert_eq!(a.current(), LevelId::Summit, "the goals are done, the journal is still empty");
     ENTRIES.iter().filter(|e| e.level() == Some(LevelId::Summit)).for_each(|e| assert!(a.find(e.key)));
     assert_eq!(a.current(), LevelId::Glacier);
     ENTRIES.iter().for_each(|e| _ = a.find(e.key));
@@ -144,12 +146,13 @@ fn free_ride_keeps_its_own_records() {
     assert!(std::fs::read_to_string(&p).unwrap().contains("record free skier time=300.000 lights=0 air=2.00 rail=24.00 combo=4\n"));
     let b = Progress::load(&p);
     assert!(b == a && b.record_of(LevelId::Free, Character::Snowboarder) == Record::default());
-    // Дзен рекордов не пишет.
+    // Zen writes no records.
     assert!(!a.record(&mut Report { mode: Mode::Zen, ..ride(10.0, 9.0, 9.0, 9) }) && a == b);
     std::fs::remove_dir_all(p.parent().unwrap()).unwrap();
 }
 
-/// Ледник вставлен посреди истории: старые сохранения едут дальше как ехали, а новичку он предложен по порядку.
+/// The glacier was inserted in the middle of the story: old saves go on as before, and a newcomer is offered
+/// it in order.
 #[test]
 fn a_level_in_the_middle_locks_nobody() {
     let mut a = Progress::default();
@@ -157,17 +160,17 @@ fn a_level_in_the_middle_locks_nobody() {
     assert!(a.is_open(LevelId::Glacier) && a.is_open(LevelId::BearForest) && a.current() == LevelId::Glacier);
     a.record(&mut report(LevelId::Glacier, Character::Snowboarder, Mode::Usual, 120.0, 5));
     assert_eq!(a.current(), LevelId::BearForest);
-    // Сохранение прошлой сборки: лес пройден, о леднике ни слова.
+    // A save from the previous build: the forest is finished, not a word about the glacier.
     let mut old = Progress::default();
     old.record(&mut report(LevelId::Summit, Character::Skier, Mode::Usual, 90.0, 5));
     old.record(&mut report(LevelId::BearForest, Character::Skier, Mode::Usual, 90.0, 5));
     assert!(old.current() == LevelId::Avalanche && old.is_open(LevelId::Glacier) && !old.is_open(LevelId::Sawmill));
-    // История пройдена до того, как появился ледник: зовём на него.
+    // The story was finished before the glacier appeared: we invite to it.
     [LevelId::Avalanche, LevelId::Sawmill, LevelId::Village].iter().for_each(|l| _ = old.record(&mut report(*l, Character::Skier, Mode::Usual, 90.0, 5)));
-    assert_eq!(old.current(), LevelId::Torchlight, "сначала дальше, потом к пропущенному");
+    assert_eq!(old.current(), LevelId::Torchlight, "first onwards, then to the skipped one");
     old.record(&mut report(LevelId::Torchlight, Character::Skier, Mode::Usual, 150.0, 0));
     assert_eq!(old.current(), LevelId::Glacier);
-    // С перевалом так же: лесопилку лавина открывает сама, а перевал ждёт своей очереди.
+    // The same with the pass: the avalanche opens the sawmill by itself, and the pass waits for its turn.
     old.record(&mut report(LevelId::Glacier, Character::Skier, Mode::Usual, 90.0, 5));
     assert!(old.current() == LevelId::Pass && old.is_open(LevelId::Pass) && !old.best(LevelId::Pass).done);
     let mut old = Progress::default();
@@ -175,7 +178,8 @@ fn a_level_in_the_middle_locks_nobody() {
     assert!(old.is_open(LevelId::Pass) && old.is_open(LevelId::Sawmill) && !old.is_open(LevelId::Village));
 }
 
-/// Наряды считаются по тому, что уже найдено: старый файл открывает их сразу, без отдельной записи.
+/// Outfits are worked out from what has already been found: an old file opens them at once, without a
+/// separate line.
 #[test]
 fn outfits_open_by_finds_and_goals() {
     let p = Progress::default();
@@ -183,7 +187,7 @@ fn outfits_open_by_finds_and_goals() {
     for (i, o) in OUTFITS.iter().enumerate() {
         let (have, of) = p.toward(o.need);
         assert!(have <= of && p.has_outfit(i) == (i == 0), "{}", o.key);
-        // До любого наряда можно дойти, и для этого не нужно найти всё.
+        // Any outfit can be reached, and it does not take finding everything.
         let all = |page| ENTRIES.iter().filter(|e| e.page == page).count();
         match o.need {
             Need::Places(n) => assert!((n as usize) < all(quest::Page::Places)),
@@ -199,7 +203,7 @@ fn outfits_open_by_finds_and_goals() {
     let a = Progress::load(&file);
     assert_eq!(a.closet(), 1 | 1 << 1 | 1 << 5);
     assert_eq!((a.dressed(Character::Skier), a.dressed(Character::Snowboarder)), (5, 0));
-    assert_eq!(a.outfit(Character::Snowboarder), Some("yellow-parka"), "незнакомый наряд остаётся в файле");
+    assert_eq!(a.outfit(Character::Snowboarder), Some("yellow-parka"), "an unknown outfit stays in the file");
     std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
 }
 
@@ -215,14 +219,15 @@ fn broken_off_trip_is_kept_for_each_rider() {
     q.set_trip(Character::Skier, None);
     q.save(&path).unwrap();
     assert!(!std::fs::read_to_string(&path).unwrap().contains("trip"));
-    // Участок, которого эта сборка не знает, остаётся в файле.
+    // A section this build does not know stays in the file.
     std::fs::write(&path, "luch-progress 2\ntrip ski moon time=5\n").unwrap();
     Progress::load(&path).save(&path).unwrap();
     assert!(std::fs::read_to_string(&path).unwrap().contains("trip ski moon time=5"));
     let _ = std::fs::remove_file(path);
 }
 
-/// Проеханный день помнит свой уровень и небо, прежние файлы читаются, а строка из новой версии ждёт её.
+/// A finished day remembers its level and sky, earlier files are read, and a line from a newer version waits
+/// for it.
 #[test]
 fn ridden_days() {
     let p = path("days");
@@ -235,7 +240,7 @@ fn ridden_days() {
     a.ridden(&d);
     a.ridden(&d);
     a.save(&p).unwrap();
-    // Открылась вся гора и ночь: другие дни могли поменяться, этот нет.
+    // The whole mountain and the night have opened: other days could change, this one does not.
     STORY.iter().for_each(|id| _ = a.record(&mut report(*id, Character::Skier, Mode::Zen, 90.0, 1)));
     assert_eq!((a.daily(d.day), a.has_ridden(d.day)), (d, true));
     let line = format!("day 2026-12-24 {} {}\n", d.level.info().key, d.sky.key);
@@ -247,7 +252,7 @@ fn ridden_days() {
     assert!(b.has_ridden(d.day) && !b.has_ridden(day("2027-01-02")) && !b.has_ridden(day("2027-01-03")));
     b.save(&p).unwrap();
     assert_eq!(std::fs::read_to_string(&p).unwrap(), format!("{text}{odd}"));
-    // Десять лет без пропусков помещаются в файл.
+    // Ten years without a gap fit into the file.
     let mut c = b.clone();
     (0..3650).for_each(|i| c.ridden(&Daily::of(Day(i), LevelId::Summit, d.sky)));
     c.save(&p).unwrap();

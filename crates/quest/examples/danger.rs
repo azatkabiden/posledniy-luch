@@ -1,5 +1,6 @@
-//! Видна ли опасность: настоящий уровень, автопилот, камера физики. Печатает эпизоды, когда медведь или вал в кадре.
-//! `LUCH_ROOT=shots/danger cargo run -p quest --example danger [уровень] [скорость]`
+//! Can the danger be seen: a real level, the autopilot, the physics camera. Prints the episodes when the bear
+//! or the avalanche is in the frame. `LUCH_ROOT=shots/danger cargo run -p quest --example danger [level]
+//! [speed]`
 use core3d::actors::BearBone;
 use core3d::frame::Camera;
 use core3d::glam::{Vec2, Vec3};
@@ -8,7 +9,7 @@ use core3d::rig::Bone;
 use quest::{Boom, Order, Quest, RideFacts};
 use std::path::PathBuf;
 
-/// Где точка в кадре 16:10, в долях половины ширины и высоты; `None` за спиной.
+/// Where a point is in a 16:10 frame, in shares of half the width and height; `None` behind the back.
 fn ndc(c: &Camera, p: Vec3) -> Option<Vec2> {
     let (d, right) = (p - c.eye, c.dir.cross(c.up).normalize());
     let (z, k) = (d.dot(c.dir), (c.fov_y * 0.5).tan());
@@ -50,17 +51,17 @@ fn main() {
             let d = f.velocity.normalize_or(Vec3::Z);
             let r = b.pos - pos;
             if (on || all) && !quiet && i % 10 == 0 {
-                println!("{time:6.2} s {:.0} кадр {:.2} {:.2} вперёд {:.1} вбок {:.1}, {:.1} м/с, райдер {:.1} м/с {}{}", pos.z - w.spawn.z, at.unwrap_or_default().x, at.unwrap_or_default().y, r.dot(d), r.dot(d.cross(Vec3::Y)), b.vel.length(), f.velocity.length(), q.mood(), if b.roar { " РЁВ" } else { "" });
+                println!("{time:6.2} s {:.0} frame {:.2} {:.2} ahead {:.1} aside {:.1}, {:.1} m/s, rider {:.1} m/s {}{}", pos.z - w.spawn.z, at.unwrap_or_default().x, at.unwrap_or_default().y, r.dot(d), r.dot(d.cross(Vec3::Y)), b.vel.length(), f.velocity.length(), q.mood(), if b.roar { " ROAR" } else { "" });
             }
             if (b.pos - last).length() > 1.2 && last != Vec3::ZERO {
-                println!("{time:6.2} скачок {:.1} м, {}", (b.pos - last).length(), if on { "В КАДРЕ" } else { "за кадром" });
+                println!("{time:6.2} jump {:.1} m, {}", (b.pos - last).length(), if on { "IN FRAME" } else { "off screen" });
             }
             if (b.vel.length() - last_v).abs() > 2.0 {
-                println!("{time:6.2} рывок скорости {last_v:.1} -> {:.1} {}", b.vel.length(), if on { "В КАДРЕ" } else { "за кадром" });
+                println!("{time:6.2} speed jolt {last_v:.1} -> {:.1} {}", b.vel.length(), if on { "IN FRAME" } else { "off screen" });
             }
             let mood = q.mood().split(' ').next().unwrap_or_default().to_string();
             if mood != was {
-                println!("{time:6.2} s {:.0} {mood}: вперёд {:.1} вбок {:.1}, {:.1} м/с, райдер {:.1} м/с", pos.z - w.spawn.z, r.dot(d), r.dot(d.cross(Vec3::Y)), b.vel.length(), f.velocity.length());
+                println!("{time:6.2} s {:.0} {mood}: ahead {:.1} aside {:.1}, {:.1} m/s, rider {:.1} m/s", pos.z - w.spawn.z, r.dot(d), r.dot(d.cross(Vec3::Y)), b.vel.length(), f.velocity.length());
                 was = mood;
             }
             (last, last_v) = (b.pos, b.vel.length());
@@ -68,17 +69,17 @@ fn main() {
             last = Vec3::ZERO;
         }
         if let Some(v) = &a.avalanche {
-            // Опасность видна, если в кадр попадает сам вал или его языки по краям.
+            // The danger is visible if the front itself or its tongues at the edges are in the frame.
             let side = v.dir.cross(Vec3::Y).normalize_or_zero();
             let arms = ((27.0 - v.gap) / 11.0).clamp(0.0, 1.0) * 34.0;
             let seen = |p: Vec3| ndc(&f.camera, p).is_some_and(|q| q.x.abs() < 1.0 && q.y.abs() < 1.0);
             on = v.height > 1.0 && (seen(v.front + Vec3::Y * v.height * 0.4) || [-1.0f32, 1.0].iter().any(|k| seen(v.front + side * (k * v.half_width * 0.55) + v.dir * arms + Vec3::Y * 2.0)));
             if all && i % 15 == 0 {
                 let at = ndc(&f.camera, v.front).unwrap_or(Vec2::splat(9.0));
-                println!("{time:6.2} s {:.0} вал: отрыв {:.1}, высота {:.1}, ширина {:.0}, {:.1} м/с, кадр {:.2} {:.2}{}, райдер {:.1} м/с{}", pos.z - w.spawn.z, v.gap, v.height, v.half_width, v.speed, at.x, at.y, if on { " видно" } else { "" }, f.velocity.length(), if q.glance().is_some() { " ВЗГЛЯД" } else { "" });
+                println!("{time:6.2} s {:.0} front: gap {:.1}, height {:.1}, width {:.0}, {:.1} m/s, frame {:.2} {:.2}{}, rider {:.1} m/s{}", pos.z - w.spawn.z, v.gap, v.height, v.half_width, v.speed, at.x, at.y, if on { " visible" } else { "" }, f.velocity.length(), if q.glance().is_some() { " GLANCE" } else { "" });
             }
             if (v.front - last).length() > 1.2 && last != Vec3::ZERO {
-                println!("{time:6.2} скачок вала {:.1} м, {}", (v.front - last).length(), if on { "В КАДРЕ" } else { "за кадром" });
+                println!("{time:6.2} front jump {:.1} m, {}", (v.front - last).length(), if on { "IN FRAME" } else { "off screen" });
             }
             last = v.front;
         }
@@ -86,23 +87,23 @@ fn main() {
             (total, run) = (total + dt, run + dt);
         } else if run > 0.0 {
             if run > 0.15 {
-                println!("{time:6.2} s {:.0}: в кадре {run:.2} с", pos.z - w.spawn.z);
+                println!("{time:6.2} s {:.0}: in frame {run:.2} s", pos.z - w.spawn.z);
             }
             run = 0.0;
         }
         while let Some(o) = q.take_order() {
             match o {
                 Order::ReturnTo(c, why) => {
-                    println!("{time:6.2} возврат {why:?} s {:.0} {:.1} м/с", pos.z - w.spawn.z, f.velocity.length());
+                    println!("{time:6.2} return {why:?} s {:.0} {:.1} m/s", pos.z - w.spawn.z, f.velocity.length());
                     sim.teleport(w, c.progress, 5.0);
                 }
                 Order::Finished(r) => {
-                    println!("финиш {:.1} с, в кадре {total:.1} с, возвратов {}, отрыв {:?}, Quest::update {:.1} мкс на кадр", r.time, r.returns, q.tally().lead, spent / frames);
+                    println!("finish {:.1} s, in frame {total:.1} s, returns {}, lead {:?}, Quest::update {:.1} µs per frame", r.time, r.returns, q.tally().lead, spent / frames);
                     return;
                 }
                 _ => {}
             }
         }
     }
-    println!("не доехал");
+    println!("did not make it");
 }

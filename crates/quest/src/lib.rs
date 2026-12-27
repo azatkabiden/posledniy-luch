@@ -1,8 +1,9 @@
-//! Уровни истории: события, погони, падающие сосны, огоньки, контрольные точки, цели и прогресс.
+//! Story levels: events, chases, falling pines, lights, checkpoints, goals and progress.
 //!
-//! Крейт ничего не рисует и не звучит: итог кадра лежит в `Actors`, а просьбы к игре в очереди `Order`.
-//! Внутри фиксированный шаг 120 Гц, наружу кадр смешивается между двумя последними шагами, поэтому
-//! происходящее не зависит от частоты кадров. В `update` нет выделений памяти.
+//! The crate draws nothing and makes no sound: the outcome of a frame is in `Actors`, and requests to the
+//! game are in the queue of `Order`. Inside there is a fixed step of 120 Hz, and outside a frame is blended
+//! between the last two steps, so what happens does not depend on the frame rate. `update` allocates no
+//! memory.
 mod avalanche;
 mod bear;
 mod chase;
@@ -40,36 +41,36 @@ use math::*;
 use moving::Moving;
 use pines::Pines;
 
-/// Шаг событий и погони.
+/// The step of events and chases.
 pub const STEP: f32 = 1.0 / 120.0;
 const MAX_FRAME: f32 = 0.1;
-/// Радиус, в котором огонёк сам прыгает в руки: на снегу и в полёте.
+/// The radius within which a light jumps into your hands by itself: on the snow and in flight.
 const PICK: f32 = 1.6;
 const PICK_AIR: f32 = 2.2;
-/// Полёт короче этого это кочка, а не прыжок.
+/// A flight shorter than this is a bump, not a jump.
 const REAL_AIR: f32 = 0.3;
-/// За столько секунд до берлоги медведь вылезает.
+/// The bear climbs out this many seconds before the den.
 const WAKE: f32 = 5.2;
-/// Дольше этого возврата не ждём: игра могла вернуть райдера и без склейки камеры.
+/// A return is not awaited longer than this: the game may have put the rider back without a camera cut.
 const PATIENCE: f32 = 8.0;
 const SHOW: f32 = 16.0;
 
-/// Что райдер сделал за кадр. Заполняет приложение из `sim`.
+/// What the rider did in the frame. The app fills it in from `sim`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct RideFacts {
-    /// Завершённые в этом кадре чистым приземлением: сальто, бочки, полные обороты.
+    /// Completed in this frame with a clean landing: flips, barrel rolls, full spins.
     pub flips: u8,
     pub barrels: u8,
     pub spins: u8,
-    /// Метры по перилам за этот кадр.
+    /// Metres along rails in this frame.
     pub grind: f32,
-    /// Время текущего полёта, с; 0 на снегу (`Sim::air_time`).
+    /// Time of the current flight, s; 0 on the snow (`Sim::air_time`).
     pub air: f32,
-    /// Упал и ещё не вернулся на доску (`Sim::down`).
+    /// Has fallen and is not back on the board yet (`Sim::down`).
     pub down: bool,
-    /// Сколько трюков подряд связал приземлением этого кадра.
+    /// How many tricks in a row the landing of this frame linked.
     pub combo: u8,
-    /// Доля маршрута 0..1 (`Sim::progress`).
+    /// Share of the route 0..1 (`Sim::progress`).
     pub progress: f32,
 }
 
@@ -77,31 +78,34 @@ pub struct RideFacts {
 pub enum Caught {
     Bear,
     Avalanche,
-    /// Придавило стволом, самому не выбраться.
+    /// Pinned by a trunk, there is no getting out alone.
     Tree,
-    /// Уехал с горы или провалился туда, откуда не выехать.
+    /// Rode off the mountain or fell somewhere there is no riding out of.
     Off,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub enum Order {
-    /// Затемнить и вернуть райдера сюда. Когда `sim` его переставит (`camera.cut`), погоня начнётся заново с форой.
+    /// Fade to dark and return the rider here. Once `sim` has moved them (`camera.cut`), the chase starts
+    /// again with a head start.
     ReturnTo(Checkpoint, Caught),
     Finished(Report),
     Hint(Phrase),
     CheckpointReached(u8),
-    /// Половина длинной цели, один раз за спуск.
+    /// Half of a long goal, once per run.
     GoalHalf(Aim),
-    /// Остался последний шаг: один огонёк, один трюк, десятая часть метров или секунд.
+    /// The last step is left: one light, one trick, a tenth of the metres or seconds.
     GoalLast(Aim),
     GoalDone(Goal),
-    /// Упал.
+    /// Fell.
     Fell,
-    /// Место или встреча из журнала. Приходит раз за спуск, была ли она раньше, знает `Progress`.
+    /// A place or an encounter from the journal. It comes once per run; whether it was known before is up to
+    /// `Progress`.
     Met(&'static Entry),
 }
 
-/// Ход одной цели: набрано `have` из `of`. У времени и погони это нынешнее значение и предел.
+/// The progress of one goal: `have` out of `of`. For time and the chase these are the current value and the
+/// limit.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Aim {
     pub goal: Goal,
@@ -110,21 +114,21 @@ pub struct Aim {
     pub done: bool,
 }
 impl Aim {
-    /// Копится по дороге. Остальное решается только на финише.
+    /// It adds up along the way. The rest is decided only at the finish.
     pub fn grows(&self) -> bool {
         !matches!(self.goal, Goal::Clean | Goal::Time(_) | Goal::Lead(_))
     }
-    /// (половина, последний шаг).
+    /// (half, the last step).
     fn marks(&self) -> (bool, bool) {
         let counted = matches!(self.goal, Goal::Lights(_) | Goal::Flips(_) | Goal::Spins(_));
         let last = if counted { self.of >= 2.0 && self.have >= self.of - 1.0 } else { self.have >= self.of * 0.9 };
-        // Половина от двух это уже последний шаг.
+        // Half of two is already the last step.
         (self.of >= 4.0 && self.have * 2.0 >= self.of, last)
     }
 }
 
 pub const MAX_GOALS: usize = 8;
-/// Бит цели дня в `Quest::done`: сразу за целями уровня.
+/// The bit of the day's goal in `Quest::done`: right after the level's goals.
 fn today(level: &Level) -> usize {
     level.data.goals.len().min(MAX_GOALS - 1)
 }
@@ -137,22 +141,23 @@ pub struct Report {
     pub lights: u8,
     pub lights_total: u8,
     pub goals: List<Aim, MAX_GOALS>,
-    /// Цель спуска дня. Говорят только о ней, но цели уровня считаются как всегда.
+    /// The goal of the run of the day. Only this one is mentioned, but the level's goals are counted as
+    /// always.
     pub today: Option<Aim>,
     pub falls: u16,
-    /// Сколько раз возвращали к контрольной точке.
+    /// How many times the rider was returned to a checkpoint.
     pub returns: u16,
-    /// Самый долгий полёт, с, самое длинное скольжение, м, и больше всего трюков подряд.
+    /// The longest flight, s, the longest slide, m, and the most tricks in a row.
     pub air: f32,
     pub rail: f32,
     pub combo: u8,
-    /// Лучшее время с учётом этого спуска. Это и два поля ниже заполняет `Progress::record`.
+    /// The best time including this run. `Progress::record` fills in this and the two fields below.
     pub best_time: Option<f32>,
-    /// Насколько этот спуск дольше прежнего лучшего, с; меньше нуля, если быстрее.
+    /// How much longer this run is than the previous best, s; below zero if faster.
     pub pace: Option<f32>,
     pub fresh: Fresh,
 }
-/// Что в этом спуске лучше прежнего.
+/// What is better in this run than before.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Fresh {
     pub time: bool,
@@ -161,7 +166,7 @@ pub struct Fresh {
     pub combo: bool,
 }
 
-/// Сколько набрано по целям за спуск.
+/// How much has been gathered towards the goals during the run.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Tally {
     pub lights: u8,
@@ -171,21 +176,22 @@ pub struct Tally {
     pub air: f32,
     pub falls: u16,
     pub returns: u16,
-    /// Самая близкая дистанция погони, м; `None`, пока никто не гнался.
+    /// The closest distance of the chase, m; `None` while nobody has given chase.
     pub lead: Option<f32>,
-    /// Самый долгий чистый полёт, с, самое длинное скольжение, м, и нынешнее скольжение.
+    /// The longest clean flight, s, the longest slide, m, and the current slide.
     pub longest_air: f32,
     pub longest_rail: f32,
     pub slide: f32,
     pub combo: u8,
 }
 
-/// Что проехано на прошлых участках долгого спуска. С этого счёта начинается следующий, он же лежит в сохранении.
+/// What was ridden on the previous sections of the long way down. The next section starts from this tally,
+/// and the save holds it too.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Carry {
     pub time: f32,
     pub lights: u8,
-    /// Сколько огоньков было на этих участках всего.
+    /// How many lights there were on those sections in all.
     pub lights_total: u8,
     pub falls: u16,
     pub returns: u16,
@@ -194,7 +200,8 @@ pub struct Carry {
     pub combo: u8,
 }
 
-/// Положение райдера в начале и в конце кадра: шаги внутри кадра идут по отрезку между ними.
+/// Where the rider is at the start and at the end of a frame: the steps inside the frame go along the segment
+/// between them.
 #[derive(Clone, Copy, Debug, Default)]
 struct Spot {
     pos: Vec3,
@@ -203,7 +210,7 @@ struct Spot {
     progress: f32,
 }
 
-/// Очередь просьб без выделений памяти.
+/// A queue of requests without memory allocations.
 struct Orders {
     items: [Option<Order>; 16],
     head: usize,
@@ -233,10 +240,11 @@ type Flash = [(bool, f32, Vec3); MAX_FALLING];
 pub struct Quest {
     character: Character,
     today: Option<Goal>,
-    /// Что в этом режиме есть: погоня, цели, надписи.
+    /// What this mode has: a chase, goals, captions.
     rules: &'static ModeInfo,
-    /// Долгий спуск, и есть ли за воротами следующий участок. Погони в нём нет: медведь и лавина торопят, а он про
-    /// то, чтобы ехать и смотреть, как садится солнце. Ратраки, сани и салют живут своей жизнью и остаются.
+    /// The long way down, and whether another section lies beyond the gate. It has no chase: the bear and the
+    /// avalanche hurry you, and this ride is about moving and watching the sun go down. The snowcats, the
+    /// sleigh and the fireworks live their own lives and stay.
     trip: Option<LevelId>,
     onward: bool,
     chase: bool,
@@ -249,24 +257,24 @@ pub struct Quest {
 
     was: Spot,
     prey: Prey,
-    /// Остаток времени до следующего шага.
+    /// Time left over until the next step.
     rest: f32,
     steps: u64,
-    /// Время спуска: идёт с первого движения и стоит, пока райдера возвращают.
+    /// Ride time: it runs from the first movement and stands still while the rider is being returned.
     time: f32,
     moving: bool,
     fresh: bool,
 
-    /// Следующее событие; всё до `seen` уже случалось хотя бы раз.
+    /// The next event; everything up to `seen` has happened at least once.
     cursor: usize,
     seen: usize,
     bear: Option<Bear>,
     slide: Option<Slide>,
-    /// Пласт, который сойдёт на глазах, и номер события лавины.
+    /// The slab that will come down in plain view and the number of the avalanche event.
     slab: Option<(usize, f32, Slab)>,
     pines: Pines,
     things: Moving,
-    /// Спутники с факелами: кто они и где сейчас.
+    /// The companions with torches: who they are and where they are now.
     crew: Crew,
     pack: Pack,
     flash: Flash,
@@ -274,13 +282,13 @@ pub struct Quest {
     bear_roar: bool,
     lights: [Vec3; 64],
     lights_total: u8,
-    /// Собран, но ещё не показан: за кадр отдаём по одному.
+    /// Collected but not shown yet: they are handed out one per frame.
     pending: u64,
     show: Option<(Vec3, f32)>,
 
     start: Checkpoint,
     reached: Option<u8>,
-    /// Возврат заказан столько секунд назад.
+    /// A return was requested this many seconds ago.
     returning: Option<f32>,
     pinned: f32,
     lost: f32,
@@ -290,10 +298,10 @@ pub struct Quest {
     air: f32,
     was_down: bool,
     done: u8,
-    /// О каких половинах (младший байт) и последних шагах целей уже сказано.
+    /// Which halves (low byte) and last steps of goals have already been mentioned.
     told: u16,
     watch: journal::Watch,
-    /// Тряска: толчки, которые затухают, и сглаженный итог.
+    /// Shaking: jolts that die down, and the smoothed result.
     jolt: f32,
     rumble: f32,
 }
@@ -302,7 +310,7 @@ impl Quest {
     pub fn new(level: &Level, character: Character) -> Self {
         Self::with(level, &Ride::new(level.data.id, character))
     }
-    /// Спуск с выбранным героем и режимом.
+    /// A run with the chosen rider and mode.
     pub fn with(level: &Level, ride: &Ride) -> Self {
         let rules = ride.mode.info();
         let chase = rules.chase && ride.trip.is_none();
@@ -374,11 +382,12 @@ impl Quest {
         out
     }
 
-    /// Просьбы к игре по порядку. Забирать до `None` после каждого `update`.
+    /// Requests to the game, in order. Take them until `None` after every `update`.
     pub fn take_order(&mut self) -> Option<Order> {
         self.orders.pop()
     }
-    /// Место, на которое стоит оглянуться прямо сейчас: лавина первый раз накатила, райдер едет по снегу.
+    /// A place worth looking back at right now: the avalanche has surged for the first time and the rider is
+    /// on the snow.
     pub fn glance(&self) -> Option<Vec3> {
         let v = self.actors.avalanche.as_ref()?;
         let calm = self.air <= 0.0 && !self.prey.down && self.returning.is_none();
@@ -390,35 +399,35 @@ impl Quest {
     pub fn tally(&self) -> &Tally {
         &self.tally
     }
-    /// Время спуска, с.
+    /// Ride time, s.
     pub fn time(&self) -> f32 {
         self.time
     }
-    /// Куда вернут, если сейчас догонят.
+    /// Where the rider will be returned to if caught now.
     pub fn checkpoint(&self, level: &Level) -> Checkpoint {
         self.reached.and_then(|i| level.data.checkpoints.get(i as usize).copied()).unwrap_or(self.start)
     }
-    /// Проехал ворота, за которыми начинается следующий участок.
+    /// Has ridden through the gate beyond which the next section starts.
     pub fn at_gate(&self, level: &Level) -> bool {
         self.onward && self.returning.is_none() && self.at_finish(level, &self.prey)
     }
-    /// Порыв воздуха перед лавиной, м/с: сложить с ветром кадра.
+    /// A gust of air in front of the avalanche, m/s: to be added to the wind of the frame.
     pub fn gust(&self) -> Vec3 {
         match (&self.slide, &self.actors.avalanche) {
             (Some(s), Some(a)) => a.dir * s.gust(&self.prey),
             _ => Vec3::ZERO,
         }
     }
-    /// Чем занят медведь: для журналов и проверок.
+    /// What the bear is up to: for logs and checks.
     #[doc(hidden)]
     pub fn mood(&self) -> String {
         self.bear.as_ref().map_or(String::new(), |b| b.mood())
     }
-    /// Какие лапы медведя стоят на снегу (биты как в `Bear::steps`).
+    /// Which paws of the bear are on the snow (bits as in `Bear::steps`).
     pub fn bear_planted(&self) -> u8 {
         self.bear.as_ref().map_or(0, |b| b.gait.planted())
     }
-    /// Попросить возврат самому (кнопка «к контрольной точке», застрял).
+    /// Asking for a return oneself (the "to the checkpoint" button, being stuck).
     pub fn give_up(&mut self, level: &Level) {
         self.send_back(level, Caught::Off);
     }
@@ -426,7 +435,7 @@ impl Quest {
     pub fn update(&mut self, level: &Level, f: &FrameState, facts: &RideFacts, dt: f32) -> &Actors {
         let dt = if dt.is_finite() { dt.clamp(0.0, MAX_FRAME) } else { 0.0 };
         let mut now = Spot { pos: f.pose.pos(Bone::Board), body: f.pose.pos(Bone::Pelvis), vel: f.velocity, progress: facts.progress };
-        // Нечисла и точки за пределами любого мира не должны попадать ни в погоню, ни в рельеф.
+        // NaNs and points outside any world must get neither into the chase nor into the terrain.
         let sane = |p: Vec3| p.is_finite() && p.abs().max_element() < 1e5;
         if !(sane(now.pos) && sane(now.body) && now.vel.is_finite() && now.progress.is_finite()) {
             now = self.was;
@@ -460,7 +469,7 @@ impl Quest {
         &self.actors
     }
 
-    /// Райдера переставили: по нашей просьбе или его вернула сама физика.
+    /// The rider was moved: at our request, or the physics itself put them back.
     fn moved(&mut self, level: &Level, now: &Spot) {
         self.fresh = false;
         self.was = *now;
@@ -475,7 +484,8 @@ impl Quest {
         }
     }
 
-    /// Мир на момент контрольной точки: что впереди, ещё не случилось; погоня стартует с форой.
+    /// The world at the moment of the checkpoint: what is ahead has not happened yet; the chase starts with a
+    /// head start.
     fn rewind(&mut self, level: &Level, progress: f32) {
         self.prey.down = false;
         (self.pinned, self.lost, self.jolt) = (0.0, 0.0, 0.0);
@@ -508,7 +518,8 @@ impl Quest {
         }
     }
 
-    /// Счёт за кадр: разовые факты нельзя раздавать шагам, иначе они посчитаются дважды.
+    /// The tally for the frame: one-off facts must not be handed out to the steps, or they would be counted
+    /// twice.
     fn score(&mut self, facts: &RideFacts, _dt: f32) {
         if self.finished {
             return;
@@ -520,7 +531,7 @@ impl Quest {
             t.grind += facts.grind.clamp(0.0, 10.0);
             t.slide += facts.grind.clamp(0.0, 10.0);
         }
-        // Скольжение и полёт засчитываются лучшими, только если не кончились падением.
+        // A slide or a flight counts as the best only if it did not end in a fall.
         if !(facts.grind > 0.0) {
             if !facts.down {
                 t.longest_rail = t.longest_rail.max(t.slide);
@@ -530,7 +541,7 @@ impl Quest {
         t.combo = t.combo.max(facts.combo);
         let air = if facts.air.is_finite() { facts.air.max(0.0) } else { 0.0 };
         if air > REAL_AIR {
-            // Полёт засчитывается целиком, как только перестал быть кочкой.
+            // A flight counts in full as soon as it is no longer a bump.
             t.air += if self.air > REAL_AIR && air >= self.air { air - self.air } else { air };
         }
         if air < self.air && self.air > REAL_AIR && !facts.down {
@@ -557,7 +568,8 @@ impl Quest {
         let p = &mut self.prey;
         let along = ((s - p.s) / dt).clamp(-5.0, 40.0);
         let way = self.route.dir(s, 6.0);
-        // Камера держится между линией склона и ходом райдера: туда же смотрят и постановочные забеги.
+        // The camera keeps between the line of the slope and the rider's heading: the staged runs look the
+        // same way.
         let aim = way * 0.48 + xz(r.vel).normalize_or(way) * 0.52;
         let axis = (p.axis + (aim.normalize_or(way) - p.axis) * ease(1.7, dt)).normalize_or(way);
         let off = (xz(r.pos) - self.route.at(s)).dot(lane::side(way));
@@ -572,7 +584,7 @@ impl Quest {
             self.checkpoints(level, r.progress);
         }
 
-        // --- погоня ---
+        // --- the chase ---
         if let Some(b) = &mut self.bear {
             let seen = (b.gait.body.pos - eye).dot(look) > 0.0;
             b.step(w, &self.route, &self.lanes, &self.field, &self.pines.fallen, &prey, seen, dt);
@@ -608,7 +620,7 @@ impl Quest {
             }
         }
 
-        // --- сосны, брёвна, техника ---
+        // --- pines, logs, machines ---
         self.pines.step(level, s, prey.along.max(prey.pace * 0.6), dt);
         for (i, crack, impact, at) in self.pines.events() {
             let f = &mut self.flash[i];
@@ -632,14 +644,14 @@ impl Quest {
         }
         self.show = self.show.filter(|(_, t)| *t < SHOW);
 
-        // --- тряска: толчки спадают, лавина гудит всё время ---
+        // --- shaking: jolts die down, the avalanche rumbles all the time ---
         self.jolt *= (-4.5 * dt).exp();
         let hum = self.slide.as_ref().map_or(0.0, |a| a.threat * a.threat * (0.62 + 0.12 * wobble(self.steps as f32 * dt * 9.0, 2.0)));
         let aim = (self.jolt + hum).clamp(0.0, 1.0);
         self.rumble += (aim - self.rumble) * ease(if aim > self.rumble { 28.0 } else { 6.0 }, dt);
     }
 
-    /// Медведь просыпается раньше события: райдер должен увидеть его впереди, а не за спиной.
+    /// The bear wakes before the event: the rider has to see it ahead, not behind.
     fn wake(&mut self, level: &Level) {
         if let Some((event, gap, slab)) = &self.slab
             && self.slide.is_none()
@@ -662,7 +674,7 @@ impl Quest {
             let first = self.cursor >= self.seen;
             self.cursor += 1;
             self.seen = self.seen.max(self.cursor);
-            // В долгом спуске подсказок нет: ни учить, ни пугать в нём нечем.
+            // There are no hints on the long way down: it has nothing to teach and nothing to scare with.
             let (chase, words) = (self.chase, self.rules.words && self.trip.is_none());
             match e.kind {
                 EventKind::BearStart { .. } | EventKind::TreeFall { .. } | EventKind::AvalancheStart { .. } | EventKind::LogRoll { .. } if !chase => {}
@@ -728,7 +740,7 @@ impl Quest {
         }
     }
 
-    /// Беды без погони: придавило стволом, уехал с карты, провалился в яму.
+    /// Trouble without a chase: pinned by a trunk, rode off the map, fell into a pit.
     fn trouble(&mut self, level: &Level, prey: &Prey, dt: f32) {
         if let Some(t) = &mut self.returning {
             *t += dt;
@@ -749,7 +761,7 @@ impl Quest {
         let e = g.size() - q;
         let mut bad = q.min(e).min_element() < 12.0;
         if !bad && prey.pace < 1.5 && !prey.down && self.moving {
-            // Стоит на дне ямы: со всех сторон снег заметно выше.
+            // Standing at the bottom of a pit: the snow is noticeably higher on every side.
             let h = |k: usize| {
                 let d = heading(k as f32 * std::f32::consts::FRAC_PI_4) * 5.0;
                 level.world.height(prey.pos.x + d.x, prey.pos.z + d.y)
@@ -777,11 +789,11 @@ impl Quest {
         };
         Aim { goal, have, of, done }
     }
-    /// Что просит уровень. Цели участков к долгому спуску не относятся.
+    /// What the level asks for. The goals of the sections do not apply to the long way down.
     fn asked<'a>(&self, level: &'a Level) -> &'a [Goal] {
         if self.rules.goals && self.trip.is_none() { &level.data.goals } else { &[] }
     }
-    /// Цели уровня и сколько по ним набрано; пусто, если в этом режиме целей нет.
+    /// The level's goals and how much is gathered towards them; empty if this mode has no goals.
     pub fn aims(&self, level: &Level) -> List<Aim, MAX_GOALS> {
         let mut out = List::default();
         for (i, g) in self.asked(level).iter().take(MAX_GOALS - 1).enumerate() {
@@ -789,7 +801,7 @@ impl Quest {
         }
         out
     }
-    /// Итог спуска на эту минуту.
+    /// The outcome of the run as of this minute.
     pub fn report(&self, level: &Level) -> Report {
         Report {
             level: self.trip.unwrap_or(level.data.id),
@@ -810,14 +822,14 @@ impl Quest {
             fresh: Fresh::default(),
         }
     }
-    /// Накопительные цели засчитываем сразу, остальные только на финише.
+    /// Cumulative goals count at once, the rest only at the finish.
     fn goals(&mut self, level: &Level, end: bool) {
         if !self.rules.goals {
             return;
         }
         let (own, today) = (today(level), self.today);
         for (i, g) in self.asked(level).iter().take(own).enumerate().chain(today.iter().map(|g| (own, g))) {
-            // В спуск дня вслух идёт одна его цель, иначе одно и то же прозвучало бы дважды.
+            // In the run of the day only its own goal is spoken aloud, or the same thing would be said twice.
             let aloud = today.is_none() || i == own;
             if self.done >> i & 1 == 1 {
                 continue;
@@ -833,7 +845,7 @@ impl Quest {
                 let (half, last) = aim.marks();
                 let new = ((half as u16) << i | (last as u16) << (i + 8)) & !self.told;
                 self.told |= new;
-                // Пришли сразу к последнему шагу: о половине говорить поздно.
+                // Went straight to the last step: too late to mention the half.
                 if new >> 8 != 0 {
                     self.orders.push(Order::GoalLast(aim));
                 } else if new != 0 {

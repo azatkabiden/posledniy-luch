@@ -1,8 +1,9 @@
-//! Падающие сосны: жёсткий стержень на шарнире у корня.
+//! Falling pines: a rigid rod on a hinge at the root.
 //!
-//! Момент тяжести против сопротивления кроны; ветви при ударе работают как пружина с трением, поэтому
-//! дерево вздрагивает и затихает. Когда начинать, решает расчёт встречи с райдером: ствол либо
-//! ложится перед ним с запасом на прыжок или объезд, либо рушится сразу за спиной.
+//! The moment of gravity against the drag of the crown; on impact the branches work as a spring with
+//! friction, so the tree shudders and goes still. When to begin is decided by working out the meeting with
+//! the rider: the trunk either lies down ahead with a margin to jump or go around, or crashes right behind
+//! their back.
 use crate::ground::{Hurdle, Route};
 use crate::math::*;
 use crate::view::crown;
@@ -12,26 +13,27 @@ use core3d::level::{EventKind, Level};
 use core3d::scene::Collider;
 use std::f32::consts::FRAC_PI_2;
 
-/// g·c/(k²) для сужающегося ствола: центр масс на 0.35 высоты, момент инерции 0.17·m·H².
+/// g·c/(k²) for a tapering trunk: the centre of mass at 0.35 of the height, the moment of inertia 0.17·m·H².
 const TORQUE: f32 = G * 0.35 / 0.17;
-/// Сопротивление кроны, 1/рад.
+/// Drag of the crown, 1/rad.
 const DRAG: f32 = 0.35;
-/// Упругость и трение ветвей при контакте со снегом.
+/// Stiffness and friction of the branches in contact with the snow.
 const STIFF: f32 = 230.0;
 const DAMP: f32 = 9.0;
-/// Наклон и угловая скорость, с которыми начинает падать после треска.
+/// The lean and the angular velocity it starts falling with after the crack.
 const LEAN: f32 = 0.045;
-/// Чем меньше времени до райдера, тем сильнее надломлен ствол и тем быстрее он идёт к земле.
+/// The less time is left until the rider, the more the trunk is broken and the faster it goes down.
 const KICKS: [f32; 5] = [0.12, 0.22, 0.34, 0.48, 0.62];
-/// Ствол ложится за столько секунд до райдера.
+/// The trunk lies down this many seconds before the rider.
 const LEAD: f32 = 1.30;
-/// Меньший запас уже нечестен: тогда дерево ждёт и падает за спиной.
+/// A smaller margin is no longer fair: then the tree waits and falls behind their back.
 const LEAD_MIN: f32 = 0.75;
-/// Под такой высотой ствола проходят и райдер стоя, и камера за ним; к ней добавляются ветви.
+/// A trunk at this height lets through both a standing rider and the camera behind; the branches are added on
+/// top.
 const CLEAR: f32 = 2.6;
-/// Камера проезжает то же место на столько метров позже райдера.
+/// The camera passes the same place this many metres after the rider.
 const TAIL: f32 = 8.0;
-/// Высота пня, на котором держится корень.
+/// Height of the stump the root holds on to.
 const STUMP: f32 = 0.30;
 
 pub fn trunk_radius(height: f32, r: f32) -> f32 {
@@ -41,7 +43,7 @@ pub fn trunk_radius(height: f32, r: f32) -> f32 {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum State {
     Stand,
-    /// Событие сработало, ждём нужного момента.
+    /// The event has fired, waiting for the right moment.
     Armed,
     Fall,
     Rest,
@@ -53,19 +55,19 @@ struct Pine {
     yaw: f32,
     height: f32,
     dir: Vec2,
-    /// Где трасса пересекает линию падения: метры маршрута и расстояние от корня.
+    /// Where the course crosses the line of the fall: metres of the route and the distance from the root.
     cross: (f32, f32),
-    /// Доля маршрута события; у дерева без события больше 1.
+    /// Share of the route of the event; more than 1 for a tree without an event.
     at: f32,
     state: State,
-    /// Угол от вертикали и скорость, прошлый угол для кадра.
+    /// The angle from the vertical and the speed, and the previous angle for the frame.
     th: f32,
     w: f32,
     old: f32,
-    /// Скат по снегу и доворот вокруг своей оси после удара.
+    /// Sliding on the snow and rolling around its own axis after the impact.
     slide: Vec2,
     twist: f32,
-    /// Время падения до снега и до безопасной высоты над трассой, для каждого толчка.
+    /// The time of the fall to the snow and to a safe height above the course, for each kick.
     time: [(f32, f32); KICKS.len()],
     kick: usize,
     behind: bool,
@@ -80,7 +82,8 @@ pub struct Pines {
     items: Vec<Pine>,
     pub fallen: Vec<Hurdle>,
 }
-/// Копия сразу с местом под любой уровень: снимки перемотки переживают его смену и не выделяют память на ходу.
+/// A copy with room for any level at once: rewind snapshots outlive a level change and allocate no memory on
+/// the move.
 impl Clone for Pines {
     fn clone(&self) -> Self {
         let mut out = Self { items: Vec::with_capacity(MAX_FALLING), fallen: Vec::with_capacity(MAX_FALLING) };
@@ -101,14 +104,15 @@ impl Pine {
     fn point(&self, th: f32, r: f32) -> Vec3 {
         self.root + self.axis(th) * r
     }
-    /// Угол от вертикали, при котором ствол ложится на рельеф, и расстояние до точки опоры.
+    /// The angle from the vertical at which the trunk lies down on the terrain, and the distance to the point
+    /// of support.
     fn rest(&self, level: &Level) -> (f32, f32) {
-        // Ближе четверти длины опоры нет: комель стоит на пне.
+        // There is no support nearer than a quarter of the length: the butt stands on the stump.
         let mut best = (-FRAC_PI_2 * 0.9, self.height);
         for k in 3..=12 {
             let r = self.height * k as f32 / 12.0;
             let p = xz(self.root) + self.dir * r;
-            // Чем гуще крона, тем выше она держит ствол; под весом ветви сминаются.
+            // The denser the crown, the higher it holds the trunk; the branches give way under the weight.
             let bed = (0.08 + 0.014 * (self.height - r) + trunk_radius(self.height, r) * 0.6) * (2.0 * r / self.height).min(1.0);
             let a = ((level.world.height(p.x, p.y) + bed - self.root.y) / r).atan();
             if a > best.0 {
@@ -120,10 +124,10 @@ impl Pine {
     fn spin_up(&self, th: f32, w: f32) -> f32 {
         TORQUE / self.height * th.sin() - DRAG * w * w.abs()
     }
-    /// Проиграть падение заранее: через сколько ляжет и как долго под ним можно проехать.
+    /// Plays the fall out in advance: how soon it lies down and for how long there is a way under it.
     fn forecast(&mut self, level: &Level) {
         let (end, _) = self.rest(level);
-        // Райдер может ехать и ближе к корню, где ствол ниже.
+        // The rider may also pass nearer the root, where the trunk is lower.
         let near = (self.cross.1 - 3.0).max(3.0);
         let clear = CLEAR + crown(self.height, near / self.height);
         for (k, kick) in KICKS.into_iter().enumerate() {
@@ -166,7 +170,7 @@ impl Pine {
                         self.hit = true;
                         self.impact = self.w * self.height * 0.7;
                         self.spot = self.point(self.th, r);
-                        // Комель соскакивает с пня и немного едет вниз по склону.
+                        // The butt slips off the stump and slides a little down the slope.
                         let m = xz(self.point(self.th, self.height * 0.4));
                         let n = level.world.normal(m.x, m.y);
                         self.slide = (xz(n) * 2.2 + self.dir * 0.25).clamp_length_max(1.1);
@@ -174,7 +178,8 @@ impl Pine {
                     a -= STIFF * deep;
                     self.w = (self.w + a * dt) / (1.0 + DAMP * dt);
                 } else {
-                    // Райдер разогнался и успевает к самому удару: ствол доламывается быстрее, проезд остаётся честным.
+                    // The rider has sped up and will be right there at the impact: the trunk breaks faster,
+                    // and the way through stays fair.
                     let eta = (self.cross.0 - s) / pace.max(4.0);
                     if !self.behind && eta > 0.0 && eta < LEAD_MIN + (end - self.th) / self.w.max(0.3) {
                         a += TORQUE / self.height * 1.1;
@@ -189,7 +194,7 @@ impl Pine {
                     self.root.z += d.y;
                     let low = level.world.height(self.root.x, self.root.z) + STUMP * 0.6;
                     self.root.y += (low - self.root.y) * ease(3.0, dt);
-                    // Катится вокруг оси настолько, насколько съехал поперёк неё.
+                    // It rolls around its axis by as much as it has slid across it.
                     self.twist += self.dir.perp_dot(d) * 0.5;
                     self.slide -= self.slide * k;
                     let still = self.w.abs() < 0.004 && self.slide.length() < 0.02;
@@ -240,11 +245,11 @@ impl Pines {
         let n = items.len();
         Self { items, fallen: Vec::with_capacity(n) }
     }
-    /// Метры трассы, поперёк которых упадут сосны.
+    /// Metres of the course across which pines will fall.
     pub fn crossings(&self) -> Vec<f32> {
         self.items.iter().filter(|p| p.at <= 1.0).map(|p| p.cross.0).collect()
     }
-    /// Вернуть стоять деревья, чьи события ещё впереди.
+    /// Puts back up the trees whose events are still ahead.
     pub fn rewind(&mut self, level: &Level, progress: f32) {
         for (p, t) in self.items.iter_mut().zip(&level.data.loose_trees) {
             if p.at > progress {
@@ -255,7 +260,7 @@ impl Pines {
     }
     pub fn arm(&mut self, tree: u16, s: f32, pace: f32) {
         if let Some(p) = self.items.get_mut(tree as usize).filter(|p| p.state == State::Stand) {
-            // Тот, кто сейчас едет медленно, скорее всего разгонится.
+            // Someone going slowly now will most likely speed up.
             let eta = (p.cross.0 - s) / pace.max(4.0).max(0.5 * pace + 7.0);
             let last = KICKS.len() - 1;
             p.kick = (0..last).find(|&k| eta >= p.time[k].0 + LEAD).unwrap_or(last);
@@ -270,7 +275,7 @@ impl Pines {
         self.fallen.clear();
         for p in &mut self.items {
             p.step(level, s, pace, dt);
-            // Когда ствол уже низко, медведь считает его препятствием.
+            // Once the trunk is low, the bear counts it as an obstacle.
             if p.down() && p.th > 1.0 {
                 let (end, m) = (p.point(p.th, p.height * 0.92), p.point(p.th, p.height * 0.5));
                 let top = (m.y - level.world.height(m.x, m.z) + trunk_radius(p.height, p.height * 0.5)).clamp(0.2, 1.3);
@@ -278,11 +283,11 @@ impl Pines {
             }
         }
     }
-    /// Удары и треск этого шага: (скорость, точка).
+    /// Impacts and cracks of this step: (speed, point).
     pub fn impacts(&self) -> impl Iterator<Item = (f32, Vec3)> {
         self.items.iter().filter(|p| p.impact > 0.0).map(|p| (p.impact, p.spot))
     }
-    /// События шага, которые кадр обязан передать наружу: (номер, треск, удар, место).
+    /// Events of the step that the frame has to pass on: (number, crack, impact, place).
     pub fn events(&self) -> impl Iterator<Item = (usize, bool, f32, Vec3)> {
         self.items.iter().enumerate().filter(|(_, p)| p.crack || p.impact > 0.0).map(|(i, p)| (i, p.crack, p.impact, p.spot))
     }
@@ -293,7 +298,8 @@ impl Pines {
             out.push(FallingTree { index: i as u16, transform: p.transform(t), spin: if p.state == State::Fall { p.w } else { 0.0 }, impact, at: if impact > 0.0 { at } else { p.spot }, crack });
         }
     }
-    /// Препятствия рядом с райдером. Стоячее дерево это цилиндр, лежачее ряд коробок, падающее ряд шаров.
+    /// The obstacles near the rider. A standing tree is a cylinder, a lying one a row of boxes, a falling one
+    /// a row of spheres.
     pub fn colliders(&self, near: Vec3, out: &mut List<Collider, MAX_DYNAMIC>) {
         for p in &self.items {
             let r = trunk_radius(p.height, 0.1 * p.height).max(0.16);
@@ -313,7 +319,7 @@ impl Pines {
             let n = (4.5 / step) as i32;
             for k in -n..=n {
                 let l = c + k as f32 * step;
-                // Тонкая макушка не держит.
+                // The thin top holds nothing.
                 if !(0.0..=p.height * 0.93).contains(&l) {
                     continue;
                 }
@@ -327,7 +333,7 @@ impl Pines {
             }
         }
     }
-    /// Райдер придавлен лежащим или падающим стволом.
+    /// The rider is pinned by a lying or falling trunk.
     pub fn pins(&self, p: Vec3) -> bool {
         self.items.iter().filter(|t| t.th > 0.9).any(|t| {
             let u = t.axis(t.th);
@@ -337,7 +343,8 @@ impl Pines {
     }
 }
 
-/// Где трасса пересекает линию падения. Не пересекает: берём ближайшее место маршрута к середине ствола.
+/// Where the course crosses the line of the fall. If it does not, the place of the route nearest to the
+/// middle of the trunk is taken.
 fn meeting(route: &Route, root: Vec2, dir: Vec2, height: f32) -> (f32, f32) {
     let (mid, _) = route.locate(root + dir * height * 0.5, None);
     let mut best: Option<(f32, f32)> = None;

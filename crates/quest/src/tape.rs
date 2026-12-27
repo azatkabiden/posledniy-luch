@@ -1,7 +1,7 @@
-//! Снимок событий уровня для перемотки: погоня, сосны, брёвна, огоньки, цели, контрольные точки.
+//! A snapshot of the level's events for the rewind: the chase, pines, logs, lights, goals, checkpoints.
 //!
-//! Не возвращается сделанное навсегда. Время спуска идёт дальше, иначе рекорд можно было бы собрать из удачных кусков.
-//! Сказанные подсказки остаются сказанными, увиденное увиденным.
+//! What has been done for good does not come back. Ride time goes on, or a record could be put together from
+//! lucky pieces. Hints that were given stay given, and what was seen stays seen.
 use crate::*;
 
 core3d::moment! {
@@ -33,16 +33,16 @@ core3d::moment! {
         jolt: f32,
         rumble: f32,
     } but {
-        // Устройство уровня.
+        // The setup of the level.
         character, today, rules, trip, onward, chase, before, route, field, lanes, slab, crew, lights, lights_total, start,
-        // Живёт один кадр.
+        // Lives for one frame.
         orders, flash, bear_steps, bear_roar,
-        // Перемотке не подчиняется.
+        // Not subject to the rewind.
         time, seen, told, watch,
     }
 }
 impl Moment {
-    /// Списки сосен лежат отдельно от снимка, байт.
+    /// The lists of pines lie apart from the snapshot, bytes.
     #[doc(hidden)]
     pub const HEAP: usize = Pines::HEAP;
     pub fn actors(&self) -> &Actors {
@@ -54,30 +54,30 @@ impl Quest {
     pub fn moment(&self) -> Moment {
         self.copy_of()
     }
-    /// Без выделений памяти: сосны ложатся в уже выделенные списки.
+    /// No memory allocations: the pines go into lists allocated beforehand.
     pub fn save(&self, m: &mut Moment) {
         self.copy_to(m);
     }
     pub fn load(&mut self, m: &Moment) {
         self.copy_from(m);
         while self.orders.pop().is_some() {}
-        // Возврат к контрольной точке отменён вместе с тем, что к нему привело.
+        // A return to the checkpoint is cancelled together with what led to it.
         self.returning = None;
     }
     pub fn finished(&self) -> bool {
         self.finished
     }
-    /// Возврат к контрольной точке уже заказан: в такой миг остаться нельзя.
+    /// A return to the checkpoint has already been requested: you cannot stay in such a moment.
     pub fn returning(&self) -> bool {
         self.returning.is_some()
     }
-    /// Тот же спуск ещё раз: подсказки, которые уже звучали, молчат.
+    /// The same run once more: hints that have already been given stay silent.
     pub fn again(&self, level: &Level, ride: &Ride) -> Self {
         let mut out = Self { seen: self.seen, watch: self.watch, ..Self::with(level, ride) };
         out.set_carry(self.before);
         out
     }
-    /// Счёт, с которым начинается следующий участок.
+    /// The tally the next section starts with.
     pub fn carry(&self) -> Carry {
         let t = &self.tally;
         Carry {
@@ -91,12 +91,13 @@ impl Quest {
             combo: t.combo,
         }
     }
-    /// Начать участок с этим счётом. Звать до первого `update`.
+    /// Starts the section with this tally. Call it before the first `update`.
     pub fn set_carry(&mut self, c: Carry) {
         (self.before, self.time) = (c, c.time);
         self.tally = Tally { lights: c.lights, falls: c.falls, returns: c.returns, longest_air: c.air, longest_rail: c.rail, combo: c.combo, ..Tally::default() };
     }
-    /// Продолжить спуск прошлого участка на ходу: полёт через ворота считается одним, время не останавливается.
+    /// Continues the run of the previous section on the move: a flight through the gate counts as one, and
+    /// the time does not stop.
     pub fn carry_on(&mut self, from: &Quest) {
         self.set_carry(from.carry());
         (self.moving, self.air, self.was_down, self.watch) = (from.moving, from.air, from.was_down, from.watch);

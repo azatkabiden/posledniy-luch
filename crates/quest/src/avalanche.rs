@@ -1,6 +1,7 @@
-//! Лавина. Сначала впереди, на борту кулуара, лопается пласт и сходит вниз у всех на глазах; райдер проскакивает
-//! под ним, и вал поворачивает следом. Дальше фронт бежит по маршруту, держит темп райдера и время от времени
-//! накатывает почти вплотную. Накат постановочный: догоняет райдера только настоящий фронт.
+//! The avalanche. First a slab ahead, on the wall of the couloir, cracks and slides down in plain view; the
+//! rider slips past below it, and the front turns after them. From there it runs along the route, keeps the
+//! rider's pace and now and then surges almost up to their back. The surge is staged: only the real front
+//! ever catches the rider.
 use crate::chase::{Hunger, MERCY, Prey};
 use crate::ground::Route;
 use crate::lane::side;
@@ -10,31 +11,31 @@ use core3d::glam::{Vec2, Vec3};
 use core3d::scene::World;
 
 const TOP_SPEED: f32 = 27.0;
-/// Столько метров проходит после убежища, пока оседает.
+/// How many metres it covers past the shelter while settling.
 const SPILL: f32 = 90.0;
-/// Пласт лопается, когда до него столько метров по трассе: он ещё в кадре.
+/// The slab cracks when it is this many metres away along the course: it is still in the frame.
 const SIGHT: f32 = 118.0;
-/// Трещина видна столько секунд, прежде чем пласт поедет.
+/// The crack is visible for this many seconds before the slab starts moving.
 const CRACK: [f32; 2] = [0.9, 2.6];
-/// Быстрее этого в среднем сходить незачем: до тех пор пласт ждёт, а трещина растёт.
+/// There is no need to come down faster than this on average: until then the slab waits and the crack grows.
 const RUSH: f32 = 10.0;
-/// На дно вал выходит через столько секунд после райдера.
+/// The front reaches the bottom this many seconds after the rider.
 const AFTER: f32 = 1.05;
-/// Накат: нарастает, держится, отступает, с; и до какого отрыва.
+/// A surge: it builds up, holds and falls back, s; and the gap it closes to.
 const SURGE: [f32; 3] = [1.7, 1.7, 2.6];
 const CLOSE: f32 = 15.0;
 
-/// Пласт на борту: откуда сойдёт и каким путём выйдет на трассу.
+/// A slab on the wall: where it comes down from and which way it reaches the course.
 #[derive(Clone, Copy, Debug)]
 pub struct Slab {
     path: [Vec2; 3],
     len: f32,
-    /// Метры маршрута: где трескается и где выходит на дно.
+    /// Metres of the route: where it cracks and where it reaches the bottom.
     pub s: f32,
     foot: f32,
 }
 impl Slab {
-    /// Лучшее место впереди события: снежный борт повыше, открытый взгляду с трассы.
+    /// The best place ahead of the event: a tall snowy wall open to view from the course.
     pub fn find(w: &World, route: &Route, start: f32) -> Option<Self> {
         let h = |p: Vec2| w.height(p.x, p.y);
         let mut best: Option<(f32, Self)> = None;
@@ -62,7 +63,8 @@ impl Slab {
                         let q = eye.lerp(top.extend(h(top) + 1.0), *m as f32 / 24.0);
                         h(q.truncate()) > q.z
                     }).count() as f32;
-                    // Пока райдер подъезжает, камера смотрит вдоль трассы: пласт и вал должны оставаться в кадре.
+                    // While the rider approaches, the camera looks along the course: the slab and the front
+                    // have to stay in the frame.
                     let aside = [(112.0, 0.0), (92.0, 0.0), (72.0, 0.12), (52.0, 0.4), (34.0, 0.7)].map(|(back, u)| {
                         let to = bezier(&path, u) - route.at(s - back);
                         (route.dir(s - back, 10.0).angle_to(to).abs() - 0.50).max(0.0)
@@ -86,11 +88,11 @@ fn bezier(p: &[Vec2; 3], t: f32) -> Vec2 {
 struct Front {
     s: f32,
     speed: f32,
-    /// 0 нет облака .. 1 в полный рост.
+    /// 0 no cloud .. 1 at full height.
     size: f32,
-    /// Сколько прошёл по борту, пока не вышел на дно.
+    /// How far it has come down the wall before reaching the bottom.
     down: f32,
-    /// Накат: на столько метров вал сейчас ближе настоящего фронта.
+    /// Surge: how many metres nearer than the real front the avalanche is now.
     push: f32,
 }
 
@@ -101,21 +103,22 @@ pub struct Slide {
     hunger: Hunger,
     t: f32,
     gap: f32,
-    /// Ещё сходит с борта.
+    /// Still coming down the wall.
     slab: Option<Slab>,
-    /// Вышел на дно раньше райдера и оседает.
+    /// Reached the bottom before the rider and is settling.
     spent: bool,
-    /// До следующего наката и сколько идёт нынешний.
+    /// Time to the next surge and how long the current one has been going.
     wait: f32,
     surge: Option<f32>,
-    /// Первый накат: на него райдер оглядывается.
+    /// The first surge: the one the rider looks back at.
     first: bool,
-    /// Метры маршрута, где объявлена остановка.
+    /// Metres of the route where the stop is announced.
     stop: Option<f32>,
     pub threat: f32,
     pub caught: bool,
     pub closest: f32,
-    /// С какого времени отрыв идёт в счёт: сход впритирку поставлен нарочно и цель не портит.
+    /// From what time the gap counts: the slab coming down close by is staged on purpose and does not spoil
+    /// the goal.
     fair: f32,
     over: bool,
 }
@@ -128,7 +131,7 @@ impl Slide {
             caught: false, closest: f32::MAX, fair: 3.0, over: false,
         }
     }
-    /// Пласт на борту впереди.
+    /// A slab on the wall ahead.
     pub fn from_slab(gap: f32, slab: Slab, prey: &Prey) -> Self {
         let mut out = Self::new(gap, prey, false);
         out.slab = Some(slab);
@@ -136,7 +139,7 @@ impl Slide {
         out.prev = out.now;
         out
     }
-    /// Пора ли пласту лопнуть.
+    /// Whether it is time for the slab to crack.
     pub fn due(slab: &Slab, prey: &Prey) -> bool {
         (slab.s - SIGHT..slab.s - 40.0).contains(&prey.s)
     }
@@ -149,7 +152,7 @@ impl Slide {
     pub fn gone(&self) -> bool {
         self.stop.is_some() && self.now.size < 0.02
     }
-    /// Первый накат в полный рост: на это стоит оглянуться.
+    /// The first surge at full height: worth looking back at.
     pub fn looms(&self) -> bool {
         self.first && self.surge.is_some_and(|t| (0.75..2.0).contains(&t))
     }
@@ -166,7 +169,7 @@ impl Slide {
         let f = &mut self.now;
         let gap = prey.s - f.s;
         if let Some(stop) = self.stop {
-            // Мимо убежища проносится ещё с ходу и оседает: скорость падает вместе с облаком.
+            // It rushes past the shelter still at speed and settles: the speed drops together with the cloud.
             let left = ((stop + SPILL - f.s) / SPILL).clamp(0.0, 1.0);
             let want = 24.0 * left.sqrt();
             f.speed += (want - f.speed).clamp(-14.0 * dt, 9.0 * dt);
@@ -180,7 +183,7 @@ impl Slide {
             let keep = (23.0 + (prey.along - 9.0) * 2.3).clamp(20.0, 42.0) + 3.0 * wobble(self.t * 0.45, 5.0);
             let mut want = prey.along + 0.55 * (gap - lerp(keep, -20.0, urge));
             want = want.max(lerp(6.0, 17.0, urge)).min(TOP_SPEED);
-            // Сход набирает ход первые секунды: сначала трещина, потом стена.
+            // The slide gathers speed over the first seconds: first a crack, then a wall.
             want = want.min(3.0 + self.t * 7.0);
             f.speed += (want - f.speed).clamp(-9.0 * dt, 7.5 * dt);
             f.size += (1.0 - f.size) * ease(0.55, dt);
@@ -196,7 +199,7 @@ impl Slide {
         self.threat += (aim * self.now.size.sqrt() - self.threat) * ease(1.8, dt);
     }
 
-    /// Сход с борта. Скорость такая, чтобы выйти на дно сразу за райдером, а не перед ним.
+    /// Coming down the wall. The speed is chosen to reach the bottom right behind the rider, not in front.
     fn descend(&mut self, prey: &Prey, dt: f32) {
         let Some(slab) = self.slab else { return };
         let f = &mut self.now;
@@ -205,14 +208,14 @@ impl Slide {
         let go = f.speed > 0.0 || self.t > CRACK[0] && left > RUSH * eta || self.t > CRACK[1];
         if go && !self.spent {
             let want = (left / eta.max(0.25)).clamp(5.0, 34.0);
-            // Срывается не сразу: сначала сползает.
+            // It does not break away at once: it creeps first.
             let push = 5.0 + 9.0 * smooth(f.speed / 4.0);
             f.speed += (want - f.speed).clamp(-10.0 * dt, push * dt);
         }
         f.down = (f.down + f.speed * dt).min(slab.len);
         let grown = 0.05 + 0.20 * smooth(self.t / 0.7) + 0.60 * smooth(f.down / (0.42 * slab.len));
         f.size = if self.spent { f.size - 0.45 * dt } else { grown };
-        // Пока он на борту, «отрыв» это просто расстояние.
+        // While it is on the wall, the "gap" is simply the distance.
         let p = bezier(&slab.path, f.down / slab.len);
         f.s = prey.s - xz(prey.pos).distance(p).max(12.0);
         let aim = 0.30 + 0.35 * smooth(f.down / slab.len);
@@ -223,7 +226,7 @@ impl Slide {
         if self.spent {
             f.speed *= (-3.0 * dt).exp();
             if f.size <= 0.02 {
-                // Райдер отстал от собственной лавины: следующая идёт уже за спиной.
+                // The rider fell behind their own avalanche: the next one comes from behind their back.
                 *self = Self { stop: self.stop, now: Front { size: 0.0, ..Self::new(self.gap, prey, false).now }, ..Self::new(self.gap, prey, false) };
                 self.prev = self.now;
             }
@@ -238,7 +241,8 @@ impl Slide {
         }
     }
 
-    /// Накаты: вал нагоняет почти вплотную, идёт рядом и отступает. Перед трамплинами не лезет.
+    /// Surges: the front closes in almost completely, runs alongside and falls back. It keeps off before
+    /// jumps.
     fn roll(&mut self, prey: &Prey, lips: &[f32], dt: f32) {
         let gap = prey.s - self.now.s;
         let calm = self.stop.is_none() && !self.over && self.hunger.urge() < 0.2;
@@ -259,7 +263,7 @@ impl Slide {
                 self.wait = 6.5 + 2.0 * wobble(self.t, 1.0);
             }
         }
-        // Чужое торможение не должно дёргать вал.
+        // The rider's braking must not jerk the front.
         let want = k * (gap - CLOSE).max(0.0) * if calm { 1.0 } else { 0.0 };
         self.now.push += (want - self.now.push).clamp(-14.0 * dt, 22.0 * dt);
     }
@@ -302,7 +306,7 @@ impl Slide {
             threat: self.threat,
         }
     }
-    /// Удар воздуха перед фронтом, м/с: заметен за тридцать метров.
+    /// The blast of air in front of the avalanche, m/s: noticeable from thirty metres.
     pub fn gust(&self, prey: &Prey) -> f32 {
         let gap = prey.s - self.now.s - self.now.push;
         self.now.speed * 0.75 * self.now.size * (1.0 - smooth((gap - 4.0) / 28.0)) * smooth((gap + 30.0) / 30.0)

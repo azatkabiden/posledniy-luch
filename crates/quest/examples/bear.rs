@@ -1,4 +1,4 @@
-//! Раскадровки медведя в shots/quest: `cargo run -p quest --example bear [что]`.
+//! Storyboards of the bear in shots/quest: `cargo run -p quest --example bear [what]`.
 #[path = "../tests/common/mod.rs"]
 mod common;
 mod draw;
@@ -13,7 +13,7 @@ use quest::{Quest, RideFacts};
 
 const BACK: Vec3 = Vec3::new(0.86, 0.89, 0.95);
 
-/// 12 фаз одного шага: сбоку и спереди.
+/// 12 phases of one stride: from the side and from the front.
 fn gallop(name: &str, speed: f32, rate: f32) {
     let w = common::world(500.0, |_| 0.0, |_, z| -z * 0.25);
     let mut g = Gait::new(&w, Vec2::ZERO, 0.0);
@@ -40,7 +40,7 @@ fn gallop(name: &str, speed: f32, rate: f32) {
         let b = g.body;
         let f = Vec3::new(b.yaw.sin(), 0.0, b.yaw.cos());
         let (i, j) = (k % 4, k / 4);
-        // Вид с левого борта: морда вправо. Ниже вид спереди.
+        // The view from the left: muzzle to the right. The front view is below.
         let side = View { at: b.pos - f * 0.2, right: f, up: Vec3::Y, x: (i * cw) as f32 + 200.0, y: (j * 2 * ch) as f32 + 235.0, scale: 150.0 };
         let front = View { at: b.pos, right: -f.cross(Vec3::Y), up: Vec3::Y, x: (i * cw) as f32 + 200.0, y: (j * 2 * ch + ch) as f32 + 235.0, scale: 150.0 };
         let bones = b.solve();
@@ -53,7 +53,7 @@ fn gallop(name: &str, speed: f32, rate: f32) {
             snow(&mut img, &v, &|x, z| w.height(x, z), 1.25);
             bear(&mut img, &v, &bones);
         }
-        // Красным отмечены лапы в опоре.
+        // Planted paws are marked red.
         for l in 0..4 {
             if g.planted() >> l & 1 == 1 {
                 let p = side.to(b.foot[l]);
@@ -63,7 +63,7 @@ fn gallop(name: &str, speed: f32, rate: f32) {
     }
     img.save(name);
 }
-/// Полоса кадров: медведь в мире, вид сбоку от хода.
+/// A strip of frames: the bear in the world, seen from the side of its heading.
 fn strip(name: &str, w: &core3d::scene::World, shots: &[(Bear, Vec3)]) {
     let (cw, ch, cols) = (420, 340, 4);
     let mut img = Img::new(cw * cols, ch * shots.len().div_ceil(cols), BACK);
@@ -80,7 +80,7 @@ fn strip(name: &str, w: &core3d::scene::World, shots: &[(Bear, Vec3)]) {
                 v.capsule(&mut img, *center - a, *center + a, half.y, half.y, Vec3::new(0.55, 0.45, 0.35));
             }
         }
-        // Райдер условно: столбик в рост человека.
+        // The rider is only indicated: a column the height of a person.
         if (*rider - b.pos).length() < 2.6 {
             v.capsule(&mut img, *rider + Vec3::Y * 0.2, *rider + Vec3::Y * 1.6, 0.2, 0.16, Vec3::new(0.85, 0.3, 0.2));
         }
@@ -88,7 +88,7 @@ fn strip(name: &str, w: &core3d::scene::World, shots: &[(Bear, Vec3)]) {
     }
     img.save(name);
 }
-/// Прокрутить уровень и снять медведя в моменты `pick`.
+/// Plays the level through and films the bear at the moments `pick` chooses.
 fn film(name: &str, l: &Level, speed: impl Fn(f32) -> f32, s0: f32, mut pick: impl FnMut(&Bear, f32) -> bool, n: usize) {
     let mut q = Quest::new(l, Character::Snowboarder);
     let mut d = Doll::new(l, s0);
@@ -99,7 +99,7 @@ fn film(name: &str, l: &Level, speed: impl Fn(f32) -> f32, s0: f32, mut pick: im
         let f = d.frame(l, dt);
         let a = q.update(l, &f, &RideFacts { progress: d.progress(l), ..Default::default() }, dt);
         if let Some(b) = a.bear.as_ref().filter(|_| std::env::var_os("LOG").is_some() && i % 30 == 0) {
-            println!("{name} {:.2} s {:.0} разрыв {:.1} м, {:.1} м/с, угроза {:.2}", d.t, d.s, b.gap, b.vel.length(), b.threat);
+            println!("{name} {:.2} s {:.0} gap {:.1} m, {:.1} m/s, threat {:.2}", d.t, d.s, b.gap, b.vel.length(), b.threat);
         }
         if let Some(b) = &a.bear
             && shots.len() < n
@@ -115,7 +115,7 @@ fn film(name: &str, l: &Level, speed: impl Fn(f32) -> f32, s0: f32, mut pick: im
     }
     strip(name, &l.world, &shots);
 }
-/// Карта погони сверху: трасса, деревья, след райдера и медведя, упавшие сосны.
+/// A map of the chase from above: course, trees, the tracks of the rider and the bear, fallen pines.
 fn map(l: &Level) {
     let m = 2.0;
     let (w, h) = (1800, 420);
@@ -156,7 +156,7 @@ fn map(l: &Level) {
     }
     img.save("map");
 }
-/// Падение сосны: контуры ствола через равные промежутки, вид вдоль трассы.
+/// The fall of a pine: outlines of the trunk at equal intervals, seen along the course.
 fn pine(l: &Level) {
     let mut q = Quest::new(l, Character::Snowboarder);
     let mut d = Doll::new(l, 200.0);
@@ -173,10 +173,10 @@ fn pine(l: &Level) {
         let t = *a.trees.iter().next().unwrap();
         if t.crack {
             t0 = Some(i);
-            println!("треск: до ствола {:.1} м", root.z - d.pos.z);
+            println!("crack: {:.1} m to the trunk", root.z - d.pos.z);
         }
         if t.impact > 0.0 {
-            println!("удар {:.1} м/с через {:.2} с, до ствола {:.1} м", t.impact, (i - t0.unwrap()) as f32 * dt, root.z - d.pos.z);
+            println!("impact {:.1} m/s after {:.2} s, {:.1} m to the trunk", t.impact, (i - t0.unwrap()) as f32 * dt, root.z - d.pos.z);
         }
         if let Some(s) = t0
             && (i - s) % 24 == 0

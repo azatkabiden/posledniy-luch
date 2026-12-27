@@ -1,4 +1,4 @@
-//! Синтетические уровни: рельеф формулой, без генератора мира.
+//! Synthetic levels: the terrain is a formula, without the world generator.
 #![allow(dead_code)]
 use core3d::frame::{BoardContact, Camera, FrameState};
 use core3d::glam::{Mat4, Vec2, Vec3};
@@ -60,7 +60,7 @@ pub fn log(w: &mut World, x: f32, z: f32, yaw: f32) {
 pub fn pine(w: &World, x: f32, z: f32, height: f32) -> TreeInstance {
     TreeInstance { pos: on(w, x, z), yaw: x * 1.3, height, variant: 0, snow: 0.7, lamp_dir: Vec3::Y, lamp: 0.0 }
 }
-/// Лесной уровень 900 м: извилистая трасса, деревья по бокам, медведь, сосны, брёвна, ратрак, огоньки.
+/// A forest level of 900 m: a winding course, trees on both sides, a bear, pines, logs, a snowcat, lights.
 pub fn forest() -> Level {
     let len = 900.0;
     let mut w = world(len, winding, bumps);
@@ -83,7 +83,7 @@ pub fn forest() -> Level {
         log(&mut w, winding(z), z, 0.1);
     }
     let den = on(&w, winding(120.0) + 9.0, 120.0);
-    data.events.push(Event { at: at(20.0), kind: EventKind::Hint(core3d::lang::same("Не останавливайся").into()) });
+    data.events.push(Event { at: at(20.0), kind: EventKind::Hint(core3d::lang::same("Keep moving").into()) });
     data.events.push(Event { at: at(95.0), kind: EventKind::BearStart { from: den, gap: 14.0 } });
     data.events.push(Event { at: at(740.0), kind: EventKind::BearStop });
     data.events.push(Event { at: at(760.0), kind: EventKind::LogRoll { from: on(&w, winding(800.0) - 14.0, 790.0), dir: Vec2::new(0.6, 1.0), count: 9 } });
@@ -97,7 +97,7 @@ pub fn forest() -> Level {
     data.goals = vec![Goal::Lights(12), Goal::Clean, Goal::Flips(2), Goal::Lead(4.0), Goal::Time(90.0)];
     Level { world: w, data }
 }
-/// Широкий кулуар с лавиной.
+/// A wide couloir with an avalanche.
 pub fn gully() -> Level {
     let len = 900.0;
     let w = world(len, winding, |x, z| bumps(x, z) + (x - winding(z)).powi(2) * 0.006);
@@ -111,7 +111,7 @@ pub fn gully() -> Level {
     Level { world: w, data }
 }
 
-/// Кадр райдера, который едет по маршруту ровно на `s` метрах по Z.
+/// A frame of a rider who follows the route exactly at `s` metres along Z.
 pub fn frame(w: &World, p: Vec3, v: Vec3, dt: f32, cut: bool) -> FrameState {
     let root = Mat4::from_translation(p);
     FrameState {
@@ -128,7 +128,7 @@ pub fn frame(w: &World, p: Vec3, v: Vec3, dt: f32, cut: bool) -> FrameState {
     }
 }
 
-/// Райдер-кукла: едет по маршруту со скоростью `speed(t)` и слегка виляет.
+/// A dummy rider: follows the route at `speed(t)` and weaves slightly.
 pub struct Doll {
     pub s: f32,
     pub t: f32,
@@ -148,7 +148,7 @@ impl Doll {
     pub fn progress(&self, l: &Level) -> f32 {
         self.s / l.world.finish.z
     }
-    /// Проехать кадр. `speed` это скорость вдоль Z, поэтому настоящая чуть больше.
+    /// Rides one frame. `speed` is the speed along Z, so the real one is slightly higher.
     pub fn ride(&mut self, l: &Level, speed: f32, dt: f32) {
         self.t += dt;
         self.s = (self.s + speed * dt).min(l.world.finish.z);

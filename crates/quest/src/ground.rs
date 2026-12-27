@@ -1,10 +1,10 @@
-//! Маршрут по длине дуги и препятствия рядом с точкой.
+//! The route by arc length and the obstacles near a point.
 use crate::math::*;
 use core3d::glam::{Vec2, Vec3};
 use core3d::level::{Level, RailKind};
 use core3d::scene::{Collider, World};
 
-/// Осевая линия, измеренная метрами, а не номерами отрезков.
+/// The axis measured in metres, not in segment numbers.
 pub struct Route {
     points: Vec<Vec3>,
     sum: Vec<f32>,
@@ -12,7 +12,7 @@ pub struct Route {
 impl Route {
     pub fn new(world: &World) -> Self {
         let mut points = world.route.clone();
-        // Пустой маршрут бывает в тестовых мирах: заменяем прямой вниз по склону.
+        // Test worlds may have an empty route: replace it with a straight line down the slope.
         if points.len() < 2 {
             points = vec![world.spawn, world.spawn + Vec3::Z * 100.0];
         }
@@ -25,7 +25,7 @@ impl Route {
     pub fn length(&self) -> f32 {
         self.sum[self.sum.len() - 1]
     }
-    /// Доля маршрута (как в `World::progress`) в метры.
+    /// A share of the route (as in `World::progress`) to metres.
     pub fn meters(&self, progress: f32) -> f32 {
         let at = progress.clamp(0.0, 1.0) * (self.points.len() - 1) as f32;
         let i = (at as usize).min(self.points.len() - 2);
@@ -39,17 +39,18 @@ impl Route {
     fn piece(&self, s: f32) -> usize {
         self.sum.partition_point(|v| *v <= s).clamp(1, self.points.len() - 1) - 1
     }
-    /// Точка на расстоянии `s` от старта; за концами линия продолжается прямо.
+    /// The point at a distance `s` from the start; beyond the ends the line continues straight.
     pub fn at(&self, s: f32) -> Vec2 {
         let i = self.piece(s);
         let (a, b) = (xz(self.points[i]), xz(self.points[i + 1]));
         a + (b - a) * ((s - self.sum[i]) / (self.sum[i + 1] - self.sum[i]))
     }
-    /// Направление, сглаженное на ±`r` метров.
+    /// The direction smoothed over ±`r` metres.
     pub fn dir(&self, s: f32, r: f32) -> Vec2 {
         (self.at(s + r) - self.at(s - r)).normalize_or(Vec2::Y)
     }
-    /// Ближайшее место маршрута: (метры, расстояние вбок). `hint` ограничивает поиск окрестностью.
+    /// The nearest place of the route: (metres, distance sideways). `hint` limits the search to its
+    /// surroundings.
     pub fn locate(&self, p: Vec2, hint: Option<f32>) -> (f32, f32) {
         let n = self.points.len() - 1;
         let range = match hint {
@@ -72,7 +73,7 @@ impl Route {
     }
 }
 
-/// Лежачий ствол, через который медведь прыгает: отрезок и высота верха над снегом.
+/// A lying trunk the bear leaps over: a segment and the height of its top above the snow.
 #[derive(Clone, Copy, Debug)]
 pub struct Hurdle {
     pub a: Vec2,
@@ -83,7 +84,7 @@ pub struct Hurdle {
 const CELL: f32 = 8.0;
 const MARGIN: f32 = 2.5;
 
-/// Сетка высоких препятствий для объезда плюс список низких, которые перепрыгивают.
+/// A grid of tall obstacles to go around, plus a list of low ones that are leapt over.
 pub struct Field {
     items: Vec<Collider>,
     pub hurdles: Vec<Hurdle>,
@@ -101,7 +102,7 @@ fn bounds(c: &Collider) -> (Vec2, f32) {
         Collider::Sphere { center, radius } => (xz(center), radius),
     }
 }
-/// Расстояние в плане от точки до препятствия (внутри отрицательное) и направление наружу.
+/// The distance in plan from a point to an obstacle (negative inside) and the direction outwards.
 pub fn away(c: &Collider, p: Vec2) -> (f32, Vec2) {
     let round = |q: Vec2, r: f32| {
         let d = p - q;
@@ -146,7 +147,7 @@ impl Field {
                         hurdles.push(Hurdle { a: p - along, b: p + along, top });
                     }
                 }
-                // Кочки и утопленные камни медведь просто пробегает.
+                // Bumps and sunken rocks the bear simply runs over.
                 _ if top < 0.45 => {}
                 _ => items.push(*c),
             }
@@ -206,7 +207,7 @@ impl Field {
         };
         self.refs[r].iter().map(|&i| &self.items[i as usize])
     }
-    /// Вытолкнуть круг радиуса `r` из препятствий. Возвращает последнюю нормаль, если касался.
+    /// Pushes a circle of radius `r` out of the obstacles. Returns the last normal if it touched any.
     pub fn push_out(&self, p: &mut Vec2, r: f32) -> Option<Vec2> {
         let mut hit = None;
         for c in self.near(*p) {

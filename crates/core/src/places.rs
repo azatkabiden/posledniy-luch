@@ -1,7 +1,8 @@
-//! Названия мест горы и то, что о них сказано в журнале.
+//! The names of places on the mountain and what the journal says about them.
 //!
-//! В кеше мира лежит только номер места, поэтому слова можно менять, не пересобирая гору. Номера не переставлять,
-//! новые места дописывать в конец. `key` стоит в сохранениях и после выпуска не меняется.
+//! The world cache holds only the number of a place, so the words can be changed without rebuilding the
+//! mountain. Do not reorder the numbers; add new places at the end. The `key` is in the saves and does not
+//! change after a release.
 use crate::{
     lang::{GAME, Text, t},
     level::LevelId::{self, *},
@@ -29,7 +30,7 @@ pub const PLACES: [Place; 43] = [
     p("place-lantern-street", t("Фонарная улица", "Lantern Street"), Village, t("Фонари зажигаются один за другим", "The lamps come on one by one")),
     p("place-chapel", t("Часовня на пригорке", "Chapel on the Hill"), Village, t("Свет в окне горит весь вечер", "A light in the window all evening")),
     p("place-bonfire-square", t("Площадь у костра", "Bonfire Square"), Village, t("Здесь кончается спуск и ждёт огонь", "The run ends here, by the fire")),
-    // Дальше места истории.
+    // The places of the story follow.
     p("place-needle", t("Остриё", "The Needle"), Summit, t("Выше уже только небо", "Nothing higher but the sky")),
     p("place-broad-back", t("Широкая спина", "The Broad Back"), Summit, t("Места хватит на любую дугу", "Room for any turn you like")),
     p("place-snow-cornice", t("Снежный карниз", "Snow Cornice"), Summit, t("Край, за которым мягко", "An edge with a soft landing")),

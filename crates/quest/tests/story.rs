@@ -1,4 +1,5 @@
-//! Поведение уровня целиком: погоня, сосны, лавина, возвраты, цели, независимость от частоты кадров.
+//! The behaviour of a whole level: the chase, pines, the avalanche, returns, goals, independence from the
+//! frame rate.
 mod common;
 use common::*;
 use core3d::actors::{BEAR_BIND, BEAR_PARENT, BearBone};
@@ -8,7 +9,7 @@ use core3d::noise::Rng;
 use core3d::scene::Collider;
 use quest::{Caught, Order, Quest, RideFacts};
 
-/// Проехать `secs` секунд; `see` видит каждый кадр, просьбы собираются.
+/// Rides for `secs` seconds; `see` sees every frame, and the requests are collected.
 fn run(l: &Level, q: &mut Quest, d: &mut Doll, secs: f32, hz: f32, speed: impl Fn(f32) -> f32, mut see: impl FnMut(&Quest, &Doll)) -> Vec<(f32, Order)> {
     let dt = 1.0 / hz;
     let (t0, mut out) = (d.t, Vec::new());
@@ -40,7 +41,7 @@ fn bones_keep_length_feet_do_not_slip_joints_stay_in_range() {
         let p = |b2: BearBone| b.bones[b2 as usize].w_axis.truncate();
         for (i, par) in BEAR_PARENT.iter().enumerate() {
             let (want, got) = ((BEAR_BIND[i] - BEAR_BIND[*par as usize]).length(), (p(BearBone::ALL[i]) - p(*par)).length());
-            assert!((want - got).abs() < 2e-3, "{:?}: {got} вместо {want}", BearBone::ALL[i]);
+            assert!((want - got).abs() < 2e-3, "{:?}: {got} instead of {want}", BearBone::ALL[i]);
             assert!(b.bones[i].is_finite());
             let m = b.bones[i];
             assert!((m.x_axis.truncate().length() - 1.0).abs() < 1e-3 && (m.determinant() - 1.0).abs() < 3e-3);
@@ -48,22 +49,23 @@ fn bones_keep_length_feet_do_not_slip_joints_stay_in_range() {
         for (a, m, c, fwd) in [(BearBone::ShoulderL, BearBone::ElbowL, BearBone::WristL, -1.0), (BearBone::ShoulderR, BearBone::ElbowR, BearBone::WristR, -1.0), (BearBone::ThighL, BearBone::KneeL, BearBone::HockL, 1.0), (BearBone::ThighR, BearBone::KneeR, BearBone::HockR, 1.0)] {
             let (u, v) = ((p(a) - p(m)).normalize(), (p(c) - p(m)).normalize());
             let angle = u.angle_between(v);
-            assert!((0.55..3.13).contains(&angle), "{m:?} сложен на {angle}");
-            // Локоть смотрит назад, колено вперёд относительно линии плечо-запястье и бока зверя.
+            assert!((0.55..3.13).contains(&angle), "{m:?} is folded to {angle}");
+            // The elbow points back and the knee forward relative to the shoulder-wrist line and the side of
+            // the animal.
             let hips = b.bones[if fwd < 0.0 { BearBone::Chest } else { BearBone::Hips } as usize].x_axis.truncate();
             let out = p(m) - (p(a) + p(c)) * 0.5;
-            assert!(hips.cross((p(c) - p(a)).normalize()).dot(out) * -fwd >= -0.02, "{m:?} вывернут");
+            assert!(hips.cross((p(c) - p(a)).normalize()).dot(out) * -fwd >= -0.02, "{m:?} is twisted");
         }
         let neck = b.bones[BearBone::Head as usize].y_axis.truncate().angle_between(b.bones[BearBone::Neck as usize].y_axis.truncate());
-        assert!(neck < 1.3, "шея {neck}");
-        // Кадр это смесь двух шагов: лапа стоит, когда стояла в обоих.
+        assert!(neck < 1.3, "neck {neck}");
+        // A frame is a blend of two steps: a paw is planted if it was planted in both.
         let now = q.bear_planted();
         let planted = now & std::mem::replace(&mut was, now);
         stats.0 += 1;
         for i in 0..4 {
             let foot = p(paws[i]);
             let gap = foot.y - l.world.height(foot.x, foot.z);
-            assert!(gap > -0.06, "лапа {i} под снегом на {gap}");
+            assert!(gap > -0.06, "paw {i} is {gap} under the snow");
             if planted >> i & 1 == 1 {
                 match held[i] {
                     Some(h) => {
@@ -79,15 +81,15 @@ fn bones_keep_length_feet_do_not_slip_joints_stay_in_range() {
             }
         }
     });
-    println!("кадров {}, скольжение: худшее {:.4} м, среднее {:.5} м", stats.0, stats.1, stats.2 / stats.3 as f32);
+    println!("frames {}, sliding: worst {:.4} m, average {:.5} m", stats.0, stats.1, stats.2 / stats.3 as f32);
     assert!(stats.0 > 4000 && stats.3 > 4000);
-    assert!(stats.1 < 0.03, "лапа уехала на {} м", stats.1);
+    assert!(stats.1 < 0.03, "a paw slid by {} m", stats.1);
 }
 
 #[test]
 fn bear_never_catches_a_decent_rider_and_always_catches_a_standing_one() {
     let l = forest();
-    // Настоящая скорость куклы выше, потому что трасса петляет: 9.6 по Z это в среднем около 11 м/с.
+    // The real speed of the dummy is higher because the course winds: 9.6 along Z is about 11 m/s on average.
     for (base, wave) in [(9.8f32, 1.5f32), (12.0, 3.0), (14.0, 2.0), (17.0, 2.0)] {
         let (mut q, mut d) = (Quest::new(&l, Character::Snowboarder), Doll::new(&l, 60.0));
         let (mut gaps, mut n, mut sum) = (f32::MAX, 0, 0.0);
@@ -102,21 +104,22 @@ fn bear_never_catches_a_decent_rider_and_always_catches_a_standing_one() {
                 (n, sum) = (n + 1, sum + b.gap);
             }
         });
-        println!("скорость {base}: средний разрыв {:.1} м, ближе всего {gaps:.1} м", sum / n as f32);
+        println!("speed {base}: average gap {:.1} m, closest {gaps:.1} m", sum / n as f32);
         assert!(caught(&o).is_none(), "{base}: {:?}", caught(&o));
         assert!(gaps > 3.0 && (5.0..20.0).contains(&(sum / n as f32)));
     }
     for stop in [12.0f32, 17.0, 23.0, 31.0] {
         let (mut q, mut d) = (Quest::new(&l, Character::Snowboarder), Doll::new(&l, 60.0));
         let o = run(&l, &mut q, &mut d, stop + 7.0, 60.0, |t| if t < stop { 13.0 } else { 0.0 }, |_, _| {});
-        let (t, why) = caught(&o).expect("стоящего обязан догнать");
-        println!("остановился в {stop}: догнал через {:.2} с", t - stop);
+        let (t, why) = caught(&o).expect("must catch someone standing");
+        println!("stopped at {stop}: caught after {:.2} s", t - stop);
         assert_eq!(why, Caught::Bear);
         assert!((1.9..3.2).contains(&(t - stop)), "{}", t - stop);
     }
 }
 
-/// Райдер упал на скорости, полежал и поехал дальше: медведь либо хватает, либо остаётся сзади, но не носится кругами.
+/// The rider fell at speed, lay for a while and rode on: the bear either grabs them or stays behind, but does
+/// not run in circles.
 #[test]
 fn after_a_fall_the_bear_catches_or_stays_behind() {
     let l = forest();
@@ -138,9 +141,9 @@ fn after_a_fall_the_bear_catches_or_stays_behind() {
             let a = q.update(&l, &f, &RideFacts { progress: d.progress(&l), down: (at..at + lie).contains(&d.t), ..Default::default() }, dt);
             let gap = a.bear.map_or(f32::NAN, |b| b.gap);
             if d.t > at {
-                assert!(gap.is_finite(), "случай {case}: медведь пропал");
+                assert!(gap.is_finite(), "case {case}: the bear is gone");
                 low = low.min(gap);
-                assert!(last.is_none_or(|g| (gap - g).abs() < 1.5), "случай {case}: скачок {last:?} -> {gap}");
+                assert!(last.is_none_or(|g| (gap - g).abs() < 1.5), "case {case}: jump {last:?} -> {gap}");
             }
             last = Some(gap);
             while let Some(o) = q.take_order() {
@@ -149,12 +152,12 @@ fn after_a_fall_the_bear_catches_or_stays_behind() {
                 }
             }
         }
-        println!("лежал {lie:.2} с: ближе всего {low:.1} м, в конце {:.1} м, {out:?}", last.unwrap());
-        // Забег рядом с райдером выводит его вперёд, но не дальше.
-        assert!(low > -10.0, "случай {case}: проскочил на {low} м");
+        println!("lay for {lie:.2} s: closest {low:.1} m, at the end {:.1} m, {out:?}", last.unwrap());
+        // A run beside the rider takes it ahead, but no farther.
+        assert!(low > -10.0, "case {case}: overshot to {low} m");
         if out.is_some() { got += 1 } else { fled += 1 }
     }
-    assert!(got > 0 && fled > 0, "поймал {got}, ушли {fled}");
+    assert!(got > 0 && fled > 0, "caught {got}, got away {fled}");
 }
 
 #[test]
@@ -162,19 +165,19 @@ fn return_gives_a_head_start_and_rewinds_what_is_ahead() {
     let l = forest();
     let (mut q, mut d) = (Quest::new(&l, Character::Skier), Doll::new(&l, 60.0));
     let o = run(&l, &mut q, &mut d, 31.0, 60.0, |t| if t < 26.0 { 13.0 } else { 0.0 }, |_, _| {});
-    let Some((_, Order::ReturnTo(c, Caught::Bear))) = o.iter().find(|(_, o)| matches!(o, Order::ReturnTo(..))) else { panic!("не догнал") };
-    assert!((c.progress - 300.0 / 900.0).abs() < 1e-4, "последняя пройденная точка, а не {}", c.progress);
+    let Some((_, Order::ReturnTo(c, Caught::Bear))) = o.iter().find(|(_, o)| matches!(o, Order::ReturnTo(..))) else { panic!("did not catch up") };
+    assert!((c.progress - 300.0 / 900.0).abs() < 1e-4, "the last point passed, not {}", c.progress);
     assert_eq!(o.iter().filter(|(_, o)| matches!(o, Order::ReturnTo(..))).count(), 1);
     let lying = |q: &Quest| q.actors().trees.iter().filter(|t| t.transform.y_axis.truncate().normalize().y < 0.5).count();
     assert_eq!(lying(&q), 2);
     d.jump_to(&l, c.progress);
     let back = run(&l, &mut q, &mut d, 0.05, 60.0, |_| 0.0, |_, _| {});
     assert!(back.is_empty(), "{back:?}");
-    // Первая сосна упала до контрольной точки и лежит дальше, вторая впереди и снова стоит.
+    // The first pine fell before the checkpoint and stays down, the second is ahead and stands again.
     assert_eq!(lying(&q), 1);
-    let b = q.actors().bear.expect("погоня продолжается");
-    assert!(b.gap > 25.0, "фора мала: {}", b.gap);
-    // Полторы секунды стоит и трогается с места: успевает уйти.
+    let b = q.actors().bear.expect("the chase goes on");
+    assert!(b.gap > 25.0, "the head start is small: {}", b.gap);
+    // Stands for a second and a half and sets off: there is time to get away.
     let o = run(&l, &mut q, &mut d, 14.0, 60.0, |t| (6.0 * (t - 1.5)).clamp(0.0, 13.0), |_, _| {});
     assert!(caught(&o).is_none());
     assert_eq!(q.tally().returns, 1);
@@ -195,19 +198,20 @@ fn avalanche_follows_catches_a_standing_rider_and_dies_after_shelter() {
         }
     });
     assert!(caught(&o).is_none() && (12.0..45.0).contains(&close), "{close}");
-    assert!(q.actors().avalanche.is_none(), "после убежища оседает");
+    assert!(q.actors().avalanche.is_none(), "settles past the shelter");
     assert!(peak > 0.15 && q.actors().rumble < 0.02);
     assert!(o.iter().any(|(_, o)| matches!(o, Order::GoalDone(Goal::Lead(_)))));
 
     let (mut q, mut d) = (Quest::new(&l, Character::Snowboarder), Doll::new(&l, 40.0));
     let o = run(&l, &mut q, &mut d, 32.0, 60.0, |t| if t < 22.0 { 13.0 } else { 0.0 }, |_, _| {});
-    let (t, why) = caught(&o).expect("накрывает стоящего");
+    let (t, why) = caught(&o).expect("buries someone standing");
     assert_eq!(why, Caught::Avalanche);
-    println!("лавина догнала через {:.2} с", t - 22.0);
+    println!("the avalanche caught up after {:.2} s", t - 22.0);
     assert!((1.5..5.0).contains(&(t - 22.0)));
 }
 
-/// Сосны на случайном рельефе с разной скоростью райдера: в момент встречи всегда есть, где проехать.
+/// Pines on random terrain with riders of different speeds: at the moment of the meeting there is always a
+/// way through.
 #[test]
 fn a_falling_pine_always_leaves_a_way() {
     let mut rng = Rng(11);
@@ -245,33 +249,33 @@ fn a_falling_pine_always_leaves_a_way() {
             let upright = (top - root).normalize().y > 0.98;
             if !met && !upright && p.z >= line(0.0).z {
                 met = true;
-                // Проезд: над стволом можно перепрыгнуть, под ним проехать, или его тут просто нет.
+                // A way through: the trunk can be jumped over or passed under, or it simply is not there.
                 let free = (-24..=24).map(|k| k as f32 * 0.25).filter(|&x| {
                     let q = line(x);
                     let gap = q.y - l.world.height(q.x, q.z);
                     let past = (x - top.x) * side < 0.0 || (x - root.x) * side > 0.0;
                     past || gap > 2.1 || (tree.spin.abs() < 0.8 && gap < 0.85)
                 });
-                assert!(free.count() >= 8, "случай {case}: скорость {v}, за {before} м, наклон {:?}", (top - root).normalize());
+                assert!(free.count() >= 8, "case {case}: speed {v}, {before} m before, lean {:?}", (top - root).normalize());
                 match hit_at {
                     Some(h) if t - h > 0.2 => front += 1,
                     _ => behind += 1,
                 }
             }
         }
-        // Упала и затихла.
+        // Fell and went still.
         let tree = *q.actors().trees.iter().next().unwrap();
-        assert!(hit_at.is_some(), "случай {case}: не упала");
-        assert_eq!(tree.spin, 0.0, "случай {case}: не успокоилась");
+        assert!(hit_at.is_some(), "case {case}: did not fall");
+        assert_eq!(tree.spin, 0.0, "case {case}: did not settle");
         let (root, top) = (tree.transform.w_axis.truncate(), tree.transform.transform_point3(Vec3::Y));
         let mut low = f32::MAX;
         for k in 3..=10 {
             let q = root.lerp(top, k as f32 / 10.0);
             low = low.min(q.y - l.world.height(q.x, q.z));
         }
-        assert!((-0.35..0.6).contains(&low), "случай {case}: висит или утонула: {low}");
+        assert!((-0.35..0.6).contains(&low), "case {case}: hovers or has sunk: {low}");
     }
-    println!("перед райдером {front}, за спиной или сверху {behind}");
+    println!("ahead of the rider {front}, behind or overhead {behind}");
     assert!(front > 30);
 }
 
@@ -280,7 +284,8 @@ fn same_result_at_any_frame_rate() {
     let l = forest();
     let shot = |hz: f32| {
         let (mut q, mut d) = (Quest::new(&l, Character::Snowboarder), Doll::new(&l, 60.0));
-        // Постоянная скорость: положение куклы в моменты шагов не зависит от нарезки на кадры.
+        // Constant speed: where the dummy is at the moments of the steps does not depend on how time is cut
+        // into frames.
         let o = run(&l, &mut q, &mut d, 24.0, hz, |_| 13.0, |_, _| {});
         let a = q.actors();
         let b = a.bear.unwrap();
@@ -290,7 +295,7 @@ fn same_result_at_any_frame_rate() {
     for hz in [30.0, 60.0, 144.0, 240.0] {
         let s = shot(hz);
         let miss = (s.0 - base.0).length();
-        println!("{hz} к/с: медведь разошёлся на {miss:.3} м");
+        println!("{hz} fps: the bear differs by {miss:.3} m");
         assert!(miss < 0.5, "{hz}: {miss}");
         assert_eq!((s.3, s.4), (base.3, base.4));
         for (a, b) in s.2.iter().zip(&base.2) {
@@ -298,7 +303,7 @@ fn same_result_at_any_frame_rate() {
         }
     }
     let again = shot(120.0);
-    assert_eq!((again.0, again.1), (base.0, base.1), "одинаковый вход, одинаковый итог");
+    assert_eq!((again.0, again.1), (base.0, base.1), "the same input, the same outcome");
 }
 
 #[test]
@@ -318,17 +323,17 @@ fn lights_goals_and_report() {
                 Order::GoalDone(g) => done.push(g),
                 Order::GoalHalf(a) | Order::GoalLast(a) => steps.push((a.goal, a.have)),
                 Order::Finished(r) => report = Some(r),
-                Order::ReturnTo(..) => panic!("не должны были догнать"),
+                Order::ReturnTo(..) => panic!("should not have been caught"),
                 _ => {}
             }
         }
     }
-    let mut r = report.expect("финиш");
+    let mut r = report.expect("a finish");
     assert_eq!(picked, r.lights as u32);
     assert_eq!(q.actors().lights_taken.count_ones(), picked);
     assert!(r.lights >= 12, "{}", r.lights);
     assert_eq!(done.len(), 5, "{done:?}");
-    assert_eq!(steps, [(Goal::Flips(2), 1.0), (Goal::Lights(12), 6.0), (Goal::Lights(12), 11.0)], "половина и последний шаг по разу");
+    assert_eq!(steps, [(Goal::Flips(2), 1.0), (Goal::Lights(12), 6.0), (Goal::Lights(12), 11.0)], "the half and the last step once each");
     assert!(r.goals.iter().all(|g| g.done));
     assert!((55.0..80.0).contains(&r.time));
     let mut p = quest::Progress::default();
@@ -348,9 +353,9 @@ fn rolling_logs_and_groomer_stay_on_the_slope() {
         most = most.max(logs.len());
         for (i, p) in logs.iter().enumerate() {
             let h = p.y - l.world.height(p.x, p.z);
-            assert!((-0.7..4.0).contains(&h), "бревно {i} на высоте {h}");
+            assert!((-0.7..4.0).contains(&h), "log {i} at a height of {h}");
             if last.len() == logs.len() {
-                assert!((*p - last[i]).length() < 0.4, "бревно прыгнуло");
+                assert!((*p - last[i]).length() < 0.4, "the log jumped");
             }
             far = far.max(p.z - 790.0);
         }
@@ -362,7 +367,7 @@ fn rolling_logs_and_groomer_stay_on_the_slope() {
         }
     });
     assert_eq!(most, 9);
-    assert!(far > 8.0, "брёвна докатились только на {far}");
+    assert!(far > 8.0, "the logs only rolled as far as {far}");
     assert!(groomer > winding(860.0) + 17.0);
 }
 
@@ -387,7 +392,7 @@ fn garbage_input_never_breaks_anything() {
             let a = q.update(&l, &f, &facts, dt);
             assert!(a.rumble.is_finite() && (0.0..=1.0).contains(&a.rumble));
             if let Some(b) = &a.bear {
-                assert!(b.bones.iter().all(|m| m.is_finite()) && b.pos.is_finite() && b.threat.is_finite(), "кадр {i}");
+                assert!(b.bones.iter().all(|m| m.is_finite()) && b.pos.is_finite() && b.threat.is_finite(), "frame {i}");
             }
             assert!(a.trees.iter().all(|t| t.transform.is_finite()) && a.moving.iter().all(|m| m.transform.is_finite()));
             assert!(a.avalanche.is_none_or(|a| a.front.is_finite() && a.gap.is_finite()));
@@ -416,15 +421,15 @@ fn zen_has_no_chase_no_goals_and_no_words() {
         groomer |= !q.actors().moving.is_empty();
         picked += q.actors().light_picked.is_some() as u32;
     });
-    // Ратрак и огоньки остаются: они никого не торопят.
+    // The snowcat and the lights stay: they hurry nobody.
     assert!(groomer && picked > 10, "{groomer} {picked}");
-    // Журнал помнит встречи и здесь, а слов нет.
+    // The journal remembers encounters here too, but there are no words.
     assert!(o.iter().any(|(_, o)| matches!(o, Order::Met(e) if e.key == "meet-groomer")));
     let o: Vec<_> = o.into_iter().filter(|(_, o)| !matches!(o, Order::Met(_))).collect();
     let [(_, Order::Finished(r))] = o[..] else { panic!("{o:?}") };
     assert!(r.mode == Mode::Zen && r.goals.is_empty());
 
-    // Возврат на трассу не приводит погоню за собой.
+    // A return to the course does not bring the chase along.
     let l = gully();
     let (mut q, mut d) = (zen(&l), Doll::new(&l, 300.0));
     run(&l, &mut q, &mut d, 10.0, 60.0, |_| 13.0, |q, _| calm(q));
@@ -434,7 +439,7 @@ fn zen_has_no_chase_no_goals_and_no_words() {
     assert!(run(&l, &mut q, &mut d, 5.0, 60.0, |_| 5.0, |q, _| calm(q)).is_empty());
 }
 
-/// Спуск дня говорит об одной своей цели, а цели уровня тихо засчитываются как всегда.
+/// The run of the day speaks of its one goal, and the level's goals are counted silently as always.
 #[test]
 fn day_has_its_own_small_goal() {
     use core3d::ride::{Mode, Ride};
@@ -449,7 +454,7 @@ fn day_has_its_own_small_goal() {
     let (told, r) = go(Mode::Usual);
     assert_eq!(told, [Goal::Lights(3)]);
     assert!(r.today.is_some_and(|a| a.done && a.of == 3.0));
-    assert_eq!(r.goals.len(), l.data.goals.len(), "цель дня в список уровня не попадает");
+    assert_eq!(r.goals.len(), l.data.goals.len(), "the day's goal does not get into the level's list");
     let plain = Quest::new(&l, Character::Snowboarder).report(&l);
     assert!(plain.today.is_none() && r.goals.iter().zip(plain.goals.iter()).all(|(a, b)| a.goal == b.goal));
     assert!(r.goals.iter().any(|a| a.done), "{:?}", r.goals);

@@ -1,7 +1,9 @@
-//! Медведь: берлога, погоня по следу, забеги рядом с райдером, прыжки через стволы, бросок и уход.
+//! The bear: the den, the chase along the trail, runs beside the rider, leaps over trunks, the lunge and the
+//! exit.
 //!
-//! Камера смотрит вперёд, поэтому опасность должна быть впереди: он вылезает, пока райдер ещё подъезжает,
-//! несколько раз за погоню обгоняет сбоку, а в конце первым добегает до кромки, за которую ему нельзя.
+//! The camera looks ahead, so the danger has to be ahead: the bear climbs out while the rider is still
+//! approaching, overtakes from the side several times during a chase, and at the end is the first to reach
+//! the edge it may not cross.
 use crate::chase::{Hunger, MERCY, Prey};
 use crate::gait::{Body, Gait, TAKEOFF, Will, cadence};
 use crate::ground::{Field, Hurdle, Route, away};
@@ -11,62 +13,64 @@ use core3d::actors::{self, BEAR_SCALE};
 use core3d::glam::{Vec2, Vec3};
 use core3d::scene::World;
 
-/// Быстрее по ровному медведи не бегают.
+/// Bears do not run faster than this on the flat.
 pub const TOP_SPEED: f32 = 15.0;
-/// Прибавка под уклон, пока он не дышит в спину: райдер едет 17-20 м/с, и без неё погоня терялась бы за минуту.
-/// Вблизи её нет, поэтому догнать быстрого он не может.
+/// Extra speed downhill until it is breathing down the rider's neck: the rider goes 17-20 m/s, and without it
+/// the chase would be lost within a minute. Up close there is none, so it cannot catch a fast rider.
 const CATCH_UP: f32 = 5.0;
-/// Ещё немного, когда он далеко и мелкий в кадре: быстрый райдер увозит берлогу за спину за две секунды.
+/// A little more when it is far away and small in the frame: a fast rider leaves the den behind within two
+/// seconds.
 const SPRINT: f32 = 2.5;
-/// Дальше этого отстал окончательно: выбегает из леса ближе, пока на него не смотрят.
+/// Farther than this it has fallen behind for good: it runs out of the forest closer by while nobody is
+/// looking.
 const LOST: f32 = 60.0;
-/// Радиус туловища для объезда.
+/// Radius of the torso for going around things.
 const GIRTH: f32 = 0.62 * BEAR_SCALE;
-/// Дистанция до доски, с которой достаёт лапой.
+/// The distance to the board at which a paw reaches it.
 const REACH: f32 = 2.3 * BEAR_SCALE;
-/// Так близко к доске подходит грудью: дальше уже под брюхом.
+/// How close to the board its chest comes: any closer is already under the belly.
 const CHEST: f32 = 1.5 * BEAR_SCALE;
-/// Столько длится бросок и в этой доле лапа доходит до цели.
+/// How long a lunge lasts and at what share of it the paw reaches the target.
 const LUNGE: f32 = 0.80;
 const STRIKE: f32 = 0.60;
-/// Рывок, которым выходит вперёд, и насколько сбоку при этом бежит.
+/// The dash that takes it ahead, and how far to the side it runs meanwhile.
 const DASH: f32 = 24.0;
 const BESIDE: f32 = 5.4;
-/// Ближе этого к райдеру сбоку не подходит: он пугает, а не толкает.
+/// It does not come closer than this to the rider from the side: it frightens, it does not push.
 const APART: f32 = 3.2;
-/// Столько бежит рядом до замаха.
+/// How long it runs alongside before the swing.
 const SHOULDER: f32 = 1.35;
-/// Медленнее этого райдера догоняют всерьёз, а не для вида.
+/// A rider slower than this is hunted in earnest, not for show.
 const BRISK: f32 = 9.6;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Act {
-    /// Вылезает, встаёт на дыбы, поворачивает голову, рычит и ждёт добычу.
+    /// Climbs out, rears up, turns its head, roars and waits for the prey.
     Den { to: [Vec2; 2], leg: usize },
-    /// Бросается наперерез: добыча проскакивает у него перед носом.
+    /// Charges across the path: the prey slips by right under its nose.
     Charge,
     Chase,
-    /// Бросок: курс и скорость уже выбраны, по ходу только подруливает.
+    /// A lunge: heading and speed are already chosen, on the way it only steers a little.
     Lunge { side: f32 },
-    /// Бежит рядом, сбоку-спереди. `last`: перед кромкой, где погоня кончается.
+    /// Runs alongside, to the side and ahead. `last`: before the edge where the chase ends.
     Flank { side: f32, last: bool },
-    /// Промахнулся: зарывается в сугроб (`crash`) или отваливает в сторону.
+    /// Missed: ploughs into a drift (`crash`) or veers off to the side.
     Miss { side: f32, crash: bool },
-    /// Тормозит у кромки, встаёт на дыбы и ревёт вслед.
+    /// Brakes at the edge, rears up and roars after the rider.
     Edge { passed: f32 },
-    /// Догнал: проносится мимо и рычит над добычей.
+    /// Caught up: rushes past and roars over the prey.
     Over { side: f32 },
-    /// Погоня кончилась: тормозит, рычит вслед, садится.
+    /// The chase is over: brakes, roars after the rider, sits down.
     Quit,
     Leave,
 }
 
-/// След райдера: точки через метр.
+/// The rider's trail: a point every metre.
 const TRAIL: usize = 192;
 #[derive(Clone)]
 pub struct Trail {
     points: [Vec2; TRAIL],
-    /// Сколько точек положено всего; последняя лежит в `(count - 1) % TRAIL`.
+    /// How many points have been laid in all; the last one is at `(count - 1) % TRAIL`.
     count: usize,
 }
 impl Trail {
@@ -79,7 +83,7 @@ impl Trail {
     fn push(&mut self, p: Vec2) {
         let d = p - self.at(self.count - 1);
         let l = d.length();
-        // Длинный шаг кадра делим, чтобы индексы оставались метрами.
+        // A long step within a frame is divided so that the indices stay metres.
         let n = (l as usize).min(TRAIL / 2);
         for k in 1..=n {
             self.points[self.count % TRAIL] = p - d * (1.0 - k as f32 / l);
@@ -89,7 +93,7 @@ impl Trail {
     fn first(&self) -> usize {
         self.count.saturating_sub(TRAIL)
     }
-    /// След вдоль маршрута: по нему медведь бежит после возврата.
+    /// A trail along the route: the bear follows it after a return.
     fn along(route: &Route, from: f32, to: f32) -> Self {
         let mut t = Self::new(route.at(from));
         for k in 1..=((to - from).max(0.0) as usize) {
@@ -104,41 +108,41 @@ pub struct Bear {
     pub gait: Gait,
     prev: Body,
     act: Act,
-    /// Время в текущем действии.
+    /// Time in the current action.
     t: f32,
-    /// Желаемая стартовая дистанция из события.
+    /// The desired starting distance from the event.
     gap: f32,
     speed: f32,
     course: f32,
     rate: f32,
-    /// Метры маршрута под медведем.
+    /// Metres of the route under the bear.
     s: f32,
     trail: Trail,
-    /// До какой точки следа добежал.
+    /// The point of the trail it has reached.
     at: usize,
     hunger: Hunger,
-    /// Выбранное направление объезда, обновляется 30 раз в секунду.
+    /// The chosen direction of going around, updated 30 times a second.
     dodge: f32,
-    /// Насколько тесно впереди: в теснине сбавляет ход.
+    /// How tight it is ahead: in a tight spot it slows down.
     narrow: f32,
     tick: u32,
     roared: bool,
-    /// Время во второй половине действия: на дыбах у берлоги, рядом с райдером, на кромке.
+    /// Time in the second half of an action: reared up at the den, beside the rider, at the edge.
     beat: f32,
-    /// Замах в этом забеге: сколько идёт.
+    /// The swing in this run: how long it has been going.
     swing: Option<f32>,
-    /// Сколько уже зажат между райдером и деревьями.
+    /// How long it has been squeezed between the rider and the trees.
     tight: f32,
-    /// Следующий забег, сколько их было и с какой стороны бежать.
+    /// The next run, how many there have been and on which side to run.
     next: usize,
     runs: u32,
     turn: f32,
     pub vel: Vec3,
     pub threat: f32,
-    /// События шага: рык и попадание.
+    /// Events of the step: a roar and a hit.
     pub roar: bool,
     pub caught: bool,
-    /// Самая близкая дистанция погони (для цели `Lead`).
+    /// The closest distance of the chase (for the `Lead` goal).
     pub closest: f32,
 }
 
@@ -149,13 +153,13 @@ impl Bear {
         b.next = lanes.spots.partition_point(|v| *v < s + 60.0);
         b
     }
-    /// После возврата: бежит по трассе далеко позади, райдер успевает тронуться.
+    /// After a return: it runs along the course far behind, and the rider has time to get going.
     pub fn behind(world: &World, route: &Route, lanes: &Lanes, gap: f32, prey: &Prey) -> Self {
         let s = prey.s - gap.max(12.0) - 16.0;
         let at = route.at(s);
         let mut b = Self::new(world, at, yaw_of(route.dir(s, 3.0)), s, gap, Trail::along(route, s, prey.s), Act::Chase, 9.0);
         b.hunger = Hunger(MERCY);
-        // Сразу после возврата вперёд не лезет: дать разогнаться.
+        // Right after a return it does not go ahead: let the rider gather speed.
         b.next = lanes.spots.partition_point(|v| *v < prey.s + 70.0);
         b
     }
@@ -169,7 +173,7 @@ impl Bear {
     }
 
     pub fn quit(&mut self) {
-        // Кромка сама кончает погоню, и красивее.
+        // The edge ends the chase by itself, and more beautifully.
         if !matches!(self.act, Act::Quit | Act::Leave | Act::Edge { .. } | Act::Flank { last: true, .. }) {
             self.go(Act::Quit);
         }
@@ -180,11 +184,11 @@ impl Bear {
         self.roared = false;
         (self.beat, self.swing, self.tight) = (0.0, None, 0.0);
     }
-    /// Гонится ли сейчас (музыка, цель `Lead`).
+    /// Whether it is chasing now (the music, the `Lead` goal).
     pub fn hunting(&self) -> bool {
         matches!(self.act, Act::Chase | Act::Lunge { .. } | Act::Charge | Act::Flank { .. } | Act::Miss { .. })
     }
-    /// Ушёл и больше не нужен.
+    /// Gone and no longer needed.
     pub fn gone(&self, prey: &Prey) -> bool {
         self.act == Act::Leave && (self.t > 14.0 || (self.gait.body.pos - prey.pos).length() > 90.0)
     }
@@ -195,12 +199,12 @@ impl Bear {
         prey.s - self.s
     }
 
-    /// Боковое ускорение, которое держат когти: в забеге он выкладывается.
+    /// The sideways acceleration the claws hold: in a run it gives all it has.
     fn grip(&self) -> f32 {
         if matches!(self.act, Act::Flank { .. } | Act::Miss { .. }) { 17.0 } else { 12.0 }
     }
 
-    /// Рыкнуть один раз за действие.
+    /// Roar once per action.
     fn growl(&mut self) {
         if !self.roared {
             self.roared = true;
@@ -219,7 +223,7 @@ impl Bear {
         let to = prey.pos - here;
         let flat = xz(to);
         let dist = to.length();
-        // Где он относительно хода райдера: вперёд и вбок.
+        // Where it is relative to the rider's heading: ahead and aside.
         let fwd = prey.axis;
         let left = side(fwd);
         let (ahead, off) = (-flat.dot(fwd), -flat.dot(left));
@@ -230,14 +234,15 @@ impl Bear {
 
         let mut will = Will { gaze: Some(prey.pos + Vec3::Y * 0.9), ears: 0.15, ..Default::default() };
         let mut target = self.course;
-        // Куда объезжать хуже: в забеге прочь от райдера.
+        // Where going around is worse: in a run, away from the rider.
         let mut out = Vec2::ZERO;
         let (mut want, mut push, mut brake) = (0.0f32, 7.0f32, 9.0f32);
         let t = self.t;
         match self.act {
             Act::Den { to, leg } => {
-                // Выходит из-за скалы рысью и встаёт там, где его видно. Срывается так, чтобы оказаться у трассы
-                // сразу после добычи; если та уже проехала, ждёт, пока отъедет.
+                // It trots out from behind the rock and stops where it can be seen. It sets off so as to
+                // reach the course right after the prey; if the prey has already passed, it waits for it to
+                // get away.
                 push = 4.0;
                 let way = to[leg] - xz(here);
                 let near = way.length();
@@ -249,7 +254,7 @@ impl Bear {
                     } else if near < 0.8 || t > 5.0 {
                         self.beat = dt;
                     }
-                    // Сначала нюхает воздух перед собой, потом замечает.
+                    // First it sniffs the air in front of it, then it notices.
                     if t < 0.8 {
                         will.gaze = None;
                     }
@@ -275,7 +280,7 @@ impl Bear {
                 }
             }
             Act::Charge => {
-                // Наперерез, но с расчётом на полкорпуса позади: добыча проскакивает.
+                // Across the path, but aiming half a body length behind: the prey slips by.
                 let eta = ahead / prey.pace.max(4.0);
                 let k = off.signum();
                 let across = ((off.abs() - APART) / eta.max(0.35)).clamp(0.0, 11.0);
@@ -306,7 +311,7 @@ impl Bear {
                 if ahead > 0.6 {
                     self.beat += dt;
                 }
-                // Сколько места между райдером и деревьями с этой стороны.
+                // How much room there is between the rider and the trees on this side.
                 let drift = xz(prey.vel).dot(side(route.dir(prey.s, 4.0))) * k;
                 let room = lanes.room(self.s, 16.0, k) - 0.8 - prey.off * k - (0.45 * drift).max(0.0);
                 let squeezed = room < APART + 0.2;
@@ -319,7 +324,7 @@ impl Bear {
                     will.swipe = Some((-k, h.min(1.0)));
                     will.jaw = 1.0;
                     (front, beside) = (2.6, beside.min(APART + 0.3));
-                    // Через раз не просто бьёт, а прыгает.
+                    // Every other time it does not just strike but leaps.
                     if self.runs % 2 == 1 && (0.10..0.10 + dt / LUNGE).contains(&h) {
                         will.leap = Some(2.5);
                     }
@@ -332,7 +337,8 @@ impl Bear {
                     self.swing = Some(0.0);
                     self.growl();
                 }
-                // За спиной райдера сначала отходит вбок, потом обгоняет: камеру и его самого не задевает.
+                // Behind the rider it first moves aside and then overtakes: it touches neither the camera nor
+                // the rider.
                 let clear = smooth((l - 2.4) / 1.6);
                 let mut run: f32 = ((front - ahead) * 1.15).clamp(-6.0, 8.0);
                 if (-9.5..0.0).contains(&ahead) && run > 0.0 {
@@ -341,10 +347,10 @@ impl Bear {
                 if l < 2.4 && (-1.5..5.0).contains(&ahead) {
                     run = if ahead > 0.8 { run.max(2.0) } else { -5.0 };
                 }
-                // Поворот трассы предчувствует: на скорости вслед за райдером уже не довернуть.
+                // It anticipates the bend of the course: at speed, turning after the rider would be too late.
                 let bend = route.dir(prey.s + 0.75 * prey.pace, 5.0) - route.dir(prey.s, 5.0);
                 let v = xz(prey.vel) + bend * prey.pace + fwd * run + left * (k * ((beside - l) * 1.6).clamp(-5.5, 5.5));
-                // Далеко впереди держится уже самой трассы, иначе на повороте уйдёт из кадра.
+                // Far ahead it keeps to the course itself, or it would leave the frame in a bend.
                 let v = if last && ahead > 3.0 {
                     let d = route.dir(self.s + 0.45 * self.speed, 5.0);
                     let mine = (xz(here) - route.at(self.s)).dot(side(route.dir(self.s, 4.0)));
@@ -368,14 +374,14 @@ impl Bear {
             }
             Act::Miss { side: k, crash } => {
                 will.ears = 0.6;
-                // Райдер сам вильнул под него: сначала в сторону, тормозит потом.
+                // The rider swerved under it: first it moves aside, then it brakes.
                 let near = off.abs() < 3.0 && (-2.0..6.5).contains(&ahead);
                 let k = if near { off.signum() } else { k };
                 let v = if near {
                     brake = 9.0;
                     xz(prey.vel) + left * (k * 5.0) + fwd * if ahead > 1.0 { 1.0 } else { -4.0 }
                 } else if crash {
-                    // Зарылся грудью: сел на зад, снег веером.
+                    // Its chest ploughed in: it sat down on its rump, snow fanning out.
                     will.sit = if t < 0.55 { 0.45 } else { 0.0 };
                     brake = 14.0;
                     fwd * 5.0 + left * (k * 0.8)
@@ -393,7 +399,7 @@ impl Bear {
                 brake = 16.0;
                 push = 0.0;
                 if self.speed > 2.0 {
-                    // Скользя, уступает дорогу: добыча должна пролететь мимо, а не насквозь.
+                    // Sliding, it gives way: the prey has to fly past, not through it.
                     let l = off.abs();
                     target = yaw_of(fwd + left * (off.signum() * ((4.6 - l) * 0.35).clamp(-0.1, 0.9)));
                 }
@@ -402,7 +408,7 @@ impl Bear {
                     self.beat += dt;
                     target = yaw_of(flat);
                     will.rear = 1.0;
-                    // Замах, когда добыча проносится мимо, и рёв ей вслед.
+                    // A swing as the prey rushes by, and a roar after it.
                     if ahead < 7.0 && self.swing.is_none() {
                         self.swing = Some(0.0);
                     }
@@ -428,9 +434,10 @@ impl Bear {
             }
             Act::Chase => {
                 self.hunger.step(prey, dt);
-                // На скорости он срезает мелкие дуги райдера, а не повторяет каждую.
+                // At speed it cuts the rider's small arcs instead of repeating every one.
                 let look = 5.5 + 0.22 * self.speed + 0.55 * (self.speed - 13.0).max(0.0);
-                // Обогнал добычу или срезал угол: след догоняет его по ближайшей точке, иначе он вернулся бы к старой.
+                // It overtook the prey or cut a corner: the trail catches up with it by the nearest point, or
+                // it would go back to the old one.
                 let (mut best, from) = (xz(here).distance_squared(self.trail.at(self.at)), self.at);
                 for i in from + 1..(from + 40).min(self.trail.count) {
                     let d = xz(here).distance_squared(self.trail.at(i));
@@ -443,19 +450,20 @@ impl Bear {
                 }
                 let left = (self.trail.count - 1 - self.at) as f32;
                 let near = xz(here).distance(self.trail.at(self.at));
-                // Сколько бежать до добычи по её следу; вблизи просто расстояние.
+                // How far it has to run to the prey along the trail; up close it is simply the distance.
                 let path = if left < 1.0 { flat.length() } else { left + near };
-                // В конце следа ведёт с упреждением.
+                // At the end of the trail it aims ahead of the prey.
                 let aim = if left < 1.0 { xz(prey.pos + prey.vel * (0.30 + 0.02 * path).min(0.6)) } else { self.trail.at(self.at) };
                 target = yaw_of(aim - xz(here));
 
                 let urge = self.hunger.urge();
-                // Чем быстрее едут, тем больше отрыв: скорость должна вознаграждаться.
+                // The faster the ride, the larger the gap: speed has to be rewarded.
                 let breath = 1.2 * wobble(t * 0.7, 3.0);
                 let keep = (7.5 + (prey.pace - 9.0) * 0.95).clamp(7.0, 14.0) + breath;
                 want = prey.pace + 0.75 * (path - lerp(keep, 0.0, urge));
                 want = want.max(lerp(5.0, 12.5, urge)).min(TOP_SPEED + CATCH_UP * smooth((path - 10.0) / 9.0) + SPRINT * smooth((path - 20.0) / 10.0));
-                // Тормозной путь считает заранее. Пока хватать рано, встаёт у самых пяток, а не проскакивает мимо.
+                // It works out its braking distance in advance. While it is too early to grab, it stops right
+                // at the rider's heels instead of running past.
                 let (room, extra) = if self.hunger.ready() { (CHEST, 5.0) } else { (CHEST + 1.9, 0.0) };
                 let stop = prey.vel.length() + extra + (16.0 * (path - room).max(0.0)).sqrt();
                 if want > stop || self.speed > stop {
@@ -463,19 +471,21 @@ impl Bear {
                     brake = 17.0;
                 }
                 if self.gap(prey) < -1.0 && prey.vel.length() > 3.0 {
-                    // Проскочил вперёд: не кружит по трассе, а притормаживает и пропускает добычу мимо себя.
+                    // It slipped ahead: it does not circle on the course but slows down and lets the prey
+                    // pass.
                     target = yaw_of(route.dir(self.s, 5.0));
                     want = (prey.pace - 5.0).max(2.0);
                     brake = 14.0;
                 }
-                // Разгон у медведя взрывной, но не мгновенный.
+                // The bear's acceleration is explosive but not instant.
                 push = 7.5;
                 will.ears = 1.0;
                 will.jaw = 0.28 + 0.16 * wobble(t * 5.0, 1.0).max(0.0) + if t % 5.5 < 0.7 && t > 2.0 { 0.55 } else { 0.0 };
                 let bark = t > 2.0 && t % 5.5 < dt;
                 self.roar = bark;
                 self.closest = self.closest.min(if t > 2.5 { path } else { f32::MAX });
-                // Перед самой кромкой отставать нельзя: срезал лесом и выбегает сбоку, пока на него не смотрят.
+                // It must not lag right before the edge: it has cut through the forest and runs out from the
+                // side while nobody is looking.
                 let left = lanes.edge.map_or(f32::MAX, |e| e - prey.s);
                 if !seen && (95.0..145.0).contains(&left) && !(-17.0..2.0).contains(&ahead) && prey.pace >= BRISK - 1.0 && !prey.down {
                     self.cut_in(world, route, lanes, prey);
@@ -498,12 +508,12 @@ impl Bear {
             Act::Lunge { side } => {
                 let k = (t / LUNGE).min(1.0);
                 will.swipe = Some((side, k));
-                // Грудь вскидывается вместе с замахом и падает вместе с ударом.
+                // The chest rears up with the swing and drops with the strike.
                 will.rear = if k < 0.45 { 0.30 } else { 0.0 };
                 will.jaw = 1.0;
                 will.ears = 1.0;
                 target = yaw_of(flat + xz(prey.vel) * 0.15);
-                // Скорость такая, чтобы оказаться у цели к удару, но не проскочить сквозь неё.
+                // The speed is chosen to be at the target by the strike, but not to run through it.
                 let rest = ((STRIKE - k) * LUNGE).max(0.12);
                 want = (prey.vel.length() + (flat.length() - CHEST) / rest).clamp(3.0, TOP_SPEED + 1.0);
                 push = 22.0;
@@ -513,7 +523,7 @@ impl Bear {
                     self.caught = true;
                     self.go(Act::Over { side });
                 } else if k >= 1.0 {
-                    // Увернулся: погоня продолжается с передышкой.
+                    // The prey dodged: the chase goes on after a breather.
                     self.hunger = Hunger(0.35);
                     self.go(Act::Chase);
                 }
@@ -528,7 +538,7 @@ impl Bear {
                     will.jaw = 1.0;
                     self.growl();
                 }
-                // Замах доводится до конца уже после удара.
+                // The swing is carried through after the strike.
                 let k = STRIKE + t / LUNGE;
                 if k < 1.0 {
                     will.jaw = 1.0;
@@ -556,7 +566,7 @@ impl Bear {
                 }
             }
             Act::Leave => {
-                // Уходит в лес, прочь от трассы.
+                // It leaves for the forest, away from the course.
                 let d = route.dir(self.s, 6.0);
                 let away = xz(here) - route.at(self.s);
                 let out = Vec2::new(d.y, -d.x) * if away.perp_dot(d) < 0.0 { -1.0 } else { 1.0 };
@@ -567,7 +577,7 @@ impl Bear {
             }
         }
 
-        // Цель сбоку или сзади: сначала разворот, потом разгон.
+        // The target is to the side or behind: first the turn, then the acceleration.
         if self.act == Act::Chase {
             want *= lerp(1.0, 0.3, smooth((turn(target - self.course).abs() - 0.8) / 1.2));
         }
@@ -575,12 +585,12 @@ impl Bear {
             want = want.min(self.speed * (1.25 - 0.6 * self.narrow));
             brake = brake.max(14.0);
         }
-        // --- скорость ---
+        // --- speed ---
         let gain = (want - self.speed).clamp(-brake * dt, push * dt);
-        // В воздухе не оттолкнуться.
+        // There is nothing to push off from in the air.
         self.speed = (self.speed + gain * if self.gait.on_snow() { 1.0 } else { 0.15 }).max(0.0);
 
-        // --- курс ---
+        // --- heading ---
         if self.tick.is_multiple_of(4) || self.t <= dt {
             self.dodge = if matches!(self.act, Act::Edge { .. }) { target } else {
                 let (yaw, tight) = self.steer(field, target, out);
@@ -589,7 +599,7 @@ impl Bear {
             };
         }
         let err = turn(self.dodge - self.course);
-        // На скорости поворот держит сцепление, на месте переступает.
+        // At speed the turn is held by grip, on the spot it steps around.
         let limit = (self.grip() / self.speed.max(0.1)).min(if self.speed < 1.0 { 1.7 } else { 3.0 });
         let aim = (err * 4.5).clamp(-limit, limit) * if self.gait.on_snow() { 1.0 } else { 0.25 };
         self.rate += (aim - self.rate) * ease(9.0, dt);
@@ -599,7 +609,7 @@ impl Bear {
             (self.gait.body.pos.x, self.gait.body.pos.z) = (p.x, p.y);
         }
 
-        // --- прыжок через ствол ---
+        // --- a leap over a trunk ---
         if matches!(self.act, Act::Chase | Act::Flank { .. } | Act::Miss { .. }) && will.leap.is_none() && self.gait.on_snow() && self.speed > 5.0 {
             (will.tempo, will.leap) = self.jump(world, field, fallen);
         }
@@ -619,13 +629,13 @@ impl Bear {
         self.threat += (aim - self.threat) * ease(2.5, dt);
     }
 
-    /// Пора ли обойти добычу сбоку. Только быструю: медленную он просто догоняет.
+    /// Whether it is time to overtake the prey from the side. Only a fast one: a slow one it simply catches.
     fn outrun(&mut self, route: &Route, lanes: &Lanes, prey: &Prey, ahead: f32, path: f32) -> bool {
         let brisk = prey.pace >= BRISK && self.hunger.0 <= 0.2;
         if prey.pace < BRISK - 1.0 || prey.down || self.hunger.0 > 0.6 || !(-30.0..0.0).contains(&ahead) || path > 40.0 {
             return false;
         }
-        // Сколько секунд уйдёт, чтобы поравняться.
+        // How many seconds it will take to draw level.
         let lead = prey.pace * (-ahead / 6.0 + 0.6);
         let last = lanes.edge.is_some_and(|e| {
             let left = e - prey.s - lead;
@@ -637,9 +647,9 @@ impl Bear {
         if !last && (!brisk || path > 32.0 || lanes.spots.get(self.next).is_none_or(|s| *s > prey.s + lead)) {
             return false;
         }
-        // Там, где сейчас просторнее; при равных по очереди.
+        // Where there is more room now; if equal, by turns.
         let s = prey.s + lead;
-        // Внутри поворота путь короче: там он не отстанет.
+        // Inside a bend the way is shorter: it will not fall behind there.
         let bend = side(route.dir(prey.s, 6.0)).dot(route.dir(s + 30.0, 6.0));
         let room = |k: f32| lanes.room(s, 40.0, k).min(9.0) - 0.8 * prey.off * k + 6.0 * bend * k + if k == self.turn { 1.2 } else { 0.0 };
         let k = if room(1.0) >= room(-1.0) { 1.0 } else { -1.0 };
@@ -651,7 +661,7 @@ impl Bear {
         true
     }
 
-    /// Ближайшая точка следа: с неё начинает погоню.
+    /// The nearest point of the trail: the chase starts from it.
     fn nearest(&mut self) {
         let p = xz(self.gait.body.pos);
         let mut best = f32::MAX;
@@ -662,7 +672,7 @@ impl Bear {
             }
         }
     }
-    /// Отстал и скрылся из виду: срезал лесом.
+    /// It fell behind and dropped out of sight: it cut through the forest.
     fn reappear(&mut self, world: &World, route: &Route, lanes: &Lanes, prey: &Prey) {
         let (roared, closest, next, runs, turn) = (self.roared, self.closest, self.next, self.runs, self.turn);
         let mut b = Self::behind(world, route, lanes, self.gap, prey);
@@ -672,7 +682,7 @@ impl Bear {
         *self = b;
     }
 
-    /// Последний забег начинает с чистого места за спиной райдера.
+    /// The last run starts from a clear place behind the rider.
     fn cut_in(&mut self, world: &World, route: &Route, lanes: &Lanes, prey: &Prey) {
         self.reappear(world, route, lanes, prey);
         let s = prey.s - 13.0;
@@ -688,8 +698,9 @@ impl Bear {
         self.growl();
     }
 
-    /// Веер направлений вокруг желаемого: каждое проезжает мысленно с настоящим радиусом поворота и берёт
-    /// самое прямое из свободных. Второе число: насколько тесно и на лучшем пути, 0..1.
+    /// A fan of directions around the wanted one: it rides along each in its mind with the real turning
+    /// radius and takes the straightest of the free ones. The second number is how tight it is even on the
+    /// best way, 0..1.
     fn steer(&self, field: &Field, target: f32, out: Vec2) -> (f32, f32) {
         let start = xz(self.gait.body.pos);
         let v = self.speed.max(3.0);
@@ -719,14 +730,14 @@ impl Bear {
         (best.1, best.2.min(1.0))
     }
 
-    /// Ствол впереди: подгоняет шаг, чтобы оттолкнуться задними на нужном расстоянии, и прыгает.
+    /// A trunk ahead: it adjusts its stride to push off with the hind legs at the right distance, and leaps.
     fn jump(&self, world: &World, field: &Field, fallen: &[Hurdle]) -> (f32, Option<f32>) {
         let p = xz(self.gait.body.pos);
         let d = heading(self.course);
         let v = self.speed;
         let mut near: Option<(f32, f32)> = None;
         for h in field.hurdles.iter().chain(fallen) {
-            // Большинство стволов далеко: дешёвый отсев до точного пересечения.
+            // Most trunks are far away: a cheap test before the exact intersection.
             let m = (h.a + h.b) * 0.5;
             if (m - p).length_squared() > 900.0 {
                 continue;
@@ -740,14 +751,15 @@ impl Bear {
         }
         let Some((l, top)) = near else { return (1.0, None) };
         let up = (2.0 * crate::math::G * (top * 0.62 + 0.10).clamp(0.30, 0.80)).sqrt();
-        // Взлёт за половину полёта до ствола, с поправкой на уклон.
+        // Take-off is half a flight before the trunk, corrected for the slope.
         let slope = (world.height(p.x + d.x * l, p.y + d.y * l) - world.height(p.x, p.y)) / l.max(1.0);
         let flight = 2.0 * up / crate::math::G * v * (1.0 - 0.2 * slope);
         let run = l - flight * 0.48;
         if run <= v * 0.012 && l > 0.6 {
             return (1.0, Some(up));
         }
-        // Сколько шагов до взлёта при естественном ритме и как его поправить, чтобы попасть в фазу толчка.
+        // How many strides are left to take-off at the natural rhythm and how to adjust it to land in the
+        // push-off phase.
         let natural = run / v * cadence(v);
         let need = (TAKEOFF - self.gait.phase).rem_euclid(1.0);
         let whole = (natural - need).round().max(0.0);
