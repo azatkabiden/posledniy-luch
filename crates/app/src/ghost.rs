@@ -535,7 +535,7 @@ mod tests {
     }
     fn state(x: f32) -> FrameState {
         let camera = core3d::frame::Camera { eye: Vec3::ZERO, dir: Vec3::Z, up: Vec3::Y, fov_y: 1.0, cut: false };
-        FrameState { time: 0.0, dt: DT, tod: 0.0, camera, pose: pose(x), velocity: Vec3::ZERO, contact: Default::default(), tumbling: false, wind: Vec3::ZERO }
+        FrameState { time: 0.0, dt: DT, tod: 0.0, camera, pose: pose(x), velocity: Vec3::ZERO, contact: Default::default(), tumbling: false, wind: Vec3::ZERO, storm: 0.0 }
     }
     fn short(who: Character, time: f32) -> Run {
         let mut r = Run { time, outfit: 2, ..Run::new(LevelId::Village, who, 77) };
