@@ -1,6 +1,6 @@
 use glam::{Vec2, Vec3};
 
-/// Регулярная сетка значений. Узел (i, j) лежит в `origin + (i, j) * cell` (x, z).
+/// A regular grid of values. Node (i, j) lies at `origin + (i, j) * cell` (x, z).
 #[derive(Clone, Default)]
 pub struct Grid<T> {
     pub origin: Vec2,
@@ -48,8 +48,8 @@ impl Grid<f32> {
         a * (1.0 - v) + b * v
     }
 
-    /// Кубический B-сплайн: высота и градиент (dh/dx, dh/dz). C2-гладко.
-    /// Физика и рендер обязаны использовать именно эту поверхность, иначе доска утонет или повиснет.
+    /// Cubic B-spline: height and gradient (dh/dx, dh/dz). C2-smooth. The physics and the renderer must use
+    /// exactly this surface, or the board will sink or hover.
     pub fn bspline(&self, p: Vec2) -> (f32, Vec2) {
         let (i, j, u, v) = self.locate(p);
         let w = |t: f32| {

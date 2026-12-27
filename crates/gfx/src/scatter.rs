@@ -1,4 +1,4 @@
-//! Деревья и предметы: общий буфер экземпляров, отсечение по ячейкам, уровни детализации с растворением.
+//! Trees and props: a shared instance buffer, culling by cells, levels of detail with dissolving.
 use crate::{
     assets::MeshRef,
     cull::Frustum,
@@ -7,7 +7,7 @@ use bytemuck::{Pod, Zeroable};
 use core3d::{level::*, scene::*};
 use glam::{Mat4, Vec3, Vec3Swizzles, vec3};
 
-/// Раскладка = `struct Inst` в mesh.metal.
+/// Layout = `struct Inst` in mesh.metal.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct GpuInst {
@@ -20,16 +20,16 @@ pub struct GpuInst {
     pub lamp: f32,
 }
 
-/// Группа: вариант дерева или вид предмета.
+/// A group: a tree variant or a kind of prop.
 pub struct Group {
     pub lods: Vec<MeshRef>,
-    /// Границы уровней в «размерах»: расстояние / масштаб модели.
+    /// Level boundaries in "sizes": distance / model scale.
     pub steps: [f32; 3],
-    /// Есть ли импостер после последнего уровня.
+    /// Whether there is an impostor after the last level.
     pub impostor: Option<u32>,
-    /// Радиус кроны при высоте 1; 0 у того, что не дерево.
+    /// Crown radius at height 1; 0 for anything that is not a tree.
     pub crown: f32,
-    /// Предел видимости в тех же единицах.
+    /// Visibility limit in the same units.
     pub limit: f32,
 }
 
@@ -38,7 +38,7 @@ struct Item {
     r: f32,
     scale: f32,
     group: u16,
-    /// Дерево падает или упало: его рисуют среди подвижных.
+    /// The tree is falling or has fallen: it is drawn among the moving things.
     hidden: bool,
 }
 struct Cell {
@@ -48,39 +48,40 @@ struct Cell {
     count: u32,
 }
 
-/// Один вызов отрисовки: какая модель и какой кусок списка экземпляров.
+/// One draw call: which model and which piece of the instance list.
 #[derive(Clone, Copy, Debug)]
 pub struct Batch {
     pub group: u16,
-    /// 0..3 меши, 3 импостер.
+    /// 0..3 meshes, 3 impostor.
     pub lod: u8,
     pub dither: bool,
     pub first: u32,
     pub count: u32,
 }
 
-/// Метки в `GpuInst::snow` для того, что не дерево.
+/// Tags in `GpuInst::snow` for things that are not trees.
 pub const PLAIN: f32 = -1.0;
-/// Свет ламп брать из карты по месту вершины: предмет длинный, одно значение на весь не подходит.
+/// Take lamp light from the map at the vertex: the prop is long, and one value for all of it will not do.
 pub const BY_LAMP_MAP: f32 = -2.0;
 pub const ICE: f32 = -3.0;
-/// Толща ледника: синее и мутнее отдельной глыбы.
+/// Glacier mass: bluer and cloudier than a separate block.
 pub const GLACIER: f32 = -4.0;
 
 pub struct Scatter {
     pub inst: Vec<GpuInst>,
     items: Vec<Item>,
     cells: Vec<Cell>,
-    /// [группа * 8 + уровень * 2 + переход]
+    /// [group * 8 + level * 2 + transition]
     lists: Vec<Vec<u32>>,
 }
 
 const CELL: f32 = 40.0;
-/// Доля расстояния, на которой два уровня видны одновременно.
+/// Share of the distance over which two levels are visible at once.
 const FADE: f32 = 0.10;
 
 impl Scatter {
-    /// Экземпляры сортируются по ячейкам, поэтому соседние лежат рядом и в памяти GPU. Второй результат: куда попал каждый.
+    /// Instances are sorted by cell, so neighbours are also adjacent in GPU memory. The second result: where
+    /// each one ended up.
     pub fn new(groups: &[Group], raw: Vec<(u16, GpuInst)>) -> (Self, Vec<u32>) {
         let key = |i: &GpuInst| ((i.pos[2] / CELL).floor() as i32, (i.pos[0] / CELL).floor() as i32);
         let mut order: Vec<u32> = (0..raw.len() as u32).collect();
@@ -105,12 +106,13 @@ impl Scatter {
             q.hi = q.hi.max(c + r);
             items.push(Item { c, r, scale: i.scale, group: *g, hidden: false });
         }
-        // Запас сразу под плотный лес: в тумане первые кадры коротки, и списки дорастали бы на ходу.
+        // Room for dense forest right away: in fog the first frames are short, and the lists would grow on
+        // the move.
         let of = |g: usize| items.iter().filter(|i| i.group as usize == g).count().clamp(16, 2048);
         let lists = (0..groups.len()).flat_map(|g| [of(g); 8]).map(Vec::with_capacity).collect();
         (Self { inst: raw.into_iter().map(|(_, i)| i).collect(), items, cells, lists }, place)
     }
-    /// Убрать дерево из леса или вернуть. Правда, если что-то изменилось.
+    /// Take a tree out of the forest or put it back. True if anything changed.
     pub fn hide(&mut self, item: u32, hidden: bool) -> bool {
         std::mem::replace(&mut self.items[item as usize].hidden, hidden) != hidden
     }
@@ -125,8 +127,9 @@ impl Scatter {
         }
     }
 
-    /// Видимое камерой. `lod` множитель дальности (с учётом угла обзора). Деревья вплотную к отрезку от глаза до райдера
-    /// уходят в вызовы с растворением: там шейдер убирает ветки, которые закрывают кадр.
+    /// What the camera sees. `lod` is a distance multiplier (field of view included). Trees close to the
+    /// segment from the eye to the rider go into calls with dissolving: there the shader removes the branches
+    /// that block the view.
     #[allow(clippy::too_many_arguments)]
     pub fn view(&mut self, groups: &[Group], fr: &Frustum, eye: Vec3, rider: Vec3, lod: f32, reach: f32, ids: &mut Vec<u32>, out: &mut Vec<Batch>) {
         for c in &self.cells {
@@ -146,9 +149,10 @@ impl Scatter {
                 while l < steps && d > g.steps[l] {
                     l += 1;
                 }
-                // Растворение: новый уровень проявляется, старый исчезает тем же узором.
+                // Dissolving: the new level appears and the old one vanishes in the same pattern.
                 if l > 0 && d < g.steps[l - 1] * (1.0 + FADE) {
-                    // Равные границы значат, что уровень пропущен (третий меш дерева нужен только теням).
+                    // Equal boundaries mean that the level is skipped (only shadows need a tree's third
+                    // mesh).
                     let mut prev = l - 1;
                     while prev > 0 && g.steps[prev - 1] == g.steps[l - 1] {
                         prev -= 1;
@@ -166,7 +170,8 @@ impl Scatter {
     }
 
     #[allow(clippy::too_many_arguments)]
-    /// Тени одного каскада: квадрат в пространстве света, заслоны вверх по лучу не дальше `reach` метров.
+    /// Shadows of one cascade: a square in light space, blockers up along the ray no farther than `reach`
+    /// metres.
     pub fn shadow(&mut self, groups: &[Group], m: Mat4, size: f32, depth: f32, reach: f32, eye: Vec3, lod: f32, min_lod: usize, ids: &mut Vec<u32>, out: &mut Vec<Batch>) {
         for c in &self.cells {
             let (mid, r) = ((c.lo + c.hi) * 0.5, (c.hi - c.lo).length() * 0.5);
@@ -191,9 +196,9 @@ impl Scatter {
     }
 }
 
-/// Ближе этого до ветки она начинает таять, м. Верхняя граница `near_fade` в mesh.metal.
+/// Closer than this to a branch it starts to melt, m. The upper bound of `near_fade` in mesh.metal.
 const NEAR_FADE: f32 = 3.2;
-/// Расстояние в плане от точки до отрезка.
+/// Distance in plan from a point to a segment.
 fn off_line(a: Vec3, b: Vec3, p: Vec3) -> f32 {
     let (d, q) = ((b - a).xz(), (p - a).xz());
     (q - d * (q.dot(d) / d.length_squared().max(1e-6)).clamp(0.0, 1.0)).length()
@@ -205,10 +210,10 @@ pub fn in_cascade(m: Mat4, c: Vec3, r: f32, size: f32, depth: f32, reach: f32) -
     q.x > -k && q.x < 1.0 + k && q.y > -k && q.y < 1.0 + k && q.z * depth > -reach - r && q.z * depth < depth + r
 }
 
-/// Момент включения ближайшей по влиянию лампы.
+/// The moment when the most influential lamp comes on.
 pub fn on_at(w: &World, p: Vec3) -> f32 {
     let (mut s, mut t) = (0.0f32, 0.0f32);
-    // Лампы отсортированы по z в мире, но это не обещано контрактом: просто короткий перебор.
+    // The lamps are sorted by z in the world, but the contract does not promise it: just a short scan.
     for l in &w.lamps {
         let d2 = l.pos.distance_squared(p);
         if d2 < 45.0 * 45.0 {
@@ -235,7 +240,7 @@ pub fn prop_inst(w: &World, p: &PropInstance) -> GpuInst {
     let up = if p.kind == PropKind::LampPost { LAMP_GLASS_HEIGHT } else { 1.5 };
     let (mut dir, mut lamp) = (p.lamp_dir, p.lamp);
     if p.kind == PropKind::LampPost {
-        // Свой фонарь висит сбоку от столба: без него столб под горящей лампой оставался бы чёрным.
+        // Its own lamp hangs to the side of the post: without it the post under a lit lamp would stay black.
         dir = vec3(-0.75 * p.yaw.cos(), 0.55, 0.75 * p.yaw.sin());
         lamp = lamp.max(4.0);
     }
@@ -245,16 +250,17 @@ pub fn stage_inst(w: &World, p: &StageInstance) -> GpuInst {
     let snow = match p.kind {
         StageProp::IceBlock => ICE,
         StageProp::Serac | StageProp::IceArch => GLACIER,
-        // Длинный предмет освещён лампами неравномерно.
+        // A long prop is lit unevenly by the lamps.
         StageProp::RopeBridge => BY_LAMP_MAP,
         _ => PLAIN,
     };
-    // В цеху свет горит весь день: внутри иначе темно, а соседние фонари зажигаются ровно тогда, когда в него въезжают.
+    // In the hall the light is on all day: otherwise it is dark inside, and the lamps nearby come on exactly
+    // as the rider enters.
     let on_at = if matches!(p.kind, StageProp::SawmillHall) { 0.58 } else { on_at(w, p.pos + Vec3::Y * 2.0) };
     GpuInst { pos: p.pos.to_array(), scale: p.scale, rot: [p.yaw.cos(), p.yaw.sin()], snow, on_at, lamp_dir: p.lamp_dir.to_array(), lamp: p.lamp }
 }
 
-/// Провод, провисающий параболой. Раскладка = `GpuCable` в sky.metal.
+/// A wire sagging as a parabola. Layout = `GpuCable` in sky.metal.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct GpuCable {
@@ -263,7 +269,7 @@ pub struct GpuCable {
     pub b: [f32; 3],
     pub radius: f32,
 }
-/// Раскладка = `Bulb` и `GpuHalo`.
+/// Layout = `Bulb` and `GpuHalo`.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct GpuPoint {
@@ -295,12 +301,13 @@ pub fn halos(w: &World) -> Vec<GpuPoint> {
     w.lamps.iter().map(|l| GpuPoint { pos: l.pos.to_array(), on_at: l.on_at, color: l.color.to_array(), power: l.intensity }).collect()
 }
 
-/// Огни, которые горят только под сиянием: спирали лампочек на елях у домов деревни. Просыпаются, когда райдер подъезжает.
-/// Первый список для лампочек, второй для ореолов.
+/// Lights that burn only under the aurora: spirals of bulbs on the spruces near the village houses. They wake
+/// up as the rider approaches. The first list is for bulbs, the second for halos.
 pub fn festive(w: &World) -> [Vec<GpuPoint>; 2] {
     let (mut bulbs, mut halos) = (vec![], vec![]);
     let homes = || w.props.iter().filter(|p| matches!(p.kind, PropKind::CabinSmall | PropKind::CabinLarge | PropKind::Chapel));
-    // Из елей у домов берутся те, что ближе к пути: их и увидят. Наряженные не стоят вплотную друг к другу.
+    // Of the spruces near the houses the ones closer to the way are taken: those will be seen. Decorated ones
+    // do not stand right next to each other.
     let aside = |p: Vec3| w.route.iter().map(|r| r.xz().distance(p.xz())).fold(f32::MAX, f32::min);
     let by_home = |p: Vec3| homes().any(|h| h.pos.distance(p) < 34.0);
     let mut near: Vec<(f32, &TreeInstance)> = w.trees.iter().filter(|t| (4.0..15.0).contains(&t.height) && by_home(t.pos)).map(|t| (aside(t.pos), t)).collect();
@@ -313,7 +320,7 @@ pub fn festive(w: &World) -> [Vec<GpuPoint>; 2] {
     }
     for (k, t) in lit.iter().enumerate() {
         const N: usize = 26;
-        // Каждая ель своего тона: янтарь, розовый, зелёный отсвет неба.
+        // Each spruce has its own tone: amber, pink, the green glow of the sky.
         let tone = [vec3(1.0, 0.56, 0.20), vec3(1.0, 0.36, 0.34), vec3(0.42, 0.95, 0.50), vec3(0.66, 0.46, 1.0)][k % 4];
         let wake = -(70.0 + 60.0 * core3d::noise::hash2i(k as i32, 5, 9));
         for i in 0..N {
@@ -328,11 +335,11 @@ pub fn festive(w: &World) -> [Vec<GpuPoint>; 2] {
     }
     [bulbs, halos]
 }
-/// Сколько елей наряжает сияние.
+/// How many spruces the aurora decorates.
 const TREES_LIT: usize = 64;
 
-/// Точки, сгруппированные по z, чтобы в кадре проверять только близкие.
-/// `low`: ниже этой высоты огни закрыты облаками.
+/// Points grouped by z, so that only nearby ones are tested in a frame. `low`: below this height the lights
+/// are hidden by clouds.
 #[allow(clippy::too_many_arguments)]
 pub fn visible_points(all: &[GpuPoint], fr: &Frustum, eye: Vec3, r: f32, range: f32, tod: f32, low: f32, ids: &mut Vec<u32>) {
     for (i, p) in all.iter().enumerate() {

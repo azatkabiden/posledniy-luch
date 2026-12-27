@@ -1,5 +1,5 @@
-//! Настоящий уровень с автопилотом: журнал событий и карта в shots/quest.
-//! `cargo run -p quest --example run [1..5]`
+//! A real level with the autopilot: a log of events and a map in shots/quest. `cargo run -p quest --example
+//! run [1..5]`
 mod draw;
 use core3d::glam::Vec3;
 use core3d::level::{Character, STORY};
@@ -30,7 +30,7 @@ fn main() {
                 img.dot(p.0, p.1, 1.2, Vec3::new(0.25, 0.42, 0.3));
             }
         }
-        println!("{}: {} событий, {} огоньков, {} сосен", id.title(), l.data.events.len(), l.data.lights.len(), l.data.loose_trees.len());
+        println!("{}: {} events, {} lights, {} pines", id.title(), l.data.events.len(), l.data.lights.len(), l.data.loose_trees.len());
         let (mut closest, mut rumble, mut spent, mut n) = (f32::MAX, 0.0f32, std::time::Duration::ZERO, 0u32);
         let mut worst = std::time::Duration::ZERO;
         for i in 0..60 * 240 {
@@ -51,23 +51,23 @@ fn main() {
                 img.dot(p.0, p.1, 1.0, Vec3::new(0.35, 0.2, 0.1));
                 closest = closest.min(b.gap.abs().max((b.pos - pos).length()));
                 if i % 120 == 0 || (std::env::var("LOG").is_ok_and(|v| v.split_once('-').is_some_and(|(a, b)| (a.parse().unwrap_or(0.0)..b.parse().unwrap_or(0.0)).contains(&time))) && i % 6 == 0) {
-                    println!("  {time:6.1} медведь: {} разрыв {:.1} м, прямо {:.1} м, {:.1} м/с, райдер {:.1} м/с", if facts.down { "(лежит)" } else { "" }, b.gap, (b.pos - pos).length(), b.vel.length(), f.velocity.length());
+                    println!("  {time:6.1} bear: {} gap {:.1} m, straight {:.1} m, {:.1} m/s, rider {:.1} m/s", if facts.down { "(down)" } else { "" }, b.gap, (b.pos - pos).length(), b.vel.length(), f.velocity.length());
                 }
             }
             if let Some(v) = &a.avalanche {
                 closest = closest.min(v.gap);
                 if i % 180 == 0 {
-                    println!("  {time:6.1} лавина: разрыв {:.1} м, {:.1} м/с, высота {:.1}, райдер {:.1} м/с", v.gap, v.speed, v.height, f.velocity.length());
+                    println!("  {time:6.1} avalanche: gap {:.1} m, {:.1} m/s, height {:.1}, rider {:.1} m/s", v.gap, v.speed, v.height, f.velocity.length());
                 }
             }
             for t in a.trees.iter() {
                 let d = t.transform.w_axis.truncate() - pos;
                 if t.crack {
-                    println!("  {time:6.1} треск сосны {} за {:.0} м", t.index, d.z);
+                    println!("  {time:6.1} pine {} cracks {:.0} m away", t.index, d.z);
                 }
                 if t.impact > 0.0 {
                     let (a, b) = (t.transform.w_axis.truncate(), t.transform.transform_point3(Vec3::Y));
-                    println!("  {time:6.1} сосна {} упала {:.0} м/с, до линии {:.0} м, длина {:.0} м", t.index, t.impact, (a.z + b.z) * 0.5 - pos.z, (a - b).length());
+                    println!("  {time:6.1} pine {} fell at {:.0} m/s, {:.0} m to its line, length {:.0} m", t.index, t.impact, (a.z + b.z) * 0.5 - pos.z, (a - b).length());
                     img.line(to(a), to(b), 1.0, Vec3::new(0.1, 0.3, 0.7));
                 }
             }
@@ -88,7 +88,7 @@ fn main() {
                 break;
             }
         }
-        println!("  ближе всего {closest:.1} м, тряска до {rumble:.2}, {:?} в среднем, {worst:?} худший, {:?}", spent / n.max(1), q.tally());
+        println!("  closest {closest:.1} m, shaking up to {rumble:.2}, {:?} on average, {worst:?} at worst, {:?}", spent / n.max(1), q.tally());
         img.save(&format!("run-{}", k + 1));
     }
 }

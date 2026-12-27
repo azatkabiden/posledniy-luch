@@ -1,4 +1,5 @@
-//! Журнал: места, трюки и встречи горы. Имя записи стоит в сохранениях и после выпуска не меняется, слова менять можно.
+//! The journal: places, tricks and encounters of the mountain. The name of an entry is in the saves and does
+//! not change after a release; the words may change.
 use core3d::actors::Actors;
 use core3d::glam::Vec3;
 use core3d::lang::{Text, t};
@@ -35,7 +36,8 @@ pub struct Entry {
     pub name: Text,
     pub spot: Spot,
     pub about: Text,
-    /// Мелочь вроде простого грэба: в журнал ложится, а говорить о ней в пути незачем.
+    /// A small thing such as a plain grab: it goes into the journal, but there is no need to mention it
+    /// during the ride.
     pub small: bool,
 }
 impl PartialEq for Entry {
@@ -44,7 +46,7 @@ impl PartialEq for Entry {
     }
 }
 impl Entry {
-    /// Где это было.
+    /// Where it was.
     pub fn place(&self) -> Text {
         match self.spot {
             Spot::Level(id) => id.title(),
@@ -107,7 +109,7 @@ const MEETINGS: [Entry; 8] = [
 ];
 
 const COUNT: usize = PLACES.len() + TRICKS.len() + 1 + MEETINGS.len();
-/// Все записи. Порядок только для экрана, его можно менять.
+/// All the entries. The order is only for the screen and may change.
 pub static ENTRIES: [Entry; COUNT] = {
     let mut out = [CHAIN; COUNT];
     let mut i = 0;
@@ -129,19 +131,20 @@ pub static ENTRIES: [Entry; COUNT] = {
     }
     out
 };
-const _: () = assert!(COUNT <= 128, "записям не хватит бит в `Watch`");
+const _: () = assert!(COUNT <= 128, "`Watch` will run out of bits for the entries");
 
 pub fn entry(key: &str) -> Option<&'static Entry> {
     ENTRIES.iter().find(|e| e.key == key)
 }
 
-/// Что уже замечено за этот спуск. Встреченное дважды называется один раз, знает ли о нём журнал, решает игра.
+/// What has already been noticed in this run. Something met twice is named once; whether the journal knows it
+/// is for the game to decide.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Watch(u128);
-/// На таком расстоянии мимо чего-то проехали, а не увидели вдали, м.
+/// At this distance something was ridden past, not merely seen far off, m.
 const NEAR: f32 = 24.0;
 const PINE: f32 = 60.0;
-/// Сколько салют уже идёт, с: первая ракета ещё не раскрылась.
+/// How long the fireworks have been going, s: before that the first rocket has not burst yet.
 const BLOOM: f32 = 1.5;
 
 impl Watch {
@@ -150,7 +153,7 @@ impl Watch {
         self.0 |= 1 << i;
         tell(&ENTRIES[i]);
     }
-    /// `chased`: медведь и лавина уже гонятся.
+    /// `chased`: the bear and the avalanche are already in pursuit.
     pub fn look(&mut self, level: &Level, a: &Actors, at: Vec3, chased: (bool, bool), mut tell: impl FnMut(&'static Entry)) {
         let tell = &mut tell;
         for l in level.world.landmarks.iter().filter(|l| l.pos.distance_squared(at) < l.radius * l.radius) {
@@ -195,7 +198,7 @@ mod tests {
                 assert!(t.ru.chars().count() <= 40 && t.en.chars().count() <= 40, "{}: {t:?}", e.key);
             }
         }
-        // На каждой странице что-то есть, и таблица собрана целиком.
+        // There is something on every page, and the table is complete.
         assert!(Page::ALL.iter().all(|p| ENTRIES.iter().filter(|e| e.page == *p).count() >= 8));
         assert_eq!(ENTRIES.iter().filter(|e| e.key == CHAIN.key).count(), 1);
     }

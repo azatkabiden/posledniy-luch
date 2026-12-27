@@ -1,4 +1,4 @@
-//! Простая рисовалка: шары с буфером глубины. Хватает, чтобы судить о позе и силуэте.
+//! A simple drawing tool: balls with a depth buffer. Enough to judge a pose and a silhouette.
 #![allow(dead_code)]
 use core3d::actors::{BEAR_BONES, BearBone::*};
 use core3d::glam::{Mat4, Vec3};
@@ -16,7 +16,7 @@ impl Img {
     pub fn dot(&mut self, x: f32, y: f32, r: f32, c: Vec3) {
         self.ball(Vec3::new(x, y, 1e6), r, c, false);
     }
-    /// Экранные координаты, `p.z` ближе к зрителю когда больше.
+    /// Screen coordinates, `p.z` is nearer to the viewer when larger.
     pub fn ball(&mut self, p: Vec3, r: f32, c: Vec3, lit: bool) {
         let (x0, x1) = ((p.x - r).floor().max(0.0) as usize, (p.x + r).ceil().clamp(0.0, self.w as f32) as usize);
         let (y0, y1) = ((p.y - r).floor().max(0.0) as usize, (p.y + r).ceil().clamp(0.0, self.h as f32) as usize);
@@ -51,7 +51,7 @@ impl Img {
     }
 }
 
-/// Ортогональный вид: `right` и `up` в мире, центр и масштаб.
+/// An orthogonal view: `right` and `up` in the world, centre and scale.
 #[derive(Clone, Copy)]
 pub struct View {
     pub at: Vec3,
@@ -82,7 +82,7 @@ pub fn bear(img: &mut Img, v: &View, bones: &[Mat4; BEAR_BONES]) {
     let p = |b: core3d::actors::BearBone| bones[b as usize].w_axis.truncate();
     let at = |b: core3d::actors::BearBone, o: Vec3| bones[b as usize].transform_point3(o);
     let mut cap = |a: Vec3, b: Vec3, ra: f32, rb: f32, c: Vec3| v.capsule(img, a, b, ra, rb, c);
-    // Туша: круп, живот, грудь с горбом на холке.
+    // The body: rump, belly, chest with a hump at the withers.
     cap(at(Hips, Vec3::new(0.0, -0.06, -0.12)), at(Hips, Vec3::new(0.0, -0.05, 0.15)), 0.30, 0.32, FUR);
     cap(at(Hips, Vec3::new(0.0, -0.05, 0.15)), at(Spine, Vec3::new(0.0, -0.10, 0.1)), 0.32, 0.33, FUR);
     cap(at(Spine, Vec3::new(0.0, -0.10, 0.1)), at(Chest, Vec3::new(0.0, -0.08, 0.05)), 0.33, 0.34, FUR);
@@ -110,7 +110,7 @@ pub fn bear(img: &mut Img, v: &View, bones: &[Mat4; BEAR_BONES]) {
         cap(p(d), at(d, Vec3::new(0.0, -0.01, 0.14)), 0.075, 0.05, DARK * 0.7);
     }
 }
-/// Линия снега под медведем.
+/// The line of the snow under the bear.
 pub fn snow(img: &mut Img, v: &View, h: &dyn Fn(f32, f32) -> f32, half: f32) {
     let fwd = v.right;
     let n = (half * 40.0) as i32;

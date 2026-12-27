@@ -1,4 +1,5 @@
-//! Всё, что рендер строит из одного уровня. Меняется целиком, поэтому живёт отдельно от конвейеров и моделей.
+//! Everything the renderer builds from one level. It is replaced as a whole, so it lives apart from the
+//! pipelines and models.
 use crate::{
     assets::{MeshRef, Span},
     bake,
@@ -16,7 +17,7 @@ use glam::{Mat4, Vec2, Vec3, Vec4, vec2, vec4};
 use gpu::{mtl::*, *};
 use std::sync::Arc;
 
-/// Модели в общем буфере: какая группа чему соответствует. Одинаковы для всех уровней.
+/// Models in the shared buffer: which group stands for what. The same for all levels.
 pub struct Kit {
     pub groups: Vec<Group>,
     pub trees: usize,
@@ -33,27 +34,27 @@ impl Kit {
     }
 }
 
-/// Перила уровня: своя геометрия, у каждой свой экземпляр.
+/// The level's rails: their own geometry, one instance each.
 pub struct Rails {
     pub vertices: Buffer,
     pub indices: Buffer,
     pub inst: Buffer,
-    /// Середина, радиус, треугольники.
+    /// Centre, radius, triangles.
     pub list: Vec<(Vec3, f32, Span)>,
-    /// Дуги в плане для тени от неба, вид как в `Scene::rails`.
+    /// Arcs in plan for the shadow from the sky, in the form of `Scene::rails`.
     pub arcs: Vec<[Vec4; 2]>,
 }
 
-/// Сосна, которая может упасть. Пока стоит, рисуется вместе с лесом.
+/// A pine that may fall. While it stands it is drawn with the forest.
 pub struct Loose {
-    /// Её место среди экземпляров леса.
+    /// Its place among the forest instances.
     pub item: u32,
     pub group: u16,
     pub snow: f32,
     pub height: f32,
 }
 
-/// Готовый к рисованию уровень. Собирает `LevelBuilder`, принимает `Renderer::install`.
+/// A level ready to draw. `LevelBuilder` builds it, `Renderer::install` accepts it.
 pub struct LevelScene {
     pub(crate) terrain: Terrain,
     pub(crate) tree_h: Texture,
@@ -61,25 +62,25 @@ pub struct LevelScene {
     pub(crate) inst: Buffer,
     pub(crate) bulbs: (Buffer, Vec<GpuPoint>),
     pub(crate) halos: (Buffer, Vec<GpuPoint>),
-    /// Сколько первых лампочек и ореолов горят сами; остальные зажигает только сияние.
+    /// How many of the first bulbs and halos are lit on their own; only the aurora lights the rest.
     pub(crate) plain: [usize; 2],
-    /// Верх и толщина слоя облаков для погоды «море облаков», м.
+    /// Top and thickness of the cloud layer for the "sea of clouds" weather, m.
     pub(crate) bank: Vec2,
     pub(crate) cables: (Buffer, Vec<GpuCable>),
     pub(crate) lamps: Vec<Lamp>,
-    /// Прореженная высота склона: нужна только для высоты глаза над снегом.
+    /// Thinned slope height: needed only for the eye's height above the snow.
     pub(crate) near: Grid<f32>,
     pub(crate) base: Scene,
     pub(crate) rails: Rails,
     pub(crate) loose: Vec<Loose>,
     pub(crate) lights: Vec<Vec3>,
-    /// На сколько дымка долины ещё не дошла до своей высоты после прошлого участка, м.
+    /// How far the valley haze still is from its height after the previous section, m.
     pub(crate) haze: f32,
 }
-// Объекты Metal можно передавать между потоками; objc2 просто не объявляет этого для ресурсов.
+// Metal objects may be moved between threads; objc2 just does not declare it for resources.
 unsafe impl Send for LevelScene {}
 
-/// Строит уровень в любом потоке, пока рендер рисует. Берётся у рендера один раз и дёшево клонируется.
+/// Builds a level on any thread while the renderer draws. Taken from the renderer once, cheap to clone.
 #[derive(Clone)]
 pub struct LevelBuilder {
     pub(crate) gpu: Gpu,
@@ -93,12 +94,14 @@ impl LevelBuilder {
     pub fn build(&self, world: &World, data: &LevelData) -> LevelScene {
         self.build_part(world, data, &[])
     }
-    /// Участок долгого спуска. `homes`: где кончаются все его участки. Дальний лес и огни долины тогда у всех одни и те
-    /// же: каждый склон зарастает по долине под ним, а не под нынешним уровнем, и на границе ничего не меняется.
+    /// A section of the long way down. `homes`: where all its sections end. The far forest and the valley
+    /// lights are then the same for all of them: each slope is forested by the valley below it rather than
+    /// below the current level, and nothing changes at the border.
     pub fn build_part(&self, world: &World, data: &LevelData, homes: &[Vec2]) -> LevelScene {
         self.build_on(self.far(world, data, homes), world, data)
     }
-    /// Дальние горы участка: после этого `far` и `far_sun_horizon` мира сборке уже не нужны.
+    /// The section's far mountains: after this the build no longer needs the world's `far` and
+    /// `far_sun_horizon`.
     pub fn far(&self, world: &World, data: &LevelData, homes: &[Vec2]) -> Far {
         gpu::pool(|| Far::new(&self.gpu, world, homes, cloud_sea(world, data.id)))
     }
@@ -110,12 +113,12 @@ impl LevelBuilder {
         let clock = std::time::Instant::now();
         let lap = |s: &str| {
             if std::env::var_os("GFX_TIMING").is_some() {
-                eprintln!("gfx уровень, {s}: {:.0} мс, память видеокарты {} МБ", clock.elapsed().as_secs_f32() * 1000.0, gpu.device.currentAllocatedSize() >> 20);
+                eprintln!("gfx level, {s}: {:.0} ms, GPU memory {} MB", clock.elapsed().as_secs_f32() * 1000.0, gpu.device.currentAllocatedSize() >> 20);
             }
         };
         let clouds = far.clouds;
         let terrain = Terrain::new(gpu, world, far);
-        lap("рельеф");
+        lap("terrain");
         let (tree_h, tg, ts) = bake::tree_horizon(gpu, &self.horizon, &world.near, &world.trees, &terrain.near_h);
         let mut raw: Vec<(u16, GpuInst)> = vec![];
         let mut fallers = vec![];
@@ -173,13 +176,14 @@ impl LevelBuilder {
             lights: data.lights.iter().take(64).copied().collect(),
             terrain,
         };
-        lap("готово");
+        lap("done");
         out
     }
 }
 
-/// Слой облаков поперёк спуска: верх и толщина, м. Место выбрано так, чтобы выныривать над огнями, а рельеф не трогать.
-/// Толщина считается по склону: где бы слой ни лежал, внутри едут одни и те же полторы сотни метров, секунд шесть.
+/// A cloud layer across the run: top and thickness, m. The place is chosen so that the rider comes out of it
+/// above the lights, and the terrain is left alone. Thickness is measured along the slope: wherever the layer
+/// lies, the ride inside is the same hundred and fifty metres, about six seconds.
 fn bank(w: &World, id: LevelId) -> Vec2 {
     let at = match id {
         LevelId::Free => 0.635,
@@ -193,14 +197,16 @@ fn bank(w: &World, id: LevelId) -> Vec2 {
     vec2(top.y + 2.0, (top.y - low).clamp(12.0, 42.0))
 }
 
-/// Море облаков в долине: x высота верха, y есть ли оно, z размах волн, w толщина мягкого края у гор.
+/// Sea of clouds in the valley: x top height, y whether it is there, z wave span, w thickness of the soft
+/// edge near the mountains.
 fn cloud_sea(w: &World, id: LevelId) -> Vec4 {
-    // Где им быть, говорит таблица уровней: в свободном спуске внизу открытая лесная долина. Облака лежат ниже всего, куда доедет райдер.
+    // The level table says where it belongs: in Free Ride there is an open forest valley below. The clouds
+    // lie lower than anything the rider reaches.
     let low = w.route.iter().map(|p| p.y).fold(f32::MAX, f32::min);
     if !id.info().cloud_sea || low == f32::MAX {
         return Vec4::ZERO;
     }
-    // Над слоем должны торчать вершины вокруг: без них это просто ровный горизонт.
+    // Peaks around must rise above the layer: without them it is just a flat horizon.
     let home = w.route[w.route.len() / 2];
     let mut h: Vec<f32> = (0..w.far.data.len()).step_by(5).filter(|&k| (w.far.node(k % w.far.w, k / w.far.w) - vec2(home.x, home.z)).length() < 9000.0).map(|k| w.far.data[k]).collect();
     h.sort_unstable_by(f32::total_cmp);
@@ -219,7 +225,8 @@ fn rails(gpu: &Gpu, kit: &Kit, w: &World, data: &LevelData) -> Rails {
         let (a, b) = m.bounds();
         let c = (a + b) * 0.5;
         let base = vs.len() as u32;
-        // Вершины от середины: на координатах в километры у f32 не хватает точности для гладкой трубы.
+        // Vertices relative to the centre: at coordinates of kilometres f32 is not precise enough for a
+        // smooth pipe.
         vs.extend(m.vertices.iter().map(|v| Vertex { pos: (Vec3::from(v.pos) - c).to_array(), ..*v }));
         let first = ix.len();
         ix.extend(m.indices.iter().map(|i| i + base));
@@ -228,19 +235,19 @@ fn rails(gpu: &Gpu, kit: &Kit, w: &World, data: &LevelData) -> Rails {
         let (p, q, mid) = (r.points[0], r.points[r.points.len() - 1], r.points[r.points.len() / 2]);
         let side = vec2(-(q - p).z, (q - p).x).normalize_or_zero();
         let bulge = (vec2(mid.x, mid.z) - vec2(p.x + q.x, p.z + q.z) * 0.5).dot(side);
-        // Труба на стойках почти не закрывает небо, бокс и ствол лежат у самого снега.
+        // A pipe on posts hides almost none of the sky; a box and a log lie right on the snow.
         let power = if r.kind == RailKind::Steel { 0.22 } else { 0.70 };
         arcs.push([vec4(p.x, p.z, q.x, q.z), vec4(bulge, r.width * 0.5, power, 0.0)]);
     }
     Rails { vertices: gpu.buffer(&vs), indices: gpu.buffer(&ix), inst: gpu.buffer(&inst), list, arcs }
 }
 
-/// Заглушка вместо пустой карты, если уровень её не принёс.
+/// A placeholder instead of an empty map, if the level did not bring one.
 pub fn blank(gpu: &Gpu) -> Texture {
     gpu.texture_from(MTLPixelFormat::RGBA8Unorm, 1, 1, 4, &[0; 4], false)
 }
 
-/// Матрица стоящего дерева: такую же `quest` отдаёт для ещё не упавших.
+/// Matrix of a standing tree: `quest` gives the same one for trees that have not fallen yet.
 pub fn upright(m: &Mat4) -> bool {
     m.y_axis.truncate().normalize_or_zero().y > 0.99995
 }

@@ -1,4 +1,4 @@
-//! Время GPU по проходам: метки на границах стадий, читаются после завершения кадра.
+//! GPU time per pass: marks at stage boundaries, read after the frame completes.
 use super::*;
 use block2::RcBlock;
 use gpu::{mtl::*, *};
@@ -8,7 +8,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-/// Меток на проход: начало/конец вершин, начало/конец фрагментов.
+/// Marks per pass: vertex start/end, fragment start/end.
 const MARKS: usize = 4;
 
 type Counters = Retained<ProtocolObject<dyn MTLCounterSampleBuffer>>;
@@ -19,7 +19,7 @@ unsafe impl Sync for Slot {}
 
 pub struct Timing {
     buffers: Vec<Arc<Slot>>,
-    /// Построчный журнал кадров в stderr (GFX_TRACE=1): по нему видно, где и какой проход дал скачок.
+    /// A per-frame log line to stderr (GFX_TRACE=1): it shows where the spike was and which pass caused it.
     trace: bool,
     pub shared: Arc<Mutex<Stats>>,
 }
@@ -70,7 +70,7 @@ impl Timing {
         }
     }
 
-    /// Прочитать метки, когда командный буфер закончится. `used` проходы этого кадра.
+    /// Read the marks once the command buffer finishes. `used` are the passes of this frame.
     pub fn finish(&self, cb: &CommandBuffer, frame: usize, used: [bool; PASSES], info: Stats, z: f32) {
         let trace = self.trace;
         let shared = self.shared.clone();
@@ -87,7 +87,8 @@ impl Timing {
                 let ms = |a: u64, b: u64| if a == u64::MAX || b == u64::MAX || a == 0 || b < a { 0.0 } else { ((b - a) as f64 * 1e-6) as f32 };
                 for p in 0..PASSES {
                     if used[p] {
-                        // У вычислительных проходов есть только общие начало и конец; у растровых важны фрагменты.
+                        // Compute passes have only a common start and end; for raster passes the fragments
+                        // matter.
                         let (v0, f0, f1) = (t[p * MARKS], t[p * MARKS + 2], t[p * MARKS + 3]);
                         let raster = !matches!(p, 3 | 5 | 6);
                         s.passes[p] = if raster && f0 != 0 && f0 != u64::MAX { ms(f0, f1) + if p < 3 { ms(v0, t[p * MARKS + 1]) } else { 0.0 } } else { ms(v0, f1) };
@@ -95,7 +96,7 @@ impl Timing {
                 }
                 let m = Pass::Main as usize * MARKS;
                 s.main_vertex_ms = ms(t[m], t[m + 1]);
-                // MetalFX сам открывает энкодеры: его время это промежуток до блума.
+                // MetalFX opens encoders itself: its time is the gap before bloom.
                 let bl = Pass::Bloom as usize * MARKS;
                 if used[Pass::Taa as usize] && t[bl] != 0 {
                     s.passes[Pass::Taa as usize] = ms(t[m + 3], t[bl]);

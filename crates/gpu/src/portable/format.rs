@@ -1,4 +1,4 @@
-//! Форматы и состояния: имена Metal, внутри wgpu.
+//! Formats and states: Metal names, wgpu inside.
 use super::core;
 use wgpu::TextureFormat as F;
 
@@ -21,8 +21,8 @@ pub enum MTLPixelFormat {
     Depth32Float,
 }
 impl MTLPixelFormat {
-    /// `write`: в текстуру пишет вычислительный шейдер. Упакованные форматы это умеют не везде,
-    /// поэтому берётся ближайший, который умеет всегда. Те же форматы вписаны в шейдеры: tools/shaders.py.
+    /// `write`: a compute shader writes to the texture. Packed formats do not support that everywhere, so the
+    /// closest one that always does is used. The same formats are written into the shaders: tools/shaders.py.
     pub(super) fn wgpu(self, write: bool) -> F {
         match (self, write) {
             (Self::RGB10A2Unorm, true) if core::small().packed => F::Rgb10a2Unorm,
@@ -36,14 +36,14 @@ impl MTLPixelFormat {
             (Self::RGBA8Unorm, false) => F::Rgba8Unorm,
             (Self::RGB10A2Unorm, false) => F::Rgb10a2Unorm,
             (Self::R16Float, false) => F::R16Float,
-            // 16-битные целые доли есть не на всех видеокартах: без них карты хранятся в R32Float.
+            // Not every GPU has 16-bit normalised integers: without them the maps are stored in R32Float.
             (Self::R16Unorm | Self::R32Float, _) => F::R32Float,
             (Self::RG16Float, _) => F::Rg16Float,
             (Self::BGRA8Unorm, _) => F::Bgra8Unorm,
             (Self::BGRA8Unorm_sRGB, _) => F::Bgra8UnormSrgb,
             (Self::Depth16Unorm, _) => F::Depth16Unorm,
             (Self::Depth32Float, _) => F::Depth32Float,
-            (Self::Invalid, _) => unreachable!("формат не задан"),
+            (Self::Invalid, _) => unreachable!("no format is set"),
         }
     }
 }

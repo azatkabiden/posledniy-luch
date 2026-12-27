@@ -1,4 +1,4 @@
-//! Проверка окружения: видеокарта, сборка шейдеров, чтение кадра. `./x run -p gpu --example probe`
+//! Environment check: the GPU, building shaders, reading a frame back. `./x run -p gpu --example probe`
 use core3d::{glam::Vec3, mesh::*};
 use gpu::{Gpu, viewer::render_mesh};
 fn main() {

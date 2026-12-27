@@ -1,4 +1,4 @@
-//! Геймпад на Windows, Linux и Mac с Intel.
+//! The gamepad on Windows, Linux and Intel Macs.
 use crate::{input::Pad, rumble::Feel};
 use core3d::{frame::FrameState, glam::vec2};
 use gilrs::{
@@ -7,9 +7,9 @@ use gilrs::{
 };
 
 pub struct PadReader {
-    /// `None`: система не дала доступа к геймпадам, играем с клавиатуры.
+    /// `None`: the system gave no access to gamepads, so the game is played from the keyboard.
     all: Option<Gilrs>,
-    /// Тот, которого трогали последним.
+    /// The one touched last.
     now: Option<GamepadId>,
     motor: Option<(GamepadId, Effect)>,
     feel: Feel,
@@ -34,7 +34,7 @@ impl PadReader {
         self.now = Some(g.id());
         let on = |b| g.is_pressed(b);
         let axis = |a| g.value(a);
-        // У триггеров бывает только кнопка, без хода.
+        // Some triggers have only a button, with no travel.
         let trigger = |b| g.button_data(b).map_or(0.0, |d| d.value().max(d.is_pressed() as u8 as f32));
         let pair = |a, b| on(a) as i32 as f32 - on(b) as i32 as f32;
         Pad {
@@ -52,7 +52,8 @@ impl PadReader {
         }
     }
 
-    /// `None` на паузе и в меню: вибрации нет. Второе в паре это дрожь земли 0..1.
+    /// `None` on pause and in the menu: no vibration. The second in the pair is the shaking of the ground
+    /// 0..1.
     pub fn feel(&mut self, s: Option<(&FrameState, f32)>, dt: f32) {
         let out = self.feel.update(s, dt);
         let (Some(all), Some(id)) = (&mut self.all, self.now) else { return };
@@ -73,7 +74,7 @@ impl PadReader {
             (self.motor, self.sent) = (Some((id, e)), 0.0);
         }
         self.wait += dt;
-        // 30 раз в секунду достаточно: каждая отправка уходит в драйвер.
+        // 30 times a second is enough: every request goes down to the driver.
         if self.wait >= 1.0 / 30.0
             && (out - self.sent).abs() > 0.01
             && let Some((_, e)) = &self.motor

@@ -1,4 +1,4 @@
-//! Детерминированный шум. Тот же хеш, что в references/src/scene.glsl.
+//! Deterministic noise. The same hash as in references/src/scene.glsl.
 use glam::{Vec2, Vec3};
 
 #[inline]
@@ -28,7 +28,7 @@ pub fn noise2(p: Vec2, seed: u32) -> f32 {
     let b = hash2i(x, y + 1, seed) * (1.0 - u.x) + hash2i(x + 1, y + 1, seed) * u.x;
     a * (1.0 - u.y) + b * u.y
 }
-/// Значение и аналитический градиент.
+/// The value and the analytic gradient.
 pub fn noised2(p: Vec2, seed: u32) -> (f32, Vec2) {
     let (i, f) = (p.floor(), p - p.floor());
     let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
@@ -55,7 +55,7 @@ pub fn fbm2(mut p: Vec2, octaves: u32, seed: u32) -> f32 {
     }
     s
 }
-/// Простой генератор случайных чисел для расстановки и частиц.
+/// A simple random number generator for placement and particles.
 #[derive(Clone)]
 pub struct Rng(pub u32);
 impl Rng {

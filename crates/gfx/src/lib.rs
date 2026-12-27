@@ -1,7 +1,7 @@
-//! Рендер сцены: рельеф, снег, лес, деревня, небо, воздух и постобработка.
+//! Scene renderer: terrain, snow, forest, village, sky, air and post-processing.
 //!
-//! Кадр (всё в одном командном буфере): тени солнца -> объём лучей -> основной проход в тайловой памяти
-//! (непрозрачное, небо, дымка, ореолы, эффекты) -> временной апскейл -> блум -> вывод с интерфейсом.
+//! A frame (all in one command buffer): sun shadows -> ray volume -> main pass in tile memory (opaque, sky,
+//! haze, halos, effects) -> temporal upscaling -> bloom -> output with the interface.
 #![cfg_attr(not(metal), allow(unused_unsafe))]
 mod actors;
 mod assets;
@@ -50,15 +50,16 @@ pub(crate) fn set_fragment_bytes<T: bytemuck::NoUninit>(e: &RenderEncoder, v: &T
     unsafe { e.setFragmentBytes_length_atIndex(NonNull::new(b.as_ptr() as *mut c_void).unwrap(), b.len(), i) };
 }
 
-/// Кусок общего буфера индексов много раз, начиная с экземпляра `first`: шейдер видит номер вместе с ним.
+/// A piece of the shared index buffer many times over, starting at instance `first`: the shader sees the
+/// index with it included.
 fn instances(e: &RenderEncoder, s: Span, indices: &Buffer, first: usize, count: usize) {
     unsafe { e.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset_instanceCount_baseVertex_baseInstance(MTLPrimitiveType::Triangle, s.count, MTLIndexType::UInt32, indices, s.first * 4, count, 0, first) };
 }
 
-/// Текстуры, зависящие от размера кадра.
+/// Textures that depend on the frame size.
 struct Targets {
     out: (usize, usize),
-    /// Наибольший размер рендера; фактический меняется в каждом кадре.
+    /// Largest render size; the actual one changes every frame.
     max: (usize, usize),
     color: Texture,
     motion: Texture,
@@ -70,11 +71,11 @@ struct Targets {
     upscaler: Upscaler,
 }
 
-/// Что погода сделала с небом в этом кадре.
+/// What the weather did to the sky in this frame.
 struct Sky {
     atm: Atmosphere,
     air: core3d::atmosphere::Air,
-    /// Насколько виден слой облаков под ногами.
+    /// How visible the cloud layer underfoot is.
     bank: f32,
     moon: f32,
     aurora: f32,
@@ -82,9 +83,10 @@ struct Sky {
 
 pub struct Renderer {
     gpu: Gpu,
-    /// Что за спуск: погода и сияние для неба, тумана и света. Время суток уже лежит в `FrameState`.
+    /// What kind of run it is: weather and aurora for the sky, fog and light. The time of day is already in
+    /// `FrameState`.
     pub ride: Ride,
-    /// Игрок просил меньше движения: порывы и клочья тумана не ходят.
+    /// The player asked for less motion: gusts and wisps of fog do not move.
     pub calm: bool,
     pub config: RenderConfig,
     p: Pipelines,
@@ -92,10 +94,11 @@ pub struct Renderer {
     impostors: bake::Impostors,
     bank: (Buffer, Buffer),
     atlas: Texture,
-    /// Оба героя: [меш, упрощённый для тени].
+    /// Both heroes: [mesh, simplified one for the shadow].
     riders: [[Skinned; 2]; 2],
     who: Character,
-    /// Наряд, его краски и то, что видно сейчас: герой переодевается за долю секунды, а не щелчком.
+    /// The outfit, its colours and what is visible now: the hero changes clothes over a fraction of a second
+    /// rather than in a snap.
     look: Look,
     dyes: [Vec4; DYES],
     worn: [Vec4; DYES],
@@ -107,10 +110,11 @@ pub struct Renderer {
     boxes: Buffer,
     no_trail: Texture,
     builder: LevelBuilder,
-    /// Текущий уровень. Между `clear_level` и `install` его нет, и рисуется только интерфейс на чёрном.
+    /// The current level. Between `clear_level` and `install` there is none, and only the interface is drawn
+    /// on black.
     lv: Option<LevelScene>,
     cast: Cast,
-    // динамика
+    // dynamics
     t: Targets,
     shadow: Texture,
     volume: [Texture; 3],
@@ -118,7 +122,7 @@ pub struct Renderer {
     frames: Ring,
     skins: Ring,
     ghosts: Ring,
-    /// Призрак этого кадра: матрицы костей, кто это и насколько видно.
+    /// The ghost of this frame: bone matrices, who it is and how visible.
     ghost: Option<Shade>,
     ids_ring: Ring,
     nodes_ring: Ring,
@@ -135,14 +139,14 @@ pub struct Renderer {
     prev_skin: Option<[Mat4; BONES]>,
     prev_cloth: Option<ClothU>,
     prev_time: f32,
-    /// Точка схода и сила размытия скорости, сглаженные по времени.
+    /// Vanishing point and strength of the motion blur, smoothed over time.
     rush: Vec3,
     flash: Vec3,
-    /// Куда светит фонарь, сглажено по времени.
+    /// Where the torch points, smoothed over time.
     aim: Vec3,
     frame: Frame,
     view_now: Mat4,
-    // переиспользуемые списки: в кадре память не выделяется
+    // reused lists: no memory is allocated during a frame
     ids: Vec<u32>,
     batches: Vec<Batch>,
     shadow_batches: [Vec<Batch>; 3],
@@ -153,22 +157,22 @@ const VERTEX_TEX: [usize; 10] = [0, 1, 7, 8, 9, 10, 11, 12, 14, 19];
 const IDS_CAP: usize = 1 << 18;
 struct Shade {
     skin: [Mat4; BONES],
-    /// Прошлый кадр: без него апскейл размазал бы фигуру вместе со снегом.
+    /// The previous frame: without it the upscaler would smear the figure along with the snow.
     prev: [Mat4; BONES],
     foot: Vec3,
     dyes: [Vec4; DYES],
     who: Character,
     seen: f32,
 }
-/// Свет призрака на экране: янтарь фонаря.
+/// The ghost's light on screen: the amber of a lantern.
 const GHOST: Vec3 = Vec3::new(1.0, 0.36, 0.11);
-/// Он же на солнечном снегу: гуще, иначе янтарь поверх светлого снега выглядит бледно-розовым.
+/// The same on sunlit snow: denser, otherwise amber over bright snow looks pale pink.
 const GHOST_DAY: Vec3 = Vec3::new(1.0, 0.225, 0.028);
-/// За столько секунд новый наряд проступает на две трети.
+/// A new outfit comes through by two thirds in this many seconds.
 const DRESS: f32 = 0.07;
 
 impl Renderer {
-    /// Рендер вместе со свободным спуском или первым уровнем. Историю открывает `RendererAssets::with`.
+    /// The renderer together with Free Ride or the first level. `RendererAssets::with` opens up the story.
     pub fn new(gpu: &Gpu, world: &World, a: impl Into<Assets>, config: RenderConfig) -> Self {
         Self::with_level(gpu, world, &LevelData::default(), &[], a, config)
     }
@@ -176,7 +180,7 @@ impl Renderer {
         let clock = Instant::now();
         let lap = |s: &str| {
             if std::env::var_os("GFX_TIMING").is_some() {
-                eprintln!("gfx {s}: {:.0} мс, память видеокарты {} МБ", clock.elapsed().as_secs_f32() * 1000.0, gpu.device.currentAllocatedSize() >> 20);
+                eprintln!("gfx {s}: {:.0} ms, GPU memory {} MB", clock.elapsed().as_secs_f32() * 1000.0, gpu.device.currentAllocatedSize() >> 20);
             }
         };
         let Assets { base: a, story } = a.into();
@@ -189,7 +193,8 @@ impl Renderer {
             let half = m.vertices.iter().map(|v| v.pos[0].hypot(v.pos[2])).fold(0.05, f32::max) * 1.02;
             let (lo, hi) = m.bounds();
             imp.push((refs[0], vec4(half, lo.y.max(-0.03), hi.y * 1.01, 0.0)));
-            // Импостер снят с подробной модели и вблизи точнее третьего меша, поэтому сменяет сразу второй.
+            // The impostor is taken from the detailed model and is more accurate up close than the third
+            // mesh, so it replaces the second one directly.
             groups.push(Group { lods: refs, steps: [1.9, 5.2, 5.2], impostor: Some(v as u32), crown: half, limit: 400.0 });
         }
         for lods in a.props.iter().map(|p| &p.1).chain(story.stage.iter().map(|p| &p.1)) {
@@ -202,13 +207,13 @@ impl Renderer {
         let libs = pipelines::libraries(gpu);
         let builder = LevelBuilder { gpu: gpu.clone(), horizon: bake::horizon_pso(gpu, &libs), kit };
         let (p, lv) = rayon::join(|| Pipelines::new(gpu, &libs), || builder.build_part(world, data, homes));
-        lap("конвейеры и уровень");
+        lap("pipelines and level");
         let bank = bank.finish(gpu);
-        lap("модели");
+        lap("models");
         let atlas = a.needles.upload(gpu);
         let tiles = bake::tiles(gpu, &libs);
         let impostors = bake::impostors(gpu, &libs, &bank.0, &bank.1, &atlas, &tiles.noise, &imp);
-        lap("запекание");
+        lap("baking");
 
         let hero = |m: &core3d::mesh::SkinnedMesh, low: &core3d::mesh::SkinnedMesh| [Skinned::new(gpu, m), Skinned::new(gpu, if low.mesh.indices.is_empty() { m } else { low })];
         let cell = std::mem::size_of::<Frame>().next_multiple_of(256) + std::mem::size_of::<Scene>();
@@ -270,26 +275,27 @@ impl Renderer {
             lv: Some(lv),
             cast: Cast::new(),
         };
-        lap("готово");
+        lap("done");
         out
     }
 
-    /// Сменить уровень на месте. Конвейеры, модели, атласы и импостеры остаются, старый рельеф освобождается до загрузки нового.
-    /// Работает в вызвавшем потоке; чтобы кадры шли и во время загрузки, есть `clear_level` + `builder` + `install`.
+    /// Change the level in place. Pipelines, models, atlases and impostors stay; the old terrain is released
+    /// before the new one loads. Runs on the calling thread; to keep frames going while loading, use
+    /// `clear_level` + `builder` + `install`.
     pub fn set_level(&mut self, world: &World, data: &LevelData) {
         self.clear_level();
         let lv = self.builder.build(world, data);
         self.install(lv);
     }
-    /// Отпустить память текущего уровня. До `install` `render` рисует только интерфейс на чёрном.
+    /// Release the current level's memory. Until `install`, `render` draws only the interface on black.
     pub fn clear_level(&mut self) {
         self.lv = None;
     }
-    /// Строитель уровней для другого потока.
+    /// A level builder for another thread.
     pub fn builder(&self) -> LevelBuilder {
         self.builder.clone()
     }
-    /// Принять готовый уровень. Мгновенно.
+    /// Accept a finished level. Instant.
     pub fn install(&mut self, lv: LevelScene) {
         self.lv = Some(lv);
         self.cascades.invalidate();
@@ -298,26 +304,27 @@ impl Renderer {
         self.prev_skin = None;
         self.vol_on = false;
     }
-    /// Подменить уровень на ходу соседним участком той же горы. Снег, лес и камера у границы совпадают, поэтому история
-    /// кадра и тени остаются. Возвращает прежний: ронять его лучше в стороне, это миллисекунды.
+    /// Swap the level on the move for the neighbouring section of the same mountain. Snow, forest and camera
+    /// match at the border, so the frame history and the shadows stay. Returns the previous one: better to
+    /// drop it elsewhere, that takes milliseconds.
     pub fn relay(&mut self, mut lv: LevelScene) -> Option<LevelScene> {
         if let Some(old) = &self.lv {
-            // Дно долины у каждого участка своё: дымка переползает к новому, а не прыгает.
+            // Each section has its own valley floor: the haze creeps to the new one instead of jumping.
             lv.haze = old.base.valley.x - lv.base.valley.x + old.haze;
         }
         self.cast.reset();
         self.lv.replace(lv)
     }
-    /// Герой и условия спуска.
+    /// The hero and the conditions of the run.
     pub fn set_ride(&mut self, r: &Ride) {
         self.set_rider(r.hero);
         self.ride = *r;
     }
-    /// «Уменьшить движение»: огоньки гаснут на месте, а не летят в фонарь.
+    /// "Reduce motion": lights fade out in place rather than fly into the lantern.
     pub fn set_still(&mut self, on: bool) {
         self.cast.still = on;
     }
-    /// Кто едет. Без меша лыжника остаётся сноубордист.
+    /// Who is riding. Without a skier mesh the snowboarder stays.
     pub fn set_rider(&mut self, c: Character) {
         if self.who != c {
             self.who = c;
@@ -326,18 +333,19 @@ impl Renderer {
             self.worn = self.dyes;
         }
     }
-    /// Во что герой одет. Модель та же, меняется таблица красок. Звать можно каждый кадр.
+    /// What the hero wears. The model is the same, only the colour table changes. May be called every frame.
     pub fn set_look(&mut self, l: Look) {
         if self.look != l {
             self.look = l;
             self.dyes = outfits::dyes(self.who, l);
         }
     }
-    /// Записанные движения факельщиков. Нужны только уровню, где они есть.
+    /// Recorded movements of the torchbearers. Needed only by the level that has them.
     pub fn set_moves(&mut self, m: Option<Arc<core3d::crew::Moves>>) {
         self.crew.set_moves(m);
     }
-    /// Призрак рядом с героем: поза, чей он, краски наряда и насколько виден. Действует на следующий кадр.
+    /// The ghost beside the hero: its pose, whose it is, the outfit colours and how visible it is. Takes
+    /// effect from the next frame.
     pub fn set_ghost(&mut self, g: Option<(&RiderPose, Character, &[Vec4; DYES], f32)>) {
         let was = self.ghost.take().map(|g| g.skin);
         self.ghost = g.map(|(pose, who, dyes, seen)| {
@@ -352,7 +360,7 @@ impl Renderer {
         let r = &self.riders[who as usize];
         if r[0].is_empty() { &self.riders[0] } else { r }
     }
-    /// Всё живое в этом кадре. Зовётся перед `render`; без вызова остаётся прошлое состояние.
+    /// Everything alive in this frame. Called before `render`; without a call the previous state stays.
     pub fn set_actors(&mut self, a: &core3d::actors::Actors) {
         (*self.cast.now).clone_from(a);
     }
@@ -405,14 +413,14 @@ impl Renderer {
         }
     }
 
-    /// Размер вывода в пикселях.
+    /// Output size in pixels.
     pub fn resize(&mut self, out_w: usize, out_h: usize) {
         if self.t.out != (out_w, out_h) {
             self.t = Self::targets(&self.gpu, &self.config, out_w.max(16), out_h.max(16));
             self.prev_vp = None;
         }
     }
-    /// Сменить настройки качества на ходу.
+    /// Change the quality settings on the move.
     pub fn set_config(&mut self, c: RenderConfig) {
         let old = std::mem::replace(&mut self.config, c);
         if old.shadow_size != c.shadow_size {
@@ -433,7 +441,7 @@ impl Renderer {
     pub fn stats(&self) -> Stats {
         *self.timing.shared.lock().unwrap()
     }
-    /// Данные последнего кадра (матрицы, лампы, свет): нужны интерфейсу и отладке.
+    /// Data of the last frame (matrices, lamps, light): for the interface and debugging.
     pub fn frame(&self) -> &Frame {
         &self.frame
     }
@@ -441,12 +449,13 @@ impl Renderer {
         self.t.upscaler.is_metalfx()
     }
 
-    /// Динамическое разрешение: быстро вниз при перегрузке, медленно вверх, крупными шагами.
-    /// Свет залпа салюта: цвет с яркостью, 1 это один близкий разрыв. Держится, пока не задан другой, поэтому зовётся каждый кадр.
+    /// Light of a firework salvo: colour with brightness, 1 is one nearby burst. It holds until another is
+    /// set, so this is called every frame.
     pub fn set_flash(&mut self, light: Vec3) {
         self.flash = light.clamp(Vec3::ZERO, Vec3::splat(4.0));
     }
 
+    /// Dynamic resolution: quickly down under overload, slowly up, in large steps.
     fn adapt(&mut self) {
         let c = &self.config;
         if c.target_ms <= 0.0 {
@@ -487,7 +496,7 @@ impl Renderer {
         let rs = (((out.0 as f32 * self.scale).round() as usize).clamp(16, self.t.max.0), ((out.1 as f32 * self.scale).round() as usize).clamp(16, self.t.max.1));
         let cut = state.camera.cut || self.prev_vp.is_none();
 
-        // --- данные кадра ---
+        // --- frame data ---
         let phases = (8.0 / (self.scale * self.scale)).ceil() as u32;
         let jitter = vec2(halton(self.index % phases + 1, 2) - 0.5, halton(self.index % phases + 1, 3) - 0.5);
         let sky = self.weather(&lv, state);
@@ -511,7 +520,8 @@ impl Renderer {
             self.cascades.touch(1, 0);
             self.cascades.touch(2, 0);
         } else if self.cast.busy() {
-            // Падающая сосна отбрасывает тень и дальше ближнего каскада: средний обновляется через кадр.
+            // A falling pine casts a shadow beyond the near cascade too: the middle one is updated every
+            // other frame.
             self.cascades.touch(1, 2);
         }
         let redraw = if has_sun { self.cascades.update(eye, dir, rider, sun, cfg.shadow_size) } else { [false; 3] };
@@ -529,15 +539,17 @@ impl Renderer {
         }
         let veil = air.veil();
         if veil > 0.0 {
-            // Туман сам светится и подсвечивает снег: иначе склон выходит темнее воздуха над ним.
+            // Fog glows by itself and lights the snow: otherwise the slope comes out darker than the air
+            // above it.
             add_light(&mut s.sh, Vec3::Y, atm.fog * veil * 0.42);
         }
         if sky.aurora > 0.0 {
-            // Сияние дышит: отсвет на снегу медленно ходит между зелёным и лиловым.
+            // The aurora breathes: its glow on the snow drifts slowly between green and purple.
             let k = if self.calm { 0.5 } else { 0.5 + 0.5 * (state.time * 0.21).sin() };
             add_light(&mut s.sh, Vec3::new(0.12, 0.93, 0.35).normalize(), Vec3::new(0.012, 0.050, 0.030).lerp(Vec3::new(0.044, 0.026, 0.062), 0.55 * k) * sky.aurora);
         }
-        // Разрывы высоко и со всех сторон, поэтому салют светит как ещё одно небо сверху: без новых ламп и теней.
+        // The bursts are high and all around, so fireworks shine as another sky from above: no new lamps or
+        // shadows.
         let glow = self.flash / (1.0 + self.flash.max_element() * 0.35);
         s.sh[0] += (glow * 0.075).extend(0.0);
         s.sh[1] += (glow * 0.060).extend(0.0);
@@ -549,7 +561,7 @@ impl Renderer {
         let inside = lv.near.contains(vec2(eye.x, eye.z));
         let eye_h = if inside { (eye.y - ground).abs() } else { 0.0 };
         s.focus = rider.extend(eye_h);
-        // Радиусы уровней растут с длиной фокуса: на экране треугольники остаются одного размера.
+        // Level radii grow with the focal length: triangles keep the same size on screen.
         let (nr, fr_) = (8.5 * cfg.lod.clamp(0.7, 1.3) * zoom.clamp(0.8, 2.0), 1000.0 * cfg.lod.clamp(0.7, 1.3) * zoom.clamp(0.8, 2.0));
         s.lod = vec4(nr, fr_, (self.scale).log2() - 0.35, effects.is_some() as u32 as f32);
         for i in 0..CASCADES {
@@ -576,16 +588,16 @@ impl Renderer {
         for (k, (_, i)) in near.into_iter().filter(|n| n.1 != usize::MAX).enumerate() {
             s.rails[k * 2..k * 2 + 2].copy_from_slice(&lv.rails.arcs[i]);
         }
-        // К лесу облака в долине рассеиваются.
+        // Towards the forest the clouds in the valley disperse.
         s.clouds.y *= 1.0 - core3d::atmosphere::smooth((state.tod - 0.10) / 0.12);
         if sky.bank > 0.0 {
             s.clouds = vec4(lv.bank.x, sky.bank, 15.0, 9.0);
         }
-        // Под слоем облаков и за туманом ничего не видно, и рисовать там нечего.
+        // Nothing is visible below the cloud layer or behind the fog, so there is nothing to draw there.
         let sight = air.sight();
         let low = if sky.bank > 0.5 { lv.bank.x - 10.0 } else { f32::MIN };
 
-        // --- отсечение ---
+        // --- culling ---
         let vp = f.view_proj_nj;
         self.view_now = vp;
         self.ids.clear();
@@ -595,7 +607,8 @@ impl Renderer {
             self.shadow_batches[i].clear();
             if redraw[i] {
                 let c = &self.cascades.c[i];
-                // Тень от сосны дальше двух её высот уже размыта полутенью: простого меша хватает, а лес у низкого солнца стоит втрое дешевле.
+                // Farther than two of its heights a pine's shadow is already blurred by the penumbra: a
+                // simple mesh is enough, and with a low sun the forest costs a third as much.
                 let (reach, min_lod, near) = [(60.0, 1, 0.4), (170.0, 2, 1.0), (260.0, 2, 1.0)][i];
                 lv.scatter.shadow(&kit.groups, c.m, c.size, c.depth, reach, eye, cfg.lod * near, min_lod, &mut self.ids, &mut self.shadow_batches[i]);
             }
@@ -628,7 +641,7 @@ impl Renderer {
         lv.terrain.nodes.truncate(8192);
         lv.terrain.forest.visible(&mut self.far_runs, &fr, eye, FOREST_RANGE.min(sight));
 
-        // --- кольцевые буферы ---
+        // --- ring buffers ---
         let scene_at = std::mem::size_of::<Frame>().next_multiple_of(256);
         let fb = self.frames.write(slot, std::slice::from_ref(&f)).clone();
         write(&fb, scene_at, std::slice::from_ref(&s));
@@ -660,7 +673,7 @@ impl Renderer {
         let mut used = [false; PASSES];
         let mut info = Stats { render_size: rs, ..Default::default() };
 
-        // --- тени ---
+        // --- shadows ---
         for i in 0..CASCADES {
             if redraw[i] {
                 used[i] = true;
@@ -668,7 +681,7 @@ impl Renderer {
             }
         }
 
-        // --- объём ---
+        // --- volume ---
         let hist = 1 + (self.index & 1) as usize;
         if volume {
             used[Pass::Volume as usize] = true;
@@ -694,7 +707,7 @@ impl Renderer {
         }
         self.vol_on = volume;
 
-        // --- основной проход ---
+        // --- main pass ---
         let light = match (has_sun, has_lamps) {
             (true, false) => 0,
             (true, true) => 1,
@@ -704,7 +717,7 @@ impl Renderer {
         for (i, t) in [&self.t.color, &self.t.motion, &self.t.linear].into_iter().enumerate() {
             let a = unsafe { rp.colorAttachments().objectAtIndexedSubscript(i) };
             a.setTexture(Some(t));
-            // Небо закрывает весь фон, поэтому чистить нужно только глубину.
+            // The sky covers the whole background, so only depth has to be cleared.
             a.setLoadAction(if i == 2 { MTLLoadAction::Clear } else { MTLLoadAction::DontCare });
             a.setStoreAction(if i == 2 { MTLStoreAction::DontCare } else { MTLStoreAction::Store });
             a.setClearColor(MTLClearColor { red: 0.0, green: 0.0, blue: 0.0, alpha: 0.0 });
@@ -725,7 +738,7 @@ impl Renderer {
         self.bind_scene(e, &lv, &fb, scene_at, effects.as_ref().map_or(none, |f| f.trail()));
         self.draw_opaque(e, &lv, slot, light, &sb, &ids, &nodes, bulbs, state, &mut info);
 
-        // Небо только там, где ничего нет; дымка только там, где что-то есть.
+        // Sky only where there is nothing; haze only where there is something.
         let vol = volume as usize;
         e.setDepthStencilState(Some(&self.p.ds_sky));
         e.setRenderPipelineState(&self.p.sky[if sky.moon > 0.0 || sky.aurora > 0.0 { 2 } else { vol }]);
@@ -758,23 +771,24 @@ impl Renderer {
         if let Some(fx) = effects {
             fx.draw(e, &fb);
         }
-        // Последним: его глубина нужна только ему самому и ничего больше не заслонит.
+        // Last: only the ghost itself needs its depth, and it will not hide anything else.
         if let Some(g) = &self.ghost {
             self.draw_ghost(e, g, &fb, slot, atm.exposure, &mut info);
         }
         e.endEncoding();
 
-        // --- апскейл ---
+        // --- upscaling ---
         used[Pass::Taa as usize] = true;
-        // В f64: координаты в километрах, а нужна точность в доли пикселя.
+        // In f64: coordinates are in kilometres, while the precision needed is a fraction of a pixel.
         let back = (self.prev_vp.unwrap_or(vp).as_dmat4() * vp.as_dmat4().inverse()).as_mat4();
         let input = upscale::Input { color: &self.t.color, depth: &self.t.depth, motion: &self.t.motion, size: rs, jitter, reset: cut, exposure: atm.exposure, frame: (self.index % 4096) as f32, blue: &self.tiles.blue, back };
         let full = self.t.upscaler.encode(cb, &self.p, &input).clone();
-        // Лучи сквозь деревья: только когда солнце в кадре или сразу за краем.
+        // Rays through the trees: only when the sun is in the frame or just beyond its edge.
         let q = f.view_proj_nj * sun.extend(0.0);
         let at = vec2(q.x / q.w.max(1e-4) * 0.5 + 0.5, 0.5 - q.y / q.w.max(1e-4) * 0.5);
         let off = (at - Vec2::splat(0.5)).abs().max_element() - 0.5;
-        // Солнце в кадре не должно слепить: его ореол кладёт на дорогу светлую пелену, поэтому против света он слабее.
+        // The sun in the frame must not blind: its halo lays a bright veil over the way ahead, so it is
+        // weaker when riding into the light.
         let glare = if q.w > 0.05 { (atm.sun_color.x / 7.4).min(1.0) * (1.0 - off / 0.45).clamp(0.0, 1.0) } else { 0.0 };
         let k = if q.w > 0.05 { (atm.shafts / 0.0065).min(1.0) * (atm.sun_color.x / 7.4).min(1.0) * (1.0 - off / 0.45).clamp(0.0, 1.0) } else { 0.0 };
         let rays = (k > 0.01).then(|| upscale::RayU { sun: at, uv_scale: vec2(rs.0 as f32 / self.t.max.0 as f32, rs.1 as f32 / self.t.max.1 as f32), aspect: out.0 as f32 / out.1 as f32, reach: 0.62, pad: [0.0; 2] });
@@ -783,7 +797,7 @@ impl Renderer {
 
         let own = !self.t.upscaler.is_metalfx() as usize;
 
-        // --- вывод ---
+        // --- output ---
         let rp = MTLRenderPassDescriptor::new();
         let a = unsafe { rp.colorAttachments().objectAtIndexedSubscript(0) };
         a.setTexture(Some(target));
@@ -819,14 +833,14 @@ impl Renderer {
         self.timing.finish(cb, n, used, info, rider.z);
     }
 
-    /// Небо и воздух этого кадра с учётом погоды. В ясный вечер это ровно `Atmosphere::at`.
+    /// Sky and air of this frame, weather included. On a clear evening this is exactly `Atmosphere::at`.
     fn weather(&self, lv: &LevelScene, state: &FrameState) -> Sky {
         use core3d::atmosphere::{Air, moon, smooth};
         let c = &self.ride.now(state.storm);
         let clouds = if lv.bank.y > 0.0 { c.amount(Weather::Clouds) } else { 0.0 };
         let (y, deep) = (state.camera.eye.y - lv.bank.x, lv.bank.y);
         let edge = deep * 0.34;
-        // Сверху слой нарисован как поверхность, внутри него туман, снизу ровный купол.
+        // From above the layer is drawn as a surface, inside it is fog, from below an even dome.
         let (inside, above, under) = if clouds > 0.0 { (smooth((edge + 1.0 - y) / edge) * smooth((y + deep) / edge), smooth((y - 3.0) / edge.min(8.0)), smooth((3.0 - y) / edge.min(8.0))) } else { (0.0, 0.0, 0.0) };
         let air = Air::new(c, clouds * inside, state.time, self.calm);
         let open = 1.0 - air.veil();
@@ -840,14 +854,15 @@ impl Renderer {
         }
     }
 
-    /// Луч фонаря: ночью и в тёмную непогоду. Светит туда, куда райдер едет, на снег в тридцати метрах впереди.
+    /// The torch beam: at night and in dark bad weather. It points where the rider is heading, at the snow
+    /// thirty metres ahead.
     fn torch(&mut self, f: &mut Frame, lv: &LevelScene, state: &FrameState, sky: &Sky, cut: bool) {
         use core3d::atmosphere::{moon, smooth};
         let power = moon(state.tod).max(smooth((state.tod - 0.62) / 0.2) * sky.air.veil() * 0.8);
         let from = state.pose.pos(Bone::Neck) + Vec3::Y * 0.18;
         let board = state.pose.pos(Bone::BoardNose) - state.pose.pos(Bone::BoardTail);
         let way = state.velocity.length();
-        // На месте скорости нет: светит вдоль доски.
+        // At a standstill there is no velocity: it shines along the board.
         let go = (board.normalize_or_zero() * (1.5 - way).max(0.0) + state.velocity).with_y(0.0).normalize_or(Vec3::Z);
         let at = from + go * (22.0 + 0.45 * way.min(26.0));
         let ground = if lv.near.contains(vec2(at.x, at.z)) { lv.near.bilinear(vec2(at.x, at.z)) } else { from.y - 7.0 };
@@ -859,7 +874,7 @@ impl Renderer {
         }
     }
 
-    /// Уровня нет: чёрный кадр с интерфейсом поверх.
+    /// No level: a black frame with the interface on top.
     fn blackout(&mut self, cb: &CommandBuffer, overlay: Option<&mut dyn FnMut(&RenderEncoder)>, target: &Texture) {
         let rp = MTLRenderPassDescriptor::new();
         let a = unsafe { rp.colorAttachments().objectAtIndexedSubscript(0) };
@@ -874,15 +889,17 @@ impl Renderer {
         e.endEncoding();
     }
 
-    /// Размытие к краям на скорости: точка схода там, куда едет райдер, а не в середине кадра.
+    /// Blur towards the edges at speed: the vanishing point is where the rider is heading, not the middle of
+    /// the frame.
     fn rush(&mut self, state: &FrameState, f: &Frame, out: (usize, usize)) -> (Vec4, Vec4) {
         let aspect = out.0 as f32 / out.1 as f32;
         let v = state.velocity.length();
         let q = f.view_proj_nj * (state.velocity / v.max(1e-3)).extend(0.0);
-        // Камера может смотреть и назад: линии движения те же, точка схода с другой стороны.
+        // The camera may look back as well: the motion lines are the same, with the vanishing point on the
+        // other side.
         let w = if q.w.abs() < 0.05 { 0.05f32.copysign(q.w) } else { q.w };
         let at = vec2(q.x / w * 0.5 + 0.5, 0.5 - q.y / w * 0.5).clamp(Vec2::splat(-0.4), Vec2::splat(1.4));
-        // Взгляд поперёк движения: картинка течёт вбок, радиальное размытие там было бы враньём.
+        // Looking across the movement the picture flows sideways, and radial blur would be a lie there.
         let along = core3d::atmosphere::smooth((q.w.abs() - 0.35) / 0.4);
         let want = core3d::atmosphere::smooth((v - 11.0) / 13.0) * along * (1.0 + 0.3 * self.cast.threat) * self.config.speed_blur;
         let k = if self.prev_vp.is_none() || state.camera.cut { 1.0 } else { 1.0 - (-state.dt * 5.0).exp() };
@@ -893,12 +910,12 @@ impl Renderer {
         (vec4(self.rush.x, self.rush.y, if self.rush.z > 0.01 { self.rush.z } else { 0.0 }, aspect), hero)
     }
 
-    /// Один набор текстур на весь проход: между вызовами меняются только буферы.
+    /// One set of textures for the whole pass: only buffers change between calls.
     fn draw_ghost(&self, e: &RenderEncoder, g: &Shade, fb: &Buffer, slot: usize, exposure: f32, info: &mut Stats) {
-        // Делим на выдержку: и ночью, и на солнце он одинаково тихий.
+        // Divide by the exposure: equally quiet at night and in the sun.
         let day = core3d::atmosphere::smooth((1.30 - exposure) / 0.35);
         let tone = (GHOST.lerp(GHOST_DAY, day) / exposure.max(1e-3)).extend(g.seen);
-        // Порядок как в GhostU.
+        // Order as in GhostU.
         let b = self.ghosts.write(slot, &g.skin);
         write(b, BONES * 64, &g.prev);
         write(b, BONES * 128, &g.dyes);
@@ -914,7 +931,8 @@ impl Renderer {
             e.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::TriangleStrip, 0, 4);
             e.setVertexBuffer_offset_atIndex(Some(&m.vertices), 0, 0);
             e.setVertexBuffer_offset_atIndex(Some(&m.skin), 0, 4);
-            // Сначала глубина, потом цвет: виден только ближний слой, и руки сквозь куртку не просвечивают.
+            // Depth first, then colour: only the nearest layer shows, and the arms do not show through the
+            // jacket.
             for (i, ds) in [&self.p.ds_write, &self.p.ds_test].into_iter().enumerate() {
                 e.setDepthStencilState(Some(ds));
                 e.setRenderPipelineState(&self.p.ghost[i]);
@@ -933,7 +951,7 @@ impl Renderer {
         unsafe {
             for (i, x) in v.iter().enumerate() {
                 if i == 1 {
-                    // Во фрагментах этот слот занят объёмом лучей.
+                    // In fragments this slot is taken by the ray volume.
                     e.setFragmentTexture_atIndex(Some(&self.volume[0]), 1);
                 } else {
                     e.setFragmentTexture_atIndex(Some(x), i);
@@ -955,7 +973,7 @@ impl Renderer {
         let p = &self.p;
         let (tri, u32_) = (MTLPrimitiveType::Triangle, MTLIndexType::UInt32);
         e.setDepthStencilState(Some(&p.ds_write));
-        // Райдер ближе всех и закрывает остальное.
+        // The rider is closest and hides the rest.
         let skinned = |m: &Skinned, x: Span, pso: &RenderPso, (bones, at): (&Buffer, usize), info: &mut Stats| {
             if x.count == 0 {
                 return;
@@ -987,7 +1005,7 @@ impl Renderer {
             e.setVertexBuffer_offset_atIndex(Some(&lv.inst), 0, 3);
         }
         let groups = &self.builder.kit.groups;
-        // Порядок под TBDR: всё без discard, затем рельеф, затем альфа-тест.
+        // Order for TBDR: everything without discard, then the terrain, then alpha test.
         let draw = |x: &Batch, alpha: bool, info: &mut Stats| {
             let m = &groups[x.group as usize].lods[x.lod as usize];
             let s = if alpha { m.alpha } else { m.solid };
@@ -1022,7 +1040,7 @@ impl Renderer {
                     }
                     e.setRenderPipelineState(pso);
                     if t.ice {
-                        // Рельеф гор ближнему рельефу не нужен, на его месте плитка льда.
+                        // The near terrain does not need the mountain relief; the ice tile takes its place.
                         unsafe { e.setFragmentTexture_atIndex(Some(if first == 0 { &self.tiles.ice } else { &self.tiles.mount }), 19) };
                     }
                     unsafe {
@@ -1038,7 +1056,7 @@ impl Renderer {
                 }
             }
         }
-        // Импостеры и дальний лес.
+        // Impostors and the far forest.
         unsafe { e.setVertexBuffer_offset_atIndex(Some(&self.boxes), 0, 5) };
         for dither in [false, true] {
             e.setRenderPipelineState(&p.impostor[dither as usize][light]);
@@ -1058,14 +1076,14 @@ impl Renderer {
                 info.triangles += 2 * *count as usize;
             }
         }
-        // Карточки с альфа-тестом после всего, что без него.
+        // Alpha-tested cards after everything without alpha test.
         self.draw_cast(e, lv, slot, light, true, info);
         if let Some((m, bones)) = bear {
             skinned(m, m.alpha, &p.bear[1][light], (bones, 0), info);
         }
     }
 
-    /// Перила и подвижные предметы: каждый отдельным вызовом, их десятки, а не тысячи.
+    /// Rails and moving props: a separate call each, there are dozens rather than thousands.
     fn draw_cast(&self, e: &RenderEncoder, lv: &LevelScene, slot: usize, light: usize, alpha: bool, info: &mut Stats) {
         let (tri, u32_) = (MTLPrimitiveType::Triangle, MTLIndexType::UInt32);
         if !alpha && !lv.rails.list.is_empty() {
@@ -1101,7 +1119,7 @@ impl Renderer {
         }
     }
 
-    /// Прозрачное стекло вблизи. Нет его в кадре, нет и вызовов.
+    /// Transparent glass up close. None in the frame, no calls.
     fn draw_glass(&self, e: &RenderEncoder, lv: &LevelScene, slot: usize, ids: &Buffer, info: &mut Stats) {
         let groups = &self.builder.kit.groups;
         let still = |x: &Batch| if x.lod < 2 { groups[x.group as usize].lods[x.lod as usize].glass } else { Span::default() };
@@ -1147,7 +1165,7 @@ impl Renderer {
         self.timing.render(&rp, n, [Pass::Shadow0, Pass::Shadow1, Pass::Shadow2][i]);
         let e = cb.renderCommandEncoderWithDescriptor(&rp).unwrap();
         e.setDepthStencilState(Some(&self.p.ds_shadow));
-        // Заслоны перед объёмом прижимаются к ближней плоскости, а не отсекаются.
+        // Blockers in front of the volume are clamped to the near plane rather than clipped.
         e.setDepthClipMode(MTLDepthClipMode::Clamp);
         e.setDepthBias_slopeScale_clamp(1.0, 1.5, 0.01);
         let (tri, u32_) = (MTLPrimitiveType::Triangle, MTLIndexType::UInt32);
@@ -1175,7 +1193,7 @@ impl Renderer {
             if i < 2 && self.cast.bear.is_some() {
                 let (b, bones) = (&self.bear[1], &self.bear_ring.buffers[n % FRAMES_IN_FLIGHT]);
                 skinned(b, b.solid, &self.p.shadow_bear[0], (bones, 0));
-                // Клочья шерсти видны только на ближней тени.
+                // Tufts of fur show only in the nearest shadow.
                 if i == 0 {
                     skinned(b, b.alpha, &self.p.shadow_bear[1], (bones, 0));
                 }
@@ -1226,7 +1244,7 @@ impl Renderer {
         e.endEncoding();
     }
 
-    /// Блум: пирамида вниз с четверти размера и обратно с весами размытий из render.html.
+    /// Bloom: a pyramid down from a quarter of the size and back, with the blur weights from render.html.
     fn draw_bloom(&self, cb: &CommandBuffer, n: usize, full: &Texture, rays: Option<&upscale::RayU>) {
         let d = MTLComputePassDescriptor::new();
         self.timing.compute(&d, n, Pass::Bloom);
@@ -1260,7 +1278,7 @@ impl Renderer {
         for i in 1..dn.len() {
             run(vec4(1.0, 0.0, 0.0, 0.0), &dn[i - 1], &dn[i], None);
         }
-        // Веса уровней: 0.42 0.23 0.16 0.11 0.08, свёрнутые в цепочку.
+        // Level weights: 0.42 0.23 0.16 0.11 0.08, folded into a chain.
         const W: [f32; 5] = [0.42, 0.23, 0.16, 0.11, 0.08];
         e.setComputePipelineState(&self.p.bloom_up);
         let last = dn.len() - 1;

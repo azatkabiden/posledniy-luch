@@ -1,4 +1,4 @@
-//! Разбор командной строки.
+//! Parsing the command line.
 use core3d::{
     both,
     daily::Day,
@@ -9,7 +9,7 @@ use core3d::{
 };
 use std::path::PathBuf;
 
-/// Точка спуска: доля маршрута или секунда, на которой там оказывается автопилот.
+/// A point of the run: a share of the route or the second at which the autopilot is there.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum At {
     Progress(f32),
@@ -20,12 +20,12 @@ pub enum At {
 pub enum Mode {
     Play,
     Shot { out: PathBuf, at: At, ui: Option<ui::Screen> },
-    /// `ui`: со всей игрой вокруг, с надписями, погоней и её камерой.
+    /// `ui`: with the whole game around it, with captions, the chase and its camera.
     Film { dir: PathBuf, from: At, to: At, fps: f32, ui: bool },
-    /// `all`: по очереди все уровни, `seconds` на каждый.
-    /// `check`: то же короче и с кодом ошибки, если нарушены пределы памяти и выделений.
+    /// `all`: every level in turn, `seconds` for each. `check`: the same but shorter, and with an error code
+    /// if the limits on memory and allocations are broken.
     Bench { seconds: f32, all: bool, check: bool },
-    /// Спуск без рисования: какие надписи появлялись и какую долю времени.
+    /// A run without drawing: which captions appeared and for what share of the time.
     Words,
     Icon { out: PathBuf },
     Help,
@@ -35,35 +35,36 @@ pub enum Mode {
 pub struct Args {
     pub mode: Mode,
     pub size: (usize, usize),
-    /// Плотность экрана для интерфейса на снимках.
+    /// Screen density for the interface in shots.
     pub scale: f32,
-    /// Погода, сияние и время суток спуска.
+    /// Weather, aurora and time of day of the run.
     pub conditions: Conditions,
-    /// Режим спуска: обычный или дзен.
+    /// Mode of the run: usual or zen.
     pub way: Option<ride::Mode>,
-    /// Считать, что сегодня этот день: спуск дня в меню берёт дату отсюда.
+    /// Take this day for today: the run of the day in the menu gets its date from here.
     pub day: Option<Day>,
     pub level: Option<LevelId>,
     pub rider: Option<Character>,
-    /// Наряд на снимке, номер в `OUTFITS`: и тот, что ещё не открыт.
+    /// The outfit in the shot, a number in `OUTFITS`: one that is not open yet will do too.
     pub outfit: usize,
     pub quality: Option<ui::Quality>,
-    /// Надписи в пути: какие, крупно ли, спокойно ли движение, пройден ли уровень раньше.
+    /// Captions during the ride: which ones, whether large, whether motion is calm, whether the level has
+    /// been finished before.
     pub captions: ui::Captions,
     pub large: bool,
     pub still: bool,
     pub known: bool,
-    /// Рядом едет призрак того же автопилота, впереди на столько секунд.
+    /// A ghost of the same autopilot rides alongside, this many seconds ahead.
     pub ghost: Option<f32>,
-    /// Держать на экране один образец надписи (`ui::Notice::samples`).
+    /// Keep one sample caption on the screen (`ui::Notice::samples`).
     pub say: Option<ui::Notice>,
     pub windowed: Option<(usize, usize)>,
     pub mute: bool,
-    /// В обычной игре едет автопилот.
+    /// The autopilot rides in the normal game.
     pub auto: bool,
-    /// Закрыться самой через столько секунд и напечатать замер.
+    /// Close by itself after this many seconds and print the measurements.
     pub exit_after: Option<f32>,
-    /// Нажатия по расписанию для проверки без рук: (секунда, код клавиши, нажата).
+    /// Key presses on a schedule, for a hands-free check: (second, key code, pressed).
     pub script: Vec<(f32, u16, bool)>,
 }
 
@@ -188,7 +189,7 @@ fn level(s: &str) -> Result<LevelId, String> {
         both!(format!, "нет уровня «{s}»: 1..{n} или {names}", "there is no level {s:?}: 1..{n} or {names}")
     })
 }
-/// «snow» или «snow:0.5»: без числа погода в полную силу.
+/// "snow" or "snow:0.5": without a number the weather is at full strength.
 fn weather(s: &str) -> Result<(Weather, f32), String> {
     let (name, power) = s.split_once(':').unwrap_or((s, "1"));
     let w = Weather::from_key(name).ok_or_else(|| {
@@ -198,7 +199,7 @@ fn weather(s: &str) -> Result<(Weather, f32), String> {
     Ok((w, number(power)?.clamp(0.0, 1.0)))
 }
 
-/// «2:space 3:+right 4.5:-right»: без знака клавиша нажимается и отпускается.
+/// "2:space 3:+right 4.5:-right": without a sign the key is pressed and released.
 fn script(s: &str) -> Result<Vec<(f32, u16, bool)>, String> {
     use crate::input::key::*;
     let mut out = vec![];
@@ -275,7 +276,7 @@ impl Args {
                         both!(format!, "нет наряда «{o}»: {names}", "there is no outfit {o:?}: {names}")
                     })?;
                 }
-                // Сам язык уже выставлен при запуске, здесь только проверка.
+                // The language itself was already set at launch, this is only a check.
                 "--lang" => {
                     let l = v()?;
                     Lang::from_tag(&l).ok_or_else(|| both!(format!, "нет языка «{l}»: ru или en", "there is no language {l:?}: ru or en"))?;
@@ -312,7 +313,7 @@ impl Args {
                     })
                 }
                 "-h" | "--help" => a.mode = Mode::Help,
-                // Finder до сих пор иногда передаёт приложению служебный номер процесса.
+                // Finder still sometimes passes an app its process serial number.
                 _ if k.starts_with("-psn") => {}
                 _ => return Err(both!(format!, "незнакомый ключ {k}", "unknown option {k}")),
             }
@@ -339,7 +340,7 @@ mod tests {
         let a = p("--shot a.png --at 0.5 --size 1280x720 --tod 0.7").unwrap();
         assert_eq!(a.mode, Mode::Shot { out: "a.png".into(), at: At::Progress(0.5), ui: None });
         assert_eq!((a.size, a.conditions.tod), ((1280, 720), Some(0.7)));
-        // Порядок ключей не важен.
+        // The order of the options does not matter.
         assert_eq!(p("--at 42 --shot a.png").unwrap().mode, Mode::Shot { out: "a.png".into(), at: At::Seconds(42.0), ui: None });
         assert_eq!(p("--shot a.png --at 0.8s").unwrap().mode, Mode::Shot { out: "a.png".into(), at: At::Seconds(0.8), ui: None });
         assert_eq!(p("--fps 60 --from 10s --film d --to 0.3").unwrap().mode, Mode::Film { dir: "d".into(), from: At::Seconds(10.0), to: At::Progress(0.3), fps: 60.0, ui: false });

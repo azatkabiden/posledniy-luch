@@ -1,5 +1,6 @@
-//! Командный буфер и энкодеры. Привязки запоминаются как в Metal, а при рисовании превращаются в группу wgpu.
-//! Проход записывается списком и исполняется в `endEncoding`: только тогда видно, на какие части его делить.
+//! Command buffer and encoders. Bindings are remembered as in Metal and turn into a wgpu group when drawing.
+//! A pass is recorded as a list and executed in `endEncoding`: only then is it clear which parts to split it
+//! into.
 use super::{
     Buffer, ComputePso, Core, DepthState, RenderPso, Retained, Texture,
     bind::{FRAGMENT, Kind, Slot},
@@ -22,10 +23,10 @@ const ALIGN: usize = 256;
 
 type Done = Box<dyn Fn(f32) + Send>;
 
-/// Кусок на видеокарте и его черновик в памяти: переиспользуются вместе.
+/// A chunk on the GPU and its draft in memory: reused together.
 pub(super) type Chunk = (wgpu::Buffer, Vec<u8>);
 
-/// Мелкие данные кадра: копятся в памяти и уходят на видеокарту одним куском перед отправкой.
+/// Small frame data: gathered in memory and sent to the GPU as one chunk before submission.
 struct Arena {
     full: Vec<Chunk>,
     buf: Option<wgpu::Buffer>,
@@ -38,7 +39,7 @@ pub struct CommandBuffer {
     arena: RefCell<Arena>,
     done: RefCell<Vec<Done>>,
     timer: RefCell<Option<Timer>>,
-    /// Начало кадра уже отмечено меткой первого прохода.
+    /// The start of the frame is already marked by the first pass.
     begun: Cell<bool>,
     sent: RefCell<Option<wgpu::SubmissionIndex>>,
 }
@@ -49,13 +50,14 @@ impl CommandBuffer {
         Self { core, enc: RefCell::new(Some(enc)), arena: RefCell::new(Arena { full: vec![], buf: None, data: vec![] }), done: Default::default(), timer: RefCell::new(core_timer), begun: Default::default(), sent: Default::default() }
     }
     fn with<R>(&self, f: impl FnOnce(&mut wgpu::CommandEncoder) -> R) -> R {
-        f(self.enc.borrow_mut().as_mut().expect("командный буфер уже отправлен"))
+        f(self.enc.borrow_mut().as_mut().expect("the command buffer has already been submitted"))
     }
     pub(super) fn on_done(&self, f: Done) {
         let mut done = self.done.borrow_mut();
         if done.is_empty() && self.core.features.contains(wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS) {
             let (d, t) = (&self.core.device, self.core.timer());
-            // Обработчик ставят после записи кадра, поэтому начало меряется отдельным коротким буфером перед ним.
+            // The handler is set after the frame is recorded, so its start is measured by a separate short
+            // buffer in front of it.
             let mut e = d.create_command_encoder(&Default::default());
             e.write_timestamp(&t.set, 0);
             self.core.queue.submit([e.finish()]);
@@ -63,7 +65,8 @@ impl CommandBuffer {
         }
         done.push(f);
     }
-    /// Номера меток очередного прохода: начало пишет только первый, конец каждый, и остаётся последний.
+    /// Mark numbers of the next pass: only the first writes the start, each one writes the end, and the last
+    /// one stays.
     fn mark(&self) -> Option<(wgpu::QuerySet, Option<u32>)> {
         if !self.core.pass_marks() {
             return None;
@@ -71,11 +74,11 @@ impl CommandBuffer {
         let set = self.timer.borrow().as_ref()?.set.clone();
         Some((set, (!self.begun.replace(true)).then_some(0)))
     }
-    /// Положить данные в кусок. Возвращает смещение в текущем буфере.
+    /// Put data into a chunk. Returns the offset in the current buffer.
     fn bytes(&self, b: &[u8]) -> (wgpu::Buffer, u64) {
         let mut a = self.arena.borrow_mut();
         let need = b.len().max(1).next_multiple_of(ALIGN);
-        assert!(need <= CHUNK, "слишком много данных для setBytes");
+        assert!(need <= CHUNK, "too much data for setBytes");
         if a.buf.is_none() || a.data.len() + need > CHUNK {
             if let Some(old) = a.buf.take() {
                 let data = std::mem::take(&mut a.data);
@@ -83,7 +86,7 @@ impl CommandBuffer {
             }
             let (fresh, data) = self.core.chunks.lock().unwrap().pop().unwrap_or_else(|| {
                 let b = self.core.device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("данные кадра"),
+                    label: Some("frame data"),
                     size: CHUNK as u64,
                     usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
                     mapped_at_creation: false,
@@ -100,11 +103,11 @@ impl CommandBuffer {
 
     pub fn commit(&self) {
         let core = &self.core;
-        let mut enc = self.enc.borrow_mut().take().expect("командный буфер уже отправлен");
+        let mut enc = self.enc.borrow_mut().take().expect("the command buffer has already been submitted");
         let mut timer = self.timer.borrow_mut().take();
         let passes = core.pass_marks();
         if passes && (!self.begun.get() || self.done.borrow().is_empty()) {
-            // Проходов не было или время никому не нужно.
+            // There were no passes, or nobody needs the time.
             core.timers.lock().unwrap().extend(timer.take());
         }
         if let Some(t) = &timer {
@@ -123,7 +126,7 @@ impl CommandBuffer {
                 data.clear();
             }
             *self.sent.borrow_mut() = core.queue.submit([enc.finish()]);
-            // Запись в буфер встаёт в ту же очередь, поэтому кусок свободен сразу после отправки.
+            // A buffer write joins the same queue, so the chunk is free right after submission.
             core.chunks.lock().unwrap().append(&mut a.full);
         }
         let done = std::mem::take(&mut *self.done.borrow_mut());
@@ -134,7 +137,7 @@ impl CommandBuffer {
         debug_assert!(ends);
         if let Some(t) = timer {
             let (c, period) = (core.clone(), core.queue.get_timestamp_period());
-            // При отказе видеокарты ответ приходит прямо отсюда, поэтому никаких замков.
+            // If the GPU fails, the answer comes straight from here, so no locks.
             let read = t.read.clone();
             read.slice(..).map_async(wgpu::MapMode::Read, move |r| {
                 let mut ms = 0.0;
@@ -162,7 +165,7 @@ impl CommandBuffer {
     }
     pub fn waitUntilCompleted(&self) {
         let i = self.sent.borrow_mut().take();
-        self.core.device.poll(wgpu::PollType::Wait { submission_index: i, timeout: None }).expect("видеокарта не ответила");
+        self.core.device.poll(wgpu::PollType::Wait { submission_index: i, timeout: None }).expect("the GPU did not respond");
     }
 
     pub fn renderCommandEncoderWithDescriptor(&self, d: &MTLRenderPassDescriptor) -> Option<RenderEncoder<'_>> {
@@ -178,7 +181,7 @@ impl CommandBuffer {
         };
         let colors: Vec<Part> = d.colors.0.iter().map_while(|a| part(a)).collect();
         let depth = part(&d.depth);
-        let first = colors.first().or(depth.as_ref()).expect("проход без вложений");
+        let first = colors.first().or(depth.as_ref()).expect("a pass without attachments");
         let (w, h) = (first.texture.width(), first.texture.height());
         Some(RenderEncoder {
             cb: self,
@@ -203,7 +206,7 @@ impl CommandBuffer {
     }
 }
 impl super::core::Groups {
-    /// Забыть группы, которыми давно не пользовались: они держат текстуры прошлых уровней.
+    /// Forget groups that have not been used for a long time: they hold the textures of past levels.
     fn sweep(&mut self) {
         self.frame += 1;
         if self.frame % 64 == 0 {
@@ -216,10 +219,10 @@ impl super::core::Groups {
 #[derive(Clone)]
 enum Bound {
     Buffer(Buffer, u64),
-    /// Кусок данных кадра и смещение в нём.
+    /// A chunk of frame data and the offset in it.
     Bytes(wgpu::Buffer, u64, u64),
 }
-/// Текущие привязки: [вершины или вычисления, фрагменты].
+/// Current bindings: [vertices or compute, fragments].
 #[derive(Default)]
 struct Table {
     buffers: [[Option<Bound>; 16]; 2],
@@ -231,7 +234,7 @@ struct Extra<'a> {
     grid: Option<(wgpu::Buffer, u64)>,
 }
 
-/// Смещения uniform-буферов прямо в вызове: в кадре их сотни, и куча тут ни к чему.
+/// Uniform buffer offsets right in the call: a frame has hundreds of them, and the heap is no use here.
 #[derive(Clone, Copy, PartialEq, Default)]
 struct Offsets {
     all: [u32; 12],
@@ -256,7 +259,7 @@ fn group(core: &Core, l: &Layout, t: &Table, x: &Extra) -> (wgpu::BindGroup, Off
     let mut offsets = Offsets::default();
     key.clear();
     key.push(l.id);
-    let bound = |i: usize, stage: usize| t.buffers[stage][i].as_ref().unwrap_or_else(|| panic!("не задан буфер {i} (этап {stage})"));
+    let bound = |i: usize, stage: usize| t.buffers[stage][i].as_ref().unwrap_or_else(|| panic!("buffer {i} is not set (stage {stage})"));
     let texture = |s: &Slot| {
         let own = match s.kind {
             Kind::Texture(i) => t.textures[s.fragment as usize][i].as_ref(),
@@ -278,7 +281,7 @@ fn group(core: &Core, l: &Layout, t: &Table, x: &Extra) -> (wgpu::BindGroup, Off
             Kind::Buffer(i, uniform) => {
                 let (at, name, size) = match bound(i, s.fragment as usize) {
                     Bound::Buffer(b, at) => (*at, b.id, None),
-                    // Куски переиспользуются, но сам объект буфера один и тот же: его адрес и есть имя.
+                    // Chunks are reused, but the buffer object stays the same: its address is the key.
                     Bound::Bytes(b, at, n) => (*at, chunk_id(b), whole(*n)),
                 };
                 key.push(name);
@@ -289,7 +292,7 @@ fn group(core: &Core, l: &Layout, t: &Table, x: &Extra) -> (wgpu::BindGroup, Off
                 }
             }
             Kind::Grid => {
-                let (b, at) = x.grid.as_ref().expect("размер сетки");
+                let (b, at) = x.grid.as_ref().expect("grid size");
                 key.push(chunk_id(b));
                 offsets.push(*at);
             }
@@ -314,11 +317,11 @@ fn group(core: &Core, l: &Layout, t: &Table, x: &Extra) -> (wgpu::BindGroup, Off
                     (Bound::Buffer(b, at), None) => buffer(&b.buf, *at, None),
                     (Bound::Bytes(b, at, n), None) => buffer(b, *at, whole(*n)),
                 },
-                Kind::Grid => buffer(&x.grid.as_ref().expect("размер сетки").0, 0, std::num::NonZeroU64::new(16)),
+                Kind::Grid => buffer(&x.grid.as_ref().expect("grid size").0, 0, std::num::NonZeroU64::new(16)),
                 _ => {
                     let t = texture(s);
                     let store = matches!(s.entry.ty, wgpu::BindingType::StorageTexture { .. });
-                    wgpu::BindingResource::TextureView(if store { t.store.as_ref().expect("в текстуру нельзя писать") } else { &t.view })
+                    wgpu::BindingResource::TextureView(if store { t.store.as_ref().expect("the texture is not writable") } else { &t.view })
                 }
             },
         })
@@ -408,12 +411,12 @@ impl RenderEncoder<'_> {
         self.buffer(1, b, offset, i);
     }
     /// # Safety
-    /// По указателю лежит `n` байт.
+    /// The pointer must refer to `n` bytes.
     pub unsafe fn setVertexBytes_length_atIndex(&self, p: NonNull<c_void>, n: usize, i: usize) {
         unsafe { self.bytes(0, p, n, i) };
     }
     /// # Safety
-    /// По указателю лежит `n` байт.
+    /// The pointer must refer to `n` bytes.
     pub unsafe fn setFragmentBytes_length_atIndex(&self, p: NonNull<c_void>, n: usize, i: usize) {
         unsafe { self.bytes(1, p, n, i) };
     }
@@ -461,9 +464,10 @@ impl RenderEncoder<'_> {
         if r.is_empty() || i.is_empty() {
             return;
         }
-        let pso = self.pso.borrow().clone().expect("не задан конвейер");
+        let pso = self.pso.borrow().clone().expect("no pipeline is set");
         let core = &self.cb.core;
-        // Под собой шейдер читает снимок цвета, а глубину прямо из вложения: дальше в проходе её никто не пишет.
+        // The shader reads the colour below it from a snapshot, but depth straight from the attachment:
+        // nobody writes it later in the pass.
         let fetch = [pso.under.then(|| core.copy_of(&self.colors[0].texture)), None, self.colors.get(2).map(|c| c.texture.clone())];
         let (group, offsets) = group(core, &pso.layout, &self.table.borrow(), &Extra { fetch: &fetch, old: None, grid: None });
         self.draws.borrow_mut().push(Draw {
@@ -486,7 +490,7 @@ impl RenderEncoder<'_> {
             let mut first = true;
             while first || i < draws.len() {
                 let late = draws.get(i).is_some_and(|d| d.pso.late);
-                // Снимок нужен, если с прошлого раза поверх что-то нарисовали.
+                // A snapshot is needed if something was drawn on top since the last time.
                 if let Some(d) = draws.get(i)
                     && d.pso.under
                 {
@@ -565,20 +569,20 @@ impl RenderEncoder<'_> {
     }
 }
 impl Core {
-    /// Метки времени только на границах проходов: так устроены видеокарты Apple.
+    /// Timestamps only at pass boundaries: that is how Apple GPUs work.
     fn pass_marks(&self) -> bool {
         self.features.contains(wgpu::Features::TIMESTAMP_QUERY) && !self.features.contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS)
     }
     fn timer(&self) -> Timer {
         let d = &self.device;
-        let buffer = |usage| d.create_buffer(&wgpu::BufferDescriptor { label: Some("время"), size: 16, usage, mapped_at_creation: false });
+        let buffer = |usage| d.create_buffer(&wgpu::BufferDescriptor { label: Some("time"), size: 16, usage, mapped_at_creation: false });
         self.timers.lock().unwrap().pop().unwrap_or_else(|| Timer {
-            set: d.create_query_set(&wgpu::QuerySetDescriptor { label: Some("время"), ty: wgpu::QueryType::Timestamp, count: 2 }),
+            set: d.create_query_set(&wgpu::QuerySetDescriptor { label: Some("time"), ty: wgpu::QueryType::Timestamp, count: 2 }),
             resolve: buffer(wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC),
             read: buffer(wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ),
         })
     }
-    /// Место под снимок вложения такого же размера.
+    /// Room for a snapshot of an attachment of the same size.
     fn copy_of(self: &Arc<Self>, t: &Texture) -> Texture {
         let (f, w, h) = (t.tex.format(), t.tex.width(), t.tex.height());
         let mut all = self.copies.lock().unwrap();
@@ -588,7 +592,7 @@ impl Core {
         all.entry((f, w, h))
             .or_insert_with(|| {
                 let tex = self.device.create_texture(&wgpu::TextureDescriptor {
-                    label: Some("снимок вложения"),
+                    label: Some("attachment snapshot"),
                     size: t.full(),
                     mip_level_count: 1,
                     sample_count: 1,
@@ -624,7 +628,7 @@ impl ComputeEncoder<'_> {
         self.table.borrow_mut().buffers[0][i] = b.map(|b| Bound::Buffer(b.clone(), offset as u64));
     }
     /// # Safety
-    /// По указателю лежит `n` байт.
+    /// The pointer must refer to `n` bytes.
     pub unsafe fn setBytes_length_atIndex(&self, p: NonNull<c_void>, n: usize, i: usize) {
         let (b, at) = self.cb.bytes(unsafe { std::slice::from_raw_parts(p.as_ptr() as *const u8, n) });
         self.table.borrow_mut().buffers[0][i] = Some(Bound::Bytes(b, at, n as u64));
@@ -632,8 +636,8 @@ impl ComputeEncoder<'_> {
     pub unsafe fn setTexture_atIndex(&self, t: Option<&Texture>, i: usize) {
         self.table.borrow_mut().textures[0][i] = t.cloned();
     }
-    /// Снять участок текстуры, которую следующий шейдер и читает, и переписывает. Участок задан в клетках тора:
-    /// начало, размер, сторона текстуры.
+    /// Take a snapshot of the texture area that the next shader both reads and overwrites. The area is given
+    /// in cells of the torus: start, size, side of the texture.
     pub fn snapshot(&self, t: &Texture, org: [i32; 2], size: [i32; 2], side: i32) {
         let c = self.cb.core.copy_of(t);
         let split = |a: i32, n: i32| {
@@ -656,7 +660,7 @@ impl ComputeEncoder<'_> {
         if n.width * n.height * n.depth == 0 {
             return;
         }
-        let pso = self.pso.borrow().clone().expect("не задан конвейер");
+        let pso = self.pso.borrow().clone().expect("no pipeline is set");
         let n = [n.width as u32, n.height as u32, n.depth as u32];
         let grid = self.cb.bytes(bytemuck::bytes_of(&[n[0], n[1], n[2], 0]));
         let old = self.old.borrow().clone();

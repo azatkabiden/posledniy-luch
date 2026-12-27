@@ -1,5 +1,5 @@
-//! Живое и подвижное: медведь, падающие сосны, едущие предметы, огоньки, лавина.
-//! `Actors` приходит от `quest` каждый кадр, здесь он превращается в экземпляры, лампы и параметры шейдеров.
+//! Everything alive and moving: the bear, falling pines, moving props, lights, the avalanche. `Actors`
+//! arrives from `quest` every frame and is turned here into instances, lamps and shader parameters.
 use crate::{
     assets::MeshRef,
     crew::{self, Crew},
@@ -18,13 +18,14 @@ use core3d::{
 use glam::{Mat4, Vec3, Vec4, vec3};
 use gpu::{Frame, GpuLamp, NEAR_LAMPS};
 
-/// Раскладка = `struct ActorInst` в mesh.metal.
+/// Layout = `struct ActorInst` in mesh.metal.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct ActorInst {
     pub cur: Mat4,
     pub prev: Mat4,
-    /// x снеговая нагрузка дерева или метка из `scatter`, y угловая скорость, z высота модели в метрах, w свечение.
+    /// x is the snow load of a tree or a tag from `scatter`, y angular velocity, z model height in metres, w
+    /// glow.
     pub p: Vec4,
 }
 
@@ -36,27 +37,28 @@ pub struct Draw {
     pub seen: bool,
 }
 
-/// Матрицы медведя: этот кадр и прошлый.
+/// The bear's matrices: this frame and the previous one.
 pub type BearSkin = [[Mat4; BEAR_BONES]; 2];
 
 pub const MAX_LIGHTS: usize = 64;
 pub const MAX_INST: usize = MAX_FALLING + MAX_MOVING + MAX_LIGHTS + MAX_MATES;
-/// Сколько подвижных огней могут одновременно светить на снег.
+/// How many moving lights can shine on the snow at once.
 const LIT: usize = 3;
-/// А сколько на спуске с факелами, где кроме них света почти нет.
+/// And how many on the torchlight run, where there is almost no other light.
 const TORCHES: usize = 8;
-/// Дальше огонёк не виден.
+/// A light is not visible beyond this.
 const LIGHT_RANGE: f32 = 260.0;
-/// Сила света одного факела.
+/// Light power of one torch.
 const TORCH_POWER: f32 = 9.0;
 const LIGHT_COLOR: Vec3 = vec3(1.0, 0.52, 0.16);
-/// Собранный огонёк летит в фонарь на рюкзаке: сколько секунд, как высоко дугой, сколько искр тянется следом.
+/// A collected light flies into the lantern on the backpack: how many seconds, how high the arc, how many
+/// sparks trail behind.
 const FLIGHT: f32 = 0.35;
 const ARC: f32 = 0.45;
 const TAIL: usize = 3;
-/// Огоньки, их хвосты (вместе с последним подбором летят два-три) и ореол фонаря.
-/// Доля собранного, при которой фонарь светит как в свободном спуске, где собирать нечего.
+/// The share collected at which the lantern shines as in Free Ride, where there is nothing to collect.
 const LIT_SHARE: f32 = 0.5;
+/// Lights, their tails (with the last pickup two or three fly at once) and the lantern's halo.
 pub const MAX_ORBS: usize = MAX_LIGHTS + 4 * TAIL + 1 + MAX_MATES;
 
 pub struct Cast {
@@ -65,19 +67,20 @@ pub struct Cast {
     pub draws: Vec<Draw>,
     pub orbs: Vec<GpuPoint>,
     pub bear: Option<BearSkin>,
-    /// Насколько сильна погоня, сглажено: от неё зависит размытие скорости.
+    /// How intense the chase is, smoothed: motion blur depends on it.
     pub threat: f32,
-    /// Кешированные тени устарели: что-то сдвинулось или остановилось.
+    /// The cached shadows are out of date: something moved or stopped.
     pub stirred: bool,
     trees: [Option<Mat4>; MAX_FALLING],
     moving: [Option<(StageProp, Mat4)>; MAX_MOVING],
     prev_bear: Option<[Mat4; BEAR_BONES]>,
-    /// Огонёк: 1 горит на месте, 0 уже в фонаре, между ними летит.
+    /// A light: 1 burns in place, 0 is already in the lantern, in between it is flying.
     glow: [f32; MAX_LIGHTS],
-    /// Фонарь теплеет от каждого огонька и успокаивается; его ровный свет растёт с долей собранного.
+    /// The lantern warms up with every light and settles down; its steady glow grows with the share
+    /// collected.
     warm: f32,
     share: f32,
-    /// «Уменьшить движение»: огоньки не летят, а гаснут на месте.
+    /// "Reduce motion": lights do not fly but fade out in place.
     pub still: bool,
     slide: Option<Avalanche>,
     slide_k: f32,
@@ -106,7 +109,7 @@ impl Cast {
         }
     }
 
-    /// Разложить `Actors` по спискам. Дерево, которое ещё стоит, остаётся в лесу.
+    /// Sort `Actors` into lists. A tree that still stands stays in the forest.
     #[allow(clippy::too_many_arguments)]
     pub fn gather(&mut self, lv: &mut LevelScene, kit: &Kit, orb: &MeshRef, fr: &Frustum, lantern: Vec3, eye: Vec3, lod: f32, time: f32, dt: f32, cut: bool) {
         self.inst.clear();
@@ -131,7 +134,7 @@ impl Cast {
                 continue;
             }
             let last = g.lods.len() - 1;
-            // Лежащее дерево импостером не заменить: вдали вместо него третий, самый простой меш.
+            // A fallen tree cannot be replaced by an impostor: far away the third, simplest mesh stands in.
             let k = if d < g.steps[0] { 0 } else if d < g.steps[1] { 1 } else { 2 };
             let slot = self.trees.get_mut(i);
             let prev = slot.map_or(t.transform, |s| s.replace(t.transform).filter(|_| !cut).unwrap_or(t.transform));
@@ -144,7 +147,8 @@ impl Cast {
             let Some(g) = kit.stage(m.prop) else { continue };
             let g = &kit.groups[g as usize];
             let at = m.transform.w_axis.truncate();
-            // Список мог сдвинуться, и на этом месте стоит другой предмет: тогда вектор движения считается по скорости.
+            // The list may have shifted, with another prop in this slot now: then the motion vector comes
+            // from the velocity.
             let same = old.filter(|(p, o)| *p == m.prop && !cut && o.w_axis.truncate().distance(at) < 1.0 + m.vel.length() * dt * 3.0);
             let prev = same.map_or(Mat4::from_translation(-m.vel * if cut { 0.0 } else { dt }) * m.transform, |(_, o)| o);
             busy |= m.vel.length_squared() > 0.01;
@@ -165,7 +169,7 @@ impl Cast {
         for (i, p) in lv.lights.iter().enumerate() {
             let on = &mut self.glow[i];
             let taken = a.lights_taken >> i & 1 == 1;
-            // Долетел: дальше его свет живёт в фонаре.
+            // It has arrived: from here its light lives in the lantern.
             if taken && *on > 0.0 {
                 *on = if cut { 0.0 } else { (*on - dt / FLIGHT).max(0.0) };
                 if *on == 0.0 && !cut {
@@ -179,7 +183,7 @@ impl Cast {
             }
             let (s, d) = (i as f32 * 2.39, p.distance(eye));
             let mut at = *p + vec3((time * 0.61 + s).sin() * 0.16, (time * 1.13 + s * 1.7).sin() * 0.13, (time * 0.47 + s * 0.6).cos() * 0.14);
-            // Низкая дуга от места к фонарю, который в это время едет дальше.
+            // A low arc from its place to the lantern, which keeps riding on meanwhile.
             let home = at;
             let along = |left: f32| {
                 let k = 1.0 - left;
@@ -193,7 +197,8 @@ impl Cast {
                 continue;
             }
             let breath = 0.86 + 0.14 * (time * 2.1 + s * 3.0).sin();
-            // В полёте огонёк виден до самого стекла, но у спины светит тише, чтобы не залить героя.
+            // In flight a light is visible right up to the glass, but dims near the back so as not to flood
+            // the hero.
             let power = if flies { 0.45 + 0.55 * *on } else { *on };
             self.orbs.push(GpuPoint { pos: at.to_array(), on_at: s, color: (LIGHT_COLOR * breath * (1.0 - d / LIGHT_RANGE).min(0.25) * 4.0).to_array(), power });
             if flies {
@@ -227,11 +232,11 @@ impl Cast {
         } else {
             (self.slide_k - dt * 0.35).max(0.0)
         };
-        // Последний кадр движения тоже должен попасть в кешированные каскады.
+        // The last frame of movement must reach the cached cascades too.
         self.stirred = changed || self.busy && !busy;
         self.busy = busy;
     }
-    /// Факелы спутников: палки в руках, а вдали ореол вместо пламени.
+    /// Companions' torches: sticks in their hands, and far away a halo instead of the flame.
     pub fn torches(&mut self, crew: &Crew, mesh: &MeshRef, fr: &Frustum, eye: Vec3) {
         for (i, t) in crew.torches.iter().enumerate() {
             let d = t.fire.distance(eye);
@@ -241,18 +246,18 @@ impl Cast {
                 self.draws.push(Draw { mesh: *mesh, shadow: MeshRef::default(), c, r, seen: true });
             }
             if fr.sphere(t.fire, 7.0) && self.orbs.len() + 1 < MAX_ORBS {
-                // Вблизи горит само пламя, ореол вокруг него слабый.
+                // Up close the flame itself burns, and the halo around it is weak.
                 let power = 0.16 + 0.42 * ((d - 12.0) / 50.0).clamp(0.0, 1.0);
                 self.orbs.push(GpuPoint { pos: (t.fire + Vec3::Y * 0.12).to_array(), on_at: i as f32 * 1.7, color: (crew::FIRE_COLOR * t.live).to_array(), power });
             }
         }
     }
-    /// Что-то движется прямо сейчас: ближний кешированный каскад надо обновлять чаще.
+    /// Something is moving right now: the nearest cached cascade must be updated more often.
     pub fn busy(&self) -> bool {
         self.busy
     }
 
-    /// Лавина и медведь для шейдеров снега и дымки.
+    /// The avalanche and the bear for the snow and haze shaders.
     pub fn shade(&self, s: &mut Scene) {
         if let Some(b) = &self.now.bear {
             s.bear = b.pos.extend(1.0);
@@ -262,7 +267,8 @@ impl Cast {
         }
     }
 
-    /// Огоньки, фары и факелы рядом с камерой светят на снег: дописываются в конец ближних ламп кадра.
+    /// Lights, headlights and torches near the camera shine on the snow: they are appended to the frame's
+    /// nearby lamps.
     pub fn light(&mut self, f: &mut Frame, eye: Vec3, crew: &[crew::Torch]) -> usize {
         let room = if crew.is_empty() { LIT } else { TORCHES };
         let mut best = [(f32::MAX, GpuLamp { pos: Vec4::ZERO, color: Vec4::ZERO }); TORCHES];
@@ -274,8 +280,9 @@ impl Cast {
             }
         };
         if !crew.is_empty() {
-            // Важнее тот свет, что впереди. Последний, кому не хватило места, задаёт предел: к нему остальные гаснут плавно,
-            // и при обгоне ни одно пятно на снегу не вспыхивает и не пропадает разом.
+            // Light ahead matters more. The last one left without a slot sets the limit: the others fade
+            // smoothly towards it, so when overtaking no patch of light on the snow flares up or vanishes at
+            // once.
             let from = eye + f.fwd.truncate().with_y(0.0).normalize_or_zero() * 16.0;
             let mut far = [f32::MAX; MAX_MATES];
             crew.iter().zip(&mut far).for_each(|(t, d)| *d = t.fire.distance(from));
@@ -313,11 +320,12 @@ impl Cast {
         }
         f.wind.w = (have + n) as f32;
 
-        // Фонарь первым в списке: от трёх четвертей прежнего света с пустыми руками до четверти сверху со всеми огоньками.
+        // The lantern comes first in the list: from three quarters of its former light with empty hands to a
+        // quarter above it with all the lights.
         let lamp = &mut f.near_lamps[0].pos;
         lamp.w *= (0.7 + 0.6 * self.share) * (1.0 + 0.35 * self.warm);
         if self.warm > 0.02 && self.orbs.len() < MAX_ORBS {
-            // Днём свет на снегу не виден, теплеет сам фонарь.
+            // By day light on the snow is not visible; the lantern itself grows warmer.
             self.orbs.push(GpuPoint { pos: lamp.truncate().to_array(), on_at: 0.0, color: LIGHT_COLOR.to_array(), power: 0.55 * self.warm });
         }
         n
@@ -325,13 +333,13 @@ impl Cast {
     pub fn reset(&mut self) {
         let (now, still) = (std::mem::take(&mut self.now), self.still);
         *self = Self { still, ..Self::new() };
-        // Коробка уже есть, второй раз выделять незачем.
+        // The box already exists, no need to allocate it again.
         self.now = now;
         *self.now = Actors::default();
     }
 }
 
-/// Горит ли хоть одна обычная лампа.
+/// Whether at least one ordinary lamp is on.
 pub fn any_lit(lamps: &[Lamp], tod: f32) -> bool {
     lamps.iter().any(|l| tod > l.on_at)
 }
@@ -351,6 +359,6 @@ mod tests {
         assert_eq!(c.light(&mut f, Vec3::ZERO, &[]), LIT);
         assert_eq!(f.wind.w as usize, NEAR_LAMPS);
         assert_eq!(f.near_lamps[0].pos.w, 7.0);
-        assert_eq!(f.near_lamps[NEAR_LAMPS - LIT].pos.x, 0.0, "ближайший первым");
+        assert_eq!(f.near_lamps[NEAR_LAMPS - LIT].pos.x, 0.0, "nearest first");
     }
 }

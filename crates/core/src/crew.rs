@@ -1,8 +1,9 @@
-//! Факельщики: спутники, которые спускаются вместе с игроком цепочкой огней.
+//! Torchbearers: companions who come down together with the player in a line of lights.
 //!
-//! Где каждый едет, решает `quest`. Как он при этом движется, снято с настоящей физики один раз при загрузке уровня
-//! (`sim::crew`): круг из `FRAMES` поз на одну змейку и такой же круг стойки. Поэтому десять живых лыжников стоят
-//! кадру микросекунды, а в снимке перемотки каждый занимает несколько чисел.
+//! `quest` decides where each of them rides. How they move while doing it is recorded from the real physics
+//! once, when the level loads (`sim::crew`): a cycle of `FRAMES` poses for one weave and a matching cycle of
+//! the stance. That is why ten living skiers cost a frame microseconds, and in a rewind snapshot each takes a
+//! few numbers.
 use crate::{
     level::Character,
     rig::{BONES, Bone, RiderPose},
@@ -11,34 +12,35 @@ use glam::{Mat3, Mat4, Quat, Vec3};
 use std::f32::consts::TAU;
 
 pub const MAX_MATES: usize = 12;
-/// Змейка: размах в стороны от линии и длина одного полного изгиба, м. По ней и едут, и снимают позы.
+/// The weave: how far it swings either side of the line and the length of one full bend, m. Companions ride
+/// by it, and poses are recorded by it.
 pub const SWING: f32 = 2.6;
 pub const WAVE: f32 = 46.0;
-/// Поз в круге.
+/// Poses in a cycle.
 pub const FRAMES: usize = 48;
-/// Длина круга стойки, с.
+/// Length of the stance cycle, s.
 pub const IDLE: f32 = 6.0;
-/// Длина факела от хвата до огня, м.
+/// Length of the torch from the grip to the flame, m.
 pub const TORCH: f32 = 0.46;
 
-/// Спутник в этом кадре.
+/// A companion in this frame.
 #[derive(Clone, Copy, Debug)]
 pub struct Mate {
     pub who: Character,
     pub outfit: u8,
-    /// Точка на снегу под доской, нормаль снега и рысканье хода (0 = +Z).
+    /// The point on the snow under the board, the normal of the snow and the yaw of the heading (0 = +Z).
     pub pos: Vec3,
     pub up: Vec3,
     pub yaw: f32,
-    /// Место в змейке, в полных изгибах. Растёт, целая часть не важна.
+    /// Place in the weave, in full bends. It grows, and the integer part does not matter.
     pub beat: f32,
-    /// 0 едет, 1 стоит.
+    /// 0 riding, 1 standing.
     pub rest: f32,
-    /// Место в круге стойки, тоже в полных кругах.
+    /// Place in the stance cycle, also in full cycles.
     pub idle: f32,
 }
 impl Mate {
-    /// +Z по ходу, +Y от снега.
+    /// +Z along the heading, +Y away from the snow.
     fn root(&self) -> (Quat, Vec3) {
         let ahead = Vec3::new(self.yaw.sin(), 0.0, self.yaw.cos());
         let up = self.up.normalize_or(Vec3::Y);
@@ -47,14 +49,14 @@ impl Mate {
     }
 }
 
-/// Поза относительно точки на снегу: поворот и место каждой кости.
+/// A pose relative to the point on the snow: rotation and place of each bone.
 pub type Frame = [(Quat, Vec3); BONES];
 
-/// Круг поз.
+/// A cycle of poses.
 #[derive(Clone)]
 pub struct Clip(Vec<Frame>);
 impl Clip {
-    /// Два круга подряд: первый плавно переходит во второй, поэтому на стыке нет скачка.
+    /// Two cycles in a row: the first blends smoothly into the second, so there is no jump at the seam.
     pub fn new(a: &[Frame], b: &[Frame]) -> Self {
         assert_eq!((a.len(), b.len()), (FRAMES, FRAMES));
         Self((0..FRAMES).map(|i| mix(&b[i], &a[i], i as f32 / FRAMES as f32)).collect())
@@ -75,7 +77,7 @@ fn mix(a: &Frame, b: &Frame, t: f32) -> Frame {
     })
 }
 
-/// Движения обоих героев: змейка и стойка.
+/// The movements of both riders: the weave and the stance.
 #[derive(Clone)]
 pub struct Moves {
     pub ride: [Clip; 2],
@@ -96,15 +98,15 @@ impl Moves {
     }
 }
 
-/// Факел в передней руке: место хвата и поворот, +Y к огню.
+/// The torch in the front hand: place of the grip and rotation, +Y towards the flame.
 pub fn torch(m: &Mate, pose: &RiderPose) -> Mat4 {
     let grip = pose.pos(Bone::HandF).lerp(pose.pos(Bone::FingersF), 0.45);
     let (q, _) = m.root();
-    // Держат почти отвесно и чуть от себя; рука дышит вместе с дугой.
+    // It is held almost upright and slightly away from the body; the arm breathes with the turn.
     let lean = q * Vec3::new(0.05 * (m.beat * TAU).sin(), 0.0, 0.16);
     Mat4::from_rotation_translation(Quat::from_rotation_arc(Vec3::Y, (Vec3::Y + lean).normalize()), grip)
 }
-/// Где горит огонь этого факела.
+/// Where the flame of this torch burns.
 pub fn flame(torch: &Mat4) -> Vec3 {
     torch.transform_point3(Vec3::Y * TORCH)
 }
@@ -118,7 +120,7 @@ mod tests {
     }
     #[test]
     fn circle_has_no_seam() {
-        // Запись медленно уходит в сторону, как в настоящей записи.
+        // The recording drifts slowly sideways, as a real one does.
         let turn = |k: usize| (0..FRAMES).map(|i| frame((i as f32 / FRAMES as f32 * TAU).sin() * 0.2 + 0.05 * (k as f32 + i as f32 / FRAMES as f32))).collect::<Vec<_>>();
         let c = Clip::new(&turn(0), &turn(1));
         let step = |a: f32, b: f32| (c.at(a)[3].1 - c.at(b)[3].1).length();

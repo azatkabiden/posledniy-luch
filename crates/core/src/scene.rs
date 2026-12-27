@@ -1,26 +1,26 @@
-//! Описание мира: его строит `world`, читают `sim`, `gfx`, `fx`, `audio`.
+//! Description of the world: `world` builds it; `sim`, `gfx`, `fx` and `audio` read it.
 use crate::{grid::Grid, lang::Text};
 use glam::{Vec2, Vec3};
 
-/// Высота фонарного стекла над снегом и прочие размеры, общие для моделей и расстановки.
+/// Height of the lantern glass above the snow and other sizes shared by the models and the placement.
 pub const LAMP_GLASS_HEIGHT: f32 = 2.75;
-/// Смещение столба от стекла фонаря по локальной оси +X модели.
+/// Offset of the post from the lantern glass along the local +X axis of the model.
 pub const LAMP_POLE_OFFSET: f32 = 0.42;
-/// Точка крепления гирлянды относительно центра стекла (локально).
+/// Where a garland is attached, relative to the centre of the glass (local).
 pub const GARLAND_ANCHOR: Vec3 = Vec3::new(LAMP_POLE_OFFSET, 0.40, 0.0);
 
 #[derive(Clone, Copy, Debug)]
 pub struct TreeInstance {
-    /// Основание ствола на поверхности.
+    /// Base of the trunk on the surface.
     pub pos: Vec3,
     pub yaw: f32,
-    /// Высота дерева в метрах (модель нормирована на высоту 1).
+    /// Height of the tree in metres (the model is normalised to height 1).
     pub height: f32,
-    /// Какой из `TREE_VARIANTS` вариантов.
+    /// Which of the `TREE_VARIANTS`.
     pub variant: u8,
-    /// 0..1, множитель снеговой нагрузки (0 голая хвоя, 1 завалено).
+    /// 0..1, multiplier of the snow load (0 bare needles, 1 buried).
     pub snow: f32,
-    /// Запечённый свет ламп: направление на источник и освещённость (линейно, до умножения на lamp_on).
+    /// Baked lamp light: direction to the source and illuminance (linear, before multiplying by lamp_on).
     pub lamp_dir: Vec3,
     pub lamp: f32,
 }
@@ -37,7 +37,8 @@ pub enum PropKind {
 #[derive(Clone, Copy, Debug)]
 pub struct PropInstance {
     pub kind: PropKind,
-    /// Начало координат модели стоит на снегу; у LampPost это проекция центра стекла на снег.
+    /// The origin of the model is on the snow; for a LampPost it is the centre of the glass projected onto
+    /// the snow.
     pub pos: Vec3,
     pub yaw: f32,
     pub scale: f32,
@@ -47,11 +48,11 @@ pub struct PropInstance {
 #[derive(Clone, Copy, Debug)]
 pub struct Lamp {
     pub pos: Vec3,
-    /// Линейный цвет, максимум компоненты = 1.
+    /// Linear colour, the largest component = 1.
     pub color: Vec3,
-    /// Освещённость на расстоянии 1 м.
+    /// Illuminance at a distance of 1 m.
     pub intensity: f32,
-    /// Значение tod, при котором лампа загорается (зажигаются по очереди).
+    /// The tod at which the lamp comes on (they light up one by one).
     pub on_at: f32,
 }
 #[derive(Clone, Copy, Debug)]
@@ -71,28 +72,28 @@ pub struct Cable {
 
 #[derive(Clone, Copy, Debug)]
 pub enum Collider {
-    /// Вертикальный цилиндр от `base` вверх.
+    /// A vertical cylinder from `base` up.
     Cylinder { base: Vec3, radius: f32, height: f32 },
-    /// Коробка, повёрнутая вокруг Y.
+    /// A box rotated around Y.
     Box { center: Vec3, half: Vec3, yaw: f32 },
     Sphere { center: Vec3, radius: f32 },
 }
 
-/// Свойства снега в точке. Хранится сеткой с шагом `near`.
+/// Properties of the snow at a point. Stored as a grid with the step of `near`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[repr(C)]
 pub struct Surface {
-    /// 0 целина .. 255 укатанный вельвет.
+    /// 0 untouched snow .. 255 groomed corduroy.
     pub groomed: u8,
-    /// Глубина рыхлого снега, 255 = 1 м.
+    /// Depth of loose snow, 255 = 1 m.
     pub powder: u8,
-    /// Открытая скала.
+    /// Bare rock.
     pub rock: u8,
-    /// Видимость неба (AO), 255 = открыто.
+    /// Visibility of the sky (AO), 255 = open.
     pub sky: u8,
 }
 
-/// Место, о котором интерфейс и музыка могут рассказать.
+/// A place the interface and the music can tell about.
 #[derive(Clone, Debug)]
 pub struct Landmark {
     pub pos: Vec3,
@@ -100,35 +101,37 @@ pub struct Landmark {
     pub name: Text,
 }
 
-/// Весь мир. Поля-сетки в координатах (x, z).
+/// The whole world. The grid fields are in (x, z) coordinates.
 pub struct World {
-    /// Играбельная гора, шаг ~1 м. Поверхность = `near.bspline`.
+    /// The rideable mountain, step ~1 m. The surface = `near.bspline`.
     pub near: Grid<f32>,
     pub surface: Grid<Surface>,
-    /// Дальние горы и долина, шаг ~16 м, накрывает и `near` (там опущена на пару метров ниже).
+    /// Distant mountains and the valley, step ~16 m; covers `near` too (lowered there by a couple of metres).
     pub far: Grid<f32>,
-    /// tan угла места, выше которого солнце видно из точки (азимут солнца фиксирован, см. atmosphere::SUN_AZIMUTH).
-    /// Учитывает рельеф near+far и крупные группы деревьев. Шаг ~2 м на `near`.
+    /// tan of the elevation above which the sun is visible from the point (the azimuth of the sun is fixed,
+    /// see atmosphere::sun_azimuth). Accounts for the near+far terrain and large groups of trees. Step ~2 m
+    /// over `near`.
     pub sun_horizon: Grid<f32>,
-    /// То же для `far`.
+    /// The same for `far`.
     pub far_sun_horizon: Grid<f32>,
-    /// Освещённость снега лампами (все включены), шаг 0.5 м, только вокруг деревни; тени домов и столбов учтены.
+    /// Illuminance of the snow by the lamps (all on), step 0.5 m, only around the village; shadows of houses
+    /// and posts are included.
     pub lamp_map: Grid<f32>,
     pub trees: Vec<TreeInstance>,
     pub props: Vec<PropInstance>,
     pub lamps: Vec<Lamp>,
     pub garlands: Vec<Garland>,
     pub cables: Vec<Cable>,
-    /// Верх дымовых труб.
+    /// Tops of the chimneys.
     pub smoke: Vec<Vec3>,
     pub colliders: Vec<Collider>,
-    /// Осевая линия основного маршрута, шаг ~8 м, сверху вниз.
+    /// The axis of the main route, step ~8 m, from top to bottom.
     pub route: Vec<Vec3>,
     pub landmarks: Vec<Landmark>,
     pub spawn: Vec3,
-    /// Направление старта (рыскание вокруг Y, 0 = +Z).
+    /// Direction of the start (yaw around Y, 0 = +Z).
     pub spawn_yaw: f32,
-    /// Финиш: площадь деревни.
+    /// The finish: the village square.
     pub finish: Vec3,
 }
 
@@ -143,7 +146,7 @@ impl World {
         let q = (Vec2::new(x, z) - self.surface.origin) / self.surface.cell;
         self.surface.at(q.x.round() as i32, q.y.round() as i32)
     }
-    /// Доля пройденного маршрута 0..1 по ближайшей точке оси.
+    /// Share of the route covered, 0..1, by the nearest point of the axis.
     pub fn progress(&self, p: Vec3) -> f32 {
         if self.route.len() < 2 {
             return 0.0;

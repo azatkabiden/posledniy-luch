@@ -1,4 +1,4 @@
-//! Устройство, буферы, текстуры.
+//! Device, buffers, textures.
 use super::{CommandBuffer, ComputePso, DepthState, Function, Library, RenderPso, Retained, bind, blit::Blitter, desc::*, encoder::{Chunk, Draw}, format::*, pipeline::Shaders};
 use crate::COMMON_METAL;
 use core3d::{both, lang::tr};
@@ -19,17 +19,18 @@ pub type Buffer = Retained<BufferObj>;
 pub type Texture = Retained<TextureObj>;
 
 static PACKED: OnceLock<bool> = OnceLock::new();
-/// Умеет ли видеокарта рисовать в упакованный HDR (вдвое легче обычного).
+/// Whether the GPU can render to packed HDR (half the size of the usual one).
 pub(super) fn packed_hdr() -> bool {
     *PACKED.get().unwrap_or(&false)
 }
 static SMALL: OnceLock<Small> = OnceLock::new();
-/// Экономичные форматы, которые есть не у всех видеокарт. Без них картинка та же, а памяти уходит вдвое больше.
+/// Economical formats that not every GPU has. Without them the picture is the same but takes twice the
+/// memory.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Small {
-    /// Шейдер пишет в RGB10A2.
+    /// The shader writes to RGB10A2.
     pub packed: bool,
-    /// 16-битные целые доли.
+    /// 16-bit normalised integers.
     pub norm: bool,
 }
 pub(super) fn small() -> Small {
@@ -40,12 +41,13 @@ pub(super) fn id() -> u64 {
     NEXT.fetch_add(1, Relaxed)
 }
 
-/// Группы привязок живут, пока ими пользуются: кадры почти одинаковы, и собирать их заново дорого.
+/// Bind groups live as long as they are used: frames are almost identical, and building them anew is
+/// expensive.
 #[derive(Default)]
 pub(super) struct Groups {
     pub map: HashMap<Box<[u64]>, (wgpu::BindGroup, u64)>,
     pub frame: u64,
-    /// Черновик имени группы.
+    /// A scratch buffer for the group's key.
     pub key: Vec<u64>,
 }
 
@@ -59,18 +61,18 @@ pub struct Core {
     pub(super) shaders: Shaders,
     pub(super) blit: Blitter,
     pub(super) groups: Mutex<Groups>,
-    /// Куски для мелких данных кадра.
+    /// Chunks for small frame data.
     pub(super) chunks: Mutex<Vec<Chunk>>,
-    /// Списки вызовов прошлых проходов: память под них уже есть.
+    /// Draw lists of past passes: their memory is already allocated.
     pub(super) draws: Mutex<Vec<Vec<Draw>>>,
     pub(super) timers: Mutex<Vec<Timer>>,
-    /// Снимки вложений для шейдеров, которые их читают.
+    /// Snapshots of attachments for the shaders that read them.
     pub(super) copies: Mutex<HashMap<(wgpu::TextureFormat, u32, u32), Texture>>,
-    /// Подставляется там, где текстура не задана: шейдер её на этом пути не читает.
+    /// Stands in where no texture is set: the shader does not read it on this path.
     pub(super) blank: OnceLock<[Texture; 3]>,
 }
 
-/// Метки начала и конца кадра.
+/// Marks of the start and end of a frame.
 pub(super) struct Timer {
     pub set: wgpu::QuerySet,
     pub resolve: wgpu::Buffer,
@@ -88,7 +90,8 @@ pub struct QueueObj(pub(super) Arc<Core>);
 fn adapter(instance: &wgpu::Instance) -> wgpu::Adapter {
     let all = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
     let want = std::env::var("LUCH_GPU").unwrap_or_default().to_lowercase();
-    // Отдельная видеокарта лучше встроенной, а программный рендер только если больше ничего нет. Vulkan собирает шейдеры быстрее DirectX.
+    // A discrete GPU is better than an integrated one, and a software renderer is used only if there is
+    // nothing else. Vulkan builds shaders faster than DirectX.
     let rank = |a: &wgpu::Adapter| {
         let i = a.get_info();
         let named = !want.is_empty() && format!("{} {:?}", i.name, i.backend).to_lowercase().contains(&want);
@@ -111,13 +114,13 @@ fn adapter(instance: &wgpu::Instance) -> wgpu::Adapter {
 fn supported(a: &wgpu::Adapter) -> bool {
     a.features().contains(NEEDED) && a.limits().max_sampled_textures_per_shader_stage >= 24
 }
-/// Без этого картинку не собрать. Есть у всех видеокарт примерно с 2013 года.
+/// The picture cannot be put together without this. Every GPU since about 2013 has it.
 const NEEDED: Ft = Ft::FLOAT32_FILTERABLE;
 
-/// Объяснить, почему игра не запустится, и закрыться.
+/// Explain why the game will not start, and exit.
 pub fn fail(text: &str) -> ! {
     eprintln!("{text}");
-    // На сервере закрыть окно с сообщением некому.
+    // On a server there is nobody to close the message window.
     #[cfg(windows)]
     if std::env::var_os("CI").is_none() {
         #[link(name = "user32")]
@@ -125,7 +128,7 @@ pub fn fail(text: &str) -> ! {
             fn MessageBoxW(owner: *mut c_void, text: *const u16, title: *const u16, kind: u32) -> i32;
         }
         let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
-        // SAFETY: строки живут до конца вызова и заканчиваются нулём.
+        // SAFETY: the strings live until the end of the call and end with a zero.
         unsafe { MessageBoxW(std::ptr::null_mut(), wide(text).as_ptr(), wide(core3d::lang::GAME.get()).as_ptr(), 0x10) };
     }
     std::process::exit(1)
@@ -156,7 +159,7 @@ impl Gpu {
         features.set(own, packed);
         features.set(Ft::TEXTURE_FORMAT_16BIT_NORM, norm);
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("Последний луч"),
+            label: Some("Last Light"),
             required_features: features,
             required_limits: adapter.limits(),
             memory_hints: wgpu::MemoryHints::Performance,
@@ -164,7 +167,7 @@ impl Gpu {
         }))
         .unwrap_or_else(|e| fail(&both!(format!, "Видеокарта не ответила: {e}", "The graphics card did not respond: {e}")));
         device.set_device_lost_callback(|why, text| {
-            // Закрытие игры тоже приходит сюда, оно не ошибка.
+            // Closing the game arrives here too, and it is not an error.
             if why != wgpu::DeviceLostReason::Destroyed {
                 fail(&both!(format!, "Видеокарта перестала отвечать. Обновите её драйвер и запустите игру снова.\n{text}", "The graphics card stopped responding. Update its driver and start the game again.\n{text}"));
             }
@@ -203,25 +206,25 @@ impl Gpu {
         let i = self.core().adapter.get_info();
         format!("{} ({:?}, {})", i.name, i.backend, i.driver_info)
     }
-    /// Встроенная видеокарта или вовсе без неё.
+    /// An integrated GPU, or none at all.
     pub fn weak(&self) -> bool {
         !matches!(self.core().adapter.get_info().device_type, wgpu::DeviceType::DiscreteGpu) && cfg!(not(target_arch = "aarch64"))
     }
-    /// Раздать сообщения о готовых кадрах.
+    /// Deliver the messages about finished frames.
     pub fn poll(&self) {
         let _ = self.core().device.poll(wgpu::PollType::Poll);
     }
 
-    /// Шейдеры уже переведены и вшиты в программу, исходник здесь не нужен.
+    /// The shaders are already translated and embedded in the program, so the source is not needed here.
     pub fn library(&self, name: &str, _source: &str) -> Library {
         debug_assert!(!COMMON_METAL.is_empty());
-        // Отдельно собранный след доски это часть общей библиотеки эффектов.
+        // The board trail, built separately, is part of the common effects library.
         Retained::new(super::LibraryObj { name: if name == "trail" { "fx".into() } else { name.into() } })
     }
     pub fn function(&self, lib: &Library, name: &str) -> Function {
         self.specialized(lib, name, &[])
     }
-    /// Функция с заданными константами по порядку их номеров.
+    /// A function with the given constants, in the order of their numbers.
     pub fn specialized(&self, lib: &Library, name: &str, consts: &[bool]) -> Function {
         Retained::new(super::FunctionObj { shader: self.core().shaders.get(self.core(), &lib.name, name), consts: consts.to_vec() })
     }
@@ -260,9 +263,9 @@ impl Gpu {
         let d = unsafe { MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(format, w, h, mips) };
         d.setUsage(usage);
         d.setStorageMode(storage);
-        self.device.newTextureWithDescriptor(&d).expect("текстура")
+        self.device.newTextureWithDescriptor(&d).expect("texture")
     }
-    /// Текстура из данных процессора. `texel` это размер пикселя в байтах.
+    /// A texture from CPU data. `texel` is the pixel size in bytes.
     pub fn texture_from(&self, format: MTLPixelFormat, w: usize, h: usize, texel: usize, data: &[u8], mips: bool) -> Texture {
         assert_eq!(data.len(), w * h * texel);
         let t = self.texture(format, w, h, MTLTextureUsage::ShaderRead, MTLStorageMode::Shared, mips);
@@ -273,12 +276,12 @@ impl Gpu {
         t
     }
 
-    /// Прочитать BGRA8/RGBA8 текстуру в RGBA.
+    /// Read a BGRA8/RGBA8 texture as RGBA.
     pub fn read_rgba8(&self, t: &Texture) -> Vec<u8> {
         let c = self.core();
         let (w, h) = (t.width(), t.height());
         let row = (w * 4).next_multiple_of(256);
-        let buf = c.device.create_buffer(&wgpu::BufferDescriptor { label: Some("чтение"), size: (row * h) as u64, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
+        let buf = c.device.create_buffer(&wgpu::BufferDescriptor { label: Some("readback"), size: (row * h) as u64, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
         let mut e = c.device.create_command_encoder(&Default::default());
         e.copy_texture_to_buffer(
             t.tex.as_image_copy(),
@@ -286,10 +289,10 @@ impl Gpu {
             wgpu::Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 },
         );
         c.queue.submit([e.finish()]);
-        buf.slice(..).map_async(wgpu::MapMode::Read, |r| r.expect("чтение кадра"));
-        c.device.poll(wgpu::PollType::wait_indefinitely()).expect("ожидание видеокарты");
+        buf.slice(..).map_async(wgpu::MapMode::Read, |r| r.expect("reading the frame"));
+        c.device.poll(wgpu::PollType::wait_indefinitely()).expect("waiting for the GPU");
         let mut out = Vec::with_capacity(w * h * 4);
-        let data = buf.slice(..).get_mapped_range().expect("чтение кадра");
+        let data = buf.slice(..).get_mapped_range().expect("reading the frame");
         data.chunks(row).for_each(|r| out.extend_from_slice(&r[..w * 4]));
         if matches!(t.pixelFormat(), MTLPixelFormat::BGRA8Unorm | MTLPixelFormat::BGRA8Unorm_sRGB) {
             out.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p.swap(0, 2));
@@ -313,7 +316,7 @@ impl DeviceObj {
         if write {
             u |= U::STORAGE_BINDING;
         }
-        // Мипы рисуются, поэтому текстура с ними тоже цель рендера.
+        // Mips are drawn, so a texture with mips is a render target too.
         if usage.contains(MTLTextureUsage::RenderTarget) || mips > 1 {
             u |= U::RENDER_ATTACHMENT;
         }
@@ -338,7 +341,7 @@ impl DeviceObj {
     pub fn newDepthStencilStateWithDescriptor(&self, d: &MTLDepthStencilDescriptor) -> Option<DepthState> {
         Some(Retained::new(super::DepthStateObj { compare: d.compare.get(), write: d.write.get() }))
     }
-    /// Сжатие текстур на лету есть только у Apple.
+    /// Only Apple compresses textures on the fly.
     pub fn supportsFamily(&self, _: MTLGPUFamily) -> bool {
         false
     }
@@ -363,11 +366,11 @@ impl BufferObj {
         self.len
     }
     pub(super) fn put(&self, offset: usize, data: &[u8]) {
-        assert!(offset + data.len() <= self.buf.size() as usize, "выход за границы буфера");
+        assert!(offset + data.len() <= self.buf.size() as usize, "out of the buffer's bounds");
         if data.is_empty() {
             return;
         }
-        // Записывать можно только целыми словами.
+        // Only whole words can be written.
         let whole = data.len() & !3;
         self.core.queue.write_buffer(&self.buf, offset as u64, &data[..whole]);
         if whole < data.len() {
@@ -382,11 +385,11 @@ pub struct TextureObj {
     core: Arc<Core>,
     pub(super) id: u64,
     pub(super) tex: wgpu::Texture,
-    /// Для чтения: все мипы и слои.
+    /// For reading: all mips and layers.
     pub(super) view: wgpu::TextureView,
-    /// Для записи из шейдера: только нулевой мип.
+    /// For writing from a shader: mip zero only.
     pub(super) store: Option<wgpu::TextureView>,
-    /// Слои нулевого мипа как цели рендера: каждый кадр они одни и те же.
+    /// Layers of mip zero as render targets: the same ones every frame.
     targets: Box<[OnceLock<wgpu::TextureView>]>,
     format: MTLPixelFormat,
 }
@@ -402,7 +405,7 @@ impl TextureObj {
         let layers = if kind == MTLTextureType::Type3D { 0 } else { tex.depth_or_array_layers() };
         Self { core, id: id(), tex, view, store, targets: (0..layers).map(|_| OnceLock::new()).collect(), format }
     }
-    /// Один слой нулевого мипа как цель рендера.
+    /// One layer of mip zero as a render target.
     pub(super) fn target(&self, slice: usize) -> wgpu::TextureView {
         let make = || {
             self.tex.create_view(&wgpu::TextureViewDescriptor {
@@ -449,7 +452,7 @@ impl TextureObj {
         );
     }
     /// # Safety
-    /// По указателю лежит не меньше `height * row` байт.
+    /// The pointer must refer to at least `height * row` bytes.
     pub unsafe fn replaceRegion_mipmapLevel_withBytes_bytesPerRow(&self, r: MTLRegion, level: usize, data: NonNull<c_void>, row: usize) {
         let data = unsafe { std::slice::from_raw_parts(data.as_ptr() as *const u8, row * r.size.height) };
         self.put(r, level, row / r.size.width, data);
@@ -457,7 +460,7 @@ impl TextureObj {
 }
 
 impl Gpu {
-    /// Готовый кадр окна как обычная цель рендера.
+    /// A window's frame as an ordinary render target.
     pub fn wrap(&self, t: wgpu::Texture) -> Texture {
         Retained::new(TextureObj::new(self.device.0.0.clone(), t, MTLPixelFormat::BGRA8Unorm, MTLTextureType::Type2D))
     }

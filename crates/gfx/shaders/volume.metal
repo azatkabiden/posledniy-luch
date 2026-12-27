@@ -1,4 +1,4 @@
-// Солнечные лучи и низинный туман: сетка объёма вдоль пирамиды взгляда.
+// Sun rays and hollow fog: a volume grid along the view frustum.
 inline float3 cell_pos(constant Frame &f, constant Scene &s, float3 g, thread float3 &rd, thread float &z) {
     float2 q = (g.xy * 2. - 1.) * float2(1, -1); z = s.volume.x * exp(g.z * s.volume.z);
     float3 d = f.fwd.xyz + f.right.xyz * (q.x * f.right.w) + f.up.xyz * (q.y * f.up.w); rd = normalize(d); return f.eye.xyz + d * z;
@@ -7,9 +7,9 @@ kernel void vol_scatter(uint3 id [[thread_position_in_grid]], constant Frame &f 
     depth2d_array<float> sm [[texture(2)]], texture2d<float> hollow [[texture(3)]], texture2d<float> noise [[texture(4)]], texture2d<float> bn [[texture(5)]]) {
     float3 sz = s.vol_size.xyz; float j = blue(bn, float2(id.xy + id.z * uint2(17, 31)), f.jitter.z); float3 rd; float z;
     float3 p = cell_pos(f, s, (float3(id) + float3(.5, .5, j)) / sz, rd, z);
-    float4 hm = hollow.sample(s_cl0, grid_uv(s.near_grid, s.near_size, p.xz)); // r высота снега, g низина
+    float4 hm = hollow.sample(s_cl0, grid_uv(s.near_grid, s.near_size, p.xz)); // r snow height, g hollow
     float above = p.y - hm.r, dens = 0.;
-    float shafts = f.sun_color.w * exp(-max(above, 0.) * .050); // тот же туман и светится, и гасит: иначе у солнца копится молоко
+    float shafts = f.sun_color.w * exp(-max(above, 0.) * .050); // the same fog both glows and dims: otherwise a milky haze builds up near the sun
     if (hm.g > .01 && above < 14.) { float n = noise.sample(s_rep0, p.xz * .012 + f.eye.w * float2(.0011, .0007), level(0)).r; dens = s.extra.z * hm.g * smoothstep(.25, .75, n) * exp(-max(above, 0.) * .30); }
     float mu = dot(rd, f.sun_dir.xyz); const float g = .58; float ph = (1. - g * g) / (12.566371 * pow(1. + g * g - 2. * g * mu, 1.5));
     float vis = 0.;
@@ -20,7 +20,7 @@ kernel void vol_scatter(uint3 id [[thread_position_in_grid]], constant Frame &f 
     ph = min(ph, .24) * 1.25 + .012; float3 amb = f.fog.rgb * .75 + sky_irr(s, float3(0, 1, 0)) * .35;
     float3 L = f.sun_color.rgb * vis * (ph * shafts + dens * (ph * .35 + .045)) + dens * amb + shafts * amb * .22;
     float4 r = float4(L, dens + shafts);
-    // Временное накопление: каждая ячейка помнит прошлые дрожания.
+    // Temporal accumulation: each cell remembers past jitters.
     float3 rc; float zc; float3 pc = cell_pos(f, s, (float3(id) + .5) / sz, rc, zc); float4 q = f.prev_view_proj_nj * float4(pc, 1);
     float2 uv = q.xy / q.w * float2(.5, -.5) + .5; float w = log(max(q.w, 1e-3) / s.volume.x) / s.volume.z;
     if (s.vol_size.w > 0. && all(uv > 0.) && all(uv < 1.) && w > 0. && w < 1.) r = mix(hist.sample(s_cl0, float3(uv, w)), r, .10);

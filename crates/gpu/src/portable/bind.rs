@@ -1,7 +1,7 @@
-//! Привязки шейдера: что и под каким номером он ждёт. Номера раздаёт tools/shaders.py.
+//! Shader bindings: what it expects and under which number. tools/shaders.py hands out the numbers.
 //!
-//! Группа 0: 0.. буферы, 16.. текстуры, 60 размер вычислительной сетки; у фрагментного этапа всё со сдвигом 64;
-//! 112.. уже нарисованное во вложения прохода. Группа 1: сэмплеры, одинаковые для всех.
+//! Group 0: 0.. buffers, 16.. textures, 60 size of the compute grid; the fragment stage has everything
+//! shifted by 64; 112.. what is already drawn in the pass attachments. Group 1: samplers, the same for all.
 use std::num::NonZeroU64;
 
 pub const GRID: u32 = 60;
@@ -12,12 +12,12 @@ const OLD: u32 = 8;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
-    /// Номер буфера и размер данных, если это uniform.
+    /// Buffer number and data size, if it is a uniform.
     Buffer(usize, Option<NonZeroU64>),
     Texture(usize),
-    /// Снимок текстуры, которую этот же шейдер переписывает.
+    /// A snapshot of a texture that this same shader overwrites.
     Old(usize),
-    /// Нарисованное раньше в этом же проходе.
+    /// Drawn earlier in this same pass.
     Fetch(usize),
     Grid,
 }
@@ -28,27 +28,28 @@ pub struct Slot {
     pub entry: wgpu::BindGroupLayoutEntry,
 }
 
-/// Разобранный шейдер одной точки входа.
+/// A parsed shader of one entry point.
 pub struct Reflect {
     pub slots: Vec<Slot>,
-    /// Номера констант специализации, которые он на самом деле читает.
+    /// Numbers of the specialisation constants it actually reads.
     pub consts: Vec<u16>,
     pub group: [u32; 3],
-    /// Номера вложений, в которые пишет фрагментный шейдер.
+    /// Numbers of the attachments the fragment shader writes to.
     pub outputs: Vec<u32>,
 }
 
-/// Эти шейдеры на Metal пишут в RGB10A2. Перевод рассчитан на любую видеокарту и пишет в RGBA16F,
-/// а там, где упакованный формат доступен, берётся он: история кадра и плитки снега становятся вдвое легче.
+/// On Metal these shaders write to RGB10A2. The translation is made for any GPU and writes to RGBA16F; where
+/// the packed format is available, it is used instead: the frame history and the snow tiles take half the
+/// memory.
 const PACKED: [&str; 3] = ["taa", "tile_grad", "tile_noise"];
 pub fn packed(name: &str, src: &'static str) -> std::borrow::Cow<'static, str> {
     if PACKED.contains(&name) { src.replace("rgba16float", "rgb10a2unorm").into() } else { src.into() }
 }
 
 pub fn parse(name: &str, src: &str) -> (naga::Module, Reflect) {
-    let module = naga::front::wgsl::parse_str(src).unwrap_or_else(|e| panic!("шейдер {name}: {}", e.emit_to_string(src)));
+    let module = naga::front::wgsl::parse_str(src).unwrap_or_else(|e| panic!("shader {name}: {}", e.emit_to_string(src)));
     let caps = naga::valid::Capabilities::all();
-    let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), caps).validate(&module).unwrap_or_else(|e| panic!("шейдер {name}: {}", e.emit_to_string(src)));
+    let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), caps).validate(&module).unwrap_or_else(|e| panic!("shader {name}: {}", e.emit_to_string(src)));
     let entry = info.get_entry_point(0);
     let stage = match module.entry_points[0].stage {
         naga::ShaderStage::Vertex => wgpu::ShaderStages::VERTEX,
@@ -81,13 +82,13 @@ pub fn parse(name: &str, src: &str) -> (naga::Module, Reflect) {
                     naga::ImageClass::Depth { .. } => wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: dim, multisampled: false },
                     naga::ImageClass::Storage { format, .. } => wgpu::BindingType::StorageTexture { access: wgpu::StorageTextureAccess::WriteOnly, format: storage(*format), view_dimension: dim },
                     _ => {
-                        // Фильтр нужен только там, где текстуру читают сэмплером.
+                        // A filter is needed only where the texture is read through a sampler.
                         let filterable = entry.sampling_set.iter().any(|k| k.image == h);
                         wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable }, view_dimension: dim, multisampled: false }
                     }
                 }
             }
-            _ => panic!("шейдер {name}: непонятная привязка {}", b.binding),
+            _ => panic!("shader {name}: unknown binding {}", b.binding),
         };
         let kind = match b.binding {
             n if n >= FETCH => Kind::Fetch((n - FETCH) as usize),
@@ -119,11 +120,11 @@ fn storage(f: naga::StorageFormat) -> wgpu::TextureFormat {
         naga::StorageFormat::Rgb10a2Unorm => wgpu::TextureFormat::Rgb10a2Unorm,
         naga::StorageFormat::Rgba8Unorm => wgpu::TextureFormat::Rgba8Unorm,
         naga::StorageFormat::Rg32Float => wgpu::TextureFormat::Rg32Float,
-        f => panic!("запись в {f:?} не предусмотрена"),
+        f => panic!("writing to {f:?} is not supported"),
     }
 }
 
-/// Сэмплеры по порядку `SAMPLERS` из tools/shaders.py.
+/// Samplers in the order of `SAMPLERS` in tools/shaders.py.
 pub fn samplers(device: &wgpu::Device) -> (wgpu::BindGroupLayout, wgpu::BindGroup) {
     use wgpu::{AddressMode::*, FilterMode as M, MipmapFilterMode as Mip};
     let make = |label, address, filter, mip: bool, aniso: u16, compare| {
@@ -158,15 +159,15 @@ pub fn samplers(device: &wgpu::Device) -> (wgpu::BindGroupLayout, wgpu::BindGrou
         _ => wgpu::SamplerBindingType::Filtering,
     };
     let entries: Vec<_> = (0..all.len() as u32).map(|i| wgpu::BindGroupLayoutEntry { binding: i, visibility: wgpu::ShaderStages::VERTEX_FRAGMENT | wgpu::ShaderStages::COMPUTE, ty: wgpu::BindingType::Sampler(ty(i)), count: None }).collect();
-    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("сэмплеры"), entries: &entries });
+    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("samplers"), entries: &entries });
     let entries: Vec<_> = all.iter().enumerate().map(|(i, s)| wgpu::BindGroupEntry { binding: i as u32, resource: wgpu::BindingResource::Sampler(s) }).collect();
-    let group = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("сэмплеры"), layout: &layout, entries: &entries });
+    let group = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("samplers"), layout: &layout, entries: &entries });
     (layout, group)
 }
 
 #[cfg(test)]
 mod tests {
-    /// Без видеокарты: все переведённые шейдеры понятны naga.
+    /// Without a GPU: naga understands all the translated shaders.
     #[test]
     fn every_shader_is_valid() {
         let mut bad = vec![];
@@ -180,8 +181,9 @@ mod tests {
         assert!(bad.is_empty(), "{}", bad.join("\n"));
     }
 
-    /// Настоящий компилятор DirectX есть только в Windows (и в Wine, если положить рядом его DLL: tools/check.sh shaders).
-    /// Он бывает капризен: шейдер верный, а компилятор падает на нём, и игра не запускается.
+    /// The real DirectX compiler exists only on Windows (and in Wine, with its DLL placed alongside:
+    /// tools/check.sh shaders). It can be fickle: the shader is correct, yet the compiler crashes on it, and
+    /// the game does not start.
     #[cfg(windows)]
     #[test]
     fn every_shader_compiles_for_dx12() {
@@ -193,13 +195,15 @@ mod tests {
             fn GetProcAddress(lib: *mut c_void, name: *const c_char) -> *mut c_void;
         }
         type Compile = unsafe extern "system" fn(*const u8, usize, *const c_char, *const c_void, *const c_void, *const c_char, *const c_char, u32, u32, *mut *mut c_void, *mut *mut c_void) -> i32;
-        // SAFETY: имя и подпись функции из документации Direct3D, строки живут дольше вызова.
+        // SAFETY: the function's name and signature come from the Direct3D documentation, and the strings
+        // outlive the call.
         let compile: Compile = unsafe {
             let f = GetProcAddress(LoadLibraryA(c"d3dcompiler_47.dll".as_ptr()), c"D3DCompile".as_ptr());
-            assert!(!f.is_null(), "нет d3dcompiler_47.dll: {}", std::io::Error::last_os_error());
+            assert!(!f.is_null(), "no d3dcompiler_47.dll: {}", std::io::Error::last_os_error());
             std::mem::transmute(f)
         };
-        // SAFETY: у ID3DBlob после трёх функций IUnknown идут указатель на данные и их размер.
+        // SAFETY: in ID3DBlob the three IUnknown functions are followed by the pointer to the data and its
+        // size.
         let text = |blob: *mut c_void| unsafe {
             if blob.is_null() {
                 return String::new();
@@ -230,9 +234,10 @@ mod tests {
                 let start = CString::new(names.into_iter().flatten().next().unwrap()).unwrap();
                 let (mut code, mut errors) = (std::ptr::null_mut(), std::ptr::null_mut());
                 let begun = std::time::Instant::now();
-                // SAFETY: все указатели действительны на время вызова. 1 << 11 это D3DCOMPILE_ENABLE_STRICTNESS, как в wgpu.
+                // SAFETY: all pointers are valid for the duration of the call. 1 << 11 is
+                // D3DCOMPILE_ENABLE_STRICTNESS, as in wgpu.
                 let r = unsafe { compile(hlsl.as_ptr(), hlsl.len(), std::ptr::null(), std::ptr::null(), std::ptr::null(), start.as_ptr(), profile.as_ptr(), 1 << 11, 0, &mut code, &mut errors) };
-                println!("{lib}: {name} ({on}), {} мс, {r:x}", begun.elapsed().as_millis());
+                println!("{lib}: {name} ({on}), {} ms, {r:x}", begun.elapsed().as_millis());
                 if r < 0 {
                     bad.push(format!("{lib}: {name} ({on}): {}", text(errors)));
                 }
@@ -241,7 +246,8 @@ mod tests {
         assert!(bad.is_empty(), "{}", bad.join("\n"));
     }
 
-    /// Перевод в язык Vulkan и DirectX 12 обычно виден только на Linux и Windows, поэтому проверяется здесь.
+    /// The translation into the languages of Vulkan and DirectX 12 normally runs only on Linux and Windows,
+    /// so it is checked here.
     #[test]
     fn every_shader_translates_for_vulkan_and_dx12() {
         use naga::{back, proc::BoundsCheckPolicy as P};

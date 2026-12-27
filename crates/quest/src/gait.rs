@@ -1,25 +1,29 @@
-//! Тело медведя: ритм шага, опора лап на рельеф, позвоночник и решение скелета.
+//! The bear's body: the rhythm of the stride, paws planted on the terrain, the spine and solving the
+//! skeleton.
 //!
-//! Галоп ротационный, как у крупных хищников: задняя, другая задняя, передняя с той же стороны, другая
-//! передняя, затем полёт в сборе. Частота на рывке ~2.4 Гц, скорость растёт длиной шага. На малом ходу
-//! фазы полёта нет, лапа стоит на снегу дольше: так же ходят живые гризли.
+//! The gallop is rotary, as in large predators: a hind paw, the other hind, the front one on the same side,
+//! the other front, then a gathered flight. In a dash the rate is ~2.4 Hz, and speed grows with the length of
+//! the stride. At a slow pace there is no flight and each paw stays on the snow longer: living grizzlies walk
+//! the same way.
 use crate::math::*;
 use core3d::actors::{BEAR_BIND, BEAR_BONES, BEAR_SCALE as S, BearBone};
 use core3d::glam::{Mat3, Mat4, Quat, Vec2, Vec3};
 use core3d::scene::World;
 use std::f32::consts::TAU;
 
-// Все длины ниже умножены на рост зверя `S`: шаг, подъём лап и ход корпуса растут вместе с телом.
-/// Высоты таза и груди в стойке, вынос опорных точек рельефа вперёд и назад от начала координат.
+// All lengths below are multiplied by the size of the animal `S`: stride, paw lift and body travel grow
+// together with the body.
+/// Heights of the pelvis and chest in the stance, and how far the terrain sampling points reach ahead of and
+/// behind the origin.
 const HIPS: f32 = b(BearBone::Hips).y;
 const CHEST: f32 = b(BearBone::Chest).y;
-/// Самая низкая посадка на бегу: под животом остаётся просвет, лапы видно.
+/// The lowest it runs: a gap remains under the belly, and the paws are visible.
 const LOW: f32 = 0.87 * S;
 const FRONT: f32 = b(BearBone::PawL).z + 0.05 * S;
 const BACK: f32 = 0.02 * S - b(BearBone::FootL).z;
-/// Порядок лап везде: перед Л, перед П, зад Л, зад П (как в `Bear::steps`).
+/// The order of the paws everywhere: front L, front R, hind L, hind R (as in `Bear::steps`).
 pub const LEGS: usize = 4;
-/// Высота сустава лапы над поверхностью: подушечки чуть утоплены в снег.
+/// Height of the paw joint above the surface: the pads sink slightly into the snow.
 pub const PAW: f32 = 0.05 * S;
 
 const fn b(i: BearBone) -> Vec3 {
@@ -30,7 +34,7 @@ struct Limb {
     knee: BearBone,
     ankle: BearBone,
     paw: BearBone,
-    /// Куда складывается средний сустав: -1 назад (локоть), +1 вперёд (колено).
+    /// Which way the middle joint folds: -1 back (elbow), +1 forward (knee).
     bend: f32,
 }
 const LIMBS: [Limb; LEGS] = [
@@ -49,21 +53,22 @@ impl Limb {
     }
 }
 
-/// Всё, из чего получается поза. Кадр строится смесью двух соседних шагов, поэтому кости не растягиваются.
+/// Everything a pose is made from. A frame is a blend of two neighbouring steps of it, so the bones do not
+/// stretch.
 #[derive(Clone, Copy, Debug)]
 pub struct Body {
-    /// Точка под грудью на уровне снега (в прыжке выше него).
+    /// The point under the chest at snow level (above it in a leap).
     pub pos: Vec3,
     pub yaw: f32,
-    /// + нос вниз.
+    /// + nose down.
     pub pitch: f32,
     pub roll: f32,
-    /// Высоты таза и груди в системе тела.
+    /// Heights of the pelvis and chest in the body frame.
     pub hips: f32,
     pub chest: f32,
-    /// Изгиб спины: + собран (дугой вверх), - растянут.
+    /// Bend of the spine: + gathered (arched up), - stretched.
     pub flex: f32,
-    /// Насколько стоит на дыбах / сидит.
+    /// How far it is rearing up / sitting.
     pub rear: f32,
     pub sit: f32,
     pub sway: f32,
@@ -72,7 +77,7 @@ pub struct Body {
     pub jaw: f32,
     pub ears: f32,
     pub foot: [Vec3; LEGS],
-    /// Наклон пясти/плюсны от вертикали вперёд, рад.
+    /// Forward tilt of the metacarpus/metatarsus from the vertical, rad.
     pub ankle: [f32; LEGS],
 }
 impl Body {
@@ -101,14 +106,15 @@ impl Body {
         let up = 1.0 - self.rear;
         Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(self.pitch * up) * Quat::from_rotation_z(self.roll)
     }
-    /// Таз, поясница, грудь: положения и повороты.
+    /// Pelvis, loin, chest: positions and rotations.
     pub fn trunk(&self) -> [(Vec3, Quat); 3] {
         let base = self.base();
         let (hs, sc) = (b(BearBone::Spine) - b(BearBone::Hips), b(BearBone::Chest) - b(BearBone::Spine));
-        // Наклон туловища берём из разницы высот, а изгиб раскладываем на таз и грудь в разные стороны.
+        // The tilt of the torso comes from the difference in heights, and the bend is split between pelvis
+        // and chest in opposite directions.
         let theta = -((self.chest - self.hips - (hs.y + sc.y)) / (hs.z + sc.z)).clamp(-0.6, 0.6).asin();
         let mut a = [theta - self.flex, theta - 0.12 * self.flex, theta + 0.85 * self.flex];
-        // Собранное тело короче: таз подъезжает вперёд, грудь назад.
+        // A gathered body is shorter: the pelvis moves forward, the chest back.
         let short = 0.5 * (hs.z + sc.z - (hs.z * a[0].cos() + sc.z * a[1].cos()));
         let mut p = Vec3::new(self.sway * 0.6, self.hips, b(BearBone::Hips).z + short);
         for (w, at, to) in [(self.sit, Vec3::new(0.0, 0.43, -0.46) * S, [-0.78, -0.72, -0.55]), (self.rear, Vec3::new(self.sway, 0.82 * S, -0.45 * S), [-1.05, -1.22, -1.30])] {
@@ -124,7 +130,7 @@ impl Body {
         let p1 = p0 + q0 * hs;
         [(p0, q0), (p1, q1), (p1 + q1 * sc, q2)]
     }
-    /// Плечо или тазобедренный сустав в мире.
+    /// A shoulder or a hip joint in the world.
     pub fn hip(&self, leg: usize, trunk: &[(Vec3, Quat); 3]) -> Vec3 {
         let (p, q, o) = if leg < 2 { (trunk[2].0, trunk[2].1, BearBone::Chest) } else { (trunk[0].0, trunk[0].1, BearBone::Hips) };
         p + q * (b(LIMBS[leg].hip) - b(o))
@@ -138,9 +144,9 @@ impl Body {
         for (i, (p, q)) in [Hips, Spine, Chest].into_iter().zip(trunk) {
             put(i, p, Mat3::from_quat(q));
         }
-        // Голова держит взгляд сама, шея раскладывает разницу между ней и грудью.
+        // The head holds its gaze by itself, and the neck spreads the difference between it and the chest.
         let (cp, cq) = trunk[2];
-        // В стойке морда задрана: рычит вверх, а не себе в грудь.
+        // Reared up, the muzzle is raised: it roars upwards, not into its own chest.
         let head = Quat::from_rotation_y(self.yaw + self.look.x) * Quat::from_rotation_x(self.look.y - 0.42 * self.rear) * Quat::from_rotation_z(self.roll * 0.3);
         let np = cp + cq * (b(Neck) - b(Chest));
         let nq = cq.slerp(head, 0.5) * Quat::from_rotation_x(self.neck);
@@ -159,7 +165,7 @@ impl Body {
             let (l1, l2, l3) = l.lengths();
             let paw = self.foot[i];
             let level = Quat::from_rotation_y(self.yaw);
-            // Пясть тянется к плечу ровно настолько, насколько не хватает длины остальным костям.
+            // The metacarpus stretches towards the shoulder exactly as far as the other bones fall short.
             let wish = level * Vec3::new(0.0, self.ankle[i].cos(), self.ankle[i].sin());
             let to = (h - paw).normalize_or(Vec3::Y);
             let (far, near) = ((l1 + l2) * 0.997, (l1 * l1 + l2 * l2 - 2.0 * l1 * l2 * MIN_FOLD.cos()).sqrt());
@@ -177,7 +183,7 @@ impl Body {
             let ankle = paw + at(k) * l3;
             let line = h - ankle;
             let dist = line.length().clamp(near, far);
-            // Недостижимую лапу подтягиваем к телу целиком: длины костей важнее.
+            // A paw out of reach is pulled in towards the body as a whole: bone lengths matter more.
             let shift = (h - line.normalize_or(Vec3::Y) * dist) - ankle;
             let (ankle, paw) = (ankle + shift, paw + shift);
             let d = (ankle - h) / dist;
@@ -189,7 +195,7 @@ impl Body {
             put(l.hip, h, bone(h, knee, l.hip, l.knee));
             put(l.knee, knee, bone(knee, ankle, l.knee, l.ankle));
             put(l.ankle, ankle, bone(ankle, paw, l.ankle, l.paw));
-            // Подошва плоская, пока пясть близка к стойке, и закручивается вслед за ней на махе.
+            // The sole is flat while the metacarpus is close to its stance, and curls after it in the swing.
             let stand = b(l.ankle) - b(l.paw);
             let now = level.inverse() * (ankle - paw);
             let roll = turn(now.z.atan2(now.y) - stand.z.atan2(stand.y));
@@ -200,38 +206,38 @@ impl Body {
         out
     }
 }
-/// Локоть и колено не складываются острее этого.
+/// The elbow and the knee do not fold sharper than this.
 pub const MIN_FOLD: f32 = 0.62;
 
 #[derive(Clone, Copy, Debug)]
 struct Step {
     planted: bool,
-    /// Ход маха 0..1 и место отрыва относительно тела (вбок, вперёд).
+    /// Progress of the swing 0..1 and the lift-off point relative to the body (aside, ahead).
     t: f32,
     from: Vec2,
-    /// Высота отрыва над снегом: ненулевая, когда лапа опускается после стойки на дыбах.
+    /// Height of the lift-off above the snow: nonzero when a paw comes down after rearing up.
     lift: f32,
 }
 
-/// Что хочет поведение от тела в этот шаг.
+/// What the behaviour wants from the body in this step.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Will {
-    /// Горизонтальная скорость, курс и угловая скорость курса.
+    /// Horizontal speed, heading and angular velocity of the heading.
     pub speed: f32,
     pub course: f32,
     pub rate: f32,
     pub rear: f32,
     pub sit: f32,
     pub jaw: f32,
-    /// Прижать уши: 0 настороже, 1 в погоне.
+    /// Ears pressed back: 0 alert, 1 in a chase.
     pub ears: f32,
-    /// Куда смотреть.
+    /// Where to look.
     pub gaze: Option<Vec3>,
-    /// Прыжок прямо сейчас: скорость вверх.
+    /// A leap right now: the upward speed.
     pub leap: Option<f32>,
-    /// Подстройка частоты шага перед препятствием.
+    /// Adjusts the stride rate before an obstacle.
     pub tempo: f32,
-    /// Замах правой или левой лапой: сторона (+1 левая) и ход 0..1.
+    /// A swing of the right or left paw: the side (+1 left) and progress 0..1.
     pub swipe: Option<(f32, f32)>,
 }
 
@@ -240,7 +246,7 @@ pub struct Gait {
     pub body: Body,
     pub phase: f32,
     legs: [Step; LEGS],
-    /// Доля галопа: 0 шаг, 1 галоп.
+    /// Share of gallop: 0 walk, 1 gallop.
     gallop: Spring,
     lead: Spring,
     slope: Spring,
@@ -254,24 +260,25 @@ pub struct Gait {
     jaw: Spring,
     ears: Spring,
     pub vy: f32,
-    /// Высота над снегом.
+    /// Height above the snow.
     pub air: f32,
-    /// Настоящий прыжок: вес позы полёта и доля пройденной дуги.
+    /// A real leap: weight of the flight pose and share of the arc covered.
     leap: (f32, f32),
-    /// Лапы, коснувшиеся снега в этом шаге.
+    /// Paws that touched the snow in this step.
     pub touched: u8,
-    /// Скорость удара о снег после прыжка в этом шаге.
+    /// Speed of the impact on the snow after a leap, in this step.
     pub thud: f32,
 }
 
-/// Моменты касания в долях шага: галоп и шаг (латеральная последовательность).
+/// Touchdown moments in shares of the stride: gallop and walk (lateral sequence).
 const GALLOP: [f32; LEGS] = [0.55, 0.43, 0.0, 0.11];
 const WALK: [f32; LEGS] = [0.25, 0.75, 0.0, 0.5];
-/// Задние оторвались, передние ещё не встали: отсюда прыгает.
+/// The hind paws are off, the front ones not down yet: this is where it leaps from.
 pub const TAKEOFF: f32 = 0.30;
 const LANDING: f32 = 0.43;
 
-/// Частота шага, Гц: у медведя она почти не растёт на высокой скорости. Крупный зверь шагает реже, как маятник: в корень из роста раз.
+/// Stride rate, Hz: for a bear it hardly grows at high speed. A large animal strides less often, like a
+/// pendulum: by the square root of its size.
 pub fn cadence(v: f32) -> f32 {
     const T: [(f32, f32); 7] = [(0.0, 0.75), (1.5, 1.05), (4.0, 1.65), (8.0, 2.0), (12.0, 2.25), (15.0, 2.4), (19.0, 2.5)];
     // 1 / sqrt(1.2)
@@ -310,7 +317,7 @@ impl Gait {
         out.body.pitch = -g.atan();
         out
     }
-    /// Мир из системы тела (вбок, вперёд).
+    /// World from the body frame (aside, ahead).
     fn place(&self, q: Vec2) -> Vec2 {
         let f = heading(self.body.yaw);
         xz(self.body.pos) + f * q.y + Vec2::new(f.y, -f.x) * q.x
@@ -320,7 +327,8 @@ impl Gait {
         let d = p - xz(self.body.pos);
         Vec2::new(d.dot(Vec2::new(f.y, -f.x)), d.dot(f))
     }
-    /// Высота под серединой тела и уклон по ходу: по точкам под передними и задними лапами.
+    /// Height under the middle of the body and the slope along the heading: from points under the front and
+    /// hind paws.
     fn support(&self, world: &World) -> (f32, f32) {
         let h = |z: f32| {
             let p = self.place(Vec2::new(0.0, z));
@@ -330,7 +338,7 @@ impl Gait {
         let g = (f - r) / (FRONT + BACK);
         (r + g * BACK, g)
     }
-    /// Опирающиеся лапы.
+    /// The planted paws.
     pub fn planted(&self) -> u8 {
         self.legs.iter().enumerate().fold(0, |m, (i, l)| m | (l.planted as u8) << i)
     }
@@ -345,7 +353,7 @@ impl Gait {
         let g = self.gallop.step(smooth((v - 2.6) / 3.4), 7.0, 1.0, dt);
         let rear = self.rear.step(w.rear, 6.5, 0.85, dt).clamp(-0.05, 1.06);
         let sit = self.sit.step(w.sit, 5.0, 1.0, dt).clamp(0.0, 1.0);
-        // Крутой поворот: нос уже смотрит в дугу, зад выносит наружу, корпус ложится внутрь.
+        // A sharp turn: the nose already looks into the arc, the rump swings out, the body leans in.
         let hard = (w.rate * v / 9.0).clamp(-1.2, 1.2) * g;
         let slip = self.slip.step(hard * hard.abs() * 0.34, 6.0, 0.8, dt);
         let bank = self.bank.step(hard * 0.17, 6.0, 0.9, dt);
@@ -356,10 +364,11 @@ impl Gait {
         self.body.pos.z += f.y * v * dt;
         self.body.yaw = w.course + slip;
 
-        // --- высота: рельеф под лапами, в прыжке баллистика ---
+        // --- height: the terrain under the paws, ballistics in a leap ---
         let (gh, gs) = self.support(world);
         let before = self.ground.x;
-        // Уклон ведёт опору сразу, пружина гасит только кочки: иначе на склоне тело отставало бы и висело.
+        // The slope moves the support at once, and the spring damps only the bumps: otherwise the body would
+        // lag and hover on a slope.
         self.ground.x += gs * v * dt;
         self.ground.step(gh, 26.0, 1.0, dt);
         let climb = (self.ground.x - before) / dt;
@@ -380,7 +389,7 @@ impl Gait {
                 self.vy = climb;
             }
         } else {
-            // Мелкие перегибы гасят лапы, с крупных медведь слетает.
+            // The paws absorb small breaks of slope; off the large ones the bear flies.
             let fly = y + (self.vy - G * dt) * dt;
             if fly > self.ground.x + 0.035 && v > 4.0 {
                 self.vy -= G * dt;
@@ -395,11 +404,11 @@ impl Gait {
         self.body.pos.y = y;
         let squash = self.squash.step(0.0, 13.0, 0.6, dt).clamp(-0.11 * S, 0.08 * S);
 
-        // --- ритм ---
+        // --- rhythm ---
         let old = self.phase;
         let mut hz = cadence(v) * if w.tempo > 0.0 { w.tempo } else { 1.0 };
         if air > 0.10 {
-            // В полёте шаг ждёт земли: передние встают ровно к приземлению.
+            // In flight the stride waits for the ground: the front paws come down exactly at the landing.
             let up = self.vy - climb;
             let left = ((up + (up * up + 2.0 * G * air).sqrt()) / G).max(dt);
             let need = (LANDING - self.phase).rem_euclid(1.0);
@@ -414,7 +423,7 @@ impl Gait {
         }
         self.phase = (old + hz * dt).fract();
 
-        // --- корпус по фазе шага ---
+        // --- body by the phase of the stride ---
         let wave = |at: f32| ((self.phase - at) * TAU).cos();
         let moving = smooth(v / 1.2);
         let walk = (1.0 - g) * moving;
@@ -422,7 +431,7 @@ impl Gait {
         let power = lerp(0.65, 1.0, smooth((v - 5.0) / 8.0));
         let hips = HIPS - S * (0.02 * moving + 0.01 * g + 0.045 * power * wave(0.15) * full + 0.012 * walk * ((self.phase * 2.0) * TAU).cos());
         let chest = CHEST - S * (0.04 * moving + 0.01 * g + 0.045 * power * wave(0.55) * full + 0.012 * walk * ((self.phase * 2.0 + 0.5) * TAU).cos() + 0.06 * self.body.pitch.clamp(0.0, 0.5));
-        // Ниже этого туша легла бы на снег и спрятала лапы.
+        // Any lower and the body would lie on the snow and hide the paws.
         self.body.hips = (hips + squash * 0.8).max(LOW);
         self.body.chest = (chest + squash).max(LOW);
         self.body.flex = g * power * (0.06 + 0.42 * wave(0.87)) * (1.0 - self.leap.0) + self.leap.0 * lerp(-0.30, 0.22, smooth(self.leap.1 * 1.3 - 0.15));
@@ -437,20 +446,20 @@ impl Gait {
         self.body.rear = rear;
         self.body.sit = sit;
 
-        // --- лапы ---
+        // --- paws ---
         let trunk = self.body.trunk();
         let lead = self.lead.x.clamp(0.0, 1.0);
         for i in 0..LEGS {
             self.leg(world, w, i, &trunk, (old, hz, g, lead, v), dt);
         }
 
-        // --- голова ---
+        // --- head ---
         let (np, nq) = (trunk[2].0, self.body.yaw);
         let mut want = Vec2::new(0.0, lerp(0.10, 0.05, g));
         if let Some(p) = w.gaze {
             let d = p - np;
             want = Vec2::new(turn(yaw_of(xz(d)) - nq), -(d.y / xz(d).length().max(0.5)).atan());
-            // За спину шею не выворачивает: смотрит вперёд, пока не развернётся.
+            // It does not twist its neck behind its back: it looks ahead until it has turned around.
             if want.x.abs() > 2.4 {
                 want.x = 0.0;
             }
@@ -460,7 +469,7 @@ impl Gait {
         self.body.look = Vec2::new(self.look[0].step(want.x, 8.0, 0.9, dt), self.look[1].step(want.y, 8.0, 0.9, dt));
         self.body.jaw = self.jaw.step(w.jaw, 16.0, 0.8, dt).clamp(0.0, 1.0);
         self.body.ears = self.ears.step(w.ears, 9.0, 0.7, dt).clamp(-0.2, 1.1);
-        // Стоя держит голову высоко, на ходу опускает её в линию спины.
+        // Standing, it holds its head high; moving, it lowers it into the line of the back.
         self.body.neck = lerp(lerp(-0.18, 0.08, moving), 0.32, g) * (1.0 - rear) - 0.12 * self.body.jaw + 0.05 * walk * ((self.phase * 2.0 + 0.2) * TAU).sin();
     }
 
@@ -469,13 +478,13 @@ impl Gait {
         let hip = self.body.hip(i, trunk);
         let reach = LIMBS[i].reach();
         let span = S * lerp(0.62, if fore { 0.96 } else { 1.12 }, smooth(v / 9.0));
-        // Опорная доля: сколько времени лапа проходит под телом свой `span`.
+        // Duty factor: how long a paw takes to pass its `span` under the body.
         let duty = (span * cadence(v) / v.max(0.3)).clamp(0.12, 0.64);
         let on = lerp(WALK[i], lerp(GALLOP[i], GALLOP[i ^ 1], lead), g);
         let ph = (self.phase - on).rem_euclid(1.0);
         let wrapped = ph < (old - on).rem_euclid(1.0) - 0.5;
         let moving = v > 0.12;
-        // На склоне тело наклонено вперёд, и опора уходит вслед за плечами.
+        // On a slope the body tilts forward, and the support shifts after the shoulders.
         let home = home(i, g, self.body.sit) + Vec2::Y * (0.60 * S * self.body.pitch.clamp(-0.6, 0.6).sin() * (1.0 - self.body.rear));
         let goal = home + Vec2::new(0.0, if moving { span * 0.5 } else { 0.0 });
         let free = fore && self.body.rear > 0.35;
@@ -500,12 +509,14 @@ impl Gait {
         }
         let mut angle;
         if s.planted {
-            // Лапа стоит на месте, тело проезжает над ней; пятка отрывается к концу опоры.
+            // The paw stays in place and the body passes over it; the heel lifts towards the end of the
+            // stance.
             let u = ((home.y + span * 0.5 - self.local(xz(foot)).y) / span).clamp(0.0, 1.0);
             let u = if moving { u } else { 0.35 };
             angle = if fore { lerp(-0.62, 0.42, u) } else { lerp(-0.92, 0.38, u * u) };
         } else {
-            // Перенос не короче 0.09 с: лапа, оторвавшаяся у самого касания, шагает, а не скачет на новое место.
+            // The swing takes at least 0.09 s: a paw lifted right before touchdown steps instead of jumping
+            // to a new place.
             let least = (1.0 - s.t) * 0.09;
             let late = moving && s.t < 0.6 && (wrapped || ph < 0.2);
             let left = if late { least } else if moving && hz > 0.0 { ((1.0 - ph) / hz).max(least) } else { (1.0 - s.t) * 0.26 }.max(dt);
@@ -514,7 +525,8 @@ impl Gait {
             let (h1, h2) = (t * t * (3.0 - 2.0 * t), t * (1.0 - t));
             let pull = g * moving as u8 as f32;
             let ahead = if fore { 1.35 } else { 0.7 };
-            // Эрмит: лапа уходит назад по инерции и перед касанием уже движется навстречу телу.
+            // Hermite: the paw trails back by inertia, and before touchdown it is already moving to meet the
+            // body.
             let q = s.from + (goal - s.from) * h1 + Vec2::Y * pull * S * h2 * (ahead * t - 0.45 * (1.0 - t));
             let p = self.place(q);
             let arch = if fore { 2.6 * t.powf(0.75) * (1.0 - t).powf(1.2) } else { 3.4 * t * (1.0 - t).powf(1.3) };
@@ -525,8 +537,8 @@ impl Gait {
             let (td, lo) = if fore { (-0.62, 0.42) } else { (-0.92, 0.38) };
             angle = if t < 0.32 { lerp(lo, lerp(0.5, fold, g), smooth(t / 0.32)) } else { lerp(lerp(0.5, fold, g), td, smooth((t - 0.32) / 0.55)) };
             if self.leap.0 > 0.0 {
-                // Дуга прыжка: передние сначала поджаты, потом тянутся к земле; задние
-                // толкнулись, вытянулись назад и к приземлению подбираются под живот.
+                // The arc of a leap: the front paws are tucked at first, then reach for the ground; the hind
+                // ones have pushed off, stretch back and gather under the belly for the landing.
                 let u = self.leap.1;
                 let (fwd, lift, bent) = if fore {
                     (lerp(0.34, 0.80, smooth(u * 1.4 - 0.2)), lerp(0.17, 0.05, smooth(u * 1.5 - 0.4)), lerp(1.7, -0.5, smooth(u * 1.6 - 0.2)))
@@ -540,7 +552,7 @@ impl Gait {
                 angle = lerp(angle, bent, self.leap.0);
             }
             if free {
-                // На дыбах передние висят перед грудью и чуть перебирают воздух.
+                // Reared up, the front paws hang in front of the chest and paw the air slightly.
                 let side = if i == 0 { 1.0 } else { -1.0 };
                 let (cp, cq) = trunk[2];
                 let paddle = (self.body.jaw * 2.0 + side).sin() * 0.05;
@@ -553,7 +565,7 @@ impl Gait {
                 s.lift = (at.y - PAW - world.height(at.x, at.z)).max(0.0);
             }
             if let Some((side, k)) = w.swipe.filter(|(side, _)| (*side > 0.0) == (i == 0) && fore) {
-                // Замах: лапа уходит вверх и назад, затем рубит вперёд, внутрь и вниз.
+                // A swing: the paw goes up and back, then chops forward, inwards and down.
                 let (cp, cq) = trunk[2];
                 let up = Vec3::new(side * 0.50, 0.30, 0.42);
                 let hit = Vec3::new(side * -0.12, -0.18, 1.00);
@@ -566,7 +578,7 @@ impl Gait {
                 at = at.lerp(cp + cq * arm * S, weight);
                 angle = lerp(angle, lerp(-0.2, 0.7, d), weight);
             }
-            // Дальше собственной длины лапа не тянется.
+            // A paw does not reach beyond its own length.
             let d = at - hip;
             let max = reach * 0.985;
             if d.length() > max {
@@ -582,7 +594,8 @@ impl Gait {
             }
             let held = free || w.swipe.is_some_and(|(side, _)| fore && (side > 0.0) == (i == 0));
             if s.t >= 1.0 && !held && self.air < 0.06 {
-                // Не достаёт до снега: ставит лапу ближе к себе, а над ямой ждёт следующего шага тела.
+                // It does not reach the snow: it plants the paw closer in, and over a hole it waits for the
+                // next step of the body.
                 for _ in 0..4 {
                     at.y = world.height(at.x, at.z) + PAW;
                     let k = reach * 0.97 / (hip - at).length();

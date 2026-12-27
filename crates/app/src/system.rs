@@ -1,4 +1,4 @@
-//! Мелочи от системы: питание, память, приоритет потоков, счётчик выделений.
+//! Small things from the system: power, memory, thread priority, the allocation counter.
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     sync::atomic::{AtomicU64, Ordering::Relaxed},
@@ -15,24 +15,25 @@ mod os;
 mod os;
 pub use os::*;
 
-/// Счётчики процессора за всю жизнь процесса. Инструкции не зависят от частоты ядра, а время зависит:
-/// на свободной машине ядро между короткими кадрами засыпает и считает то же самое медленнее.
-/// Есть только на Mac, в остальных местах нули.
+/// Processor counters over the whole life of the process. Instructions do not depend on the frequency of the
+/// core, while time does: on an idle machine the core falls asleep between short frames and computes the same
+/// thing more slowly. Only a Mac has them, everywhere else they are zeros.
 #[derive(Clone, Copy, Default)]
 pub struct Work {
     pub instructions: f64,
     pub cycles: f64,
-    /// Такты быстрых ядер.
+    /// Cycles of the fast cores.
     pub fast_cycles: f64,
 }
 
-/// Считает выделения памяти: в кадре их быть не должно, и замер это проверяет.
+/// Counts memory allocations: there must be none in a frame, and the benchmark checks that.
 pub struct Counting;
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
 pub fn allocations() -> u64 {
     ALLOCS.load(Relaxed)
 }
-/// Большие блоки на Mac берутся у системы напрямую (`system/mac.rs`), на остальных системах куча делает это сама.
+/// On a Mac large blocks are taken from the system directly (`system/mac.rs`); on the other systems the heap
+/// does it by itself.
 #[cfg(target_os = "macos")]
 use os::{big, map, unmap};
 #[cfg(not(target_os = "macos"))]

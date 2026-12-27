@@ -1,10 +1,12 @@
-//! Призрак: лучший спуск этого уровня этим героем едет рядом.
+//! The ghost: this rider's best run of this level goes alongside.
 //!
-//! Восемь раз в секунду поза ложится в запись: место доски и повороты главных костей в суставах, около сотни байт.
-//! Остальное восстанавливает скелет, а между записями поза идёт плавно. Минута спуска занимает килобайт пятьдесят.
+//! Eight times a second the pose goes into the recording: the place of the board and the rotations of the
+//! main bones at their joints, about a hundred bytes. The skeleton restores the rest, and between recordings
+//! the pose moves smoothly. A minute of riding takes about fifty kilobytes.
 //!
-//! Часы у призрака те же, по которым ставят рекорд (`Quest::time`). Перемотка их не возвращает, но пока она идёт, они
-//! стоят. Поэтому призрак никуда не уезжает, а на финише он впереди ровно на столько, на сколько его время лучше.
+//! The ghost runs on the same clock records are set by (`Quest::time`). Rewinding does not turn it back, but
+//! the clock stands still meanwhile. So the ghost goes nowhere, and at the finish it is ahead by exactly as
+//! much as its time is better.
 use core3d::{
     atmosphere::smooth,
     frame::FrameState,
@@ -21,15 +23,16 @@ use std::{
 };
 
 const EVERY: f32 = 0.125;
-/// Двадцать минут спуска. Кто едет дольше, призрака не оставит.
+/// Twenty minutes of a run. Anyone who takes longer leaves no ghost.
 const MOST: usize = 9600;
-/// Перестановка: столько секунд до и после неё призрака не видно.
+/// A move: the ghost is hidden for this many seconds before and after it.
 const JUMP: f32 = 0.3;
 
 const MAGIC: &[u8; 8] = b"LUCHGHST";
 const VERSION: u8 = 1;
 
-/// Кости, чьи повороты записаны. Остальные держатся за родителя как в исходной позе: на отсвете этого не видно.
+/// The bones whose rotations are recorded. The rest hold on to their parent as in the bind pose: on a glow
+/// this cannot be seen.
 const TURNS: [Bone; 22] = [
     Bone::Pelvis, Bone::Spine, Bone::Chest, Bone::Neck, Bone::Head, Bone::ThighF, Bone::ShinF, Bone::ThighB, Bone::ShinB, Bone::ShoulderF, Bone::UpperArmF, Bone::ForeArmF, Bone::HandF, Bone::ShoulderB, Bone::UpperArmB, Bone::ForeArmB,
     Bone::HandB, Bone::Scarf0, Bone::Scarf3, Bone::Scarf6, Bone::ScarfB0, Bone::ScarfB2,
@@ -38,12 +41,14 @@ const SKI_TURNS: [Bone; 4] = [Bone::SkiL, Bone::SkiR, Bone::PoleL, Bone::PoleR];
 fn turns(who: Character) -> impl Iterator<Item = Bone> {
     TURNS.into_iter().chain(SKI_TURNS.into_iter().filter(move |_| who == Character::Skier))
 }
-/// Байт в одной записи: время, признаки, место и поворот доски, таз, повороты; у лыжника ещё места лыж.
+/// Bytes in one recording: time, flags, place and rotation of the board, pelvis, rotations; for a skier also
+/// the places of the skis.
 fn stride(who: Character) -> usize {
     2 + 12 + 3 + 6 + turns(who).count() * 3 + if who == Character::Skier { 12 } else { 0 }
 }
 
-/// Поворот в трёх байтах: наибольшая часть отброшена, остальные по семь бит. Ошибка около градуса.
+/// A rotation in three bytes: the largest component is dropped, the rest take seven bits each. The error is
+/// about a degree.
 const HALF: f32 = std::f32::consts::FRAC_1_SQRT_2;
 fn pack(q: Quat) -> [u8; 3] {
     let v = q.normalize().to_array();
@@ -68,11 +73,11 @@ fn unpack(b: [u8; 3]) -> Quat {
     Quat::from_array(v).normalize()
 }
 
-/// Поза, как она записана: места свободных костей и повороты в суставах.
+/// A pose as it is recorded: places of the free bones and rotations at the joints.
 #[derive(Clone, Copy)]
 struct Key {
     board: Vec3,
-    /// Относительно доски, в её осях: таз и лыжи.
+    /// Relative to the board, in its axes: pelvis and skis.
     loose: [Vec3; 3],
     turn: [Quat; BONES],
 }
@@ -108,7 +113,7 @@ impl Key {
             };
         }
         if who == Character::Skier {
-            // Ботинки стоят на своих лыжах, а не на доске между ними.
+            // The boots stand on their own skis, not on the board between them.
             for (foot, (ski, ..)) in [Bone::FootF, Bone::FootB].into_iter().zip(SKIS) {
                 let s = ski as usize;
                 (p[foot as usize], q[foot as usize]) = (p[s] + q[s] * (BIND[foot as usize] - BIND[s]), q[s]);
@@ -117,7 +122,7 @@ impl Key {
         RiderPose { bones: std::array::from_fn(|i| Mat4::from_rotation_translation(q[i], p[i])) }
     }
 }
-/// Относительно кого записан поворот. Таз ни за кого не держится, поэтому считается от доски.
+/// What a rotation is recorded relative to. The pelvis holds on to nothing, so it is counted from the board.
 fn up(b: Bone) -> Bone {
     if b == Bone::Pelvis { Bone::Board } else { PARENT[b as usize] }
 }
@@ -149,7 +154,7 @@ impl<'a> Bytes<'a> {
 fn sum(b: &[u8]) -> u32 {
     b.iter().fold(0x811c_9dc5, |h, x| (h ^ *x as u32).wrapping_mul(0x0100_0193))
 }
-/// Приметы горы: на перестроенном уровне старый призрак ехал бы сквозь снег.
+/// The features of the mountain: on a rebuilt level an old ghost would ride through the snow.
 pub fn place(w: &World) -> u32 {
     let step = (w.near.data.len() / 997).max(1);
     let rough = |x: f32| ((x * 4.0).round() as i32).to_le_bytes();
@@ -157,7 +162,7 @@ pub fn place(w: &World) -> u32 {
     ends.chain(w.near.data.iter().step_by(step).copied()).flat_map(rough).fold(0x811c_9dc5, |h, x| (h ^ x as u32).wrapping_mul(0x0100_0193))
 }
 
-/// Один записанный спуск.
+/// One recorded run.
 #[derive(Clone, PartialEq, Debug)]
 struct Run {
     level: LevelId,
@@ -166,7 +171,7 @@ struct Run {
     outfit: usize,
     time: f32,
     data: Vec<u8>,
-    /// Когда сделана каждая запись, мс.
+    /// When each recording was made, ms.
     at: Vec<u32>,
 }
 impl Run {
@@ -175,7 +180,7 @@ impl Run {
     }
     fn push(&mut self, pose: &RiderPose, ms: u32, cut: bool) {
         let k = Key::of(pose);
-        // Стоянка дольше четверти секунды часов не бывает: они тогда стоят и сами.
+        // The clock never idles for more than a quarter of a second: then it stands still by itself.
         let step = (ms - self.at.last().copied().unwrap_or(0)).min(255);
         self.at.push(self.at.last().copied().unwrap_or(0) + step);
         self.data.extend_from_slice(&[step as u8, cut as u8]);
@@ -208,7 +213,7 @@ impl Run {
     fn cut(&self, i: usize) -> bool {
         self.data.get(i * stride(self.who) + 1).is_some_and(|f| f & 1 == 1)
     }
-    /// Поза на секунде `t` и насколько её видно: у перестановок и в конце призрак гаснет.
+    /// The pose at the second `t` and how visible it is: at moves and at the end the ghost fades.
     fn show(&self, t: f32) -> Option<(RiderPose, f32)> {
         let ms = (t.max(0.0) * 1000.0).min(1e9);
         let i = self.at.partition_point(|a| *a as f32 <= ms).checked_sub(1)?;
@@ -219,10 +224,10 @@ impl Run {
         let when = |i: usize| self.at[i] as f32 * 0.001;
         let k = ((ms * 0.001 - when(i)) / (when(i + 1) - when(i)).max(1e-3)).clamp(0.0, 1.0);
         let (a, b) = (self.key(i)?, self.key(i + 1)?);
-        // Соседи через перестановку не соседи.
+        // Neighbours across a move are not neighbours.
         let k = if self.cut(i + 1) { 0.0 } else { k };
         let mut m = a.mix(&b, k);
-        // Путь идёт дугой через четыре записи: по отрезкам он ломался бы на каждом повороте.
+        // The path goes as an arc through four recordings: by straight segments it would break at every turn.
         let before = if i > 0 && !self.cut(i) { self.key(i - 1)?.board } else { a.board * 2.0 - b.board };
         let after = if i + 2 <= last && !self.cut(i + 2) { self.key(i + 2)?.board } else { b.board * 2.0 - a.board };
         if k > 0.0 {
@@ -253,7 +258,7 @@ impl Run {
         out.extend_from_slice(&sum(&out).to_le_bytes());
         out
     }
-    /// Чужое, старое и битое: `None`, призрака просто нет.
+    /// Foreign, old and damaged: `None`, there is simply no ghost.
     fn parse(all: &[u8]) -> Option<Self> {
         let (body, tail) = all.split_last_chunk::<4>()?;
         if sum(body) != u32::from_le_bytes(*tail) {
@@ -264,7 +269,7 @@ impl Run {
             return None;
         }
         let (level, who) = (LevelId::from_key(b.word()?)?, Character::from_key(b.word()?)?);
-        // Наряд из новой версии: сам спуск от этого не хуже.
+        // An outfit from a newer version: the run itself is none the worse for it.
         let outfit = Outfit::find(b.word()?).unwrap_or(0);
         let mut out = Self { outfit, ..Self::new(level, who, u32::from_le_bytes(b.take()?)) };
         out.time = f32::from_le_bytes(b.take()?);
@@ -282,7 +287,7 @@ impl Run {
         (0..out.at.len()).all(|i| out.key(i).is_some_and(near)).then_some(out)
     }
     fn read(path: &Path) -> Option<Self> {
-        // Настоящий файл больше мегабайта не бывает: чужой огромный не читаем.
+        // A real file is never larger than a megabyte: a huge foreign one is not read.
         std::fs::metadata(path).ok().filter(|m| m.len() < 4 << 20)?;
         Self::parse(&std::fs::read(path).ok()?)
     }
@@ -299,32 +304,32 @@ fn file(home: &Path, r: &Run) -> PathBuf {
     home.join(format!("ghost-{}-{}.bin", r.level.info().key, r.who.key()))
 }
 
-/// Что рисовать в этом кадре.
+/// What to draw in this frame.
 pub struct Shade {
     pub pose: RiderPose,
     pub who: Character,
     pub dyes: [Vec4; DYES],
-    /// Насколько видно, 0..1.
+    /// How visible it is, 0..1.
     pub seen: f32,
 }
 
 pub struct Ghost {
-    /// Игрок попросил призрака.
+    /// The player asked for the ghost.
     pub on: bool,
-    /// Куда писать. Пусто в замерах и на снимках: чужой папки они не касаются.
+    /// Where to write. Empty in measurements and shots: they do not touch anyone's folder.
     pub home: Option<PathBuf>,
-    /// На сколько секунд призрак впереди своего времени: только для проверки.
+    /// How many seconds the ghost is ahead of its own time: only for checking.
     pub lead: f32,
-    /// Спуск, который пишется сейчас, и часы его последней записи.
+    /// The run being recorded now and the clock of its last recording.
     own: Run,
     writing: bool,
     since: f32,
     jumped: bool,
     best: Option<Run>,
     dyes: [Vec4; DYES],
-    /// Лучший ещё читается или только что записан другим потоком.
+    /// The best one is still being read or has just been written by another thread.
     coming: Option<Receiver<Option<Run>>>,
-    /// Держим не то, что лежит на диске.
+    /// What we hold is not what lies on disk.
     stale: bool,
     now: f32,
     seen: f32,
@@ -333,15 +338,16 @@ impl Ghost {
     pub fn new(level: LevelId, who: Character) -> Self {
         Self { on: false, home: None, lead: 0.0, own: Run::new(level, who, 0), writing: false, since: 0.0, jumped: false, best: None, dyes: [Vec4::ONE; DYES], coming: None, stale: false, now: 0.0, seen: 0.0 }
     }
-    /// Спуск с начала. `counts`: у него есть время и рекорды.
+    /// A run from the beginning. `counts`: it has a time and records.
     pub fn start(&mut self, place: u32, level: LevelId, who: Character, counts: bool) {
-        // Ответ про другой уровень или героя уже не нужен: запись на диск поток доведёт и без нас.
+        // An answer about another level or rider is no longer needed: the thread will finish writing to disk
+        // without us.
         if (level, who, place) != (self.own.level, self.own.who, self.own.place) {
             self.coming = None;
         }
         self.own = Run { data: std::mem::take(&mut self.own.data), at: std::mem::take(&mut self.own.at), ..Run::new(level, who, place) };
         (self.own.data.clear(), self.own.at.clear());
-        // Место сразу под самый долгий спуск: в пути запись не просит памяти.
+        // Room for the longest run at once: on the way the recording asks for no memory.
         self.own.data.reserve(MOST * stride(Character::Skier));
         self.own.at.reserve(MOST);
         (self.writing, self.since, self.jumped, self.now, self.seen) = (counts, EVERY, false, 0.0, 0.0);
@@ -361,16 +367,16 @@ impl Ghost {
         }
         self.stale = false;
     }
-    /// Перемотка или возврат: с прошлой записью эта не соседняя.
+    /// A rewind or a return: this recording is not a neighbour of the previous one.
     pub fn jump(&mut self) {
         self.jumped = true;
     }
-    /// Кадр езды. `time` это время спуска.
+    /// A frame of the ride. `time` is the ride time.
     pub fn step(&mut self, s: &FrameState, time: f32, over: bool, dt: f32) {
         if self.writing && !over {
             self.since += dt;
             self.jumped |= s.camera.cut;
-            // Пока время не пошло, хватит одной записи.
+            // Until the time starts running, one recording is enough.
             if self.jumped || self.since >= EVERY - 1e-3 && (time > 0.0 || self.own.at.is_empty()) {
                 if self.own.at.len() < MOST {
                     self.own.push(&s.pose, ((time * 1000.0) as u32).max(self.own.at.last().copied().unwrap_or(0)), std::mem::take(&mut self.jumped) && !self.own.at.is_empty());
@@ -380,7 +386,7 @@ impl Ghost {
                 }
             }
         }
-        // Часы спуска идут шагами физики, а призрак должен ехать ровно.
+        // The ride clock goes in physics steps, while the ghost has to move evenly.
         self.now = if time > 0.0 { self.now + dt } else { 0.0 };
         self.now += (time - self.now) * if (time - self.now).abs() > 0.05 { 1.0 } else { 0.08 };
         if self.best.is_none() && let Some(rx) = &self.coming {
@@ -400,7 +406,7 @@ impl Ghost {
             self.dyes = dyes(r.who, Look { outfit: r.outfit as u8, shut: false });
         }
     }
-    /// Доехал. Лучший из этого спуска и файла остаётся на диске, пишет его отдельный поток.
+    /// Finished. The better of this run and the file stays on disk; a separate thread writes it.
     pub fn finish(&mut self, time: f32, outfit: usize) {
         if !std::mem::take(&mut self.writing) || self.own.at.len() < 2 || !(time.is_finite() && time > 0.0) {
             return;
@@ -420,7 +426,8 @@ impl Ghost {
         });
         (self.coming, self.stale) = (Some(rx), true);
     }
-    /// Ехать рядом с только что записанным спуском, минуя диск: для проверки. Сдвинут вбок, иначе едет след в след.
+    /// Ride alongside the run just recorded, bypassing the disk: for checking. It is shifted sideways, or it
+    /// would go in the very same track.
     pub fn echo(&mut self) {
         self.own.time = self.now.max(0.1);
         let mut run = self.own.clone();
@@ -430,12 +437,14 @@ impl Ghost {
         }
         self.adopt(Some(run));
     }
-    /// Призрак этого кадра. `hero` и `eye`: рядом с ними он гаснет и дорогу не закрывает. `back`: идёт перемотка.
+    /// The ghost of this frame. `hero` and `eye`: near them it fades and does not cover the way. `back`: a
+    /// rewind is in progress.
     pub fn shade(&mut self, hero: Vec3, eye: Vec3, back: bool, dt: f32) -> Option<Shade> {
         let r = self.best.as_ref().filter(|_| self.on && !self.stale)?;
         let (pose, seen) = r.show(self.now + self.lead)?;
         let p = pose.pos(Bone::Pelvis);
-        // Расстояние до отрезка от камеры до героя: всё, что стоит на нём, заслоняло бы самого героя.
+        // The distance to the segment from the camera to the rider: anything standing on it would cover the
+        // rider.
         let (a, d) = (eye, hero - eye);
         let off = p.distance(a + d * ((p - a).dot(d) / d.length_squared().max(1e-4)).clamp(0.0, 1.0));
         let want = if back { 0.0 } else { smooth((off - 0.9) / 1.1) };
@@ -445,8 +454,8 @@ impl Ghost {
     }
 }
 fn job(f: impl FnOnce() + Send + 'static) {
-    // Не вышло завести поток: призрака не будет, а игра идёт дальше.
-    let _ = std::thread::Builder::new().name("призрак".into()).spawn(f);
+    // The thread could not be started: there will be no ghost, and the game goes on.
+    let _ = std::thread::Builder::new().name("ghost".into()).spawn(f);
 }
 
 #[cfg(test)]
@@ -488,9 +497,10 @@ mod tests {
         assert!(Quat::IDENTITY.angle_between(unpack(pack(Quat::IDENTITY))) < 1e-3);
     }
 
-    /// Записанный спуск похож на настоящий: и герой на трассе, и поза, и файл мал.
+    /// A recorded run is like the real one: the rider is on the course, the pose matches, and the file is
+    /// small.
     #[test]
-    #[ignore = "полминуты спуска по готовому миру: ./x test --release -- --include-ignored"]
+    #[ignore = "half a minute of riding in a ready world: ./x test --release -- --include-ignored"]
     fn replay_follows_the_run() {
         for who in Character::ALL {
             let mut g = Ghost::new(LevelId::Summit, who);
@@ -504,12 +514,12 @@ mod tests {
                 g.step(s, t, over, DT);
                 seen.push((t, s.pose));
             });
-            assert_eq!(hold, Some(g.own.data.capacity()), "в пути память не выделяется");
+            assert_eq!(hold, Some(g.own.data.capacity()), "no memory is allocated on the way");
             let mut run = g.own.clone();
             run.time = 40.0;
             assert_eq!(run.bytes().len(), 8 + 1 + 3 + "summit".len() + who.key().len() + "sunset".len() + 8 + 4 + run.data.len());
-            assert!(run.bytes().len() < 45_000, "{} байт за 40 с", run.bytes().len());
-            let back = Run::parse(&run.bytes()).expect("свой файл читается");
+            assert!(run.bytes().len() < 45_000, "{} bytes for 40 s", run.bytes().len());
+            let back = Run::parse(&run.bytes()).expect("our own file can be read");
             assert_eq!(back, run);
             let (mut n, mut path, mut joint) = (0, 0.0f32, vec![]);
             for (t, pose) in seen.iter().filter(|s| s.0 > 0.5) {
@@ -525,7 +535,7 @@ mod tests {
             }
             joint.sort_by(f32::total_cmp);
             let at = |q: f32| joint[(joint.len() as f32 * q) as usize];
-            println!("{who:?}: {} байт, доска {path:.3} м, суставы {:.3} / {:.3} м", run.bytes().len(), at(0.5), at(0.99));
+            println!("{who:?}: {} bytes, board {path:.3} m, joints {:.3} / {:.3} m", run.bytes().len(), at(0.5), at(0.99));
             assert!(n > 1500 && path < 0.25 && at(0.5) < 0.04 && at(0.99) < 0.3);
         }
     }
@@ -549,13 +559,13 @@ mod tests {
             let r = short(who, 5.0);
             let good = r.bytes();
             assert_eq!(Run::parse(&good), Some(r.clone()));
-            (0..good.len()).for_each(|n| assert_eq!(Run::parse(&good[..n]), None, "оборван на {n}"));
+            (0..good.len()).for_each(|n| assert_eq!(Run::parse(&good[..n]), None, "cut off at {n}"));
             for i in 0..good.len() {
                 let mut bad = good.clone();
                 bad[i] ^= 0x41;
-                assert_eq!(Run::parse(&bad), None, "байт {i}");
+                assert_eq!(Run::parse(&bad), None, "byte {i}");
             }
-            // Верная сумма при негодном содержимом: другая версия, незнакомый уровень, нечисло вместо места.
+            // A correct checksum over bad contents: another version, an unknown level, a NaN for a place.
             let sealed = |f: &dyn Fn(&mut Vec<u8>)| {
                 let mut b = good[..good.len() - 4].to_vec();
                 f(&mut b);
@@ -577,12 +587,13 @@ mod tests {
         let r = short(Character::Snowboarder, 5.0);
         let at = |t: f32| r.show(t).unwrap();
         assert!((at(1.0625).0.pos(Bone::Board).x - 8.5).abs() < 1e-3 && at(1.0625).1 == 1.0);
-        assert!(at(2.49).1 < 0.01 && at(2.51).1 < 0.01, "перестановка");
-        assert!(r.show(4.875).is_none() && at(4.8).1 < 0.1, "доехал и погас");
+        assert!(at(2.49).1 < 0.01 && at(2.51).1 < 0.01, "a move");
+        assert!(r.show(4.875).is_none() && at(4.8).1 < 0.1, "finished and faded");
         assert!(r.show(1e9).is_none() && r.show(f32::NAN).is_none_or(|p| p.0.pos(Bone::Board).is_finite()));
     }
 
-    /// Файл держит лучший спуск, медленный его не стирает, а другая гора или пустая папка призрака не дают.
+    /// The file keeps the best run, a slow one does not erase it, and another mountain or an empty folder
+    /// gives no ghost.
     #[test]
     fn best_run_stays_on_disk() {
         let home = std::env::temp_dir().join(format!("luch-ghost-{}", std::process::id()));
@@ -605,20 +616,21 @@ mod tests {
             g.start(7, LevelId::Village, who, true);
             (1..200).for_each(|i| g.step(&state(i as f32 * 0.1), i as f32 * DT, false, DT));
             g.finish(time, 3);
-            assert!(g.shade(Vec3::ZERO, Vec3::ONE, false, 1.0).is_none(), "после финиша старого уже нет");
+            assert!(g.shade(Vec3::ZERO, Vec3::ONE, false, 1.0).is_none(), "after the finish the old one is gone");
             assert_eq!(wait(&mut g, 7), Some(best));
         }
-        // Новый запуск читает то же самое, вместе с нарядом.
+        // A new launch reads the same thing, outfit included.
         let mut n = Ghost { on: true, home: Some(home.clone()), ..Ghost::new(LevelId::Village, who) };
         assert_eq!((wait(&mut n, 7), n.best.as_ref().unwrap().outfit), (Some(40.0), 3));
         assert!(std::fs::read_dir(&home).unwrap().flatten().all(|f| f.file_name() == "ghost-village-skier.bin"));
-        // С финиша сразу за другого героя: ответ про прошлый спуск не занимает место нового.
+        // From the finish straight to another rider: the answer about the previous run does not take the
+        // place of the new one.
         n.start(7, LevelId::Village, Character::Snowboarder, true);
         (1..200).for_each(|i| n.step(&state(i as f32 * 0.1), i as f32 * DT, false, DT));
         n.finish(9.0, 0);
         assert_eq!(wait(&mut n, 7), Some(40.0));
-        assert_eq!(wait(&mut n, 8), None, "гора перестроена");
-        // В дзене ни записи, ни призрака.
+        assert_eq!(wait(&mut n, 8), None, "the mountain was rebuilt");
+        // In zen there is neither a recording nor a ghost.
         g.start(7, LevelId::Village, who, false);
         g.best = None;
         (1..200).for_each(|i| g.step(&state(i as f32), i as f32 * DT, false, DT));
@@ -629,7 +641,8 @@ mod tests {
         std::fs::remove_dir_all(&home).unwrap();
     }
 
-    /// Пока идёт перемотка, часы стоят и призрак не уезжает; рядом с героем и перед камерой его не видно.
+    /// During a rewind the clock stands still and the ghost goes nowhere; near the rider and in front of the
+    /// camera it cannot be seen.
     #[test]
     fn waits_and_steps_aside() {
         let mut g = Ghost { on: true, ..Ghost::new(LevelId::Village, Character::Snowboarder) };
@@ -640,11 +653,11 @@ mod tests {
         let (seen, x) = at(&mut g, far, far + Vec3::Z * 5.0, false).unwrap();
         assert!(seen > 0.99 && (x - 8.0).abs() < 0.05);
         let aside = Vec3::new(5.6, 1.0, 2.0);
-        assert!(at(&mut g, aside, aside - Vec3::Z * 6.0, false).unwrap().0 > 0.95, "в 2,4 м сбоку виден целиком");
-        assert!(at(&mut g, far, far + Vec3::Z * 5.0, true).is_none(), "в перемотке погас");
-        assert_eq!(g.now, 1.0, "и не сдвинулся");
-        assert!(at(&mut g, Vec3::new(8.0, 1.5, 2.3), far, false).is_none(), "рядом с героем");
-        assert!(at(&mut g, Vec3::new(8.0, 1.8, -5.0), Vec3::new(8.0, 1.8, 9.0), false).is_none(), "между камерой и героем");
+        assert!(at(&mut g, aside, aside - Vec3::Z * 6.0, false).unwrap().0 > 0.95, "2.4 m to the side it is fully visible");
+        assert!(at(&mut g, far, far + Vec3::Z * 5.0, true).is_none(), "faded during a rewind");
+        assert_eq!(g.now, 1.0, "and did not move");
+        assert!(at(&mut g, Vec3::new(8.0, 1.5, 2.3), far, false).is_none(), "next to the rider");
+        assert!(at(&mut g, Vec3::new(8.0, 1.8, -5.0), Vec3::new(8.0, 1.8, 9.0), false).is_none(), "between the camera and the rider");
         g.on = false;
         assert!(at(&mut g, far, far, false).is_none());
     }

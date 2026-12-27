@@ -1,5 +1,5 @@
-//! Всё живое и подвижное в уровне, кроме райдера. Ведёт `quest`, рисуют `gfx` и `fx`, слышит `audio`.
-//! Массивы фиксированы: в кадре ничего не выделяется.
+//! Everything alive and moving in a level except the rider. `quest` drives it, `gfx` and `fx` draw it,
+//! `audio` hears it. The arrays are fixed: nothing is allocated in a frame.
 use crate::crew::{MAX_MATES, Mate};
 use crate::level::StageProp;
 use crate::scene::Collider;
@@ -9,14 +9,16 @@ macro_rules! bear { ($($n:ident $p:expr, $par:ident;)*) => {
     #[repr(u8)] #[derive(Clone, Copy, PartialEq, Eq, Debug)]
     pub enum BearBone { $($n),* }
     impl BearBone { pub const ALL: &'static [BearBone] = &[$(BearBone::$n),*]; }
-    /// Суставы bind-позы: медведь стоит, морда в +Z, начало координат на снегу под грудью, повороты единичные.
+    /// Bind-pose joints: the bear stands with its muzzle towards +Z, the origin is on the snow under its
+    /// chest, rotations are identity.
     pub const BEAR_BIND: [Vec3; BEAR_BONES] = [$(Vec3::new($p.0 * BEAR_SCALE, $p.1 * BEAR_SCALE, $p.2 * BEAR_SCALE)),*];
     pub const BEAR_PARENT: [BearBone; BEAR_BONES] = [$(BearBone::$par),*];
 }}
 pub const BEAR_BONES: usize = 24;
-/// Крупный самец: холка около 1.4 м. Суставы ниже записаны для зверя с холкой 1.15 м и умножаются на этот рост.
+/// A large male: about 1.4 m at the withers. The joints below are written for an animal of 1.15 m at the
+/// withers and are multiplied by this size.
 pub const BEAR_SCALE: f32 = 1.2;
-// L это +X.
+// L is +X.
 bear! {
     Hips     (0.0, 0.90, -0.52), Hips;
     Spine    (0.0, 0.95, -0.20), Hips;
@@ -46,41 +48,41 @@ bear! {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Bear {
-    /// Мировые матрицы костей: `world = bones[i] * (v - BEAR_BIND[i])`.
+    /// World matrices of the bones: `world = bones[i] * (v - BEAR_BIND[i])`.
     pub bones: [Mat4; BEAR_BONES],
     pub pos: Vec3,
     pub vel: Vec3,
-    /// Расстояние до райдера по маршруту, м.
+    /// Distance to the rider along the route, m.
     pub gap: f32,
-    /// 0 спокоен .. 1 вот-вот схватит (для музыки, звука, камеры).
+    /// 0 calm .. 1 about to grab (for the music, sound and camera).
     pub threat: f32,
-    /// Лапа коснулась снега в этом кадре (биты: перед Л, П, зад Л, П).
+    /// A paw touched the snow in this frame (bits: front L, R, hind L, R).
     pub steps: u8,
     pub roar: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct FallingTree {
-    /// Индекс в `LevelData::loose_trees`.
+    /// Index into `LevelData::loose_trees`.
     pub index: u16,
-    /// Положение ствола: модель высотой 1 умножается на это (масштаб = рост дерева).
+    /// Position of the trunk: a model of height 1 is multiplied by this (scale = height of the tree).
     pub transform: Mat4,
-    /// Угловая скорость, рад/с (для тряски веток и звука).
+    /// Angular velocity, rad/s (for shaking branches and the sound).
     pub spin: f32,
-    /// Удар о снег в этом кадре, м/с, и точка удара.
+    /// Impact on the snow in this frame, m/s, and the point of impact.
     pub impact: f32,
     pub at: Vec3,
-    /// Треск в начале падения в этом кадре.
+    /// The crack at the start of the fall, in this frame.
     pub crack: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct Avalanche {
-    /// Середина фронта на снегу и направление хода.
+    /// Middle of the front on the snow and its heading.
     pub front: Vec3,
     pub dir: Vec3,
     pub half_width: f32,
-    /// Высота снежного облака, м.
+    /// Height of the snow cloud, m.
     pub height: f32,
     pub speed: f32,
     pub gap: f32,
@@ -98,7 +100,7 @@ pub const MAX_FALLING: usize = 48;
 pub const MAX_MOVING: usize = 32;
 pub const MAX_DYNAMIC: usize = 96;
 
-/// Массив с длиной, живёт на стеке.
+/// An array with a length, lives on the stack.
 #[derive(Clone, Copy, Debug)]
 pub struct List<T, const N: usize> {
     items: [Option<T>; N],
@@ -110,7 +112,7 @@ impl<T: Copy, const N: usize> Default for List<T, N> {
     }
 }
 impl<T: Copy, const N: usize> List<T, N> {
-    /// Лишнее молча отбрасывается: переполнение не повод падать посреди спуска.
+    /// Anything extra is dropped silently: an overflow is no reason to crash in the middle of a run.
     pub fn push(&mut self, v: T) {
         if self.len < N {
             self.items[self.len] = Some(v);
@@ -134,21 +136,21 @@ impl<T: Copy, const N: usize> List<T, N> {
 #[derive(Clone, Default)]
 pub struct Actors {
     pub bear: Option<Bear>,
-    /// Все `loose_trees`: стоящие, падающие и упавшие.
+    /// All `loose_trees`: standing, falling and fallen.
     pub trees: List<FallingTree, MAX_FALLING>,
     pub avalanche: Option<Avalanche>,
     pub moving: List<MovingProp, MAX_MOVING>,
-    /// Спутники с факелами. Препятствиями не бывают: они сами расступаются.
+    /// Companions with torches. They are never obstacles: they make way by themselves.
     pub mates: List<Mate, MAX_MATES>,
-    /// Препятствия этого кадра для физики.
+    /// The obstacles of this frame, for the physics.
     pub colliders: List<Collider, MAX_DYNAMIC>,
-    /// Бит i: огонёк i уже собран.
+    /// Bit i: light i has been collected.
     pub lights_taken: u64,
-    /// Огонёк собран в этом кадре.
+    /// A light was collected in this frame.
     pub light_picked: Option<Vec3>,
-    /// Залп фейерверка: место и сколько секунд идёт.
+    /// A fireworks salvo: its place and how many seconds it has been going.
     pub fireworks: Option<(Vec3, f32)>,
-    /// Тряска земли 0..1 (лавина, падение сосны, медведь): камера и геймпад.
+    /// Shaking of the ground 0..1 (avalanche, falling pine, bear): camera and gamepad.
     pub rumble: f32,
 }
 

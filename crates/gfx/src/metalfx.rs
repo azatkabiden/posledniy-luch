@@ -1,4 +1,4 @@
-//! Временной апскейл силами системы.
+//! Temporal upscaling by the system.
 use crate::upscale::Input;
 use gpu::{mtl::*, *};
 use objc2::{rc::Retained, runtime::ProtocolObject};

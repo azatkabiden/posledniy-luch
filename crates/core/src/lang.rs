@@ -1,11 +1,14 @@
-//! Язык игры. Он один на весь процесс и меняется на лету, поэтому строка хранится парой, а не готовой.
+//! The language of the game. There is one per process and it changes on the fly, so a line is stored as a
+//! pair, not ready-made.
 //!
-//! Обе половины пишутся рядом, там, где строка нужна:
-//! * `tr("Назад", "Back")` сразу даёт строку на текущем языке;
-//! * `t("Назад", "Back")` это пара для таблиц и для надписей, которые живут дольше кадра: `get()` зовут при рисовании;
-//! * `both!(format!, "{n} м", "{n} m")` подставляет значения; вместо `format` годится любой макрос с тем же видом.
+//! Both halves are written side by side, where the line is needed:
+//! * `tr("Назад", "Back")` gives a string in the current language at once;
+//! * `t("Назад", "Back")` is a pair for tables and for captions that live longer than a frame: `get()` is
+//!   called when drawing;
+//! * `both!(format!, "{n} м", "{n} m")` fills in values; any macro of the same shape works in place of
+//!   `format`.
 //!
-//! Памяти ничего не просит. Строку без второй половины находит тест `ui/tests/words.rs`.
+//! It asks for no memory. A line without its second half is found by the test `ui/tests/words.rs`.
 use std::fmt;
 use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
@@ -28,25 +31,26 @@ pub fn set(l: Lang) {
 
 impl Lang {
     pub const ALL: [Self; 2] = [Self::Ru, Self::En];
-    /// Как язык записан в настройках и в `--lang`.
+    /// How the language is written in the settings and in `--lang`.
     pub fn code(self) -> &'static str {
         match self {
             Self::Ru => "ru",
             Self::En => "en",
         }
     }
-    /// Из записи системы: `ru`, `ru-RU`, `ru_RU.UTF-8`.
+    /// From the system's notation: `ru`, `ru-RU`, `ru_RU.UTF-8`.
     pub fn from_tag(tag: &str) -> Option<Self> {
         let main = tag.split(['-', '_', '.', '@']).next().unwrap_or_default();
         Self::ALL.into_iter().find(|l| main.eq_ignore_ascii_case(l.code()))
     }
-    /// Первый знакомый из языков, которые человек расставил в системе по порядку. Если знакомых нет, английский.
+    /// The first one we know among the languages the user has put in order in the system. If there is none,
+    /// English.
     pub fn choose<S: AsRef<str>>(tags: impl IntoIterator<Item = S>) -> Self {
         tags.into_iter().find_map(|t| Self::from_tag(t.as_ref())).unwrap_or(Self::En)
     }
 }
 
-/// Одна надпись на обоих языках.
+/// One caption in both languages.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Text {
     pub ru: &'static str,
@@ -72,7 +76,7 @@ impl fmt::Display for Text {
 pub const fn t(ru: &'static str, en: &'static str) -> Text {
     Text { ru, en }
 }
-/// Имена и цифры, которые не переводятся.
+/// Names and numbers that are not translated.
 pub const fn same(s: &'static str) -> Text {
     Text { ru: s, en: s }
 }
@@ -90,14 +94,14 @@ macro_rules! both {
     };
 }
 
-/// Название игры.
+/// The name of the game.
 pub const GAME: Text = t("Последний луч", "Last Light");
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    // Язык общий на процесс, поэтому переключает его только этот тест.
+    // The language is shared by the process, so only this test switches it.
     #[test]
     fn switch_changes_everything_at_once() {
         let (n, name) = (3, t("Ель", "Fir"));

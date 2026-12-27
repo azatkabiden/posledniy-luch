@@ -1,5 +1,5 @@
-//! Шейдеры и конвейеры. Конвейер wgpu знает больше, чем у Metal (глубина, вид примитива, сдвиг),
-//! поэтому здесь это описание и таблица готовых вариантов.
+//! Shaders and pipelines. A wgpu pipeline knows more than a Metal one (depth, primitive type, bias), so here
+//! it is a description and a table of finished variants.
 use super::{
     Core, Retained,
     bind::{self, Kind, Reflect, Slot},
@@ -33,7 +33,7 @@ pub struct FunctionObj {
     pub(super) consts: Vec<bool>,
 }
 impl FunctionObj {
-    /// Только те константы, которые шейдер читает: лишние wgpu считает ошибкой.
+    /// Only the constants the shader reads: wgpu treats extra ones as an error.
     fn constants(&self) -> Vec<(String, f64)> {
         self.shader.reflect.consts.iter().map(|&i| (i.to_string(), *self.consts.get(i as usize).unwrap_or(&false) as u8 as f64)).collect()
     }
@@ -44,18 +44,19 @@ pub struct DepthStateObj {
     pub(super) write: bool,
 }
 
-/// Собранные модули: одна точка входа нужна десяткам вариантов.
+/// Built modules: dozens of variants need the same entry point.
 #[derive(Default)]
 pub struct Shaders(Mutex<HashMap<(String, String), Arc<std::sync::OnceLock<Arc<Shader>>>>>);
 impl Shaders {
     pub(super) fn get(&self, core: &Core, lib: &str, name: &str) -> Arc<Shader> {
         let cell = self.0.lock().unwrap().entry((lib.into(), name.into())).or_default().clone();
         cell.get_or_init(|| {
-            let (_, entry, src) = SHADERS.iter().find(|s| s.0 == lib && s.1 == name).unwrap_or_else(|| panic!("нет шейдера {lib}: {name}"));
+            let (_, entry, src) = SHADERS.iter().find(|s| s.0 == lib && s.1 == name).unwrap_or_else(|| panic!("no shader {lib}: {name}"));
             let src = if small().packed { bind::packed(name, src) } else { (*src).into() };
             let (module, reflect) = bind::parse(name, &src);
             let checks = wgpu::ShaderRuntimeChecks { force_loop_bounding: false, ..wgpu::ShaderRuntimeChecks::checked() };
-            // SAFETY: все циклы в шейдерах конечны, поэтому их принудительная остановка не нужна; проверки границ остаются.
+            // SAFETY: all loops in the shaders are finite, so forcing them to stop is unnecessary; bounds
+            // checks stay.
             let module = unsafe {
                 core.device.create_shader_module_trusted(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(module)) }, checks)
             };
@@ -65,7 +66,7 @@ impl Shaders {
     }
 }
 
-/// Раскладка привязок пары шейдеров.
+/// Binding layout of a pair of shaders.
 pub struct Layout {
     pub(super) id: u64,
     pub(super) group: wgpu::BindGroupLayout,
@@ -107,7 +108,7 @@ impl ComputePsoObj {
     }
 }
 
-/// То, что Metal задаёт на ходу, а wgpu требует знать заранее.
+/// What Metal sets on the fly and wgpu has to know in advance.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct State {
     pub depth: DepthStateObj,
@@ -115,7 +116,7 @@ pub struct State {
     pub cull: MTLCullMode,
     pub ccw: bool,
     pub clamp: bool,
-    /// Сдвиг глубины: постоянный, по уклону, предел (биты чисел).
+    /// Depth bias: constant, by slope, limit (the bits of the numbers).
     pub bias: [u32; 3],
 }
 impl Default for State {
@@ -139,17 +140,17 @@ pub struct RenderPsoObj {
     targets: Vec<Option<wgpu::ColorTargetState>>,
     depth: Option<wgpu::TextureFormat>,
     samples: u32,
-    /// Не пишет линейную глубину: рисуется во второй части прохода, где её можно читать как текстуру.
+    /// Does not write linear depth: drawn in the second part of the pass, where it can be read as a texture.
     pub(super) late: bool,
-    /// Читает цвет под собой.
+    /// Reads the colour below it.
     pub(super) under: bool,
-    /// Соседние вызовы могут читать один и тот же снимок цвета.
+    /// Adjacent calls may read the same colour snapshot.
     pub(super) loose: bool,
     variants: Mutex<HashMap<State, wgpu::RenderPipeline>>,
 }
 impl RenderPsoObj {
     pub(super) fn new(core: &Core, d: &MTLRenderPipelineDescriptor) -> RenderPso {
-        let vs = d.vs.borrow().clone().expect("вершинный шейдер");
+        let vs = d.vs.borrow().clone().expect("vertex shader");
         let fs = d.fs.borrow().clone();
         let mut stages: Vec<&Shader> = vec![&vs.shader];
         stages.extend(fs.iter().map(|f| &*f.shader));
@@ -161,7 +162,7 @@ impl RenderPsoObj {
             .zip(0u32..)
             .map(|(c, i)| {
                 let f = c.format.get();
-                // Metal оставляет вложение нетронутым, если шейдер в него не пишет.
+                // Metal leaves an attachment untouched if the shader does not write to it.
                 let silent = fs.as_ref().is_some_and(|f| !f.shader.reflect.outputs.contains(&i));
                 (f != MTLPixelFormat::Invalid).then(|| {
                     let op = if c.op.get() == MTLBlendOperation::Max { wgpu::BlendOperation::Max } else { wgpu::BlendOperation::Add };
@@ -195,7 +196,7 @@ impl RenderPsoObj {
             targets,
             variants: Default::default(),
         };
-        // Всё, чем пользуется игра, собирается при загрузке: посреди спуска ничего не дрогнет.
+        // Everything the game uses is built on loading: nothing stutters in the middle of a run.
         let name = pso.name();
         for (_, st) in super::variants::USED.iter().filter(|u| u.0 == name) {
             let p = pso.build(core, *st);
@@ -208,8 +209,8 @@ impl RenderPsoObj {
             return p.clone();
         }
         if std::env::var_os("LUCH_VARIANTS").is_some() {
-            // Строка для таблицы в variants.rs.
-            eprintln!("ВАРИАНТ {}|{:?}|{}|{:?}|{:?}|{}|{}|{:?}", self.name(), s.depth.compare, s.depth.write, s.primitive, s.cull, s.ccw, s.clamp, s.bias);
+            // A row for the table in variants.rs.
+            eprintln!("VARIANT {}|{:?}|{}|{:?}|{:?}|{}|{}|{:?}", self.name(), s.depth.compare, s.depth.write, s.primitive, s.cull, s.ccw, s.clamp, s.bias);
         }
         let p = self.build(core, s);
         self.variants.lock().unwrap().insert(s, p.clone());

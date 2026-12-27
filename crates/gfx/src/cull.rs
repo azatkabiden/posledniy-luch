@@ -1,4 +1,4 @@
-//! Пирамида взгляда и отсечение.
+//! View frustum and culling.
 use glam::{Mat4, Vec3, Vec4, Vec4Swizzles};
 
 #[derive(Clone, Copy)]
@@ -9,7 +9,7 @@ impl Frustum {
     pub fn new(vp: Mat4) -> Self {
         let r = [vp.row(0), vp.row(1), vp.row(2), vp.row(3)];
         let n = |p: Vec4| p / p.xyz().length().max(1e-9);
-        // Дальней плоскости нет: перспектива бесконечная, z обратная.
+        // There is no far plane: the perspective is infinite, with reversed z.
         Self { planes: [n(r[3] + r[0]), n(r[3] - r[0]), n(r[3] + r[1]), n(r[3] - r[1]), n(r[3])] }
     }
     #[inline]

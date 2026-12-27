@@ -1,16 +1,17 @@
-//! Уменьшенные копии текстуры на процессоре, тем же правилом, что у видеокарты: точка меньшего уровня это выборка из
-//! большего с линейным смешением. Расходятся они только округлением. Нужны, когда видеокарта занята игрой (`set_aside`).
+//! Reduced copies of a texture on the CPU, by the same rule as on the GPU: a point of the smaller level is a
+//! bilinear sample of the larger one. They differ only by rounding. Needed while the GPU is busy with the
+//! game (`set_aside`).
 use crate::{Texture, mtl::*};
 use std::{ffi::c_void, ptr::NonNull};
 
-/// Числа с плавающей точкой половинной длины, округление к ближайшему.
+/// Half-precision floating-point numbers, rounded to nearest.
 fn half(v: f32) -> u16 {
     let a = v.abs();
     let sign = if v.is_sign_negative() { 0x8000 } else { 0 };
     if a >= 65504.0 {
         return sign | 0x7bff;
     }
-    // Ниже 2^-14 числа идут ровным шагом 2^-24.
+    // Below 2^-14 the numbers go in even steps of 2^-24.
     if a < 6.103_515_6e-5 {
         return sign | (a * 16_777_216.0).round_ties_even() as u16;
     }
@@ -23,25 +24,25 @@ fn full(h: u16) -> f32 {
     if h >> 15 == 1 { -v } else { v }
 }
 
-/// Байты в точке и сколько из них занимает одно число.
+/// Bytes per point and how many of them one number takes.
 fn layout(f: MTLPixelFormat) -> (usize, usize) {
     match f {
         MTLPixelFormat::R8Unorm => (1, 1),
         MTLPixelFormat::RGBA8Unorm => (4, 1),
         MTLPixelFormat::RG16Float => (4, 2),
-        _ => panic!("уменьшать {f:?} на процессоре пока не нужно было"),
+        _ => panic!("reducing {f:?} on the CPU has not been needed so far"),
     }
 }
 
 pub fn fill(t: &Texture) {
-    /// Строк за раз: вся большая текстура второй раз в память не ложится.
+    /// Rows at a time: a second copy of the whole large texture would not fit in memory.
     const ROWS: usize = 64;
     let (texel, wide) = layout(t.pixelFormat());
     for level in 1..t.mipmapLevelCount() {
         let of = |n: usize, l: usize| (n >> l).max(1);
         let (sw, sh) = (of(t.width(), level - 1), of(t.height(), level - 1));
         let (w, h) = (of(t.width(), level), of(t.height(), level));
-        // Откуда берётся точка `i`: два соседа и доля второго.
+        // Where point `i` comes from: two neighbours and the share of the second.
         let pick = |i: usize, n: usize, s: usize| {
             let x = ((i as f32 + 0.5) * s as f32 / n as f32 - 0.5).max(0.0);
             let a = (x as usize).min(s - 1);
@@ -82,7 +83,7 @@ mod tests {
     fn noise(n: usize) -> impl Iterator<Item = u32> {
         (0..n as u32).map(|i| (i ^ 0x9e37).wrapping_mul(0x85eb_ca6b).rotate_left(13).wrapping_mul(0xc2b2_ae35) >> 7)
     }
-    /// Наибольшая разница с видеокартой на всех уровнях.
+    /// The largest difference from the GPU over all levels.
     fn apart(f: MTLPixelFormat, w: usize, h: usize, data: &[u8]) -> f32 {
         let gpu = Gpu::new();
         let (texel, wide) = layout(f);
@@ -109,7 +110,8 @@ mod tests {
         worst
     }
 
-    /// Долю соседа видеокарта берёт с точностью 1/256: отсюда до двух единиц в байтах и 4/256 на числах от -2 до 2.
+    /// The GPU takes the neighbour's share with a precision of 1/256: hence up to two units in bytes and
+    /// 4/256 for numbers from -2 to 2.
     #[test]
     fn same_as_the_gpu_makes() {
         for (w, h) in [(256, 128), (225, 637), (501, 334)] {

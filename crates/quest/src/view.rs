@@ -1,19 +1,22 @@
-//! Камера среди упавших сосен. Физика о них не знает, поэтому уже готовая камера приподнимается здесь.
+//! The camera among fallen pines. The physics does not know about them, so the finished camera is raised
+//! here.
 use crate::math::*;
 use core3d::actors::{FallingTree, List, MAX_FALLING};
 use core3d::frame::Camera;
 use core3d::glam::{Mat4, Quat, Vec3};
 
-/// Радиус кроны на доле `f` высоты от комля; ниже первых ветвей голый ствол.
+/// Radius of the crown at the share `f` of the height from the butt; below the first branches the trunk is
+/// bare.
 pub fn crown(height: f32, f: f32) -> f32 {
     if f < 0.10 { 0.025 * height } else { 0.225 * height * (1.0 - f).max(0.0).powf(0.76) + 0.10 }
 }
 
-/// На сколько метров точка `p` не достаёт до верха лежащей кроны; ноль, если она в стороне или ствол ещё высоко.
+/// How many metres the point `p` falls short of the top of a lying crown; zero if it is off to the side or
+/// the trunk is still high.
 pub fn buried(tree: &Mat4, p: Vec3, spare: f32) -> f32 {
     let (root, axis) = (tree.w_axis.truncate(), tree.y_axis.truncate());
     let tall = axis.length();
-    // Стоящие и только что тронувшиеся.
+    // Standing ones and those that have only just started moving.
     if axis.y > 0.86 * tall {
         return 0.0;
     }
@@ -22,7 +25,7 @@ pub fn buried(tree: &Mat4, p: Vec3, spare: f32) -> f32 {
     let q = root + axis * f;
     let r = crown(tall, f) + spare;
     let away = xz(p - q).length();
-    // Ствол над головой ещё падает: под ним проезжают.
+    // The trunk overhead is still falling: there is a way under it.
     if away >= r || q.y - r * 0.5 > p.y + 0.8 {
         return 0.0;
     }
@@ -36,7 +39,7 @@ pub struct Boom {
     fly: Vec3,
 }
 impl Boom {
-    /// Поднять камеру над стволами, которые лежат на её пути. `rider` остаётся в той же точке кадра.
+    /// Raises the camera over the trunks lying in its way. `rider` stays at the same point of the frame.
     pub fn lift(&mut self, c: Camera, rider: Vec3, trees: &List<FallingTree, MAX_FALLING>, dt: f32) -> Camera {
         if c.cut || !c.eye.is_finite() {
             *self = Self::default();
@@ -56,7 +59,7 @@ impl Boom {
             for k in -1..=6 {
                 need = need.max(buried(&t.transform, c.eye + fly * (0.09 * k as f32), 0.45));
             }
-            // Ветки не должны закрывать и самого райдера.
+            // The branches must not hide the rider either.
             for f in [0.2f32, 0.4, 0.6] {
                 need = need.max(buried(&t.transform, c.eye.lerp(rider, f), 0.1) / (1.0 - f));
             }

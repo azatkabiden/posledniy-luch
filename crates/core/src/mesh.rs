@@ -1,25 +1,27 @@
-//! Единый формат вершин для всех моделей. Материал лежит в вершинах: меньше текстур и смен состояния.
+//! One vertex format for all models. The material lives in the vertices: fewer textures and state changes.
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3};
 
-/// 32 байта. Совпадает с `struct VertexIn` в common.metal.
+/// 32 bytes. Matches `struct VertexIn` in common.metal.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Debug, PartialEq)]
 pub struct Vertex {
     pub pos: [f32; 3],
-    /// xyz нормаль snorm8, w запас на SSS (0..127).
+    /// xyz normal snorm8, w thickness for SSS (0..127).
     pub normal: [i8; 4],
-    /// Линейный RGB, закодированный как sqrt(c) (гамма 2.0), a = шероховатость.
+    /// Linear RGB encoded as sqrt(c) (gamma 2.0), a = roughness.
     pub albedo: [u8; 4],
-    /// r снег 0..1 (искры, SSS), g свечение (x16 от albedo), b sheen (ткань, хвоя), a запечённое AO.
+    /// r snow 0..1 (sparkles, SSS), g glow (x16 of albedo), b sheen (cloth, needles), a baked AO.
     pub params: [u8; 4],
-    /// uv в half; для карточек хвои атлас, иначе 0.
+    /// uv in half; the atlas for needle cards, otherwise 0.
     pub uv: [u16; 2],
-    /// Качание на ветру: r ствол, g ветка, b фаза, a флаги (`FLAG_*`). У героев r размах ткани, g краска (`Dye`).
+    /// Swaying in the wind: r trunk, g branch, b phase, a flags (`FLAG_*`). For riders r is the swing of the
+    /// cloth, g the dye (`Dye`).
     pub wind: [u8; 4],
 }
 
-/// Какой краской выкрашена вершина героя: наряд меняет краски, а не модель (`outfits`). Ноль наряд не трогает.
+/// Which dye a rider's vertex is coloured with: an outfit changes the dyes, not the model (`outfits`). An
+/// outfit does not touch zero.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[repr(u8)]
 pub enum Dye {
@@ -36,7 +38,7 @@ pub enum Dye {
     Scarf,
     ScarfStripe,
     Pack,
-    // Рисунок доски и лыж.
+    // The design of the board and skis.
     Sun,
     Ring,
     Stripe,
@@ -51,14 +53,14 @@ pub enum Dye {
     Rays,
     Base,
 }
-/// Длина таблицы красок в шейдере, `struct SkinU` в mesh.metal.
+/// Length of the dye table in the shader, `struct SkinU` in mesh.metal.
 pub const DYES: usize = 32;
 
 pub const FLAG_ALPHA_TEST: u8 = 1;
 pub const FLAG_TWO_SIDED: u8 = 2;
-/// Прозрачное стекло: рисуется после непрозрачного, глубину не пишет, тень не бросает.
-/// albedo = оттенок и доля поглощения (1 = чистое), roughness = иней/грязь, отражение неба по Френелю.
-/// Треугольники стекла целиком помечены этим флагом.
+/// Clear glass: drawn after opaque geometry, writes no depth, casts no shadow. albedo = tint and share of
+/// absorption (1 = clean), roughness = frost/dirt, the sky is reflected by Fresnel. Glass triangles carry
+/// this flag on all their vertices.
 pub const FLAG_GLASS: u8 = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -100,7 +102,7 @@ impl Vertex {
     }
 }
 
-/// f32 -> IEEE half (денормали обнуляются, этого достаточно для uv).
+/// f32 -> IEEE half (denormals flush to zero, which is enough for uv).
 pub fn f16(v: f32) -> u16 {
     let b = v.to_bits();
     let s = ((b >> 16) & 0x8000) as u16;
@@ -137,7 +139,7 @@ impl MeshData {
 #[repr(C)]
 pub struct SkinWeights {
     pub joints: [u8; 4],
-    /// unorm8, сумма ровно 255.
+    /// unorm8, the sum is exactly 255.
     pub weights: [u8; 4],
 }
 #[derive(Clone, Default)]

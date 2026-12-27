@@ -1,4 +1,4 @@
-//! Катящиеся брёвна и техника на трассе.
+//! Rolling logs and machines on the course.
 use crate::chase::Prey;
 use crate::ground::Field;
 use crate::math::*;
@@ -7,19 +7,19 @@ use core3d::glam::{Mat3, Mat4, Quat, Vec2, Vec3};
 use core3d::level::StageProp;
 use core3d::scene::{Collider, World};
 
-/// Размеры `StageProp::RollingLog`.
+/// The size of `StageProp::RollingLog`.
 pub const LOG_RADIUS: f32 = 0.28;
 const LOG_HALF: f32 = 2.5;
-/// Концы, которыми бревно опирается на снег.
+/// The ends the log rests on the snow with.
 const ARM: f32 = 1.9;
 pub const LOGS: usize = 20;
 const CARS: usize = MAX_MOVING - LOGS;
 
-/// Бревно это две тяжёлые точки на жёстком стержне: так само получаются и рыскание, и подскоки концов.
+/// A log is two heavy points on a rigid rod: that gives both the yaw and the hopping ends by itself.
 #[derive(Clone, Copy, Debug, Default)]
 struct Log {
     live: bool,
-    /// Ждёт своей очереди в штабеле.
+    /// Waits for its turn in the stack.
     delay: f32,
     a: Vec3,
     b: Vec3,
@@ -30,7 +30,8 @@ struct Log {
     old: (Vec3, Vec3, f32),
     calm: f32,
     asleep: bool,
-    /// Уже выкатилось из штабеля: пока лежит в нём, его коробка бревно не выталкивает.
+    /// Has already rolled out of the stack: while the log lies in it, the box of the stack does not push it
+    /// out.
     free: bool,
 }
 
@@ -44,7 +45,7 @@ struct Car {
     l: f32,
     old: f32,
 }
-/// Половины габаритов: вбок, вверх, вдоль хода.
+/// Half extents: aside, up, along the heading.
 fn size(prop: StageProp) -> Vec3 {
     match prop {
         StageProp::Groomer => Vec3::new(2.1, 1.45, 4.0),
@@ -53,17 +54,18 @@ fn size(prop: StageProp) -> Vec3 {
     }
 }
 
-/// Из чего сложен корпус по длине: полуширина, верх, от и до вдоль хода. Снято с модели.
+/// What the body is made of along its length: half width, top, from and to along the heading. Taken from the
+/// model.
 type Hull = [(f32, f32, f32, f32)];
 fn hull(prop: StageProp) -> &'static Hull {
     match prop {
-        // Фреза, кузов, кабина, капот, отвал.
+        // Tiller, bed, cabin, bonnet, blade.
         StageProp::Groomer => &[(2.18, 1.02, -4.0, -2.5), (2.05, 1.98, -2.5, -1.6), (2.05, 2.95, -1.6, 1.6), (2.05, 1.70, 1.6, 2.8), (2.16, 1.45, 2.8, 4.1)],
         StageProp::Sleigh => &[(0.8, 1.6, -1.7, 1.7)],
         _ => &[(0.8, 1.6, -0.8, 0.8)],
     }
 }
-/// На сколько коробки уходят в снег: на склоне край машины ниже её середины.
+/// How deep the boxes go into the snow: on a slope the edge of the machine is below its middle.
 const SUNK: f32 = 0.6;
 
 #[derive(Clone)]
@@ -79,10 +81,10 @@ impl Moving {
     pub fn clear(&mut self) {
         *self = Self::new();
     }
-    /// Штабель раскатывается сверху вниз: верхние брёвна срываются первыми.
+    /// The stack rolls apart from the top: the upper logs break loose first.
     pub fn spill(&mut self, world: &World, from: Vec3, dir: Vec2, count: u8) {
         let d = dir.normalize_or(Vec2::Y);
-        // Ось бревна поперёк хода.
+        // The axis of the log lies across its path.
         let side = Vec3::new(d.y, 0.0, -d.x);
         let f = Vec3::new(d.x, 0.0, d.y);
         let mut n = 0;
@@ -121,7 +123,7 @@ impl Moving {
             } else if !l.asleep {
                 l.step(world, field, dt);
             }
-            // Укатились далеко назад: больше не нужны.
+            // They have rolled away far behind: no longer needed.
             if (l.a - prey.pos).length_squared() > 250.0 * 250.0 || !l.a.is_finite() || !l.b.is_finite() {
                 l.live = false;
             }
@@ -153,7 +155,7 @@ impl Moving {
         for c in self.cars.iter().flatten() {
             let (m, _) = c.place(world, c.l);
             if (m.w_axis.truncate() - near).length() < 45.0 {
-                // Коробки не умеют наклоняться, поэтому корпус лежит на склоне ступеньками.
+                // Boxes cannot tilt, so the body lies on the slope in steps.
                 for &(wide, top, a, b) in hull(c.prop) {
                     let half = Vec3::new(wide, (top + SUNK) * 0.5, (b - a) * 0.5);
                     let base = m.transform_point3(Vec3::Z * ((a + b) * 0.5));
@@ -165,7 +167,7 @@ impl Moving {
             let c = (l.a + l.b) * 0.5;
             if (c - near).length() < 35.0 {
                 let x = l.a - l.b;
-                // Наклонное бревно двумя коробками: на бугре середина не висит над снегом.
+                // A tilted log as two boxes: on a hump its middle does not hang above the snow.
                 for k in [-0.5f32, 0.5] {
                     let half = Vec3::new(LOG_HALF * 0.5, LOG_RADIUS, LOG_RADIUS);
                     out.push(Collider::Box { center: c + x.normalize_or(Vec3::X) * (LOG_HALF * k), half, yaw: (-x.z).atan2(x.x) });
@@ -188,10 +190,10 @@ impl Log {
                 p.y += deep.max(0.0) / n.y;
                 let vn = v.dot(n);
                 let mut slip = *v - n * vn;
-                // Поперёк себя катится, вдоль себя пашет снег.
+                // Across its axis it rolls, along it it ploughs the snow.
                 let along = x * slip.dot(x);
                 slip -= along * ease(2.2, dt);
-                // Сплошной цилиндр: треть силы уходит в раскрутку. Рыхлый снег тормозит.
+                // A solid cylinder: a third of the force goes into the spin. Loose snow slows it down.
                 let pull = Vec3::NEG_Y * G;
                 let down = pull - n * pull.dot(n);
                 slip += down * (2.0 / 3.0) * dt;
@@ -213,7 +215,7 @@ impl Log {
             }
         }
         self.free |= clear;
-        // Стержень: длина постоянна, скорость вдоль оси общая.
+        // A rod: the length is constant, the speed along the axis is shared.
         let d = self.a - self.b;
         let l = d.length().max(1e-4);
         let x = d / l;
@@ -226,7 +228,7 @@ impl Log {
 
         let v = (self.va + self.vb) * 0.5;
         if ground > 0 {
-            // Без проскальзывания: вращение следует за ходом.
+            // No slipping: the rotation follows the motion.
             let want = Vec3::Y.cross(v).dot(x) / LOG_RADIUS;
             self.spin += (want - self.spin) * ease(12.0, dt);
         }
@@ -240,7 +242,8 @@ impl Log {
     }
 }
 
-/// Упрощённое столкновение: ближайшие точки осей, расталкивание и обмен скоростью по нормали.
+/// A simplified collision: the nearest points of the axes, pushing apart and an exchange of speed along the
+/// normal.
 fn collide(p: &mut Log, q: &mut Log) {
     if !p.live || !q.live || p.delay > 0.0 && q.delay > 0.0 || p.asleep && q.asleep {
         return;
@@ -262,7 +265,7 @@ fn collide(p: &mut Log, q: &mut Log) {
         return;
     }
     let n = d / l;
-    // Ещё лежащие в штабеле подвигать нельзя, они служат опорой.
+    // The ones still lying in the stack cannot be moved: they act as the support.
     let (mp, mq) = (p.delay <= 0.0, q.delay <= 0.0);
     let share = if mp && mq { 0.5 } else { 1.0 };
     let push = n * (2.0 * LOG_RADIUS - l) * share;
@@ -287,7 +290,7 @@ impl Car {
         let (d, len) = ((self.to - self.from).normalize_or(Vec2::Y), (self.to - self.from).length());
         let stop = (len - self.l).max(0.0);
         let mut want = self.speed.min((2.0 * 1.6 * stop).sqrt());
-        // Водитель видит лежащего на пути человека и ждёт.
+        // The driver sees a person lying in the way and waits.
         let half = size(self.prop);
         let q = xz(prey.pos) - self.from - d * self.l;
         let (ahead, side) = (q.dot(d) - half.z, q.perp_dot(d).abs() - half.x);
@@ -297,7 +300,7 @@ impl Car {
         self.v += (want - self.v).clamp(-4.0 * dt, 2.0 * dt);
         self.l = (self.l + self.v * dt).min(len);
     }
-    /// Встаёт на рельеф четырьмя углами.
+    /// Sits on the terrain with its four corners.
     fn place(&self, world: &World, l: f32) -> (Mat4, Vec3) {
         let d = (self.to - self.from).normalize_or(Vec2::Y);
         let c = self.from + d * l;

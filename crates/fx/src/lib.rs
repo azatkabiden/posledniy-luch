@@ -1,7 +1,9 @@
-//! Снежные эффекты: след доски, брызги, снегопад, позёмка, дым труб, костёр, события уровней.
+//! Snow effects: the track of the board, spray, snowfall, drifting snow, chimney smoke, the fire, level
+//! events.
 //!
-//! Всё движение считает GPU. Процессор раз в кадр решает, сколько и откуда летит снега, и помнит только номера
-//! живых частиц, поэтому кадр не выделяет память и ничего не читает обратно.
+//! The GPU computes all the motion. Once a frame the processor decides how much snow flies and from where,
+//! and remembers only the numbers of the living particles, so a frame allocates no memory and reads nothing
+//! back.
 #![cfg_attr(not(metal), allow(unused_unsafe))]
 mod events;
 mod pool;
@@ -31,7 +33,7 @@ use events::{AvalancheU, Events};
 
 const GRAINS: u32 = 1 << 15;
 const DUST: u32 = 1 << 12;
-/// Решётка плотности: совпадает с `GRID` в particles.metal.
+/// The density grid: matches `GRID` in particles.metal.
 const GRID: [usize; 3] = [64, 20, 64];
 const GRID_CELL: f32 = 0.30;
 const PARTICLE: usize = 64;
@@ -39,19 +41,20 @@ const SMOKE_PUFFS: usize = 26;
 const FLAMES: usize = 10;
 const SPARKS: usize = 36;
 const RIBBONS: u32 = 90;
-/// Слои снегопада: размер коробки, хлопьев при полной силе, размах порхания.
+/// Layers of the snowfall: size of the box, flakes at full strength, how far they flutter.
 const FLAKES: [(f32, f32, f32); 3] = [(5.0, 60.0, 0.05), (16.0, 1150.0, 0.12), (46.0, 5200.0, 0.25)];
 const HOPPERS: (f32, f32) = (24.0, 2600.0);
-/// Совпадают с `STARS` и `SHELL_PUFFS` в events.metal.
+/// They match `STARS` and `SHELL_PUFFS` in events.metal.
 const STARS: usize = 240;
 const SHELL_PUFFS: usize = 7;
 const RUSH: f32 = 300.0;
-/// Полуширина полосы, в которой перемотка стирает след: доска поперёк хода вместе с отвалом.
+/// Half width of the band in which the rewind erases the trail: a board across its heading together with the
+/// berm.
 const WIPE: f32 = 1.35;
-/// Во сколько раз картинка лавины меньше кадра по каждой оси.
+/// How many times smaller than the frame the avalanche picture is along each axis.
 const COARSE: f32 = 3.0;
 
-/// Раскладка = `FxU` в particles.metal.
+/// The layout = `FxU` in particles.metal.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct FxU {
@@ -101,7 +104,7 @@ fn fbytes<T: Pod>(e: &RenderEncoder, slot: usize, v: &T) {
     unsafe { e.setFragmentBytes_length_atIndex(NonNull::new(b.as_ptr() as *mut c_void).unwrap(), b.len(), slot) }
 }
 
-/// Сколько чего живёт сейчас (для отладки и замеров).
+/// How much of what is alive now (for debugging and measurements).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Stats {
     pub dust: u32,
@@ -122,7 +125,7 @@ struct Pipes {
     draw_smoke: RenderPso,
     draw_fire: RenderPso,
     draw_spark: RenderPso,
-    /// Лавина в свою уменьшенную картинку и её наложение на кадр.
+    /// The avalanche into its own reduced picture, and its overlay on the frame.
     cloud: RenderPso,
     draw_over: RenderPso,
     draw_clod: RenderPso,
@@ -133,7 +136,7 @@ struct Pipes {
     always: DepthState,
 }
 
-/// Уменьшенная картинка облака: цвет с альфой и глубина, умноженная на альфу.
+/// The reduced picture of the cloud: colour with alpha, and depth multiplied by alpha.
 struct Coarse {
     color: Texture,
     depth: Texture,
@@ -145,7 +148,8 @@ impl Coarse {
     }
 }
 
-/// Конвейеры и запечённые картинки: одни на все уровни. Собирать их заново при каждой смене уровня долго.
+/// Pipelines and baked textures: the same for all levels. Building them anew at every level change takes
+/// long.
 pub struct Kit {
     pipes: Pipes,
     trail: trail::Pipes,
@@ -154,7 +158,7 @@ pub struct Kit {
     curl: Texture,
     quads: Buffer,
 }
-// Объекты Metal можно передавать между потоками; objc2 просто не объявляет этого для ресурсов.
+// Metal objects may be passed between threads; objc2 simply does not declare this for resources.
 unsafe impl Send for Kit {}
 unsafe impl Sync for Kit {}
 impl Kit {
@@ -170,34 +174,35 @@ impl Kit {
 }
 
 pub struct Fx {
-    /// Доля частиц: 1 полная картина, 0.5 экономно. Можно менять на ходу.
+    /// Share of the particles: 1 the full picture, 0.5 sparing. Can be changed on the fly.
     pub quality: f32,
-    /// Множитель силы снегопада (настройка вкуса, 0 выключает).
+    /// Multiplier of the snowfall strength (a matter of taste, 0 switches it off).
     pub snowfall: f32,
-    /// Что за спуск: сюда смотрят эффекты погоды.
+    /// What run this is: the weather effects look here.
     pub ride: Ride,
-    /// Сила снежных струй на скорости (настройка вкуса, 0 выключает).
+    /// Strength of the snow streaks at speed (a matter of taste, 0 switches them off).
     pub speed_lines: f32,
-    /// Биты: 1 дым, 2 позёмка, 4 пыль, 8 крупинки, 16 костёр, 32 снегопад, 64 тень облака, 128 лавина, 256 залпы, 512 струи. Только для замеров.
+    /// Bits: 1 smoke, 2 drifting snow, 4 dust, 8 grains, 16 fire, 32 snowfall, 64 cloud shadow, 128
+    /// avalanche, 256 salvos, 512 streaks. Only for measurements.
     #[doc(hidden)]
     pub parts: u32,
-    /// Игрок просил меньше движения: метель не чертит полос у камеры.
+    /// The player asked for less motion: the blizzard draws no streaks near the camera.
     pub calm: bool,
-    /// Сила метели и порыв в этом кадре.
+    /// Strength of the blizzard and the gust in this frame.
     storm: Vec2,
     gpu: Gpu,
     kit: Arc<Kit>,
     events: Events,
-    /// Правая лыжа; `None` на сноуборде.
+    /// The right ski; `None` on a snowboard.
     second: Option<BoardContact>,
     strokes: Strokes,
-    /// Идёт перемотка: во сколько раз быстрее обычного мир бежит назад.
+    /// A rewind is in progress: how many times faster than usual the world runs backwards.
     back: Option<f32>,
-    /// Старый след, который перемотка проводит заново.
+    /// The old trail the rewind draws again.
     old: Strokes,
-    /// Пройденное место прошлого кадра перемотки.
+    /// The place passed in the previous frame of the rewind.
     wiped: Option<Vec3>,
-    /// Возраст частиц. Отдельно от `clock`: тот при перемотке идёт назад.
+    /// The age of the particles. Separate from `clock`: that one goes backwards during a rewind.
     age: f32,
     coarse: Option<Coarse>,
     avalanche: Option<(AvalancheU, bool)>,
@@ -208,37 +213,37 @@ pub struct Fx {
     grains: Pool,
     dust_buf: Buffer,
     grain_buf: Buffer,
-    /// Две решётки плотности: в одну пишем, прошлую читаем.
+    /// Two density grids: we write into one and read the previous one.
     grids: [Buffer; 2],
-    /// Тень облака пыли на снегу.
+    /// The shadow of the dust cloud on the snow.
     shade: Texture,
     grid_org: Vec4,
     flip: usize,
-    /// Высота и горизонт солнца: те же текстуры, по которым рельеф рисует рендер.
+    /// Height and sun horizon: the same textures the renderer draws the terrain from.
     ground_tex: Option<[Texture; 2]>,
     rock_tex: Texture,
     smoke: Vec<Vec4>,
     fires: Vec<Vec4>,
     near_smoke: Vec<Vec4>,
     near_fires: Vec<Vec4>,
-    /// Факелы спутников в этом кадре.
+    /// The companions' torches in this frame.
     torches: Vec<Vec4>,
     u: FxU,
     clock: f32,
     wind: Option<Vec3>,
     drift: Vec3,
     ground: Vec3,
-    /// Округляет дробное число рождений случайно: поток не зависит от частоты кадров.
+    /// Rounds a fractional number of births at random: the stream does not depend on the frame rate.
     dice: Rng,
     back_first: bool,
-    /// Солнце ещё над горизонтом.
+    /// The sun is still above the horizon.
     sun: bool,
 }
 
 const SHADERS: &str = concat!(include_str!("../shaders/trail.metal"), "\n", include_str!("../shaders/bake.metal"), "\n", include_str!("../shaders/particles.metal"), "\n", include_str!("../shaders/air.metal"), "\n", include_str!("../shaders/events.metal"));
 
-/// След и частицы, которые на въезде в следующий участок всё равно переходят к нему. Свои копии стоили бы ему
-/// двадцать пять мегабайт, пока он ждёт у ворот.
+/// The trail and particles, which pass to the next section on entering it anyway. Copies of its own would
+/// cost it twenty-five megabytes while it waits at the gate.
 pub struct Shared {
     trail: [Texture; 2],
     dust: Buffer,
@@ -246,14 +251,15 @@ pub struct Shared {
     grids: [Buffer; 2],
     shade: Texture,
 }
-// Объекты Metal можно передавать между потоками; objc2 просто не объявляет этого для ресурсов.
+// Metal objects may be passed between threads; objc2 simply does not declare this for resources.
 unsafe impl Send for Shared {}
 
 impl Fx {
     pub fn new(gpu: &Gpu, world: &World) -> Self {
         Self::with(gpu, Kit::new(gpu), world, None)
     }
-    /// Эффекты уровня на готовых конвейерах прошлого, а у следующего участка долгого спуска и в его памяти.
+    /// Effects of a level on the ready pipelines of the previous one, and for the next section of the long
+    /// way down in its memory too.
     pub fn with(gpu: &Gpu, kit: Arc<Kit>, world: &World, shared: Option<Shared>) -> Self {
         let (h, hz, sf) = (&world.near, &world.sun_horizon, &world.surface);
         let rock: Vec<u8> = sf.data.iter().map(|s| s.split().0.rock).collect();
@@ -329,20 +335,21 @@ impl Fx {
         }
     }
 
-    /// Память для следующего участка: до `carry_on` пишет в неё только этот.
+    /// Memory for the next section: until `carry_on` only this one writes into it.
     pub fn share(&self) -> Shared {
         Shared { trail: self.trail.maps.clone(), dust: self.dust_buf.clone(), grain: self.grain_buf.clone(), grids: self.grids.clone(), shade: self.shade.clone() }
     }
-    /// Конвейеры для следующего уровня.
+    /// Pipelines for the next level.
     pub fn kit(&self) -> Arc<Kit> {
         self.kit.clone()
     }
-    /// Эффекты над этим миром: в таком виде их принимает рендер. Свою копию рельефа `Fx` не держит.
+    /// The effects over this world: this is the form the renderer takes them in. `Fx` keeps no copy of the
+    /// terrain.
     pub fn over<'a>(&'a mut self, world: &'a World) -> Over<'a> {
         Over { fx: self, world }
     }
 
-    /// Респаун: стереть след и всё, что летит.
+    /// Respawn: erase the trail and everything in the air.
     pub fn reset(&mut self) {
         self.trail.reset();
         self.spray.reset();
@@ -354,9 +361,9 @@ impl Fx {
         self.old.clear();
     }
 
-    /// Перемотка: `Some` во сколько раз быстрее обычного мир бежит назад, `None` снова вперёд. Снегопад, дым и
-    /// позёмка идут вспять вместе с миром. Брызги вспять не бывают: они быстро оседают, а новых нет. След впереди
-    /// райдера закрывается снегом.
+    /// Rewind: `Some` is how many times faster than usual the world runs backwards, `None` is forwards again.
+    /// Snowfall, smoke and drifting snow go backwards with the world. Spray never does: it settles quickly,
+    /// and there is no new spray. The trail ahead of the rider is covered with snow.
     pub fn rewind(&mut self, back: Option<f32>) {
         if back.is_none() && self.back.is_some() {
             self.wiped = None;
@@ -365,7 +372,7 @@ impl Fx {
         }
         self.back = back;
     }
-    /// Провести старый след заново: точки по порядку, `first` начинает новую линию.
+    /// Draws the old trail again: points in order, `first` starts a new line.
     pub fn retrace(&mut self, s: &FrameState, second: Option<&BoardContact>, first: bool, height: &core3d::grid::Grid<f32>) {
         if first {
             self.trail.pen = Default::default();
@@ -373,8 +380,9 @@ impl Fx {
         self.trail.pen.strokes(s, second, height, &mut self.old);
     }
 
-    /// Продолжить эффекты соседнего участка: след, летящий снег и ветер переходят как есть. Оба мира стоят в одних
-    /// координатах, а карты следа и частицы лежат в мировых, поэтому на границе не видно ничего.
+    /// Continues the effects of the neighbouring section: the trail, flying snow and wind carry over as they
+    /// are. Both worlds stand in the same coordinates, and the trail maps and particles live in world ones,
+    /// so nothing shows at the border.
     pub fn carry_on(&mut self, from: &mut Fx) {
         use std::mem::swap;
         swap(&mut self.trail, &mut from.trail);
@@ -392,28 +400,29 @@ impl Fx {
         self.spray.carry_on(&from.spray);
         self.events.carry_on(&from.events);
     }
-    /// Условия спуска: погода и сияние.
+    /// The conditions of the run: weather and aurora.
     pub fn set_ride(&mut self, r: &Ride) {
         self.ride = *r;
     }
-    /// Предметы уровня: маяки контрольных точек и снежные пушки. Звать после `new` и при смене уровня.
+    /// The level props: checkpoint beacons and snow guns. Call it after `new` and when the level changes.
     pub fn level(&mut self, l: &LevelData) {
         self.events.level(l);
     }
-    /// Скольжение по перилам в этом кадре; `None`, когда райдер не на перилах. Звать перед кадром.
+    /// The slide along a rail in this frame; `None` when the rider is not on a rail. Call it before the
+    /// frame.
     pub fn grind(&mut self, g: Option<Grind>) {
         self.events.grind = g;
     }
-    /// Контакт правой лыжи (левая лежит в `FrameState::contact`); `None` возвращает доску.
+    /// Contact of the right ski (the left one is in `FrameState::contact`); `None` brings back the board.
     pub fn ski(&mut self, right: Option<BoardContact>) {
         self.second = right;
     }
-    /// Вспышка залпа: цвет и яркость, которыми стоит подсветить снег вокруг. Без фейерверка ноль.
+    /// The flash of a salvo: colour and brightness to light the snow around with. Zero without fireworks.
     pub fn flash(&self) -> Vec3 {
         self.events.flash()
     }
 
-    /// Атлас клубов: посмотреть глазами в примере.
+    /// The atlas of puffs: for looking at in the example.
     #[doc(hidden)]
     pub fn atlas(&self) -> [&Texture; 2] {
         [&self.kit.puff[0], &self.kit.puff[1]]
@@ -424,25 +433,26 @@ impl Fx {
     }
 
     fn update_uniforms(&mut self, s: &FrameState, dt: f32) {
-        // Частицы и при перемотке стареют вперёд, только быстрее, а воздух бежит туда же, куда и мир.
+        // During a rewind the particles still age forwards, only faster, while the air runs the same way as
+        // the world.
         let (own, dt) = match self.back {
             Some(k) => (dt * 3.0, -dt * k),
             None => (dt, dt),
         };
         self.age += own;
         self.clock += dt;
-        // Порывы сглаживаем: столб дыма и снегопад не должны дёргаться вместе с ветром.
+        // The gusts are smoothed: the column of smoke and the snowfall must not jerk along with the wind.
         let k = 1.0 - (-dt.abs() / 2.5).exp();
         let wind = self.wind.map_or(s.wind, |w| w.lerp(s.wind, k));
         self.wind = Some(wind);
         let prev = self.drift;
         self.drift += (wind * 0.75 + Vec3::NEG_Y * 0.85) * dt;
         self.ground += wind * 2.2 * dt;
-        // Хребет сухой и ветреный, к деревне снегопад густеет.
+        // The ridge is dry and windy, and towards the village the snowfall thickens.
         let fall = if s.tod < 0.36 { 0.24 + 0.06 * s.tod / 0.36 } else { 0.28 + 0.22 * smooth((s.tod - 0.36) / 0.5) };
         let snowfall = self.ride.now(s.storm).snowfall();
         let ridge = (1.0 - smooth((s.tod - 0.12) / 0.16)) * (wind.length() / 3.5).clamp(0.0, 1.2);
-        // В метель позёмка идёт везде и густеет с порывом.
+        // In a blizzard drifting snow runs everywhere and thickens with a gust.
         let ridge = ridge.max(self.storm.x * (0.45 + 0.75 * self.storm.y));
         let back = s.pose.pos(Bone::Board) - s.velocity.normalize_or_zero() * 4.0;
         let org = (back - Vec3::new(GRID[0] as f32 * 0.5, 6.0, GRID[2] as f32 * 0.5) * GRID_CELL) / GRID_CELL;
@@ -460,22 +470,22 @@ impl Fx {
         let eye = s.camera.eye;
         self.near_smoke.clear();
         self.near_smoke.extend(self.smoke.iter().filter(|p| p.truncate().distance(eye) < 420.0));
-        // Дальние столбы рисуем первыми.
+        // Distant columns are drawn first.
         self.near_smoke.sort_unstable_by(|a, b| b.truncate().distance_squared(eye).total_cmp(&a.truncate().distance_squared(eye)));
         self.near_smoke.truncate(48);
         self.near_fires.clear();
         self.near_fires.extend(self.fires.iter().copied().chain((0..self.events.beacons.len()).map(|i| self.events.fire(i))).filter(|p| p.truncate().distance(eye) < 260.0).take(12));
         self.near_fires.extend(self.torches.iter().filter(|p| p.truncate().distance(eye) < 160.0));
-        // Отрицательный размер: пламени нет, только тёплый свет.
+        // A negative size: there is no flame, only warm light.
         self.near_fires.extend(self.events.glows.iter().flatten().map(|(p, t)| p.extend(-(1.0 - t / 0.9).max(0.0).powi(2))));
     }
 
-    /// Есть ли облако, которому пора отбрасывать тень.
+    /// Whether there is a cloud that should cast a shadow by now.
     fn shaded(&self) -> bool {
         self.parts & 64 != 0 && self.sun && self.dust.live() > 0
     }
 
-    /// Вал лавины в уменьшенную картинку.
+    /// The front of the avalanche into the reduced picture.
     fn roll(&mut self, cb: &CommandBuffer, s: &FrameState, frame: &Frame, frame_buffer: &Buffer) {
         self.avalanche = if self.parts & 128 != 0 { self.events.avalanche(s, frame.fwd.truncate()) } else { None };
         let Some((a, true)) = &mut self.avalanche else { return };
@@ -484,7 +494,7 @@ impl Fx {
         if self.coarse.as_ref().is_none_or(|c| c.color.width() < w || c.color.height() < h) {
             self.coarse = Some(Coarse::new(&self.gpu, w, h));
         }
-        let c = self.coarse.as_ref().expect("картинка");
+        let c = self.coarse.as_ref().expect("picture");
         (a.view.z, a.view.w) = (w as f32 / c.color.width() as f32, h as f32 / c.color.height() as f32);
         let a = *a;
         let rp = MTLRenderPassDescriptor::new();
@@ -495,8 +505,8 @@ impl Fx {
             at.setClearColor(MTLClearColor { red: 0.0, green: 0.0, blue: 0.0, alpha: 0.0 });
             at.setStoreAction(MTLStoreAction::Store);
         }
-        let e = cb.renderCommandEncoderWithDescriptor(&rp).expect("энкодер");
-        e.setLabel(Some(&NSString::from_str("лавина")));
+        let e = cb.renderCommandEncoderWithDescriptor(&rp).expect("encoder");
+        e.setLabel(Some(&NSString::from_str("avalanche")));
         e.setViewport(MTLViewport { originX: 0.0, originY: 0.0, width: w as f64, height: h as f64, znear: 0.0, zfar: 1.0 });
         e.setRenderPipelineState(&self.kit.pipes.cloud);
         unsafe {
@@ -512,7 +522,7 @@ impl Fx {
         e.endEncoding();
     }
 
-    /// Наложить картинку лавины или её пелену на кадр.
+    /// Lays the picture of the avalanche or its veil over the frame.
     fn veil(&self, e: &RenderEncoder, a: AvalancheU) {
         e.setDepthStencilState(Some(&self.kit.pipes.always));
         e.setRenderPipelineState(&self.kit.pipes.draw_over);
@@ -542,7 +552,7 @@ impl Fx {
         }
         let fall = self.u.drift.w / 0.62;
         let storm = self.storm.x;
-        // Метель летит полосами у самой камеры, а дальние хлопья всё равно тонут во мгле.
+        // The blizzard flies in streaks right by the camera, and distant flakes drown in the haze anyway.
         let share = [1.0 + if self.calm { 0.5 } else { 2.2 } * storm, 1.0, 1.0 - 0.35 * storm];
         let streak = if self.calm { 0.4 } else { 3.2 } * storm * (0.5 + 0.5 * self.storm.y);
         for (i, (size, count, sway)) in FLAKES.into_iter().enumerate() {
@@ -561,7 +571,7 @@ impl Fx {
     }
 }
 
-/// `Fx` вместе с миром, над которым они идут.
+/// `Fx` together with the world they run over.
 pub struct Over<'a> {
     fx: &'a mut Fx,
     world: &'a World,
@@ -590,7 +600,7 @@ impl SceneEffects for Over<'_> {
 
 impl Fx {
     fn ground(&self) -> &[Texture; 2] {
-        self.ground_tex.as_ref().expect("рендер отдаёт рельеф до первого кадра")
+        self.ground_tex.as_ref().expect("the renderer provides the terrain before the first frame")
     }
 
     fn compute(&mut self, world: &World, cb: &CommandBuffer, s: &FrameState, frame: &Frame, frame_buffer: &Buffer) {
@@ -598,7 +608,7 @@ impl Fx {
         self.storm = Vec2::new(frame.air.y, frame.air.z);
         self.update_uniforms(s, dt);
         self.sun = frame.sun_color.x > 0.01;
-        let e = cb.computeCommandEncoder().expect("энкодер");
+        let e = cb.computeCommandEncoder().expect("encoder");
         e.setLabel(Some(&NSString::from_str("fx")));
         self.bursts.n = 0;
         self.strokes.clear();
@@ -606,7 +616,8 @@ impl Fx {
         if let Some(k) = self.back {
             self.events.unwind(dt, dt * k);
             self.trail.encode(&self.kit.trail, &e, board, &[]);
-            // Кругами вдоль пройденного за кадр, затем поверх ложится старый след: он уцелеет и под самой доской.
+            // In circles along what was passed in the frame, and then the old trail goes on top: it survives
+            // even under the board itself.
             let from = self.wiped.replace(board).filter(|p| p.distance(board) < 8.0).unwrap_or(board);
             let n = (from.distance(board) / 0.8).ceil().max(1.0) as u32;
             (1..=n).for_each(|i| self.trail.wipe(&self.kit.trail, &e, from.lerp(board, i as f32 / n as f32), WIPE));
@@ -640,7 +651,7 @@ impl Fx {
         }
         for i in 0..self.bursts.n {
             let b = &mut self.bursts.list[i];
-            // Пыль прореживаем осторожнее: клубов мало, и каждый заметен.
+            // The dust is thinned more carefully: there are few puffs, and each is noticeable.
             let q = if b.dust { 0.35 + 0.65 * self.quality } else { self.quality };
             let (pool, buf) = if b.dust { (&mut self.dust, &self.dust_buf) } else { (&mut self.grains, &self.grain_buf) };
             let (first, n) = pool.alloc((b.count * q + self.dice.f()) as u32, self.age, b.e.life.y);
@@ -654,12 +665,12 @@ impl Fx {
         }
         e.endEncoding();
 
-        let b = cb.blitCommandEncoder().expect("энкодер");
+        let b = cb.blitCommandEncoder().expect("encoder");
         b.fillBuffer_range_value(cur, gpu::range(0, cur.length()), 0);
         b.endEncoding();
 
         if self.dust.live() + self.grains.live() > 0 {
-            let e = cb.computeCommandEncoder().expect("энкодер");
+            let e = cb.computeCommandEncoder().expect("encoder");
             unsafe {
                 e.setBuffer_offset_atIndex(Some(frame_buffer), 0, slots::FRAME);
                 e.setBuffer_offset_atIndex(Some(prev), 0, 5);
@@ -748,7 +759,8 @@ impl Fx {
         }
         if self.parts & 4 != 0 && self.dust.live() > 0 {
             e.setRenderPipelineState(&p.draw_dust);
-            // Кольцо упорядочено по времени рождения: этого хватает вместо сортировки, старое ближе к камере, если она едет следом.
+            // The ring is ordered by time of birth: this is enough in place of sorting, as the old ones are
+            // nearer to the camera if it follows behind.
             let (first, step) = if self.back_first { (self.dust.head().wrapping_sub(1), -1) } else { (self.dust.tail(), 1) };
             vbytes(e, 2, &[DrawU { first, step, mask: self.dust.mask(), count: self.dust.live() }]);
             unsafe { e.setVertexBuffer_offset_atIndex(Some(&self.dust_buf), 0, 4) };
@@ -778,14 +790,15 @@ impl Fx {
             vbytes(e, 2, &[u]);
             self.quads(e, (RUSH * (0.4 + 0.6 * self.quality)) as u32);
         }
-        // Пелена лавины ложится поверх всего.
+        // The veil of the avalanche goes on top of everything.
         if let Some((a, _)) = self.avalanche.filter(|(a, _)| a.view.y > 0.004) {
             self.veil(e, AvalancheU { clock: Vec4::new(a.clock.x, a.clock.y, 0.0, a.clock.w), ..a });
         }
     }
 }
 
-/// Предумноженная альфа и для цвета, и для движения: полупрозрачное смешивает вектор с тем, что за ним.
+/// Premultiplied alpha for both colour and motion: something translucent blends its vector with that of what
+/// is behind it.
 fn over_blend(a: &MTLRenderPipelineColorAttachmentDescriptor) {
     a.setBlendingEnabled(true);
     a.setSourceRGBBlendFactor(MTLBlendFactor::One);
@@ -849,13 +862,13 @@ impl Pipes {
             draw_star: draw("star_vs", "grain_fs"),
             draw_shell: draw("shell_vs", "dust_fs"),
             draw_rush: draw("rush_vs", "grain_fs"),
-            depth: gpu.device.newDepthStencilStateWithDescriptor(&ds).expect("глубина"),
-            always: gpu.device.newDepthStencilStateWithDescriptor(&any).expect("глубина"),
+            depth: gpu.device.newDepthStencilStateWithDescriptor(&ds).expect("depth"),
+            always: gpu.device.newDepthStencilStateWithDescriptor(&any).expect("depth"),
         }
     }
 }
 
-/// Клубы, шум и завихрения считаются один раз на GPU: быстрее, чем хранить их файлами.
+/// Puffs, noise and swirls are computed once on the GPU: faster than keeping them in files.
 fn bake(gpu: &Gpu, lib: &gpu::Library) -> ([Texture; 2], Texture, Texture) {
     let rw = MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite;
     let volume = |f, w: usize, d: usize| {
@@ -869,7 +882,7 @@ fn bake(gpu: &Gpu, lib: &gpu::Library) -> ([Texture; 2], Texture, Texture) {
         }
         t.setUsage(rw);
         t.setStorageMode(MTLStorageMode::Private);
-        gpu.device.newTextureWithDescriptor(&t).expect("объёмная текстура")
+        gpu.device.newTextureWithDescriptor(&t).expect("volume texture")
     };
     let density = volume(MTLPixelFormat::R8Unorm, 64, 1024);
     let curl = volume(MTLPixelFormat::RGBA16Float, 32, 32);

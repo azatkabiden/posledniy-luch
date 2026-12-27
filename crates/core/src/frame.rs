@@ -1,16 +1,16 @@
-//! Всё, что рендеру, эффектам и звуку нужно знать о текущем кадре.
+//! Everything the renderer, effects and sound need to know about the current frame.
 use crate::rig::RiderPose;
 use glam::{Mat4, Vec3};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Camera {
     pub eye: Vec3,
-    /// Единичный вектор взгляда.
+    /// Unit view vector.
     pub dir: Vec3,
     pub up: Vec3,
-    /// Вертикальный угол обзора, радианы.
+    /// Vertical field of view, radians.
     pub fov_y: f32,
-    /// Камера прыгнула: сбросить временную историю.
+    /// The camera jumped: reset the temporal history.
     pub cut: bool,
 }
 impl Camera {
@@ -20,29 +20,29 @@ impl Camera {
     }
 }
 
-/// Контакт доски со снегом за кадр: из него получаются след, брызги и звук.
+/// Contact of the board with the snow over a frame: the trail, the spray and the sound come from it.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BoardContact {
     pub grounded: bool,
-    /// Концы рабочего канта в мире (хвост, нос) и та же пара в прошлом кадре.
+    /// The ends of the working edge in the world (tail, nose) and the same pair in the previous frame.
     pub tail: Vec3,
     pub nose: Vec3,
-    /// Угол закантовки, рад: >0 носки, <0 пятки.
+    /// Edge angle, rad: >0 toes, <0 heels.
     pub edge: f32,
-    /// Скорость соскальзывания поперёк доски, м/с (знак: + в сторону носков).
+    /// Speed of skidding across the board, m/s (sign: + towards the toes).
     pub skid: f32,
     pub speed: f32,
-    /// Глубина погружения в снег, м.
+    /// Depth in the snow, m.
     pub depth: f32,
-    /// Прижимная сила / вес (1 = спокойная езда).
+    /// Pressing force / weight (1 = calm riding).
     pub load: f32,
-    /// Импульс приземления в этом кадре, м/с (0, если приземления не было).
+    /// Landing impulse in this frame, m/s (0 if there was no landing).
     pub impact: f32,
-    /// Удар о препятствие в этом кадре, м/с (0, если удара не было).
+    /// Impact with an obstacle in this frame, m/s (0 if there was none).
     pub crash: f32,
     pub groomed: f32,
     pub powder: f32,
-    /// Лёд под доской, 0..1.
+    /// Ice under the board, 0..1.
     pub ice: f32,
 }
 
@@ -50,21 +50,22 @@ pub struct BoardContact {
 pub struct FrameState {
     pub time: f32,
     pub dt: f32,
-    /// Время суток: 0 закат на хребте .. 1 вечер в деревне.
+    /// Time of day: 0 sunset on the ridge .. 1 evening in the village.
     pub tod: f32,
     pub camera: Camera,
     pub pose: RiderPose,
     pub velocity: Vec3,
     pub contact: BoardContact,
-    /// Райдер упал и кувыркается.
+    /// The rider has fallen and is tumbling.
     pub tumbling: bool,
     pub wind: Vec3,
-    /// Сила своей метели уровня, 0..1. Там, где погоду выбирает игрок, ноль.
+    /// Strength of the level's own storm, 0..1. Zero where the player chooses the weather.
     pub storm: f32,
 }
 
-/// Снимок изменчивой части структуры для перемотки: `save` и `load` копируют поля в уже выделенную память.
-/// Разбор структуры полный, поэтому новое поле не забыть: пока оно не попало ни в один список, код не собирается.
+/// A snapshot of the changing part of a structure, for the rewind: `save` and `load` copy the fields into
+/// memory allocated beforehand. The structure is destructured in full, so a new field cannot be forgotten:
+/// until it is in one of the lists, the code does not build.
 #[macro_export]
 macro_rules! moment {
     ($(#[$m:meta])* $name:ident of $own:ident { $($f:ident: $t:ty,)* } but { $($rest:ident,)* }) => {

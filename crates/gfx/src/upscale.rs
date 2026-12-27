@@ -1,11 +1,11 @@
-//! Временной апскейл: MetalFX, а если его нет, собственный вариант в post.metal.
+//! Temporal upscaling: MetalFX or, where it is missing, our own version in post.metal.
 use crate::{pipelines::Pipelines, uniforms::TaaU};
 use glam::{Mat4, Vec2, vec2};
 use gpu::{mtl::*, *};
 
 #[cfg(metal)]
 use crate::metalfx::Scaler;
-/// MetalFX есть только на Mac, в остальных местах работает собственный апскейл.
+/// MetalFX exists only on the Mac; everywhere else our own upscaler runs.
 #[cfg(not(metal))]
 enum Scaler {}
 #[cfg(not(metal))]
@@ -21,7 +21,7 @@ impl Scaler {
 pub struct Upscaler {
     fx: Option<Scaler>,
     exposure: Texture,
-    /// Выход апскейла; у запасного пути два, чтобы читать историю.
+    /// Upscaler output; the fallback has two, so that it can read the history.
     pub out: [Texture; 2],
     pub cur: usize,
 }
@@ -36,11 +36,11 @@ pub struct Input<'a> {
     pub exposure: f32,
     pub frame: f32,
     pub blue: &'a Texture,
-    /// Клип-координаты этого кадра -> прошлого для неподвижного мира.
+    /// This frame's clip coordinates -> the previous frame's, for the static world.
     pub back: Mat4,
 }
 
-/// Раскладка = RayU в post.metal.
+/// Layout = RayU in post.metal.
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct RayU {
@@ -52,7 +52,7 @@ pub struct RayU {
 }
 
 impl Upscaler {
-    /// `max` наибольший размер рендера, `min` наименьший.
+    /// `max` is the largest render size, `min` the smallest.
     pub fn new(gpu: &Gpu, max: (usize, usize), min: (usize, usize), out: (usize, usize), allow_fx: bool) -> Self {
         let fx = if allow_fx { Scaler::new(gpu, max, min, out) } else { None };
         let usage = MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite | MTLTextureUsage::RenderTarget;
@@ -67,7 +67,7 @@ impl Upscaler {
         self.fx.is_some()
     }
 
-    /// Возвращает текстуру полного размера.
+    /// Returns a full-size texture.
     pub fn encode(&mut self, cb: &CommandBuffer, p: &Pipelines, i: &Input) -> &Texture {
         if let Some(fx) = &self.fx {
             write_r16(&self.exposure, i.exposure);

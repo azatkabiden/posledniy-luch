@@ -1,4 +1,4 @@
-//! Скриптовые проезды: дают правдоподобный `FrameState` без физики.
+//! Scripted rides: they give a plausible `FrameState` without physics.
 use core3d::{
     frame::{BoardContact, Camera, FrameState},
     glam::{Mat3, Mat4, Quat, Vec3},
@@ -63,7 +63,7 @@ impl Ride {
             _ => 0.0,
         };
         let sweep = |k: f32, f: f32| k * (t * f + 0.6).cos();
-        // Поворот (1/м) и угол доски к скорости.
+        // The turn (1/m) and the angle of the board to the velocity.
         let (curve, yaw) = match self.name {
             "carve" | "skiturn" => (sweep(0.085, 2.1), sweep(0.10, 2.1)),
             "rush" | "rushair" => (sweep(0.012, 1.4), 0.05),
@@ -114,7 +114,7 @@ impl Ride {
         let g = curve * self.speed * self.speed / 9.81;
         let mut edge = -(g.atan()) * 0.85;
         if self.name == "brake" {
-            // Доска встала поперёк: едем на кант со стороны, противоположной движению.
+            // The board is sideways: it rides on the edge opposite to the motion.
             edge = -0.5 * ss(2.1, 2.4, t) * skid.signum();
         }
         let depth = if groomed > 0.5 { 0.012 } else { 0.11 };
@@ -145,7 +145,7 @@ impl Ride {
         let focus = self.pos;
         let cam = self.cam.map_or(focus, |c| c.lerp(focus, 1.0 - (-dt * 14.0f32).exp()));
         self.cam = Some(cam);
-        // Ракурс референсов: x отражён, потому что там система координат левая.
+        // The viewpoint of the references: x is mirrored because their coordinate system is left-handed.
         let (eye, at, f) = if tod > 0.5 { (Vec3::new(1.05, 2.3, -6.7), Vec3::new(-0.45, 1.12, 0.0), 1.92) } else { (Vec3::new(1.5, 2.25, -6.3), Vec3::new(-0.5, 1.12, 0.0), 2.1f32) };
         let mut eye = cam + eye;
         let floor = w.height(eye.x, eye.z);

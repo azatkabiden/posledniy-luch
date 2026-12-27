@@ -189,13 +189,9 @@ fn every_russian_line_has_its_english() {
     assert!(files.len() > 60, "the sources were not found");
     assert!(lost.is_empty(), "no English half:\n{}", lost.join("\n"));
 }
-/// Service output: tracing faults while a world is built and the cache is written to disk.
+/// The alphabet whose letters are drawn in advance.
 fn tolerated(s: &str) -> bool {
-    // The alphabet whose letters are drawn in advance.
-    if "абвгдеёжзийклмнопрстуфхцчшщъыьэюяАБВГДЕЖЗИКЛМНОПРСТУФХЦЧШЩЭЮЯ01234567".contains(s) {
-        return true;
-    }
-    ["{what}: {:.2} с", "world: кеш не записан", "ВАРИАНТ"].iter().any(|k| s.starts_with(k))
+    "абвгдеёжзийклмнопрстуфхцчшщъыьэюяАБВГДЕЖЗИКЛМНОПРСТУФХЦЧШЩЭЮЯ01234567".contains(s)
 }
 
 /// The width with a margin: the real letters of the interface are narrower on average.

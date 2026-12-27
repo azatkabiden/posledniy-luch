@@ -1,4 +1,5 @@
-//! Опасность на глазах: настоящие уровни, автопилот и камера физики. Медведь и вал обязаны попадать в кадр сами.
+//! Danger in plain view: real levels, the autopilot and the physics camera. The bear and the avalanche have
+//! to get into the frame by themselves.
 use core3d::actors::BearBone;
 use core3d::frame::Camera;
 use core3d::glam::Vec3;
@@ -10,7 +11,7 @@ use std::path::Path;
 fn level(id: LevelId) -> Level {
     world::load_level(&Path::new(env!("CARGO_TARGET_TMPDIR")).join("cache"), id)
 }
-/// Точка в кадре 16:10.
+/// A point in a 16:10 frame.
 fn seen(c: &Camera, p: Vec3) -> bool {
     let (d, right) = (p - c.eye, c.dir.cross(c.up).normalize());
     let (z, k) = (d.dot(c.dir), (c.fov_y * 0.5).tan());
@@ -24,7 +25,7 @@ struct Shot<'a> {
     grounded: bool,
     quest: &'a Quest,
 }
-/// Спуск автопилота целиком; возвращает причины возвратов.
+/// A whole run of the autopilot; returns the reasons for the returns.
 fn descend(l: &Level, cruise: f32, mut see: impl FnMut(&Shot)) -> Vec<Caught> {
     let (w, dt) = (&l.world, 1.0 / 60.0);
     let (mut sim, mut pilot, mut q, mut boom) = (sim::Sim::new(w), sim::Autopilot::new(w), Quest::new(l, Character::Snowboarder), Boom::default());
@@ -48,7 +49,7 @@ fn descend(l: &Level, cruise: f32, mut see: impl FnMut(&Shot)) -> Vec<Caught> {
             }
         }
     }
-    panic!("не доехал");
+    panic!("did not make it");
 }
 
 #[test]
@@ -67,14 +68,14 @@ fn the_bear_runs_in_front_of_the_camera_and_trees_stay_out_of_it() {
                 let f = ((s.camera.eye - root).dot(axis) / axis.length_squared()).clamp(0.0, 1.0);
                 let gap = (s.camera.eye - root - axis * f).length();
                 let crown = if f < 0.1 { 0.3 } else { 0.14 * axis.length() * (1.0 - f).powf(0.76) };
-                assert!(gap > crown, "{cruise}: {:.1} с, камера в кроне: {gap:.2} м от ствола", s.t);
+                assert!(gap > crown, "{cruise}: {:.1} s, the camera is in a crown: {gap:.2} m from the trunk", s.t);
             }
             let Some(b) = &a.bear else { return };
             let on = seen(&s.camera, b.bones[BearBone::Chest as usize].w_axis.truncate());
             if let Some(p) = last.replace(b.pos)
                 && on
             {
-                assert!((b.pos - p).length() < 0.9, "{cruise}: {:.1} с, прыгнул в кадре на {:.1} м", s.t, (b.pos - p).length());
+                assert!((b.pos - p).length() < 0.9, "{cruise}: {:.1} s, jumped {:.1} m within the frame", s.t, (b.pos - p).length());
             }
             if on {
                 run += 1.0 / 60.0;
@@ -89,9 +90,9 @@ fn the_bear_runs_in_front_of_the_camera_and_trees_stay_out_of_it() {
             }
         });
         let good = runs.iter().filter(|r| **r > 1.4).count();
-        println!("{cruise}: впереди райдера {ahead:.1} с, эпизоды {runs:.1?}, у берлоги {first:?}, у кромки {roar:.1} с");
+        println!("{cruise}: ahead of the rider {ahead:.1} s, episodes {runs:.1?}, at the den {first:?}, at the edge {roar:.1} s");
         assert!(back.is_empty(), "{cruise}: {back:?}");
-        assert!(ahead > 12.0 && good >= 4, "{cruise}: {ahead} с, эпизодов {good}");
+        assert!(ahead > 12.0 && good >= 4, "{cruise}: {ahead} s, episodes {good}");
         assert!(first.is_some_and(|t| t > 2.0) && roar > 0.4);
     }
 }
@@ -106,10 +107,10 @@ fn the_avalanche_starts_in_sight_and_overtakes_along_the_edges() {
             let core = a.front + Vec3::Y * a.height * 0.4;
             let from = *born.get_or_insert(s.t);
             if s.t == from {
-                assert!(seen(&s.camera, core), "{cruise}: пласт лопнул вне кадра");
+                assert!(seen(&s.camera, core), "{cruise}: the slab cracked outside the frame");
             }
             if let Some(p) = last.replace(a.front) {
-                assert!((a.front - p).length() < 1.6, "{cruise}: {:.1} с, вал прыгнул на {:.1} м", s.t, (a.front - p).length());
+                assert!((a.front - p).length() < 1.6, "{cruise}: {:.1} s, the front jumped {:.1} m", s.t, (a.front - p).length());
             }
             if s.t < from + 16.0 && seen(&s.camera, core) {
                 down += 1.0 / 60.0;
@@ -121,7 +122,7 @@ fn the_avalanche_starts_in_sight_and_overtakes_along_the_edges() {
                 tall = tall.max(a.height / a.gap);
             }
         });
-        println!("{cruise}: сход в кадре {down:.1} с, вплотную {near:.1} с, взгляд {glances} кадров, рост к отрыву {tall:.2}");
+        println!("{cruise}: coming down in the frame {down:.1} s, right behind {near:.1} s, glance {glances} frames, height to gap {tall:.2}");
         assert!(back.is_empty(), "{cruise}: {back:?}");
         assert!(down > 2.5 && near > 8.0 && glances > 0 && tall > 0.5, "{cruise}");
     }
@@ -133,19 +134,21 @@ fn any_speed_finishes_every_level_uncaught() {
         let l = level(id);
         for cruise in [9.8f32, 13.0, 17.0] {
             let back = descend(&l, cruise, |_| {});
-            println!("{}: {cruise} м/с, возвраты {back:?}", id.title());
-            assert!(!back.iter().any(|c| matches!(c, Caught::Bear | Caught::Avalanche)), "{}: {cruise} м/с, {back:?}", id.title());
+            println!("{}: {cruise} m/s, returns {back:?}", id.title());
+            assert!(!back.iter().any(|c| matches!(c, Caught::Bear | Caught::Avalanche)), "{}: {cruise} m/s, {back:?}", id.title());
         }
     }
 }
 
-/// Лапы бегущего медведя не тонут в мехе: ни в галопе, ни в прыжке, ни на перегибах склона.
+/// The paws of a running bear do not sink into the fur: not in the gallop, not in a leap, not where the slope
+/// breaks.
 #[test]
 fn paws_of_the_running_bear_stay_out_of_the_fur() {
     use core3d::actors::{BEAR_BIND, BEAR_SCALE};
     let l = level(LevelId::BearForest);
     for cruise in [12.0f32, 15.5] {
-        // Доли времени, когда из туши выступают 0, 1, 2, 3 и 4 лапы, и самый долгий срок без каждой из них.
+        // Shares of the time when 0, 1, 2, 3 and 4 paws stick out of the body, and the longest time without
+        // each of them.
         let (mut seen, mut gone, mut worst) = ([0.0f32; 5], [0.0f32; 4], [0.0f32; 4]);
         let mut low = f32::MAX;
         descend(&l, cruise, |s| {
@@ -153,7 +156,8 @@ fn paws_of_the_running_bear_stay_out_of_the_fur() {
             let mut n = 0;
             let chest = b.bones[BearBone::Chest as usize].w_axis.truncate();
             for (i, paw) in [BearBone::PawL, BearBone::PawR, BearBone::FootL, BearBone::FootR].into_iter().enumerate() {
-                // Середина лапы в позе стойки туловища: внутри ли она груди, шеи, живота или крупа вместе с мехом.
+                // The middle of a paw in the stance pose of the torso: whether it is inside the chest, neck,
+                // belly or rump together with the fur.
                 let paw = b.bones[paw as usize].transform_point3(Vec3::new(0.0, -0.01, 0.06) * BEAR_SCALE);
                 let inside = |bone: BearBone, c: [f32; 3], r: [f32; 3]| {
                     let q = (b.bones[bone as usize].inverse().transform_point3(paw) + BEAR_BIND[bone as usize]) / BEAR_SCALE;
@@ -164,7 +168,7 @@ fn paws_of_the_running_bear_stay_out_of_the_fur() {
                     || inside(BearBone::Spine, [0.0, 0.695, -0.17], [0.325, 0.35, 0.44])
                     || inside(BearBone::Hips, [0.0, 0.782, -0.455], [0.305, 0.315, 0.29]);
                 let out = if hidden { 0.0 } else { 1.0 };
-                if hidden && i < 2 && std::env::var_os("PAWS").is_some() { println!("{cruise} {:.2} лапа {i} {} {:?}", s.t, s.quest.mood(), (b.bones[4].inverse().transform_point3(paw))) }
+                if hidden && i < 2 && std::env::var_os("PAWS").is_some() { println!("{cruise} {:.2} paw {i} {} {:?}", s.t, s.quest.mood(), (b.bones[4].inverse().transform_point3(paw))) }
                 n += (out > 0.0) as usize;
                 gone[i] = if out > 0.0 { 0.0 } else { gone[i] + 1.0 / 60.0 };
                 worst[i] = worst[i].max(gone[i]);
@@ -174,7 +178,7 @@ fn paws_of_the_running_bear_stay_out_of_the_fur() {
         });
         let all: f32 = seen.iter().sum();
         let share = (seen[3] + seen[4]) / all;
-        assert!(share > 0.97 && worst.iter().all(|w| *w < 0.25), "{cruise}: видно три лапы и больше {share:.3} времени, прячутся {worst:.2?} с");
-        println!("{cruise}: лап видно {:.2?}, дольше всего прячутся {worst:.2?} с, грудь над снегом {low:.2}", seen.map(|x| x / all));
+        assert!(share > 0.97 && worst.iter().all(|w| *w < 0.25), "{cruise}: three or more paws are visible {share:.3} of the time, hidden for {worst:.2?} s");
+        println!("{cruise}: paws visible {:.2?}, hidden the longest {worst:.2?} s, chest above the snow {low:.2}", seen.map(|x| x / all));
     }
 }

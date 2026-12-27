@@ -1,21 +1,21 @@
 //! Linux.
 use super::Work;
 
-/// Компьютер без батареи всегда от сети.
+/// A computer without a battery is always on mains power.
 pub fn on_mains() -> bool {
     let Ok(all) = std::fs::read_dir("/sys/class/power_supply") else { return true };
     let read = |p: std::path::PathBuf| std::fs::read_to_string(p).unwrap_or_default();
     !all.flatten().any(|d| read(d.path().join("scope")).trim() != "Device" && read(d.path().join("status")).trim() == "Discharging")
 }
-/// Пик и текущая память процесса, МБ.
+/// Peak and current memory of the process, MB.
 pub fn memory_mb() -> (f64, f64) {
     let s = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
     let kb = |k: &str| s.lines().find_map(|l| l.strip_prefix(k)).and_then(|v| v.split_whitespace().next()?.parse::<f64>().ok()).unwrap_or(0.0);
     (kb("VmHWM:") / 1024.0, kb("VmRSS:") / 1024.0)
 }
-/// Процессорное время всех потоков, секунды.
+/// Processor time of all threads, seconds.
 pub fn cpu_seconds() -> f64 {
-    // SAFETY: структура заполняется системой целиком.
+    // SAFETY: the system fills in the whole structure.
     unsafe {
         let mut r: libc::rusage = std::mem::zeroed();
         libc::getrusage(libc::RUSAGE_SELF, &mut r);
@@ -23,11 +23,11 @@ pub fn cpu_seconds() -> f64 {
         s(r.ru_utime) + s(r.ru_stime)
     }
 }
-/// Общего для всех рабочих столов признака нет: размытие и тряску можно выключить в настройках игры.
+/// There is no flag shared by all desktops: blur and shaking can be switched off in the game settings.
 pub fn reduce_motion() -> bool {
     false
 }
-/// Языки человека по порядку. LANGUAGE перечисляет их через двоеточие, остальные называют один.
+/// The user's languages in order. LANGUAGE lists them separated by colons, the others name one.
 pub fn languages() -> Vec<String> {
     let all = ["LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"].map(|k| std::env::var(k).unwrap_or_default());
     all.iter().flat_map(|v| v.split(':')).filter(|v| !v.is_empty()).map(String::from).collect()
@@ -36,9 +36,9 @@ pub fn work() -> Work {
     Work::default()
 }
 pub fn interactive() {}
-/// Сегодняшняя дата по местному времени: год, месяц, день.
+/// Today's date in local time: year, month, day.
 pub fn today() -> (i32, u32, u32) {
-    // SAFETY: обе структуры на стеке, отказ оставляет нули.
+    // SAFETY: both structures are on the stack, a failure leaves zeros.
     let t = unsafe {
         let mut t: libc::tm = std::mem::zeroed();
         libc::localtime_r(&libc::time(std::ptr::null_mut()), &mut t);
@@ -46,9 +46,9 @@ pub fn today() -> (i32, u32, u32) {
     };
     (t.tm_year + 1900, t.tm_mon as u32 + 1, t.tm_mday as u32)
 }
-/// Работа впрок: только в свободное время. В Linux ноль значит «этот поток».
+/// Work done in advance: only in spare time. On Linux zero means "this thread".
 pub fn background() {
-    // SAFETY: вызов без указателей, отказ не страшен.
+    // SAFETY: a call without pointers, a failure does no harm.
     unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, 15) };
 }
 pub fn console() {}

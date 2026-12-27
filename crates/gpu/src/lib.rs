@@ -1,7 +1,7 @@
-//! Тонкий слой видеокарты: устройство, сборка шейдеров, буферы, текстуры, чтение кадра обратно.
+//! A thin GPU layer: device, shader building, buffers, textures, reading a frame back.
 //!
-//! На Mac с Apple Silicon это прямые вызовы Metal (`native`). На Windows, Linux и Mac с Intel те же самые
-//! вызовы исполняет `portable` поверх wgpu, поэтому `gfx`, `fx` и `ui` написаны один раз.
+//! On a Mac with Apple Silicon these are direct Metal calls (`native`). On Windows, Linux and Intel Macs
+//! `portable` runs the very same calls on top of wgpu, so `gfx`, `fx` and `ui` are written once.
 #![cfg_attr(not(metal), allow(unused_unsafe))]
 #[cfg(metal)]
 mod mips;
@@ -18,10 +18,11 @@ pub use native::*;
 pub use portable::*;
 pub use uniforms::*;
 
-/// Сколько кадров может быть в полёте. Динамические буферы держат столько копий.
+/// How many frames may be in flight. Dynamic buffers keep this many copies.
 pub const FRAMES_IN_FLIGHT: usize = 3;
 
-/// Сколько конвейеров собрано за жизнь процесса. После загрузки число расти не должно: сборка на ходу это рывок.
+/// How many pipelines have been built over the life of the process. The number must not grow after loading:
+/// building one on the move is a stutter.
 pub fn pipelines_built() -> u64 {
     BUILT.load(std::sync::atomic::Ordering::Relaxed)
 }
@@ -30,10 +31,10 @@ fn built() {
     BUILT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Общий заголовок всех шейдеров: структуры, шум, небо, дымка, тонмаппинг.
+/// The common header of all shaders: structures, noise, sky, haze, tone mapping.
 pub const COMMON_METAL: &str = include_str!("../shaders/common.metal");
 
-/// Буфер с копией на каждый кадр в полёте.
+/// A buffer with a copy for each frame in flight.
 pub struct Ring {
     pub buffers: [Buffer; FRAMES_IN_FLIGHT],
 }
@@ -48,25 +49,26 @@ impl Ring {
     }
 }
 
-/// Эффекты, которые рендер вызывает внутри кадра. Реализует `fx`, вызывает `gfx`.
+/// Effects that the renderer calls within a frame. Implemented by `fx`, called by `gfx`.
 pub trait SceneEffects {
-    /// Всё живое в уровне. Вызывается перед `compute` каждый кадр.
+    /// Everything alive in the level. Called before `compute` every frame.
     fn actors(&mut self, _: &core3d::actors::Actors) {}
-    /// Огни факелов: место и размер пламени. Вызывается перед `compute` каждый кадр.
+    /// Torch fires: place and flame size. Called before `compute` every frame.
     fn torches(&mut self, _: &[core3d::glam::Vec4]) {}
-    /// Текстуры уровня: высота снега (R32) и тангенс горизонта солнца (R16F). Вызывается перед `compute` каждый кадр.
+    /// Level textures: snow height (R32) and the tangent of the sun horizon (R16F). Called before `compute`
+    /// every frame.
     fn ground(&mut self, _height: &Texture, _horizon: &Texture) {}
-    /// До основного прохода: симуляция частиц, обновление следа. Энкодеры создаёт сам.
+    /// Before the main pass: particle simulation, trail update. Creates its own encoders.
     fn compute(&mut self, cb: &CommandBuffer, state: &core3d::frame::FrameState, frame: &Frame, frame_buffer: &Buffer);
-    /// Внутри основного прохода, после всей непрозрачной геометрии и неба.
-    /// Вложения: `targets::*`; глубина только на чтение, движение пишется нулевым, если не важно.
+    /// Inside the main pass, after all opaque geometry and the sky. Attachments: `targets::*`; depth is
+    /// read-only, motion is written as zero where it does not matter.
     fn draw(&mut self, enc: &RenderEncoder, frame_buffer: &Buffer);
-    /// Карты следа доски: ближняя и дальняя.
+    /// Maps of the board trail: near and far.
     fn trail(&self) -> [&Texture; 2];
 }
 
-/// Размер в метрах, который накрывает карта следа `i` (тороидальная: uv = fract(p.xz / размер)).
-/// Формат RGBA8Unorm: r глубина колеи (255 = 0.35 м), g валик по краям (255 = 0.20 м),
-/// b рыхлость/комки, a свежесть (0 = следа нет). Дальше половины размера от райдера данные недействительны.
+/// Size in metres covered by trail map `i` (toroidal: uv = fract(p.xz / size)). Format RGBA8Unorm: r depth of
+/// the track (255 = 0.35 m), g berm along the edges (255 = 0.20 m), b looseness/clumps, a freshness (0 = no
+/// trail). Farther than half the size from the rider the data is invalid.
 pub const TRAIL_EXTENT: [f32; 2] = [40.96, 327.68];
 pub const TRAIL_SIZE: [usize; 2] = [1024, 2048];

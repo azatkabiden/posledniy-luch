@@ -1,4 +1,4 @@
-//! События уровней для полигона: лавина, сосна, медведь, перила, лыжи, брёвна, огоньки, залпы.
+//! Level events for the test range: avalanche, pine, bear, rails, skis, logs, lights, salvos.
 use crate::ride::Ride;
 use core3d::{
     actors::*,
@@ -21,7 +21,7 @@ pub fn level(w: &World) -> LevelData {
     LevelData { stage: vec![put(StageProp::Beacon, at(-2.4, 471.0)), put(StageProp::Snowgun, at(5.0, 476.0))], ..Default::default() }
 }
 
-/// Подправляет кадр, раздаёт события эффектам и возвращает капсулы, заменяющие модели.
+/// Adjusts the frame, hands the events out to the effects and returns capsules that stand in for the models.
 pub fn direct(name: &str, t: f32, dt: f32, w: &World, s: &mut FrameState, fx: &mut Fx) -> Vec<[Vec4; 3]> {
     let mut a = Actors::default();
     let mut caps = vec![];
@@ -44,7 +44,7 @@ pub fn direct(name: &str, t: f32, dt: f32, w: &World, s: &mut FrameState, fx: &m
                 a.avalanche = Some(Avalanche { front, dir: Vec3::Z, half_width: 42.0, height: 17.0, speed: 20.0, gap, threat: 0.5 });
             }
             match name {
-                // Камера впереди райдера смотрит назад, на вал.
+                // The camera ahead of the rider looks back at the avalanche.
                 "avalanche" | "chase" => s.camera = look(eye(p.x + 2.4, 2.4, p.z + 6.5), p + Vec3::Y * 2.0, 1.05),
                 "wall" => s.camera = look(eye(62.0, 11.0, 228.0), eye(-4.0, 4.0, 196.0), 0.9),
                 _ => {}

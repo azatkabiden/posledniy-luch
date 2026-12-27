@@ -1,17 +1,17 @@
-// Карта следа: мазки доски в тороидальные текстуры.
-// Каналы (см. gpu::TRAIL_EXTENT): r глубина/0.35 м, g валик/0.20 м, b рыхлость, a свежесть.
+// The trail map: strokes of the board into toroidal textures. Channels (see gpu::TRAIL_EXTENT): r depth/0.35
+// m, g berm/0.20 m, b looseness, a freshness.
 
 struct TrailWindow {
-    int2 org;    // нижний угол прямоугольника в мировых клетках
-    int mask;    // размер текстуры - 1
-    float texel; // метров в клетке
+    int2 org;    // lower corner of the rectangle in world cells
+    int mask;    // texture size - 1
+    float texel; // metres per cell
 };
 struct Stroke {
-    float4 foot0, foot1; // подошва: xz хвоста и носа в прошлом и этом кадре
-    float4 edge0, edge1; // линия канта, так же
-    float4 cut;          // полуширина, мягкость стенок, глубина подошвы, глубина канта (м)
-    float4 berm;         // наружу.xz, валик снаружи и изнутри (м)
-    float4 look;         // ширина валика, неровность краёв, рыхлость дна, вид (0 мазок, 1 воронка)
+    float4 foot0, foot1; // base: xz of the tail and the nose in the previous and this frame
+    float4 edge0, edge1; // the line of the edge, in the same way
+    float4 cut;          // half width, softness of the walls, depth of the base, depth of the edge (m)
+    float4 berm;         // outwards.xz, berm on the outside and the inside (m)
+    float4 look;         // width of the berm, unevenness of the edges, looseness of the bottom, kind (0 stroke, 1 crater)
 };
 
 inline float seg_closest(float2 p, float2 a, float2 b, thread float2 &q) {
@@ -20,15 +20,16 @@ inline float seg_closest(float2 p, float2 a, float2 b, thread float2 &q) {
     return distance_squared(p, q);
 }
 inline bool in_tri(float2 p, float2 a, float2 b, float2 c) {
-    // Вырожденный треугольник (след точки, а не отрезка) площади не имеет: иначе он накрыл бы всё.
+    // A degenerate triangle (the track of a point, not of a segment) has no area: otherwise it would cover
+    // everything.
     if (abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)) < 1e-6) return false;
     float x = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
     float y = (c.x - b.x) * (p.y - b.y) - (c.y - b.y) * (p.x - b.x);
     float z = (a.x - c.x) * (p.y - c.y) - (a.y - c.y) * (p.x - c.x);
     return (x >= 0. && y >= 0. && z >= 0.) || (x <= 0. && y <= 0. && z <= 0.);
 }
-// Расстояние до площади, заметённой отрезком (a.xy, a.zw) -> (b.xy, b.zw) за кадр. Внутри 0.
-// Соседние кадры делят общий отрезок, поэтому объединение мазков непрерывно при любом dt.
+// The distance to the area swept by a segment (a.xy, a.zw) -> (b.xy, b.zw) in a frame. 0 inside. Neighbouring
+// frames share a common segment, so the union of the strokes is continuous at any dt.
 inline float swept(float2 p, float4 a, float4 b, thread float2 &q) {
     float2 q1, q2, q3; q = p;
     if (in_tri(p, a.xy, a.zw, b.zw) || in_tri(p, a.xy, b.zw, b.xy)) return 0.;
@@ -49,15 +50,16 @@ kernel void trail_stroke(uint2 gid [[thread_position_in_grid]], constant TrailWi
     uint2 px = uint2(cell & w.mask);
     float2 p = (float2(cell) + .5) * w.texel;
     float hw = s.cut.x, sg = max(s.look.x, w.texel * .6), rough = s.look.y;
-    // Мягкость не меньше полутора клеток: сглаживание мазка. Линия у́же клетки теряет глубину, а не рвётся.
+    // The softness is at least a cell and a half: it smooths the stroke. A line narrower than a cell loses
+    // depth instead of breaking.
     float soft = max(s.cut.y, w.texel * 1.5);
     float n2 = noise2(p * 6.3 + 7.), n1 = .5, n3 = .5;
-    if (w.texel < .08) { n1 = noise2(p * 15.); n3 = noise2(p * 23. + 3.); } // мельче клетки дальней карты шум дал бы рябь
+    if (w.texel < .08) { n1 = noise2(p * 15.); n3 = noise2(p * 23. + 3.); } // finer than a cell of the far map the noise would give ripples
     float jag = rough * ((n2 - .5) * .11 + (n1 - .5) * .06);
 
     float2 q; float d, cov, depth, side = 1., ray = 1.;
     if (s.look.w > .5) {
-        // Воронка приземления: неровный овал с лучами выброса.
+        // A landing crater: an uneven oval with rays of ejected snow.
         float2 v = p - s.foot0.xy; float2 ax = s.foot0.zw - s.foot0.xy; float al = max(length(ax), 1e-3); ax /= al;
         float2 u = float2(dot(v, ax), dot(v, float2(-ax.y, ax.x)));
         u.x = sign(u.x) * max(abs(u.x) - al, 0.);
@@ -78,7 +80,7 @@ kernel void trail_stroke(uint2 gid [[thread_position_in_grid]], constant TrailWi
         float es = w.texel * 1.2;
         depth = max(depth, s.cut.w * (1. - smoothstep(0., es, de)) * min(1., .05 / w.texel + .15));
     }
-    // Валик: гребень сразу за стенкой и комки, скатившиеся дальше.
+    // The berm: a crest right behind the wall and lumps that rolled farther.
     float x = d - hw - soft * .45 - sg * .75;
     float hgt = mix(s.berm.w, s.berm.z, side);
     float lump = .50 + .55 * n1 + .28 * n2 + .22 * n3;
@@ -87,7 +89,7 @@ kernel void trail_stroke(uint2 gid [[thread_position_in_grid]], constant TrailWi
     berm = max(berm, hgt * .55 * crumb) * ray;
 
     float4 c = t.read(px);
-    // В уже прорезанную колею валик не насыпаем: иначе след за хвостом засыпал бы сам себя.
+    // No berm is piled into a track already cut: otherwise the track behind the tail would fill itself in.
     berm = min(berm, hgt * 1.4 * (1. - smoothstep(.02, .30, c.r * .35 / max(s.cut.z, .02))));
     float dith = (hash21(float2(cell)) - .5) / 255.;
     float4 o;

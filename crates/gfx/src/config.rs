@@ -1,35 +1,35 @@
-//! Настройки качества.
+//! Quality settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Quality {
-    /// «Тихо»
+    /// "Quiet"
     Quiet,
-    /// «Баланс»
+    /// "Balanced"
     Balanced,
-    /// «Красиво»
+    /// "Beautiful"
     Beautiful,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct RenderConfig {
-    /// Масштаб рендера относительно вывода (наибольший, если разрешение динамическое).
+    /// Render scale relative to the output (the largest, if the resolution is dynamic).
     pub scale: f32,
-    /// Нижняя граница динамического разрешения.
+    /// Lower bound of the dynamic resolution.
     pub min_scale: f32,
-    /// Целевое время GPU на кадр, мс. 0 = разрешение постоянное.
+    /// Target GPU time per frame, ms. 0 = constant resolution.
     pub target_ms: f32,
-    /// Множитель дальности подробных моделей.
+    /// Distance multiplier for detailed models.
     pub lod: f32,
     pub shadow_size: usize,
-    /// Объёмные лучи: размер сетки (0 = выключены).
+    /// Volumetric rays: grid size (0 = off).
     pub volume: [usize; 3],
-    /// MetalFX вместо собственного временного апскейла. Картинка чуть резче на ходу, но на базовом M5
-    /// при выводе 3024x1964 он стоит 3.3 мс против 0.7 мс, поэтому включён только в «Красиво».
+    /// MetalFX instead of our own temporal upscaler. The picture is slightly sharper in motion, but on a base
+    /// M5 with 3024x1964 output it costs 3.3 ms against 0.7 ms, so it is on only in "Beautiful".
     pub metalfx: bool,
     pub bloom: f32,
     pub grain: f32,
-    /// Дополнительный множитель экспозиции (затемнение, вспышки).
+    /// Extra exposure multiplier (fades, flashes).
     pub exposure: f32,
-    /// Размытие к краям кадра на скорости, 0..1. При «уменьшить движение» 0.
+    /// Blur towards the edges of the frame at speed, 0..1. 0 with "reduce motion".
     pub speed_blur: f32,
 }
 impl RenderConfig {

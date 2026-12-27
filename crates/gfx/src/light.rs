@@ -1,11 +1,12 @@
-//! Каскады тени солнца. Каскад 0 рисуется каждый кадр, 1 и 2 кешируются, пока камера не ушла за запас.
+//! Sun shadow cascades. Cascade 0 is drawn every frame, 1 and 2 are cached until the camera leaves the
+//! margin.
 use glam::{Mat4, Vec3, Vec4};
 
 #[derive(Clone, Copy)]
 pub struct Cascade {
-    /// Мир -> [0,1]² и глубина.
+    /// World -> [0,1]² and depth.
     pub m: Mat4,
-    /// Сторона квадрата и глубина объёма, м.
+    /// Side of the square and depth of the volume, m.
     pub size: f32,
     pub depth: f32,
     center: Vec3,
@@ -14,7 +15,8 @@ pub struct Cascade {
     pub valid: bool,
 }
 
-/// Размер, вынос центра вперёд, глубина, запас до перерисовки, период обновления в кадрах (солнце ползёт).
+/// Size, forward shift of the centre, depth, margin before a redraw, update period in frames (the sun
+/// creeps).
 struct Plan {
     size: f32,
     ahead: f32,
@@ -39,13 +41,13 @@ impl Cascades {
     pub fn invalidate(&mut self) {
         self.c.iter_mut().for_each(|c| c.valid = false);
     }
-    /// Попросить перерисовать каскад `i`, если ему не меньше `age` кадров: в нём что-то сдвинулось.
+    /// Ask for cascade `i` to be redrawn if it is at least `age` frames old: something in it moved.
     pub fn touch(&mut self, i: usize, age: u32) {
         if self.c[i].age >= age {
             self.c[i].valid = false;
         }
     }
-    /// Обновить матрицы. Возвращает, какие каскады надо перерисовать.
+    /// Update the matrices. Returns which cascades have to be redrawn.
     pub fn update(&mut self, eye: Vec3, dir: Vec3, rider: Vec3, sun: Vec3, texels: usize) -> [bool; 3] {
         let flat = Vec3::new(dir.x, 0.0, dir.z).normalize_or(Vec3::Z);
         let mut out = [false; 3];
@@ -57,27 +59,28 @@ impl Cascades {
                 want = eye.lerp(rider, 0.8) + flat * 1.5;
                 want.y = rider.y;
             } else {
-                // Склон уходит вниз: центр объёма следует за ним.
+                // The slope goes down: the centre of the volume follows it.
                 want.y -= 0.22 * p.ahead * flat.z;
             }
             let moved = (want - c.center).length() > p.slack;
-            // Кешированный каскад обновляется и сам: иначе тени отстанут от солнца.
+            // A cached cascade also updates by itself: otherwise the shadows would lag behind the sun.
             let stale = c.age >= p.period && c.sun.distance(sun) > 1e-6;
             if c.valid && !moved && !stale {
                 continue;
             }
-            // Не больше одного кешированного каскада за кадр, если он не сломан: без рывков времени кадра.
+            // At most one cached cascade per frame unless it is broken: no spikes in frame time.
             if i == 2 && c.valid && out[1] && (want - c.center).length() < p.slack * 1.5 {
                 continue;
             }
-            // Базис света с осью вдоль азимута: тексели совпадают с направлением теней.
+            // Light basis with an axis along the azimuth: texels line up with the direction of the shadows.
             let z = -sun;
             let x = z.cross(Vec3::Y).normalize();
             let y = x.cross(z);
             let texel = p.size / texels as f32;
             let snap = |v: f32| (v / texel).round() * texel;
             let (cx, cy, cz) = (snap(want.dot(x)), snap(want.dot(y)), want.dot(z));
-            // Приёмники занимают вторую половину глубины, заслоны перед объёмом прижимаются к ближней плоскости.
+            // Receivers take the second half of the depth; blockers in front of the volume are clamped to the
+            // near plane.
             let z0 = cz - p.depth * 0.5;
             let rows = |a: Vec3, k: f32, b: f32| Vec4::new(a.x * k, a.y * k, a.z * k, b);
             let (kx, kz) = (1.0 / p.size, 1.0 / p.depth);

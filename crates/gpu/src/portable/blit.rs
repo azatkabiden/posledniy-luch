@@ -1,4 +1,4 @@
-//! Мипы: каждый следующий уровень рисуется из предыдущего с линейным фильтром.
+//! Mips: each level is drawn from the previous one with a linear filter.
 use super::TextureObj;
 use std::{collections::HashMap, sync::Mutex};
 
@@ -21,7 +21,7 @@ pub struct Blitter {
 impl Blitter {
     pub fn new(d: &wgpu::Device) -> Self {
         Self {
-            module: d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("мипы"), source: wgpu::ShaderSource::Wgsl(SRC.into()) }),
+            module: d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("mips"), source: wgpu::ShaderSource::Wgsl(SRC.into()) }),
             sampler: d.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() }),
             pipes: Default::default(),
         }
@@ -29,7 +29,7 @@ impl Blitter {
     fn pipe(&self, d: &wgpu::Device, f: wgpu::TextureFormat) -> wgpu::RenderPipeline {
         let make = || {
             d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("мипы"),
+                label: Some("mips"),
                 layout: None,
                 vertex: wgpu::VertexState { module: &self.module, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[] },
                 fragment: Some(wgpu::FragmentState { module: &self.module, entry_point: Some("fs"), compilation_options: Default::default(), targets: &[Some(f.into())] }),
@@ -61,7 +61,7 @@ impl Blitter {
             }
         }
     }
-    /// Перерисовать одну картинку в другую.
+    /// Redraw one picture into another.
     pub fn copy(&self, d: &wgpu::Device, e: &mut wgpu::CommandEncoder, from: &wgpu::TextureView, to: &wgpu::TextureView, f: wgpu::TextureFormat) {
         self.pass(d, e, &self.pipe(d, f), from, to);
     }
