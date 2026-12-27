@@ -1,5 +1,6 @@
-//! План горы: один спуск с вершины в деревню, участки по два километра.
-//! Все места заданы как (номер уровня, метры от его старта, смещение от оси; + это −экранное право).
+//! The plan of the mountain: one descent from the summit to the village, in sections of two
+//! kilometres. All places are given as (level number, metres from its start, offset from the axis; +
+//! is screen −right).
 use crate::curve::{Table, bell, mix, smooth};
 use crate::dims::*;
 use crate::layout::{Kicker, Layout, PISTE_HALF, Street, Trail};
@@ -7,15 +8,17 @@ use crate::relief::vn;
 use core3d::level::{LevelId, RailKind, StageProp};
 use glam::{Vec2, vec2};
 
-/// Участки горы сверху вниз. Это география, а не порядок истории: его задаёт таблица уровней в `core`.
+/// Sections of the mountain from top to bottom. This is geography, not the order of the story: that is
+/// set by the level table in `core`.
 pub const SITES: [LevelId; 5] = [LevelId::Summit, LevelId::BearForest, LevelId::Avalanche, LevelId::Sawmill, LevelId::Village];
-/// Нижний участок с деревней.
+/// The lowest section, with the village.
 pub const LAST: usize = SITES.len() - 1;
-/// Z вершины и длина уровня. Деревня остаётся там же, где в свободном спуске.
+/// Z of the summit and the length of a level. The village stays where it is in Free Ride.
 pub const TOP: f32 = -6400.0;
 pub const LEN: f32 = 2000.0;
 pub const END: f32 = TOP + SITES.len() as f32 * LEN;
-/// Ворота стоят по обе стороны границы: сначала финиш одного уровня, потом старт другого.
+/// Gates stand on both sides of a border: first the finish of one level, then the start of the
+/// next.
 pub const GATE: f32 = 13.0;
 
 pub fn start(k: usize) -> f32 {
@@ -24,23 +27,26 @@ pub fn start(k: usize) -> f32 {
 pub fn number(id: LevelId) -> Option<usize> {
     SITES.iter().position(|l| *l == id)
 }
-/// Прямоугольник сетки уровня, кратен шагу дальней.
+/// The rectangle of a level's grid, a multiple of the far grid's step.
 pub fn window(k: usize) -> (Vec2, Vec2) {
     (vec2(-448.0, start(k) - 160.0), vec2(448.0, start(k) + 2384.0))
 }
 
-/// Форма бугра вдоль пути, `t` метров от кромки (вниз по склону плюс).
+/// The shape of a bump along the path, `t` is metres from the lip (positive downhill).
 #[derive(Clone, Copy, Debug)]
 pub enum Shape {
-    /// Разгон длиной `run`, срез за `face` метров.
+    /// A run-up of length `run`, cut off over `face` metres.
     Kick { run: f32, face: f32 },
-    /// Полка: склон незаметно приподнят и обрывается.
+    /// A ledge: the slope is raised imperceptibly and then breaks off.
     Drop { run: f32, face: f32 },
-    /// Трещина: начинается через `from`, ширина `wide`. Дальняя стенка нигде не круче склона, застрять негде.
+    /// A crevasse: starts after `from`, `wide` across. Its far wall is nowhere steeper than the slope, so
+    /// there is nowhere to get stuck.
     Trench { from: f32, wide: f32 },
-    /// Сугроб за домом: смягчает прыжок с крыши. Он же нижний берег под мостом. Растёт `rise` метров, потом сходит на нет.
+    /// A drift behind a house: softens the jump off the roof. It is also the lower bank under the bridge. It grows over
+    /// `rise` metres, then fades out.
     Drift { rise: f32, run: f32 },
-    /// Терраса под цехом: на `long` метров в обе стороны склон положе на `h`, дальше догоняет своё.
+    /// The terrace under the hall: for `long` metres both ways the slope is gentler by `h`, then it
+    /// catches up.
     Terrace { long: f32 },
 }
 #[derive(Clone, Copy, Debug)]
@@ -49,7 +55,7 @@ pub struct Bump {
     pub off: f32,
     pub h: f32,
     pub half: f32,
-    /// Ширина плавного края сбоку.
+    /// Width of the smooth edge at the side.
     pub fade: f32,
     pub shape: Shape,
 }
@@ -67,7 +73,7 @@ impl Bump {
                 } else {
                     1.0 - smooth(0.0, face, t)
                 };
-                // Ложбинка перед разгоном подсказывает место; у маленьких заездов на перила её нет.
+                // A dip before the run-up hints at the spot; small ramps onto rails do not have it.
                 let dip = if self.h > 0.9 { -0.22 * bell((t + run + 5.0) / 7.0) } else { 0.0 };
                 self.h * up + dip
             }
@@ -77,7 +83,7 @@ impl Bump {
             Shape::Drift { rise, run } => self.h * smooth(-rise, 0.0, t) * (1.0 - smooth(0.0, run, t)),
         }
     }
-    /// Отрезок вдоль пути, где волны профиля молчат.
+    /// The stretch of the path where the profile waves are silent.
     pub fn calm(&self) -> (f32, f32) {
         match self.shape {
             Shape::Kick { run, .. } => (-run - 12.0, if self.h > 0.9 { 34.0 + 14.0 * self.h } else { 4.0 }),
@@ -96,13 +102,13 @@ pub struct RailSpec {
     pub off: f32,
     pub len: f32,
     pub width: f32,
-    /// Высота верха над снегом: на заезде, в середине, на съезде.
+    /// Height of the top above the snow: at the start, in the middle, at the end.
     pub top: [f32; 3],
 }
-/// Навес, на конёк которого есть заезд.
+/// A shed with a ramp onto its ridge.
 #[derive(Clone, Copy, Debug)]
 pub struct Roof {
-    /// Середина дома.
+    /// The middle of the house.
     pub z: f32,
     pub off: f32,
 }
@@ -114,17 +120,18 @@ pub struct Item {
     pub turn: f32,
     pub scale: f32,
 }
-/// Сосна, которая упадёт: стоит у края просеки, верхушка ложится за ось, но у другого края остаётся проезд.
+/// A pine that will fall: it stands at the edge of the clearing, its top lands past the axis, but a passage
+/// remains by the other edge.
 #[derive(Clone, Copy, Debug)]
 pub struct Faller {
     pub z: f32,
     pub side: f32,
     pub off: f32,
     pub tall: f32,
-    /// Насколько падает вниз по склону, тангенс к поперечнику.
+    /// How far downhill it falls, as a tangent to the crosswise direction.
     pub lead: f32,
 }
-/// Скальный остров посреди кулуара.
+/// A rock island in the middle of the couloir.
 #[derive(Clone, Copy, Debug)]
 pub struct Island {
     pub z: f32,
@@ -141,17 +148,18 @@ pub struct Plan {
     pub items: Vec<Item>,
     pub fallers: Vec<Faller>,
     pub islands: Vec<Island>,
-    /// Начало верёвочного моста: место и смещение. Главная линия идёт рядом, по ложбине.
+    /// The start of the rope bridge: place and offset. The main line runs beside it, along the
+    /// hollow.
     pub bridge: (f32, f32),
-    /// Половина просеки без изгибов.
+    /// Half the clearing, without its bends.
     base: Table,
-    /// Ровная полоса у оси, где нет бугров.
+    /// The even strip by the axis with no mounds.
     pub flat: Table,
-    /// Местные расширения: (z, сторона, метры, длина).
+    /// Local widenings: (z, side, metres, length).
     rooms: Vec<(f32, f32, f32, f32)>,
 }
 
-/// Уклон вдоль пути: ключи внутри уровней. Перед трамплинами положе, за ними круче.
+/// Slope along the path: keys inside the levels. Gentler before jumps, steeper after them.
 const SLOPE: [&[(f32, f32)]; SITES.len()] = [
     &[
         (40.0, 0.25), (180.0, 0.31), (310.0, 0.26), (365.0, 0.37), (490.0, 0.32), (608.0, 0.26), (670.0, 0.38), (800.0, 0.33), (910.0, 0.26), (985.0, 0.40), (1120.0, 0.32),
@@ -177,7 +185,7 @@ const SLOPE: [&[(f32, f32)]; SITES.len()] = [
 
 const ROUTE: [&[(f32, f32)]; SITES.len()] = [
     &[(0.0, 0.0), (250.0, -26.0), (520.0, 26.0), (800.0, -28.0), (1060.0, 18.0), (1290.0, -4.0), (1500.0, -2.0), (1640.0, 0.0), (1790.0, 2.0)],
-    // Змейка: трамплины стоят на перегибах, где путь прямой.
+    // The snake: jumps stand at the inflections, where the path is straight.
     &[
         (0.0, 0.0), (120.0, -9.0), (270.0, 18.0), (420.0, -20.0), (580.0, 20.0), (730.0, -20.0), (835.0, 9.0), (940.0, -16.0), (1090.0, 20.0), (1205.0, -14.0), (1320.0, 16.0),
         (1470.0, -20.0), (1560.0, 7.0), (1640.0, -12.0), (1790.0, 16.0), (1900.0, 2.0),
@@ -190,7 +198,7 @@ const ROUTE: [&[(f32, f32)]; SITES.len()] = [
 ];
 
 pub const STREET: Street = Street { lamps: (END - 1590.0, END - 60.0), step: 14.0, side: 12.2, yard: (END - 1620.0, END - 30.0), finish: END, on_at: (0.805, 0.955) };
-/// Фонари истории стоят шире, чем в свободном спуске: перилам нужно место на вельвете.
+/// The story's lamps stand further apart than in Free Ride: rails need room on the corduroy.
 pub const PISTE: f32 = PISTE_HALF + STREET.side - crate::layout::LAMP_SIDE;
 
 impl Plan {
@@ -205,26 +213,26 @@ impl Plan {
         let mut bumps: Vec<Bump> = vec![];
         let kick = |k: usize, d: f32, off: f32, h: f32, half: f32, run: f32| Bump { z: start(k) + d, off, h, half, fade: 5.0, shape: Shape::Kick { run, face: 4.2 + 2.0 * h } };
         let shelf = |k: usize, d: f32, off: f32, h: f32, half: f32| Bump { z: start(k) + d, off, h, half, fade: 9.0, shape: Shape::Drop { run: 62.0, face: 2.6 + 0.6 * h } };
-        // 1. Вершина: каждый следующий больше, в конце главный.
+        // 1. The Summit: each one bigger than the last, the main one at the end.
         bumps.extend([kick(0, 335.0, 0.0, 1.0, 8.0, 14.0), kick(0, 635.0, 0.0, 1.5, 8.0, 15.5), kick(0, 940.0, 0.0, 2.1, 8.0, 17.0), kick(0, 645.0, -30.0, 1.1, 6.0, 14.0), kick(0, 1135.0, 34.0, 1.5, 6.0, 15.0)]);
         bumps.extend([shelf(0, 1290.0, 0.0, 3.2, 26.0), kick(0, 1640.0, 0.0, 3.0, 9.0, 20.0)]);
-        // 2. Медвежий лес.
+        // 2. Bear Woods.
         for (d, h) in [(345.0, 1.4), (655.0, 1.5), (1015.0, 1.7), (1395.0, 1.4), (1715.0, 1.7)] {
             bumps.push(kick(1, d, 0.0, h, 4.5, 11.0 + 3.0 * h));
         }
-        // 3. Лавина: трещины, обрывы.
+        // 3. Avalanche: crevasses, drops.
         for d in [430.0, 930.0, 1432.0] {
             bumps.push(kick(2, d, 0.0, 1.2, 14.0, 14.0));
             bumps.push(Bump { z: start(2) + d, off: 0.0, h: 2.3, half: 22.0, fade: 10.0, shape: Shape::Trench { from: 2.0, wide: 14.0 } });
         }
         bumps.extend([shelf(2, 735.0, 0.0, 2.6, 11.0), shelf(2, 1220.0, 0.0, 3.0, 12.0), shelf(2, 1562.0, 0.0, 2.4, 13.0), kick(2, 1668.0, 0.0, 1.3, 7.0, 14.0)]);
-        // 4. Лесопилка и 5. деревня: трамплины между линиями перил.
+        // 4. The Old Sawmill and 5. the village: jumps between the lines of rails.
         bumps.extend([kick(3, 712.0, 0.0, 1.4, 6.0, 15.0), kick(3, 1190.0, 0.0, 1.5, 6.0, 15.5), kick(3, 1795.0, 0.0, 1.4, 6.0, 15.0)]);
         for (d, h) in [(215.0, 1.2), (590.0, 1.2), (1002.0, 1.2), (1345.0, 1.2), (1665.0, 1.2)] {
             bumps.push(kick(4, d, 0.0, h, 4.0, 14.0));
         }
 
-        // --- перила ---
+        // --- rails ---
         let rail = |k: usize, kind: RailKind, d: f32, off: f32, len: f32| RailSpec {
             kind,
             z: start(k) + d,
@@ -243,13 +251,13 @@ impl Plan {
             },
         };
         let mut rails = vec![
-            // Первое знакомство на вершине: низкий широкий бокс сбоку от трассы.
+            // The first meeting, on the summit: a low wide box beside the course.
             rail(0, Box, 1500.0, 12.0, 10.0), rail(0, Log, 1838.0, -9.0, 12.0),
-            // Ветровал в лесу.
+            // Windfall in the forest.
             rail(1, Log, 505.0, 6.2, 12.0), rail(1, Log, 838.0, -6.2, 14.0), rail(1, Log, 1152.0, 6.2, 12.0), rail(1, Log, 1562.0, -6.2, 13.0), rail(1, Log, 1835.0, 5.6, 14.0),
             rail(2, Log, 1870.0, 7.0, 12.0),
         ];
-        // Лесопилка: левая и правая линии, просвет между перилами 18–24 м. Середина двора всегда свободна.
+        // The sawmill: left and right lines, 18–24 m between rails. The middle of the yard is always free.
         for (kind, d, off, len) in [
             (Box, 165.0, 6.0, 10.0), (Log, 212.0, -7.0, 12.0),
             (Steel, 285.0, 8.0, 14.0), (Steel, 320.0, 8.0, 16.0), (Box, 357.0, 8.0, 12.0), (Log, 300.0, -8.5, 13.0), (Steel, 335.0, -8.5, 18.0),
@@ -267,11 +275,11 @@ impl Plan {
             rails.push(rail(4, kind, d, off, len));
         }
         for r in &rails {
-            // Снежный заезд вровень с верхом перил.
+            // A snow ramp level with the top of the rail.
             bumps.push(Bump { z: r.z - 0.3, off: r.off, h: r.top[0] - 0.04, half: 1.2 + 0.5 * r.width, fade: 1.6, shape: Shape::Kick { run: 7.0, face: 1.5 } });
         }
 
-        // --- крыши: снег подступает к коньку сверху, внизу дом открыт ---
+        // --- roofs: snow comes up to the ridge from above, the house is open at the bottom ---
         let mut roofs = vec![];
         let mut ramps = vec![];
         for (k, d, off) in [(3, 590.0, 14.0), (3, 800.0, -14.0), (3, 925.0, -14.0), (4, 868.0, 18.5), (4, 1420.0, -18.5)] {
@@ -281,11 +289,12 @@ impl Plan {
             bumps.push(Bump { z: z - SHED.z - 0.2, off, h: 1.5, half: 2.6, fade: 3.4, shape: Shape::Kick { run: 19.0, face: 2.0 } });
             bumps.push(Bump { z: z + SHED.z, off, h: 1.9, half: SHED.x + 1.5, fade: 7.0, shape: Shape::Drift { rise: 9.0, run: 34.0 } });
         }
-        // Проездные цеха: снег внутри почти ровный.
+        // Halls to ride through: the snow inside is almost level.
         for (d, off) in HALLS {
             bumps.push(Bump { z: start(3) + d, off, h: 0.0, half: 5.6, fade: 10.0, shape: Shape::Terrace { long: HALL.z } });
         }
-        // Верёвочный мост над ложбиной: настил ровный, поэтому нижний берег насыпан до его высоты. Главная линия идёт рядом по ровному снегу.
+        // The rope bridge over the hollow: its deck is level, so the lower bank is built up to its height. The main
+        // line runs beside it on even snow.
         let bridge = (start(3) + 1335.0, 16.0);
         bumps.push(Bump { z: bridge.0, off: bridge.1, h: 2.1, half: 4.0, fade: 8.5, shape: Shape::Trench { from: 0.4, wide: 2.0 * ROPE_HALF + 1.0 } });
         let bank = bumps.len();
@@ -293,7 +302,7 @@ impl Plan {
 
         let islands = vec![Island { z: start(2) + 605.0, off: 17.0, r: 8.0, long: 42.0 }, Island { z: start(2) + 1105.0, off: -17.5, r: 8.5, long: 44.0 }];
 
-        // Локальные расширения: у брёвен, берлоги, островов, поляны под солнце.
+        // Local widenings: by the logs, the den, the islands, clearings for the sun.
         let mut rooms: Vec<(f32, f32, f32, f32)> = vec![];
         for r in &rails {
             if r.z < start(2) || r.z > start(LAST) - 200.0 {
@@ -303,18 +312,18 @@ impl Plan {
         for (d, side, wide, len) in [(210.0, -1.0, 9.0, 30.0), (298.0, 1.0, 8.0, 20.0), (770.0, 1.0, 9.0, 26.0), (1280.0, -1.0, 9.0, 28.0)] {
             rooms.push((start(1) + d, side, wide, len));
         }
-        // За трамплинами просека раздаётся: из дуги вылетают наискось.
+        // The clearing widens after jumps: riders leave an arc at an angle.
         for d in [345.0, 655.0, 1015.0, 1395.0, 1715.0] {
             rooms.extend([(start(1) + d + 38.0, 1.0, 5.0, 24.0), (start(1) + d + 38.0, -1.0, 5.0, 24.0)]);
         }
         for i in &islands {
             rooms.push((i.z, i.off.signum(), 22.0, 74.0));
         }
-        // Дворы лесопилки шире дороги между ними.
+        // The sawmill's yards are wider than the road between them.
         for (d, side, wide, len) in [(330.0, 1.0, 13.0, 46.0), (500.0, -1.0, 9.0, 40.0), (870.0, 1.0, 12.0, 52.0), (850.0, -1.0, 8.0, 60.0), (1060.0, -1.0, 13.0, 44.0), (1505.0, -1.0, 17.0, 40.0), (1355.0, 1.0, 9.0, 34.0), (1590.0, 1.0, 11.0, 44.0)] {
             rooms.push((start(3) + d, side, wide, len));
         }
-        // Скальные ворота сжимают кулуар с двух сторон.
+        // Rock gates squeeze the couloir from both sides.
         for d in [335.0, 850.0, 1345.0] {
             rooms.extend([(start(2) + d, 1.0, -14.0, 17.0), (start(2) + d, -1.0, -14.0, 17.0)]);
         }
@@ -331,7 +340,7 @@ impl Plan {
             (s(3) + 1800.0, 9.0), (s(4) + 200.0, 9.0), (s(4) + 380.0, 12.0), (END + 2400.0, 12.0),
         ]);
 
-        // --- боковые петли ---
+        // --- side loops ---
         let side = |k: usize, keys: &[(f32, f32)], half: f32| {
             let du = Table::spline(&keys.iter().map(|(d, u)| (s(k) + d, *u)).collect::<Vec<_>>());
             Trail { x: Table::from_fn(du.z0 as i32, du.z1() as i32, |z| route.x.at(z) + du.at(z)), half }
@@ -342,7 +351,7 @@ impl Plan {
         ];
         let stream = Trail { x: Table { z0: 9.0e5, v: vec![0.0; 4] }, half: 0.0 };
 
-        // --- предметы ---
+        // --- props ---
         let mut items = vec![];
         let mut put = |k: usize, kind: StageProp, d: f32, off: f32, turn: f32, scale: f32| items.push(Item { kind, z: start(k) + d, off, turn, scale });
         for k in 0..5 {
@@ -387,12 +396,12 @@ impl Plan {
             }
         }
 
-        // --- профиль ---
+        // --- profile ---
         let mut keys = keys(&SLOPE);
         for k in 1..5 {
             keys.extend([(start(k) - 38.0, 0.13), (start(k) + 28.0, 0.13)]);
         }
-        // За остриём гора обрывается назад так же круто, как вперёд.
+        // Behind the tip the mountain drops back as steeply as it does ahead.
         keys.extend([(TOP - 5200.0, -0.25), (TOP - 1800.0, -0.45), (TOP - 500.0, -0.80), (TOP - 60.0, -1.05), (TOP - 16.0, -0.40), (TOP - 5.0, 0.0), (TOP + 5.0, 0.17)]);
         keys.sort_by(|a, b| a.0.total_cmp(&b.0));
         let slope = Table::ease(&keys);
@@ -422,7 +431,7 @@ impl Plan {
         let foot = h[(END - z0) as usize];
         let profile = Table { z0, v: h.iter().map(|v| (v - foot) as f32 + village).collect() };
 
-        // --- сосны ---
+        // --- pines ---
         let mut plan = Self {
             l: Layout {
                 route,
@@ -448,7 +457,7 @@ impl Plan {
         };
         for (i, d) in [395.0, 455.0, 575.0, 610.0, 735.0, 785.0, 890.0, 945.0, 965.0, 1080.0, 1115.0, 1220.0, 1255.0, 1330.0, 1465.0, 1510.0, 1610.0, 1650.0].into_iter().enumerate() {
             let z = start(1) + d;
-            // Сторона, где нет брёвен-перил и развилок.
+            // The side without log rails and forks.
             let side = match d as i32 {
                 735..=1130 => -1.0,
                 1200..=1690 => 1.0,
@@ -457,14 +466,15 @@ impl Plan {
             };
             let off = plan.half(z, side) + 1.3;
             let lead = 0.22 + 0.10 * (i % 3) as f32;
-            // Верхушка не доходит до другого края на 5.4 м.
+            // The top stops 5.4 m short of the other edge.
             let reach = off + plan.half(z + 5.0, -side) - 5.4;
             let tall = (reach * (1.0f32 + lead * lead).sqrt()).clamp(9.0, 14.5);
             plan.fallers.push(Faller { z, side, off, tall, lead });
         }
-        // Высота заезда зависит от уклона под домом: снег должен кончиться ровно у конька.
+        // The height of the ramp depends on the slope under the house: the snow has to end exactly
+        // at the ridge.
         for (r, i) in plan.roofs.iter().zip(ramps) {
-            // Снег у самой кромки ещё набирает высоту: добавка подобрана по сетке.
+            // The snow right at the lip is still gaining height: the extra is tuned to the grid.
             plan.bumps[i].h = SHED.y - SHED_SUNK + 0.35 - (plan.l.profile.at(plan.bumps[i].z) - plan.l.profile.at(r.z));
         }
         plan.bumps[bank].h = plan.l.profile.at(bridge.0) - plan.l.profile.at(plan.bumps[bank].z);
@@ -473,7 +483,7 @@ impl Plan {
                 plan.bumps[i].h = plan.fall(plan.bumps[i].z) - HALL_SLOPE;
             }
         }
-        // Дома не занимают крыши для катания, перила двора и путь ратрака.
+        // Houses do not take up the roofs you ride, the yard's rails or the snowcat's path.
         let mut keep: Vec<(Vec2, f32)> = plan.roofs.iter().filter(|r| r.z > start(LAST)).flat_map(|r| (-2..5).map(|i| (r.z + i as f32 * 11.0, r.off))).map(|(z, off)| (plan.point(z, off), 5.0)).collect();
         keep.extend(plan.items.iter().filter(|i| i.z > start(LAST)).map(|i| (plan.point(i.z, i.off), 4.0)));
         for (z, _) in CROSSINGS {
@@ -483,7 +493,7 @@ impl Plan {
         plan
     }
 
-    /// Кромки, с которых взлетают: трамплины и обрывы.
+    /// Lips you take off from: jumps and drops.
     pub fn jumps(&self) -> impl Iterator<Item = Kicker> {
         self.bumps
             .iter()
@@ -491,25 +501,25 @@ impl Plan {
             .map(|b| Kicker { axis: 0, z: b.z, offset: b.off, height: b.h, half_width: b.half })
     }
 
-    /// Точка со смещением от оси.
+    /// A point offset from the axis.
     pub fn point(&self, z: f32, off: f32) -> Vec2 {
         let s = self.l.route.x.slope(z);
         vec2(self.l.route.x.at(z), z) + vec2(1.0, -s) * (off / (1.0 + s * s).sqrt())
     }
-    /// Направление трассы.
+    /// Direction of the course.
     pub fn yaw(&self, z: f32) -> f32 {
         self.l.route.x.slope(z).atan()
     }
-    /// Уклон основной линии без бугров, тангенс вдоль пути.
+    /// Slope of the main line without bumps, a tangent along the path.
     pub fn fall(&self, z: f32) -> f32 {
         -self.l.profile.slope(z) / (1.0 + self.l.route.x.slope(z).powi(2)).sqrt()
     }
 
-    /// Половина просеки (в кулуаре половина дна) с одной стороны.
+    /// Half the clearing (in the couloir, half the floor) on one side.
     pub fn half(&self, z: f32, side: f32) -> f32 {
         let base = self.base.at(z);
         let couloir = smooth(start(2) + 80.0, start(2) + 260.0, z) * (1.0 - smooth(start(3) - 330.0, start(3) - 180.0, z));
-        // Два масштаба смешиваются готовыми: переменный шаг шума дал бы гребёнку.
+        // The two scales are mixed after they are computed: a varying noise step would give a comb.
         let wave = |step: f32| vn(vec2(z, side * 77.0), step, 401) - 0.5;
         let mut half = base + mix(3.4 * wave(36.0), 13.0 * wave(74.0) + 6.0 * wave(29.0), couloir);
         for &(at, s, wide, len) in &self.rooms {
@@ -519,7 +529,8 @@ impl Plan {
         }
         half
     }
-    /// Метры до края свободного снега: внутри трассы, петель и коридоров приземления меньше нуля.
+    /// Metres to the edge of the clear snow: below zero inside the course, the loops and the
+    /// landing corridors.
     pub fn corridor(&self, p: Vec2) -> f32 {
         let z = p.y;
         let (d, zc, l2) = self.l.route.project(p.x, z);
@@ -553,9 +564,9 @@ impl Plan {
     }
 }
 
-/// Цеха, через которые едут: место от старта четвёртого уровня и смещение.
+/// Halls you ride through: distance from the start of level four and offset.
 const HALLS: [(f32, f32); 2] = [(868.0, 14.0), (1500.0, -21.0)];
-/// Где начинаются дома последнего уровня.
+/// Where the houses of the last level begin.
 const START_STREET: f32 = END - 1580.0;
-/// Ратрак и сани пересекают улицу: (место от старта пятого уровня, скорость).
+/// The snowcat and the sleigh cross the street: (distance from the start of level five, speed).
 pub const CROSSINGS: [(f32, f32); 3] = [(530.0, 3.2), (1180.0, 5.0), (1585.0, 3.4)];

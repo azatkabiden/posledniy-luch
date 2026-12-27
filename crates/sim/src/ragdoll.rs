@@ -1,5 +1,5 @@
-//! Кувырок: 12 твёрдых тел (у лыжника 13, лыж две) с шарнирами и пределами суставов. Решатель позиционный (XPBD):
-//! один проход на шаг 240 Гц, этого хватает, потому что шаг мал.
+//! The tumble: 12 rigid bodies (13 for the skier, who has two skis) with joints and joint limits. The solver is
+//! position-based (XPBD): one pass per 240 Hz step, which is enough because the step is small.
 use crate::math::*;
 use crate::obstacles::{Hazards, contact};
 use crate::ride::{G, MASS, surface};
@@ -8,10 +8,10 @@ use core3d::glam::{Quat, Vec3};
 use core3d::rig::{BIND, BONES, Bone, PARENT};
 use core3d::scene::World;
 
-/// Самое большее число тел.
+/// The largest number of bodies.
 const N: usize = 13;
 const BOARD: usize = 0;
-/// Правая лыжа; левая лежит на месте доски.
+/// The right ski; the left one lies in place of the board.
 const OTHER: usize = 12;
 const PELVIS: usize = 1;
 const CHEST: usize = 2;
@@ -23,7 +23,7 @@ struct Part {
     bone: Bone,
     com: Vec3,
     mass: f32,
-    /// Главные моменты инерции в осях bind-позы.
+    /// Principal moments of inertia in the axes of the bind pose.
     inertia: Vec3,
 }
 const fn v(x: f32, y: f32, z: f32) -> Vec3 {
@@ -32,7 +32,8 @@ const fn v(x: f32, y: f32, z: f32) -> Vec3 {
 const fn part(bone: Bone, com: Vec3, mass: f32, inertia: Vec3) -> Part {
     Part { bone, com, mass, inertia }
 }
-// Инерция конечностей завышена раза в полтора: рывки мягче, а на глаз движение то же.
+// The inertia of the limbs is exaggerated about one and a half times: the jerks are softer, and to
+// the eye the motion is the same.
 const PARTS: [Part; 12] = [
     part(Bone::Board, v(0.0, 0.05, 0.0), 6.5, v(0.95, 0.95, 0.09)),
     part(Bone::Pelvis, v(0.05, 0.88, 0.0), 14.0, v(0.16, 0.14, 0.14)),
@@ -49,7 +50,7 @@ const PARTS: [Part; 12] = [
 ];
 
 const SKI_INERTIA: Vec3 = v(0.06, 0.62, 0.62);
-/// Лыжник: те же тела, вместо доски левая лыжа, правая последней.
+/// The skier: the same bodies, the left ski instead of the board, the right one last.
 const SKI_PARTS: [Part; N] = {
     let mut t = [const { part(Bone::SkiR, v(-0.05, 0.02, -0.27), 4.6, SKI_INERTIA) }; N];
     let mut i = 1;
@@ -62,9 +63,9 @@ const SKI_PARTS: [Part; N] = {
 };
 
 enum Limit {
-    /// Конус вокруг позы покоя (вектор поворота) с максимальным углом.
+    /// A cone around the rest pose (a rotation vector) with a maximum angle.
     Cone { rest: Vec3, max: f32 },
-    /// Петля: ось в bind-осях, пределы угла и угол покоя.
+    /// A hinge: the axis in bind axes, the angle limits and the rest angle.
     Hinge { axis: Vec3, lo: f32, hi: f32, rest: f32 },
 }
 struct Joint {
@@ -72,7 +73,7 @@ struct Joint {
     b: usize,
     at: Vec3,
     limit: Limit,
-    /// Мышечный тонус: доля возврата к покою за секунду.
+    /// Muscle tone: the share of the return to rest per second.
     tone: f32,
 }
 const fn joint(a: usize, b: usize, at: Vec3, limit: Limit, tone: f32) -> Joint {
@@ -81,7 +82,7 @@ const fn joint(a: usize, b: usize, at: Vec3, limit: Limit, tone: f32) -> Joint {
 const fn at(b: Bone) -> Vec3 {
     BIND[b as usize]
 }
-// Ось колена +Z: положительный угол сгибает голень назад (колено смотрит к носкам, -X).
+// The knee axis is +Z: a positive angle bends the shin back (the knee points to the toes, -X).
 const JOINTS: [Joint; 11] = [
     joint(PELVIS, CHEST, v(0.04, 1.06, 0.0), Limit::Cone { rest: v(0.0, 0.0, 0.45), max: 0.75 }, 5.0),
     joint(CHEST, HEAD, v(0.028, 1.42, 0.0), Limit::Cone { rest: v(0.0, 0.0, 0.25), max: 0.65 }, 6.0),
@@ -95,26 +96,27 @@ const JOINTS: [Joint; 11] = [
     joint(10, 11, at(Bone::ShinB), Limit::Hinge { axis: v(-0.31, -0.21, 0.93), lo: -0.5, hi: 1.75, rest: 0.6 }, 3.0),
     joint(9, BOARD, at(Bone::FootF), Limit::Cone { rest: v(0.0, 0.0, -0.15), max: 0.42 }, 4.0),
 ];
-/// Вторая нога замыкает цепь на доску.
+/// The second leg closes the chain onto the board.
 const LOOP: Joint = joint(11, BOARD, v(0.03, 0.115, -0.27), Limit::Cone { rest: v(0.0, 0.0, -0.15), max: 0.42 }, 4.0);
 
-/// Ботинок лыжника держит крепче мягкого креплениями доски: голень ходит только вперёд и назад.
+/// A ski boot holds harder than a soft one in the bindings of a board: the shin moves only forward
+/// and back.
 const BOOTS: [Joint; 2] = [
     joint(9, BOARD, at(Bone::FootF), Limit::Cone { rest: v(0.0, 0.0, 0.22), max: 0.30 }, 5.0),
     joint(11, OTHER, at(Bone::FootB), Limit::Cone { rest: v(0.0, 0.0, 0.22), max: 0.30 }, 5.0),
 ];
-/// Колени те же, что у сноубордиста.
+/// The knees are the same as the snowboarder's.
 const KNEES: [Joint; 2] = [
     joint(8, 9, at(Bone::ShinF), Limit::Hinge { axis: v(0.31, 0.21, 0.93), lo: -0.5, hi: 1.75, rest: 0.6 }, 3.0),
     joint(10, 11, at(Bone::ShinB), Limit::Hinge { axis: v(-0.31, -0.21, 0.93), lo: -0.5, hi: 1.75, rest: 0.6 }, 3.0),
 ];
-/// Бёдра держат лыжи рядом: иначе ноги разъехались бы в шпагат.
+/// The hips keep the skis together: otherwise the legs would slide into the splits.
 const HIPS: [Joint; 2] = [
     joint(PELVIS, 8, at(Bone::ThighF), Limit::Cone { rest: v(0.0, 0.0, -0.9), max: 0.62 }, 5.0),
     joint(PELVIS, 10, at(Bone::ThighB), Limit::Cone { rest: v(0.0, 0.0, -0.9), max: 0.62 }, 5.0),
 ];
 
-/// Точки касания: тело, точка в bind-позе, радиус.
+/// Contact points: body, point in the bind pose, radius.
 const TOUCH: [(usize, Vec3, f32); 15] = [
     (PELVIS, v(0.05, 0.86, 0.0), 0.16),
     (CHEST, v(0.05, 1.12, 0.0), 0.17),
@@ -147,7 +149,7 @@ const SKI_TOUCH: [(usize, Vec3, f32); 18] = {
     t[17] = (OTHER, v(-0.02, 0.02, -0.27), 0.05);
     t
 };
-/// Насколько близко сходятся лыжи.
+/// How close the skis come together.
 const APART: f32 = 0.12;
 
 #[derive(Clone, Copy)]
@@ -164,15 +166,15 @@ struct Body {
 pub struct Ragdoll {
     parts: &'static [Part],
     b: [Body; N],
-    /// Повороты для показа: удары решателя сглажены, иначе голова и кисти щёлкают.
+    /// Rotations for display: the solver's jolts are smoothed, otherwise the head and hands twitch.
     shown: [Quat; N],
-    /// Кисти и пальцы: расслабляются из позы, в которой застало падение.
+    /// Hands and fingers: they relax from the pose the fall caught them in.
     loose: [Quat; 4],
-    /// Направления коленей: поворачиваются вокруг оси ноги с конечной скоростью.
+    /// Knee directions: they turn around the leg axis at a finite speed.
     knee: [Vec3; 2],
     pub time: f32,
     pub impact: f32,
-    /// Самый сильный удар о препятствие с прошлого чтения, м/с.
+    /// The strongest hit against an obstacle since the last read, m/s.
     pub crash: f32,
 }
 
@@ -189,7 +191,8 @@ impl Body {
 }
 
 impl Ragdoll {
-    /// Старт из текущей позы: скорости тел берутся из двух последних шагов анимации.
+    /// Start from the current pose: the velocities of the bodies are taken from the last two
+    /// animation steps.
     pub fn new(prev: &Skel, now: &Skel, dt: f32, vel: Vec3, hit: Vec3, ski: bool) -> Self {
         let parts: &'static [Part] = if ski { &SKI_PARTS } else { &PARTS };
         let b: [Body; N] = std::array::from_fn(|i| {
@@ -197,7 +200,8 @@ impl Ragdoll {
             let q = now.q(p.bone);
             let (x, x0) = (now.point(p.bone, p.com), prev.point(p.bone, p.com));
             let w = shortest(q * prev.q(p.bone).inverse()).to_scaled_axis() / dt;
-            // Удар приходит снизу и по корпусу, голова и руки продолжают лететь: отсюда вращение.
+            // The hit comes from below and on the torso, the head and arms fly on: hence the
+            // rotation.
             let share = match i {
                 BOARD | OTHER | 9 | 11 => 1.35,
                 PELVIS | 8 | 10 => 1.15,
@@ -255,7 +259,7 @@ impl Ragdoll {
             let depth = r - (p - s).dot(n);
             if depth > 0.0 {
                 let c = p - n * (r - depth * 0.5);
-                // Снег проминается, но глубже ладони уже держит жёстко.
+                // The snow gives way, but deeper than a palm it already holds hard.
                 self.push(i, c, n * (depth * 0.6).max(depth - 0.04));
                 hits[count] = (i, bind - self.parts[i].com, n, depth);
                 count += 1;
@@ -265,7 +269,8 @@ impl Ragdoll {
                     if let Some((n, depth)) = contact(o, p, r) {
                         let into = (drive - self.b[i].v).dot(n);
                         self.crash = self.crash.max(into);
-                        // Гасим встречный ход целиком, а застрявшее внутри выходит не спеша: иначе тело выстреливает.
+                        // The oncoming velocity is damped entirely, while what is stuck inside comes out slowly:
+                        // otherwise the body shoots off.
                         self.push(i, p - n * r, n * depth.min(into.max(0.0) * 1.1 * dt + 0.012));
                     }
                 }
@@ -289,7 +294,8 @@ impl Ragdoll {
         for q in &mut self.loose {
             *q = q.slerp(Quat::IDENTITY, ease(5.0, dt));
         }
-        // Трение о снег в скоростях: рыхлый снег быстро гасит ход, но тело ещё перекатывается.
+        // Friction against snow in velocities: loose snow kills the speed quickly, but the body
+        // still rolls over.
         for &(i, arm, n, depth) in &hits[..count] {
             let b = &self.b[i];
             let r = b.q * arm - n * 0.05;
@@ -301,13 +307,15 @@ impl Ragdoll {
             if sp < 1e-3 {
                 continue;
             }
-            // Вес делится между точками касания; зарывшаяся часть тормозит сильнее.
+            // The weight is shared among the contact points; a part dug into the snow brakes
+            // harder.
             let grip = 0.72 * MASS * G * dt / count as f32 * (0.7 + depth * 20.0).min(1.5);
             self.kick(i, r, -vt / sp, grip, sp * 0.45);
         }
     }
 
-    /// Импульс `j` вдоль `dir` в точке `r` от центра тела, но не больше, чем меняет её скорость на `most`.
+    /// An impulse `j` along `dir` at the point `r` from the body's centre, but no more than changes its
+    /// velocity by `most`.
     fn kick(&mut self, i: usize, r: Vec3, dir: Vec3, j: f32, most: f32) {
         let parts = self.parts;
         let m = self.parts[i].mass;
@@ -319,7 +327,7 @@ impl Ragdoll {
         b.w += b.inv_inertia(&parts[i], r.cross(j));
     }
 
-    /// Сдвинуть точку `at` тела на `d` с учётом массы и инерции.
+    /// Moves the point `at` of a body by `d`, taking mass and inertia into account.
     fn push(&mut self, i: usize, at: Vec3, d: Vec3) {
         let parts = self.parts;
         let l = d.length();
@@ -382,7 +390,7 @@ impl Ragdoll {
         }
         let n = e / l;
         let (ia, ib) = (n.dot(self.b[j.a].inv_inertia(&parts[j.a], n)), n.dot(self.b[j.b].inv_inertia(&parts[j.b], n)));
-        // Предел не жёсткий: выбирается за несколько шагов, поэтому сустав не щёлкает.
+        // The limit is not hard: it is taken up over several steps, so the joint does not snap.
         let r = n * (l * 0.35 / (ia + ib));
         let (ta, tb) = (self.b[j.a].inv_inertia(&parts[j.a], -r), self.b[j.b].inv_inertia(&parts[j.b], r));
         self.b[j.a].turn(ta);
@@ -392,13 +400,13 @@ impl Ragdoll {
     fn ski(&self) -> bool {
         self.parts.len() > OTHER
     }
-    /// Лыжи не проходят друг сквозь друга.
+    /// The skis do not pass through each other.
     fn keep_apart(&mut self) {
         let parts = self.parts;
         let line = |s: &Self, i: usize, z: f32| (s.b[i].point(&parts[i], v(-0.86, 0.0, z)), s.b[i].point(&parts[i], v(0.72, 0.0, z)));
         let ((a, b), (c, d)) = (line(self, BOARD, 0.27), line(self, OTHER, -0.27));
         let (p, q) = nearest(a, b, c, d);
-        // Левая остаётся слева.
+        // The left one stays on the left.
         let left = self.b[PELVIS].q * Vec3::Z;
         let e = p - q;
         let deep = APART - e.dot(left);
@@ -409,7 +417,7 @@ impl Ragdoll {
         }
     }
 
-    /// Поза кувырка в общих параметрах скелета.
+    /// The pose of the tumble in the common parameters of the skeleton.
     pub fn rig(&self) -> Rig {
         let q = |i: usize| self.shown[i];
         let mut local = [Quat::IDENTITY; BONES];
@@ -430,7 +438,7 @@ impl Ragdoll {
             set(b, q);
         }
         if self.ski() {
-            // Доска лыжника это точка между лыжами носом по ним.
+            // The skier's "board" is the point between the skis, its nose along them.
             let ski = |i: usize| (self.b[i].x + q(i) * (at(self.parts[i].bone) - self.parts[i].com), q(i));
             let skis = [ski(BOARD), ski(OTHER)];
             let fwd = norm_or(skis[0].1 * -Vec3::X + skis[1].1 * -Vec3::X, skis[0].1 * -Vec3::X);
@@ -440,7 +448,7 @@ impl Ragdoll {
         Rig { board_p: self.b[BOARD].x - q(BOARD) * self.parts[BOARD].com, board_q: q(BOARD), pelvis: self.b[PELVIS].x + q(PELVIS) * (at(Bone::Pelvis) - self.parts[PELVIS].com), local, knee: self.knee, skis: None }
     }
 
-    /// Куда по физике смотрит колено и ось ноги (бедро -> голеностоп).
+    /// Where the physics points the knee, and the leg axis (hip -> ankle).
     fn bend(&self, (i, thigh, shin, foot): (usize, Bone, Bone, Bone)) -> (Vec3, Vec3) {
         let t = &self.b[i];
         let hip = t.point(&self.parts[i], at(thigh));
@@ -448,7 +456,8 @@ impl Ragdoll {
         let ankle = self.b[on].x + self.shown[on] * (at(foot) - self.parts[on].com);
         let knee = t.point(&self.parts[i], at(shin));
         let axis = norm_or(ankle - hip, -Vec3::Y);
-        // Почти прямая нога теряет плоскость сгиба: подмешиваем направление носков доски.
+        // An almost straight leg loses its bending plane: the direction of the board's toe edge is
+        // mixed in.
         let side = ortho(knee - hip, axis) * (knee - hip).cross(ankle - hip).length().min(0.05) * 20.0;
         (ortho(side + self.b[on].q * -Vec3::X * 0.35, axis), axis)
     }

@@ -14,7 +14,7 @@ use stage::*;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-/// Считает обращения к куче из помеченного участка своего потока.
+/// Counts heap calls from a marked stretch of its own thread.
 struct Watch;
 thread_local! {
     static ON: Cell<bool> = const { Cell::new(false) };
@@ -25,7 +25,7 @@ fn note() {
         HITS.with(|h| h.set(h.get() + 1));
     }
 }
-// SAFETY: всё передаётся системному распределителю без изменений.
+// SAFETY: everything is passed to the system allocator unchanged.
 unsafe impl GlobalAlloc for Watch {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
         note();
@@ -65,7 +65,7 @@ impl Dice {
     }
 }
 
-/// Все актёры сразу, каждый местами с мусором вместо чисел.
+/// All actors at once, each in places with garbage instead of numbers.
 fn mess(d: &mut Dice, i: usize, _: &World) -> Actors {
     let mut a = nobody();
     if i / 400 % 2 == 0 {
@@ -94,7 +94,8 @@ fn mess(d: &mut Dice, i: usize, _: &World) -> Actors {
     a
 }
 
-/// Любой мусор на входе: на выходе конечные числа под потолком, ни одного денормала, ни одного выделения.
+/// Any garbage at the input: finite numbers below the ceiling at the output, not a single denormal, not a
+/// single allocation.
 #[test]
 fn garbage_in_clean_sound_out() {
     let w = world();
@@ -128,23 +129,25 @@ fn garbage_in_clean_sound_out() {
             a.set_character(if d.unit() < 0.5 { Character::Skier } else { Character::Snowboarder });
         }
         if i % 1800 == 0 {
-            // Смена уровня готовит карту леса, это игровой поток под затемнением: ему память можно.
+            // A change of level prepares the forest map; this is the game thread under the fade,
+            // and it may allocate.
             a.set_level(&w, &stage::level([LevelId::BearForest, LevelId::Avalanche, LevelId::Sawmill, LevelId::Village, LevelId::Summit, LevelId::Free][i / 1800 % 6], &[(StageProp::SawmillHall, 30.0, 900.0), (StageProp::Beacon, 3.0, 1500.0), (StageProp::Groomer, 9.0, 2000.0)]));
         }
-        // Первые кадры трекер и движок только разгоняются, но память не нужна и там.
+        // In the first frames the tracker and the engine are only warming up, but they need no
+        // memory there either.
         ON.with(|o| o.set(true));
         a.update(&f, &story, &w);
         a.render(&mut buf);
         ON.with(|o| o.set(false));
         for v in &buf {
-            assert!(v.is_finite() && v.abs() <= 0.9, "кадр {i}: {v}");
-            assert!(!v.is_subnormal(), "денормал на кадре {i}");
+            assert!(v.is_finite() && v.abs() <= 0.9, "frame {i}: {v}");
+            assert!(!v.is_subnormal(), "denormal in frame {i}");
         }
     }
-    assert_eq!(HITS.with(|h| h.get()), 0, "поток звука трогает кучу");
+    assert_eq!(HITS.with(|h| h.get()), 0, "the audio thread touches the heap");
 }
 
-/// Прогон: `f(время)` даёт миг, наружу звук выбранных слоёв.
+/// A run: `f(time)` gives the instant, and out comes the sound of the chosen layers.
 fn play(secs: f32, layers: u32, f: impl Fn(f32) -> Moment) -> Vec<f32> {
     let w = world();
     let mut a = Offline::new(&w, 9);
@@ -165,11 +168,12 @@ fn jolt(x: &[f32]) -> f32 {
     x.windows(5).map(|w| (w[4] - 2.0 * w[2] + w[0]).abs()).fold(0.0, f32::max)
 }
 
-/// Параметры скачут каждые 50 мс, а излом сигнала не больше, чем у самого звонкого ровного состояния.
+/// The parameters jump every 50 ms, and the kink of the signal is no greater than in the most ringing
+/// steady state.
 #[test]
 fn jumps_do_not_click() {
     let loud = Moment { speed: 18.0, edge: 0.7, skid: 6.0, load: 2.0, depth: 0.2, groomed: 0.9, powder: 0.1, ..Default::default() };
-    // Ветер отдельно: он гладкий, и щелчок в нём не спрячется за хрустом.
+    // The wind separately: it is smooth, so a click in it cannot hide behind the crunch.
     for layers in [layer::SNOW | layer::WIND, layer::WIND] {
         let steady = play(6.0, layers, |_| loud);
         let jumpy = play(6.0, layers, |t| match (t * 20.0) as u32 % 4 {
@@ -179,72 +183,74 @@ fn jumps_do_not_click() {
             _ => Moment { groomed: 0.0, powder: 1.0, skid: 0.0, ..loud },
         });
         let (s, j) = (jolt(&steady), jolt(&jumpy));
-        println!("излом ровный {s:.4}, при скачках {j:.4}");
+        println!("steady kink {s:.4}, with jumps {j:.4}");
         assert!(j < s * 1.35);
     }
 }
 
 #[test]
 fn snow_answers_quickly() {
-    // Занос на 2-й секунде, отрыв на 4-й, касание на 5-й.
+    // A skid at second 2, lift-off at 4, touchdown at 5.
     let x = play(6.0, layer::SNOW, |t| Moment { speed: 12.0, skid: if t > 2.0 { 5.0 } else { 0.0 }, air: if (4.0..5.0).contains(&t) { 1.0 } else { 0.0 }, ..Default::default() });
     let (calm, slide) = (loud_db(&x, 1.0, 2.0), loud_db(&x, 2.5, 4.0));
     let early = loud_db(&x, 2.06, 2.16);
     let (air, back) = (loud_db(&x, 4.2, 4.95), loud_db(&x, 5.05, 5.15));
-    println!("спокойно {calm:.1}, занос {slide:.1}, через 60–160 мс {early:.1}, в воздухе {air:.1}, после касания {back:.1} дБ");
+    println!("calm {calm:.1}, skid {slide:.1}, after 60–160 ms {early:.1}, in the air {air:.1}, after touchdown {back:.1} dB");
     assert!(slide > calm + 4.0);
     assert!(early > calm + (slide - calm) * 0.5);
     assert!(air < calm - 40.0);
     assert!(back > slide - 6.0);
 }
 
-/// Скорость, занос и вельвет слышны как разные звуки, а верхняя середина нигде не торчит.
+/// Speed, a skid and corduroy are heard as different sounds, and the upper middle does not stick
+/// out anywhere.
 #[test]
 fn snow_states_differ_and_never_bite() {
     let base = Moment::default();
     let hard = Moment { groomed: 0.95, powder: 0.05, depth: 0.015, ..base };
     let states = [
-        ("медленно", Moment { speed: 4.0, ..base }), ("целина", base), ("дуга", Moment { edge: 0.75, load: 1.8, ..base }), ("занос", Moment { skid: 5.0, edge: 0.4, load: 1.5, ..base }),
-        ("вельвет", hard), ("кант", Moment { speed: 17.0, edge: 0.8, load: 1.8, ..hard }),
+        ("slow", Moment { speed: 4.0, ..base }), ("powder", base), ("arc", Moment { edge: 0.75, load: 1.8, ..base }), ("skid", Moment { skid: 5.0, edge: 0.4, load: 1.5, ..base }),
+        ("corduroy", hard), ("edge", Moment { speed: 17.0, edge: 0.8, load: 1.8, ..hard }),
     ];
     let mut loud = vec![];
     for (name, m) in states {
         let r = report(&play(5.0, layer::SNOW, |_| m));
         let p = |i: usize| 10f64.powf(r.bands[i].1 / 10.0);
         let (body, bite) = (p(3) + p(4) + p(5), p(6) + p(7));
-        println!("{name}: LUFS {:.1}, 2–8 кГц относительно 250–2000 Гц {:.1} дБ", r.lufs, db(bite / body));
-        assert!(db(bite / body) < -6.0, "{name} режет слух");
+        println!("{name}: LUFS {:.1}, 2–8 kHz relative to 250–2000 Hz {:.1} dB", r.lufs, db(bite / body));
+        assert!(db(bite / body) < -6.0, "{name} grates on the ear");
         loud.push(r.lufs);
     }
     assert!(loud[0] < loud[1] && loud[1] < loud[3] && loud[4] < loud[5]);
     assert!(loud.iter().all(|l| (-42.0..-14.0).contains(l)));
 }
 
-/// Лёд шуршит глухо и тепло, гул озера приходит не сразу, а без льда слой молчит до последнего бита.
+/// Ice rustles dull and warm, the hum of the lake does not come at once, and without ice the layer
+/// is silent to the last bit.
 #[test]
 fn ice_is_soft_and_only_on_ice() {
     let base = Moment { groomed: 0.0, powder: 0.0, ice: 1.0, depth: 0.0, ..Default::default() };
-    for (name, m) in [("прямо", base), ("дуга", Moment { edge: 0.6, skid: 1.5, load: 1.5, ..base }), ("занос", Moment { skid: 5.0, edge: 0.4, load: 1.5, ..base }), ("медленно", Moment { speed: 7.0, ..base })] {
+    for (name, m) in [("straight", base), ("arc", Moment { edge: 0.6, skid: 1.5, load: 1.5, ..base }), ("skid", Moment { skid: 5.0, edge: 0.4, load: 1.5, ..base }), ("slow", Moment { speed: 7.0, ..base })] {
         let r = report(&play(10.0, layer::SNOW, |_| m));
         let p = |i: usize| 10f64.powf(r.bands[i].1 / 10.0);
         let (body, bite) = (p(3) + p(4) + p(5), p(6) + p(7));
-        println!("лёд, {name}: LUFS {:.1}, 2–8 кГц относительно 250–2000 Гц {:.1} дБ", r.lufs, db(bite / body));
-        assert!(db(bite / body) < -12.0, "{name}: лёд звенит резко");
+        println!("ice, {name}: LUFS {:.1}, 2–8 kHz relative to 250–2000 Hz {:.1} dB", r.lufs, db(bite / body));
+        assert!(db(bite / body) < -12.0, "{name}: the ice rings harshly");
         assert!((-42.0..-16.0).contains(&r.lufs), "{name}: {:.1}", r.lufs);
     }
     let x = play(4.0, layer::SNOW, |t| if t < 2.0 { Moment::default() } else { base });
     let y = play(4.0, layer::SNOW, |_| Moment::default());
-    assert!(x[..190_000] == y[..190_000], "снег до льда изменился");
+    assert!(x[..190_000] == y[..190_000], "the snow before the ice has changed");
 }
 
-/// Высота ноты по автокорреляции с уточнением параболой.
+/// The pitch of a note by autocorrelation refined with a parabola.
 fn pitch(x: &[f32], near: f64) -> f64 {
     let m = mono(x);
     let m = &m[9600..9600 + 24_000];
     let lag = SR / near;
     let c = |k: usize| m[..m.len() - k].iter().zip(&m[k..]).map(|(a, b)| a * b).sum::<f64>();
-    // Дальний кратный период даёт точность в доли цента.
-    // Окно поиска уже полупериода, иначе поймается соседний кратный.
+    // A distant multiple of the period gives a precision of a fraction of a cent. The search window
+    // is narrower than half a period, otherwise the neighbouring multiple would be caught.
     let n = (4000.0 / lag).floor().min(30.0);
     let (a, b) = ((lag * (n - 0.4)) as usize, (lag * (n + 0.4)) as usize);
     let k = (a..=b).max_by(|p, q| c(*p).total_cmp(&c(*q))).unwrap();
@@ -257,13 +263,13 @@ fn instruments_are_in_tune() {
         for m in notes {
             let hz = 440.0 * 2f64.powf((m as f64 - 69.0) / 12.0);
             let cents = 1200.0 * (pitch(&instrument(inst, m, 0.6, 2.0, 1.0), hz) / hz).log2();
-            println!("{inst:?} {m}: {cents:+.2} цента");
-            assert!(cents.abs() < limit, "{inst:?} {m} фальшивит на {cents:.1} цента");
+            println!("{inst:?} {m}: {cents:+.2} cents");
+            assert!(cents.abs() < limit, "{inst:?} {m} is out of tune by {cents:.1} cents");
         }
     }
 }
 
-/// Двадцать спусков с разными зёрнами: ни одной ноты вне лада, темы сменяются вовремя.
+/// Twenty runs with different seeds: not a single note out of scale, and themes change on time.
 #[test]
 fn music_follows_the_sunset() {
     let w = world();
@@ -281,13 +287,14 @@ fn music_follows_the_sunset() {
         for n in a.notes() {
             seen[n.theme as usize] = seen[n.theme as usize].min(n.time);
             if n.inst.pitched() {
-                assert!(n.chord.scale >> (n.midi % 12) & 1 == 1, "зерно {seed}: {n:?}");
+                assert!(n.chord.scale >> (n.midi % 12) & 1 == 1, "seed {seed}: {n:?}");
             }
         }
-        // Границы тем лежат на tod 0.22, 0.47 и 0.64; ждать смены не дольше двух тактов.
+        // The borders of the themes are at tod 0.22, 0.47 and 0.64; a change may take no longer
+        // than two bars.
         for (th, edge) in [(1, 0.22), (2, 0.47), (3, 0.64)] {
             let due = (0..240).find(|s| tod(*s as f32 * 15.0) >= edge).unwrap() as f64;
-            assert!(seen[th] > due - 1.0 && seen[th] < due + 9.5, "зерно {seed}: тема {th} в {:.1} вместо {due}", seen[th]);
+            assert!(seen[th] > due - 1.0 && seen[th] < due + 9.5, "seed {seed}: theme {th} at {:.1} instead of {due}", seen[th]);
         }
     }
 }
@@ -308,11 +315,11 @@ fn pause_hides_effects_and_softens_music() {
     a.set_paused(true);
     take(&mut a, 1.5);
     let off = report(&take(&mut a, 8.0));
-    println!("езда {:.1} LUFS, пауза {:.1}; 1–4 кГц: {:.0} -> {:.0}", on.lufs, off.lufs, on.bands[5].1, off.bands[5].1);
+    println!("riding {:.1} LUFS, pause {:.1}; 1–4 kHz: {:.0} -> {:.0}", on.lufs, off.lufs, on.bands[5].1, off.bands[5].1);
     assert!(off.lufs < on.lufs - 3.0 && off.bands[5].1 < on.bands[5].1 - 9.0);
 }
 
-/// Удар о ствол слышен сразу, лёгкое касание (и просто потеря скорости) молчит.
+/// A hit against a trunk is heard at once, a light touch (or simply losing speed) is silent.
 #[test]
 fn tree_hit_is_heard() {
     let w = world();
@@ -330,6 +337,6 @@ fn tree_hit_is_heard() {
     };
     let (before, near) = hit(8.0);
     let (_, brush) = hit(0.4);
-    println!("до {before:.0}, у дерева {near:.0}, задел {brush:.0} дБ");
+    println!("before {before:.0}, at the tree {near:.0}, brushed {brush:.0} dB");
     assert!(before < -100.0 && near > -40.0 && brush < -100.0);
 }

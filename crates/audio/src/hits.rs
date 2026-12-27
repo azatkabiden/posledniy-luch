@@ -1,4 +1,4 @@
-//! Разовые звуки: приземление, толчок, дерево, падение, фонарик, меню.
+//! One-off sounds: landing, pop, wood, fall, lantern, menu.
 use crate::dsp::*;
 use crate::kit::{Kit, P};
 use crate::link::{Controls, Cue, Event, UiSound};
@@ -6,20 +6,22 @@ use crate::music::score::Chord;
 
 pub struct Hits {
     kit: Kit,
-    /// Цепочка огоньков поёт фразу: сколько нот уже спето и сколько секунд прошло с последнего огонька.
+    /// A chain of lights sings a phrase: how many notes have been sung and how many seconds since the
+    /// last light.
     streak: (u32, f32),
-    /// Последняя нота фразы и секунды до неё (меньше нуля, если уже прозвучала).
+    /// The last note of the phrase and the seconds until it (below zero if it has already sounded).
     sung: (u8, f32),
     since: f32,
 }
 
-/// Огоньки ближе этого, с, поют одну фразу.
+/// Lights closer together than this, s, sing one phrase.
 const CHAIN: f32 = 3.5;
-/// Фраза огоньков: мотив игры («ля-до-СОЛЬ, фа-ми-до») и ответ, который приходит домой. Ноты подстраиваются под аккорд.
+/// The phrase of the lights: the game's motif ("la-do-SOL, fa-mi-do") and an answer that comes home. The notes adapt to
+/// the chord.
 const PHRASE: [u8; 16] = [69, 72, 79, 77, 76, 72, 74, 79, 81, 79, 77, 74, 76, 72, 67, 69];
 
-/// Нота `k` фразы над аккордом `ch`: ближайшая к задуманной, которая идёт в ту же сторону от `prev`. Опорные ноты
-/// берутся из аккорда, проходящие из его лада; две одинаковые подряд невозможны.
+/// Note `k` of the phrase over chord `ch`: the closest to the intended one that moves the same way from `prev`.
+/// Anchor notes come from the chord, passing ones from its scale; two equal ones in a row are impossible.
 fn sing(k: usize, prev: u8, ch: Chord) -> u8 {
     let want = PHRASE[k % PHRASE.len()] as i32;
     let up = k == 0 || want > PHRASE[(k - 1) % PHRASE.len()] as i32;
@@ -33,7 +35,7 @@ impl Hits {
     pub fn new() -> Self {
         Self { kit: Kit::new(81, 8, 20, 16), streak: (0, 9.0), sung: (0, -9.0), since: 9.0 }
     }
-    /// Деревянная пластинка маримбы: меню говорит в той же тональности, что и музыка.
+    /// A wooden marimba bar: the menu speaks in the same key as the music.
     fn bar(&mut self, wait: f32, midi: f32, amp: f32, t60: f32) {
         let f = midi_hz(midi);
         self.kit.knock(wait, [(f, t60, 1.0), (f * 3.93, t60 * 0.3, 0.16), (f * 0.5, t60 * 0.5, 0.18), (f * 1.004, t60 * 0.7, 0.35)], amp, 0.0, 0.25, true);
@@ -46,7 +48,7 @@ impl Hits {
                 let j = self.kit.vary(0.08);
                 self.kit.thump(0.0, 104.0 * j, 46.0 * j, 0.50 * s, 0.20 + 0.10 * s);
                 self.kit.puff(P { wait: 0.0, hz: 210.0 * j, slide: 0.6, q: 0.7, amp: 0.95 * s, rise: 0.004, fall: 0.22, grit: 0.0, pan: 0.0 });
-                // Выброс снега: чуть позже самого удара, шире и дольше.
+                // A burst of snow: slightly later than the impact itself, wider and longer.
                 let soft = 1.0 - 0.45 * hard;
                 self.kit.puff(P { wait: 0.008, hz: 720.0 * j, slide: 0.55, q: 0.6, amp: 0.62 * s * soft, rise: 0.016, fall: 0.42 + 0.35 * s, grit: 0.55, pan: -0.45 });
                 self.kit.puff(P { wait: 0.014, hz: 860.0 * j, slide: 0.5, q: 0.6, amp: 0.62 * s * soft, rise: 0.020, fall: 0.46 + 0.35 * s, grit: 0.55, pan: 0.45 });
@@ -64,7 +66,7 @@ impl Hits {
                 self.kit.thump(0.0, 128.0 * j, 62.0 * j, 0.30 * s, 0.18);
                 self.kit.knock(0.0, [(171.0 * j, 0.19, 1.0), (334.0 * j, 0.14, 0.62), (587.0 * j, 0.09, 0.36), (962.0 * j, 0.05, 0.15)], 0.36 * s, at, 0.4, false);
                 self.kit.puff(P { wait: 0.0, hz: 330.0, slide: 0.7, q: 0.7, amp: 0.45 * s, rise: 0.004, fall: 0.14, grit: 0.0, pan: at });
-                // С веток осыпается снег.
+                // Snow sifts down from the branches.
                 self.kit.puff(P { wait: 0.05, hz: 1500.0, slide: 0.7, q: 0.6, amp: 0.10 * s, rise: 0.05, fall: 0.5, grit: 0.6, pan: at * 0.7 });
                 self.kit.puff(P { wait: 0.28, hz: 460.0, slide: 0.6, q: 0.6, amp: 0.30 * s, rise: 0.14, fall: 0.8, grit: 0.35, pan: at * 0.5 });
                 self.kit.puff(P { wait: 0.65, hz: 380.0, slide: 0.6, q: 0.6, amp: 0.16 * s, rise: 0.10, fall: 0.6, grit: 0.35, pan: at * -0.3 });
@@ -115,7 +117,8 @@ impl Hits {
                 }
             },
             Event::Rail { on, s, .. } => {
-                // Голос самих перил в `rail`, здесь только доска: мягкий «тук» при касании и ещё тише при сходе.
+                // The voice of the rail itself is in `rail`; here is only the board: a soft "tok" on contact and
+                // an even quieter one on leaving.
                 let (j, a) = (self.kit.vary(0.07), if on { s } else { 0.35 * s });
                 self.kit.knock(0.0, [(146.0 * j, 0.10, 1.0), (238.0 * j, 0.08, 0.8), (391.0 * j, 0.05, 0.40), (610.0 * j, 0.03, 0.12)], 0.17 * a, 0.0, 0.25, false);
                 if on {
@@ -125,18 +128,18 @@ impl Hits {
             }
             Event::Pole { s, pan } => {
                 let j = self.kit.vary(0.10);
-                // Стальной наконечник в корке и сухой щелчок самой палки.
+                // The steel tip in the crust and the dry click of the pole itself.
                 self.kit.puff(P { wait: 0.0, hz: 2100.0 * j, slide: 0.5, q: 0.9, amp: 0.20 * s, rise: 0.002, fall: 0.06, grit: 0.3, pan });
                 self.kit.puff(P { wait: 0.006, hz: 760.0 * j, slide: 0.6, q: 0.8, amp: 0.24 * s, rise: 0.004, fall: 0.10, grit: 0.4, pan });
                 self.kit.knock(0.0, [(520.0 * j, 0.05, 1.0), (1240.0 * j, 0.035, 0.5), (2300.0 * j, 0.02, 0.2), (290.0 * j, 0.05, 0.6)], 0.045 * s, pan, 0.2, false);
             }
-            // Остальное звучит в мире, а не у райдера.
+            // The rest sounds in the world, not at the rider.
             _ => {}
         }
     }
 
-    /// Награды и вехи: несколько нот текущего аккорда. Идут через шину эффектов, поэтому слышны и без музыки.
-    /// `wait` и `sixteenth`: секунды до ближайшей восьмой и шестнадцатой.
+    /// Rewards and milestones: a few notes of the current chord. They go through the effects bus, so they are
+    /// heard even without music. `wait` and `sixteenth`: seconds to the nearest eighth and sixteenth.
     pub fn chime(&mut self, cue: Cue, ch: Chord, wait: f32, sixteenth: f32) {
         let up = |k: usize| ch.v[k % 4] as f32 + 12.0 * (k / 4) as f32;
         match cue {
@@ -146,7 +149,8 @@ impl Hits {
                 }
                 let next = if self.streak.1 < CHAIN { self.streak.0 + 1 } else { 0 };
                 let n = sing(next as usize, if next == 0 { 0 } else { self.sung.0 }, ch);
-                // Огонёк отвечает сразу; ближняя шестнадцатая притягивает его, и фраза ложится в бит.
+                // A light answers at once; the nearest sixteenth pulls it in, and the phrase falls
+                // into the beat.
                 let t = if sixteenth < 0.10 { sixteenth } else { 0.0 };
                 let t = t.max(self.sung.1 + 0.11);
                 (self.streak, self.sung) = ((next, 0.0), (n, t));
@@ -175,15 +179,17 @@ impl Hits {
             Cue::Finish => {}
         }
     }
-    /// Стеклянная пластинка: тот же ряд обертонов, что у шкатулки в музыке, но с деревянным началом.
+    /// A glass bar: the same overtone series as the music box in the music, but with a wooden
+    /// attack.
     fn glass(&mut self, wait: f32, midi: f32, amp: f32, t60: f32, side: f32) {
         let f = midi_hz(midi);
         self.kit.knock(wait, [(f, t60, 1.0), (f * 2.756, t60 * 0.20, 0.045), (f * 1.003, t60 * 1.3, 0.35), (f * 0.5, t60 * 0.3, 0.12)], amp, side, 0.6, false);
     }
 
-    /// `ui` отдельной шиной: меню слышно и на паузе.
+    /// `ui` is a separate bus: the menu is heard even when paused.
     pub fn run(&mut self, c: &Controls, out: [&mut Buf; 2], send: [&mut Buf; 2], ui: &mut Buf) {
-        // Пока райдер кувыркается, вокруг тихо сыплется; сами удары о снег приходят событиями.
+        // While the rider tumbles, snow sifts quietly around; the hits on the snow themselves
+        // arrive as events.
         if c.tumble > 0.5 && self.kit.rng.chance(DT * (1.0 + 0.4 * c.speed.min(12.0))) {
             let s = self.kit.rng.range(0.25, 0.8) * (0.3 + 0.7 * step(0.5, 9.0, c.speed));
             let (at, hz) = (self.kit.rng.range(-0.5, 0.5), self.kit.rng.range(260.0, 620.0));
@@ -201,7 +207,7 @@ mod tests {
     use super::*;
     use crate::music::score::THEMES;
 
-    /// Над любой сменой аккордов цепочка поёт в ладу, без повторов подряд и без резкого верха.
+    /// Over any chord change the chain sings in scale, with no repeats in a row and no harsh top.
     #[test]
     fn lights_sing_a_phrase() {
         for section in THEMES.iter().flat_map(|t| &t.sections) {

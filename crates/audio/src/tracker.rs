@@ -1,4 +1,4 @@
-//! Игровой поток: превращает `FrameState`, `Actors` и `World` в `Controls` и события.
+//! The game thread: turns `FrameState`, `Actors` and `World` into `Controls` and events.
 use crate::cast::{Cast, Head};
 use crate::dsp::{Rng, step};
 use crate::link::*;
@@ -13,7 +13,7 @@ use glam::{Vec2, Vec3};
 const CELL: f32 = 12.0;
 const LIMBS: [Bone; 4] = [Bone::HandF, Bone::HandB, Bone::Chest, Bone::ShinF];
 
-/// Плотность леса и ближайшие деревья по клеткам: в кадре смотрим только девять клеток.
+/// Forest density and the nearest trees by cells: only nine cells are looked at per frame.
 struct Forest {
     origin: Vec2,
     w: usize,
@@ -38,7 +38,8 @@ impl Forest {
         for t in &world.trees {
             start[cell(Vec2::new(t.pos.x, t.pos.z)) + 1] += 1;
         }
-        // Полная плотность: дерево на 200 м², столько их вокруг просеки; дальше лес уже не становится глуше.
+        // Full density: a tree per 200 m², as many as there are around the clearing; beyond that the forest
+        // gets no duller.
         let mut density: Vec<f32> = start[1..].iter().map(|n| *n as f32 * 200.0 / (CELL * CELL)).collect();
         for _ in 0..2 {
             let d = density.clone();
@@ -97,16 +98,16 @@ impl Forest {
 }
 
 struct Kind {
-    /// Точки в мире, из которых слышен этот звук.
+    /// Points in the world this sound is heard from.
     points: Vec<Vec3>,
-    /// На каком расстоянии громкость полная и где звук уже не слышен.
+    /// The distance at which the loudness is full and where the sound is no longer heard.
     near: f32,
     far: f32,
     slots: std::ops::Range<usize>,
 }
 
 pub struct Tracker {
-    /// Что за спуск: погоду и сияние озвучат отсюда.
+    /// What kind of run it is: weather and the aurora will get their sound from here.
     pub ride: Ride,
     forest: Forest,
     kinds: Vec<Kind>,
@@ -127,13 +128,14 @@ pub struct Tracker {
     pub ctl: Controls,
 }
 
-/// Всё, что приходит из игры, проверяется здесь: в поток звука не попадает ни NaN, ни бесконечность.
+/// Everything that comes from the game is checked here: neither NaN nor infinity gets into the audio
+/// thread.
 pub fn ok(x: f32, lo: f32, hi: f32) -> f32 {
     if x.is_finite() { x.clamp(lo, hi) } else { lo.max(0.0).min(hi) }
 }
 
 impl Tracker {
-    /// `level` нет в свободном спуске и до выбора уровня.
+    /// There is no `level` in Free Ride and before a level is chosen.
     pub fn new(world: &World, level: Option<&LevelData>) -> Self {
         let props = |f: &dyn Fn(PropKind) -> bool, up: f32| -> Vec<Vec3> { world.props.iter().filter(|p| f(p.kind)).map(|p| p.pos + Vec3::Y * up).collect() };
         let cabins = props(&|k| matches!(k, PropKind::CabinSmall | PropKind::CabinLarge), 1.5);
@@ -143,11 +145,11 @@ impl Tracker {
         if chapel.is_empty() && !cabins.is_empty() {
             chapel.push(centre + Vec3::new(40.0, 10.0, 60.0));
         }
-        // Голоса слышны в середине улицы и на площади у костра.
+        // Voices are heard in the middle of the street and in the square by the fire.
         let hum = if cabins.is_empty() { vec![] } else { vec![centre, world.finish + Vec3::new(18.0, 2.0, 22.0)] };
         let stage = |kind: StageProp, up: f32| -> Vec<Vec3> { level.map_or(vec![], |l| l.stage.iter().filter(|s| s.kind == kind).map(|s| s.pos + Vec3::Y * up).collect()) };
         let mut fires = props(&|k| k == PropKind::FirePit, 0.4);
-        // Маяк контрольной точки это тоже костёр.
+        // The beacon of a checkpoint is a fire too.
         fires.extend(stage(StageProp::Beacon, 1.2));
         let k = |points, near, far, slots| Kind { points, near, far, slots };
         let kinds = vec![
@@ -184,7 +186,8 @@ impl Tracker {
         }
     }
 
-    /// Продолжить с того же места в соседнем мире: полёт, ход и последние касания остаются, меняется только, что вокруг.
+    /// Continues from the same place in the neighbouring world: the flight, the motion and the last contacts stay, and
+    /// only the surroundings change.
     pub fn carry_on(&mut self, from: &Tracker) {
         self.ride = from.ride;
         self.cast.skier = from.cast.skier;
@@ -196,7 +199,7 @@ impl Tracker {
 
     pub fn update(&mut self, fs: &FrameState, actors: &Actors, world: &World, mut emit: impl FnMut(Event)) {
         if !(fs.dt > 0.0) || !fs.dt.is_finite() {
-            return; // время стоит: держим прошлое состояние
+            return; // time stands still: keep the past state
         }
         let dt = fs.dt.clamp(1e-3, 0.1);
         let cam = &fs.camera;
@@ -224,27 +227,29 @@ impl Tracker {
         c.ground = if k.grounded { 1.0 } else { 0.0 };
         c.tumble = if fs.tumbling { 1.0 } else { 0.0 };
         c.height = if k.grounded { 0.0 } else { ok(pelvis.y - 0.9 - world.height(pelvis.x, pelvis.z), 0.0, 60.0) };
-        // Наклон камеры = наклон головы: на него поворачивается и кант, и ветер в ушах.
+        // Camera tilt = head tilt: it turns both the edge and the wind in the ears.
         let roll = ok(right.y, -1.0, 1.0);
         c.lean = ok(-roll * 2.5, -1.0, 1.0);
-        // Метель гудит отдельно и низко, поэтому её ветер не разгоняет свист встречного потока.
+        // A snowstorm hums separately and low, so its wind does not drive up the whistle of the
+        // oncoming air.
         let storm = self.ride.now(fs.storm).amount(Weather::Storm);
         c.storm = if storm > 0.0 { storm * (0.35 + 0.65 * core3d::atmosphere::gust(fs.time, false)) } else { 0.0 };
         let wind = if storm > 0.0 { fs.wind.clamp_length_max(5.0) } else { fs.wind };
         let flow = wind - fs.velocity;
         c.air = ok(flow.length(), 0.0, 60.0);
         let from = -flow.normalize_or(Vec3::ZERO);
-        // В тихом воздухе у ветра нет стороны, иначе на стоянке он висел бы в одном ухе.
+        // In still air the wind has no side, otherwise it would hang in one ear when standing.
         c.air_side = ok((from.dot(right) * 1.4 - roll * 1.2) * step(0.5, 9.0, c.air).max(0.15), -1.0, 1.0);
 
-        // Лес: плотность и шелест проносящихся рядом крон.
+        // The forest: density and the rustle of crowns rushing past.
         let here = Vec2::new(pelvis.x, pelvis.z);
         c.forest = self.forest.density(here);
         let (mut l, mut r) = (0.0f32, 0.0f32);
         let right2 = Vec2::new(right.x, right.z).normalize_or(Vec2::NEG_X);
         self.forest.around(here, |t| {
             let d = t - here;
-            // Просека широкая: крона в восьми метрах должна прошелестеть, в пятнадцати уже нет.
+            // The clearing is wide: a crown eight metres away should rustle, one at fifteen should
+            // not.
             let g = 1.0 / (1.0 + (d.length() / 7.0).powi(4));
             let side = d.dot(right2) / d.length().max(0.5);
             l += g * (0.5 - 0.5 * side);
@@ -255,7 +260,8 @@ impl Tracker {
         let (vc, vr) = self.village;
         c.village = if self.kinds[1].points.is_empty() { step(0.62, 0.8, c.tod) } else { 1.0 - step(vr * 0.9, vr * 1.8 + 120.0, eye.distance(vc)) };
 
-        // Источники: каждому слоту ближайшая точка; сосед перехватывает слот только с запасом, чтобы звук не метался.
+        // Sources: the nearest point for every slot; a neighbour takes a slot over only with a margin, so that the
+        // sound does not dart about.
         for kind in &self.kinds {
             let mut taken = usize::MAX;
             for slot in kind.slots.clone() {
@@ -276,7 +282,7 @@ impl Tracker {
             }
         }
 
-        // Шорох куртки: насколько быстро руки и корпус движутся относительно таза.
+        // The rustle of the jacket: how fast the arms and torso move relative to the pelvis.
         let mut limbs = 0.0;
         for (b, p) in LIMBS.iter().zip(&mut self.prev_limbs) {
             let q = fs.pose.pos(*b) - pelvis;
@@ -286,15 +292,15 @@ impl Tracker {
         let body = if fresh { 0.0 } else { ok(limbs / 9.0, 0.0, 1.0) };
         c.body += (body - c.body) * (dt / 0.05).min(1.0);
 
-        // Фонарик звякает от рывков.
-        // После переноса маятник ещё успокаивается: это не рывок.
+        // The lantern jingles from jerks. After a teleport the pendulum is still settling: that is
+        // not a jerk.
         self.since_tinkle = if fresh { 0.0 } else { self.since_tinkle + dt };
         let q = fs.pose.bones[Bone::Pack as usize].inverse().transform_point3(fs.pose.bones[Bone::Lantern as usize].transform_point3(Vec3::NEG_Y * 0.25));
         let q = if q.is_finite() { q } else { Vec3::ZERO };
         let v = ((q - self.prev_lantern.0) / dt).clamp_length_max(20.0);
         let jerk = ok((v - self.prev_lantern.1).length(), 0.0, 20.0);
         self.prev_lantern = (q, if fresh { Vec3::ZERO } else { self.prev_lantern.1 + (v - self.prev_lantern.1) * (dt / 0.04).min(1.0) });
-        // Спокойная езда качает его на 0.1–0.3 м/с, рывок и приземление на 1–5.
+        // Calm riding swings it at 0.1–0.3 m/s, a jerk or a landing at 1–5.
         if !fresh && jerk > 0.55 && self.since_tinkle > self.tinkle_gap {
             self.since_tinkle = 0.0;
             self.tinkle_gap = self.rng.range(0.7, 2.6);
@@ -306,7 +312,7 @@ impl Tracker {
             let impact = ok(k.impact, 0.0, 25.0);
             if impact > 0.8 && self.since_hit > 0.11 {
                 self.since_hit = 0.0;
-                // Посадка с трамплина приходит с 6–7 м/с, со скалы с 10 и больше.
+                // A landing from a jump arrives at 6–7 m/s, from a cliff at 10 and more.
                 emit(if fs.tumbling { Event::Bump { s: (impact / 8.0).min(1.0) } } else { Event::Land { s: (impact / 11.0).min(1.0).powf(0.9), hard: c.groomed * (1.0 - 0.7 * c.powder) } });
             }
             let crash = ok(k.crash, 0.0, 30.0);
@@ -317,7 +323,7 @@ impl Tracker {
                 let (wood, pan) = touched(world, pelvis, right).unwrap_or((true, 0.0));
                 emit(if wood { Event::Wood { s, pan } } else { Event::Land { s, hard: 0.8 } });
             }
-            // Толчок слышен, только когда доска правда ушла вверх, а не на каждой кочке.
+            // A pop is heard only when the board has really gone up, not on every bump.
             let lift = fs.velocity.dot(world.normal(pelvis.x, pelvis.z));
             if self.grounded && !k.grounded && self.cast.rail.is_none() && lift.is_finite() && lift > 1.0 && self.airtime == 0.0 {
                 emit(Event::Jump { s: (lift / 6.0).min(1.0) });
@@ -335,7 +341,7 @@ impl Tracker {
     }
 }
 
-/// Обо что ударились: (дерево ли, сторона).
+/// What was hit: (whether it is a tree, the side).
 fn touched(world: &World, p: Vec3, right: Vec3) -> Option<(bool, f32)> {
     let mut best: Option<(f32, bool, Vec3)> = None;
     for c in &world.colliders {

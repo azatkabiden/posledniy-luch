@@ -1,4 +1,4 @@
-//! Общая реверберация: сеть задержек с обратной связью и характером места.
+//! The shared reverb: a feedback delay network with the character of a place.
 use crate::dsp::*;
 
 const N: usize = 8;
@@ -50,7 +50,7 @@ impl Fdn {
         s.set(1.5, 3000.0);
         s
     }
-    /// Время спада и частота, выше которой хвост гаснет быстрее.
+    /// The decay time and the frequency above which the tail dies out faster.
     pub fn set(&mut self, t60: f32, cut: f32) {
         if (t60 - self.t60).abs() < 0.004 && (cut - self.cut).abs() < 8.0 {
             return;
@@ -61,9 +61,9 @@ impl Fdn {
             self.damp[i].set(cut);
         }
     }
-    /// Добавляет в `out` влажный сигнал.
+    /// Adds the wet signal to `out`.
     pub fn run(&mut self, inp: [&Buf; 2], out: [&mut Buf; 2], wet: Ramp) {
-        // Две линии чуть плавают: хвост не звенит металлом на одних и тех же частотах.
+        // Two lines drift slightly: the tail does not ring like metal at the same frequencies.
         self.lfo = (self.lfo + 0.31 * DT).fract();
         let next = [9.0 + 7.0 * sin_turn(self.lfo), 9.0 + 7.0 * sin_turn(self.lfo * 2.0 + 0.3)];
         let wob = [Ramp::line(self.wob[0], next[0]), Ramp::line(self.wob[1], next[1])];
@@ -98,7 +98,8 @@ impl Fdn {
     }
 }
 
-/// Место на горе: простор с эхом от дальнего склона, глухой лес, деревенская улица.
+/// A place on the mountain: open space with an echo from the far slope, a dull forest, a village
+/// street.
 pub struct Room {
     fdn: Fdn,
     echo: Delay,

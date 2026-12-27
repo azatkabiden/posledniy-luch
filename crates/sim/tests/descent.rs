@@ -1,4 +1,4 @@
-//! Весь спуск по настоящему склону под автопилотом.
+//! The whole run down the real slope on the autopilot.
 mod common;
 use common::cache;
 use core3d::rig::Bone;
@@ -25,7 +25,7 @@ fn autopilot_rides_the_whole_mountain() {
             falls += (f.tumbling && !down) as u32;
             down = f.tumbling;
             cuts += f.camera.cut as u32;
-            assert!(f.tod >= tod && f.tod - tod < 0.002, "время суток прыгнуло");
+            assert!(f.tod >= tod && f.tod - tod < 0.002, "the time of day jumped");
             tod = f.tod;
             let c = &f.camera;
             let rate = c.dir.angle_between(last.0) / dt;
@@ -43,7 +43,7 @@ fn autopilot_rides_the_whole_mountain() {
             side = side.max(x.abs());
             high = high.max(y.abs());
             spike = spike.max(q.length());
-            // Ствол или стена между камерой и райдером.
+            // A trunk or a wall between the camera and the rider.
             hidden += w.trees.iter().any(|b| {
                 let d = b.pos - c.eye;
                 let a = d.dot(c.dir);
@@ -53,7 +53,7 @@ fn autopilot_rides_the_whole_mountain() {
             assert!(b.y - w.height(b.x, b.z) > -0.07);
         }
         println!(
-            "круиз {cruise}: {t:.0} с, падений {falls}, возвратов {cuts}; камера: поворот до {turn:.2} рад/с, рывок {jerk:.0} рад/с², крен {:.1}°, райдер в кадре |x|<{side:.2} |y|<{high:.2}, до {spike:.1} м, заслонён {hidden} кадров",
+            "cruise {cruise}: {t:.0} s, falls {falls}, returns {cuts}; camera: turn up to {turn:.2} rad/s, jerk {jerk:.0} rad/s², roll {:.1}°, rider in the frame |x|<{side:.2} |y|<{high:.2}, up to {spike:.1} m, covered for {hidden} frames",
             roll.to_degrees()
         );
         assert!(s.finished() && (180.0..=330.0).contains(&t) && falls <= 1 && cuts == 0);
@@ -62,7 +62,8 @@ fn autopilot_rides_the_whole_mountain() {
     }
 }
 
-/// Плотный лес: коридор вдоль маршрута сужен до 12..20 м, стволы стоят стеной.
+/// Dense forest: the corridor along the route is narrowed to 12..20 m, the trunks stand like a
+/// wall.
 #[test]
 fn autopilot_threads_a_narrow_forest() {
     let mut w = world::load(&cache());
@@ -92,11 +93,11 @@ fn autopilot_threads_a_narrow_forest() {
             f = s.update(&w, &i, 1.0 / 60.0);
             t += 1.0 / 60.0;
             falls += (f.tumbling && !was) as u32;
-            if f.tumbling && !was { println!("упал: z {:.0} v {:.1} в полёте {:.2}", f.pose.pos(Bone::Board).z, f.contact.speed, s.air_time()); }
+            if f.tumbling && !was { println!("fell: z {:.0} v {:.1} in flight {:.2}", f.pose.pos(Bone::Board).z, f.contact.speed, s.air_time()); }
             was = f.tumbling;
             hits += (f.contact.crash > 0.0) as u32;
         }
-        println!("узкий лес, круиз {cruise}: {t:.0} с, падений {falls}, касаний {hits}");
+        println!("narrow forest, cruise {cruise}: {t:.0} s, falls {falls}, touches {hits}");
         assert!(s.finished() && falls == 0);
     }
 }

@@ -1,4 +1,4 @@
-//! Все модели игры, построенные кодом.
+//! All the models of the game, built by code.
 #![allow(clippy::too_many_arguments, clippy::needless_range_loop, clippy::type_complexity)]
 mod bear;
 mod cache;

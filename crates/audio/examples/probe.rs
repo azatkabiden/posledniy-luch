@@ -1,4 +1,5 @@
-//! Короткие пробы для прослушивания: рёв, перила, музыка без шумов, погоня целиком. Пишет `shots/audio/v?-*.wav`.
+//! Short samples for listening: the roar, rails, music without noise, a whole chase. Writes
+//! `shots/audio/v?-*.wav`.
 #[path = "support/analysis.rs"]
 mod analysis;
 #[path = "support/stage.rs"]
@@ -48,16 +49,17 @@ fn roll(world: &World, name: &str, secs: f32, id: LevelId, layers: u32, gain: f3
         a.render(b);
         spent += cpu() - t0;
     }
-    // Проба звучит сама по себе, поэтому тихое поднято; в игре уровень прежний.
+    // The sample is heard on its own, so quiet ones are raised; in the game the level stays as it
+    // was.
     let was = lufs(&out);
     let end = out.len();
     for (i, v) in out.iter_mut().enumerate() {
         *v = (*v * gain * ((end - i) as f32 / 48_000.0).min(1.0)).clamp(-0.95, 0.95);
     }
-    println!("\n{name}: ядро {:.2}%  в игре {was:.1} LUFS, лимитер до {:.1} дБ\n   {}", 100.0 * spent / secs as f64, 20.0 * a.limiter_floor().log10(), report(&out));
-    println!("   по 5 с: {}", profile(&out, 5).iter().map(|v| format!("{v:.0}")).collect::<Vec<_>>().join(" "));
+    println!("\n{name}: core {:.2}%  in the game {was:.1} LUFS, limiter down to {:.1} dB\n   {}", 100.0 * spent / secs as f64, 20.0 * a.limiter_floor().log10(), report(&out));
+    println!("   per 5 s: {}", profile(&out, 5).iter().map(|v| format!("{v:.0}")).collect::<Vec<_>>().join(" "));
     let n: Vec<_> = a.notes().iter().filter(|n| n.inst.pitched()).collect();
-    println!("   нот {}, вне лада {}", n.len(), n.iter().filter(|p| p.chord.scale >> (p.midi % 12) & 1 == 0).count());
+    println!("   notes {}, out of scale {}", n.len(), n.iter().filter(|p| p.chord.scale >> (p.midi % 12) & 1 == 0).count());
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../shots/audio");
     wav(&dir.join(format!("{name}.wav")), &out);
     picture(&dir.join(format!("{name}.png")), &out);
@@ -122,7 +124,7 @@ fn main() {
         jump(&mut m, s, 37.0, 1.8);
         Shot { actors: a, ..shot(m, 1200.0) }
     });
-    // Огоньки с неровными промежутками, как на лесной тропе: две цепочки и одиночный.
+    // Lights at uneven intervals, as on a forest trail: two chains and a single one.
     let lights = [2.0f32, 3.05, 3.8, 4.9, 5.6, 6.5, 7.6, 12.0, 12.7, 13.4, 14.5, 15.1];
     roll(&w, "v4-lights", 19.0, LevelId::BearForest, layer::ALL, 1.0, |s| {
         let mut a = nobody();

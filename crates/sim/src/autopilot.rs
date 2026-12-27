@@ -1,4 +1,4 @@
-//! Автопилот: едет по маршруту связанными дугами, объезжает препятствия, прыгает с трамплинов.
+//! The autopilot: rides along the route in linked arcs, goes around obstacles and takes the jumps.
 use crate::Input;
 use crate::math::*;
 use crate::obstacles::{Obstacles, bounds, contact};
@@ -10,50 +10,50 @@ use core3d::level::StageProp;
 use core3d::rig::Bone;
 use core3d::scene::{Collider, World};
 
-/// Кандидатов руления при объезде.
+/// Steering candidates when going around.
 const FAN: usize = 13;
 
-/// Ход вверх, который даёт толчок, м/с.
+/// The upward speed a pop gives, m/s.
 const POP: f32 = 3.4;
 
-/// Живое препятствие: форма, ход и можно ли его перепрыгнуть.
+/// A live obstacle: shape, velocity and whether it can be jumped over.
 type Live = (Collider, Vec3, bool);
 
 pub struct Autopilot {
     solid: Obstacles,
-    /// Падающие и лежащие стволы, брёвна, техника: из `watch`.
+    /// Falling and lying trunks, logs, machines: from `watch`.
     live: Vec<Live>,
     at: Option<f32>,
     phase: f32,
     last: f32,
     steer: f32,
-    /// Насколько тесно вокруг, 0..1.
+    /// How tight it is around, 0..1.
     dense: f32,
-    /// Держаться оси трассы перед бревном, 0..1.
+    /// Keep to the axis of the course before a log, 0..1.
     line: f32,
     dir: Vec3,
     turn: f32,
     pull: Vec3,
-    /// Доля размаха, которая помещается между деревьями.
+    /// The share of the swing that fits between the trees.
     room: f32,
     air: f32,
     jump: f32,
     jumps: u32,
     cooldown: f32,
-    /// Сколько осталось до бревна, через которое решено прыгать, м.
+    /// How far it is to the log that will be jumped, m.
     hop: Option<f32>,
-    /// Идёт прыжок с трамплина, а не через бревно: можно крутить трюк.
+    /// A jump off a kicker, not over a log: a trick is allowed.
     show: bool,
-    /// Держать примерно эту скорость, м/с.
+    /// Keep to about this speed, m/s.
     pub cruise: f32,
-    /// Размах дуг вокруг оси маршрута, м.
+    /// The swing of the arcs around the axis of the route, m.
     pub sweep: f32,
-    /// Прыгать и крутить трюки на трамплинах.
+    /// Take the jumps and do tricks on them.
     pub tricks: bool,
 }
 
 core3d::moment! {
-    /// Настроение автопилота для перемотки: с ним он повторяет те же решения.
+    /// The state of the autopilot for rewinding: with it the same decisions are repeated.
     Pilot of Autopilot {
         at: Option<f32>,
         phase: f32,
@@ -81,7 +81,8 @@ impl Autopilot {
     pub fn save(&self, m: &mut Pilot) {
         self.copy_to(m);
     }
-    /// Перенять настрой у того, кто вёл по соседнему миру: дуги продолжаются, место на новом маршруте ищется заново.
+    /// Takes over the state from the one that drove in the neighbouring world: the arcs continue, and the place on
+    /// the new route is searched anew.
     pub fn carry_on(&mut self, from: &Autopilot) {
         self.copy_from(&from.copy_of());
         (self.at, self.cruise, self.sweep, self.tricks) = (None, from.cruise, from.sweep, from.tricks);
@@ -116,10 +117,12 @@ impl Autopilot {
         }
     }
 
-    /// Живые препятствия этого кадра. У падающей сосны важно не где ствол сейчас, а куда он ляжет.
+    /// The live obstacles of this frame. For a falling pine what matters is not where the trunk is
+    /// now but where it will lie.
     pub fn watch(&mut self, world: &World, a: &Actors) {
         self.live.clear();
-        // Техника и брёвна к приезду райдера успеют сдвинуться: вместе с формой запоминается ход.
+        // Machines and logs will have moved by the time the rider arrives: the velocity is
+        // remembered along with the shape.
         self.live.extend(a.colliders.iter().map(|&c| {
             let (p, r) = bounds(&c);
             let own = |m: &&MovingProp| xz(m.transform.w_axis.truncate()).distance(p) < if m.prop == StageProp::Groomer { 4.6 } else { r.max(1.5) };
@@ -156,7 +159,7 @@ impl Autopilot {
         let speed = v.length();
         let dir = if speed > 1.0 { v / speed } else { place.dir };
 
-        // Как путь поворачивает сейчас и куда тянет склон: с этого начинается прогноз.
+        // How the path turns now and where the slope pulls: the prediction starts from this.
         if dt > 0.0 && speed > 3.0 {
             let turn = -self.dir.cross(dir).y / dt;
             self.turn += (turn.clamp(-2.0, 2.0) - self.turn) * ease(12.0, dt);
@@ -165,7 +168,7 @@ impl Autopilot {
         let n = world.normal(pos.x, pos.z);
         self.pull = Vec3::new(n.x, 0.0, n.z) * (9.81 * n.y);
 
-        // Впереди поперёк трассы что-то лежит или падает: заранее выровняться вдоль оси, чтобы прыгать прямо.
+        // Something lies or falls across the course ahead: align with the axis in advance to jump straight.
         let across = |(c, _, hop): &Live| {
             let to = bounds(c).0 - xz(pos);
             let far = to.dot(xz(place.dir));
@@ -174,7 +177,7 @@ impl Autopilot {
         let wait = self.live.iter().any(across);
         self.line += (wait as u32 as f32 - self.line) * ease(if wait { 5.0 } else { 1.5 }, dt);
 
-        // Дуги: синусоида вокруг оси маршрута с шагом, зависящим от скорости.
+        // Arcs: a sine around the axis of the route with a pitch that depends on speed.
         self.phase += speed * dt / (4.9 * speed.max(7.0) + 9.0) * std::f32::consts::TAU;
         let cell = segment(world, place.at);
         let ahead = 7.0 + 0.85 * speed;
@@ -184,7 +187,8 @@ impl Autopilot {
         let right = along.cross(Vec3::Y);
         let left_to_finish = (xz(world.finish) - xz(pos)).length();
         let sweep = self.sweep * smooth(left_to_finish / 90.0) * smooth(speed / 8.0) * (1.0 - 0.85 * self.dense) * (1.0 - self.line);
-        // В узком коридоре размах меньше: цель дуги не должна оказаться среди стволов.
+        // In a narrow corridor the swing is smaller: the target of an arc must not end up among the
+        // trunks.
         let side = sweep * (self.phase + 0.9).sin();
         let free = |k: f32| {
             let q = p + right * (side * k);
@@ -199,15 +203,15 @@ impl Autopilot {
 
         let mut out = Input::default();
         if left_to_finish < 12.0 || (left_to_finish < 60.0 && speed < 0.3) {
-            // На площади райдер тормозит и садится сам.
+            // In the square the rider brakes and sits down unaided.
             return out;
         }
         let safe = self.avoid(world, pos, dir, speed, want);
         self.steer += (safe.0 - self.steer) * ease(9.0, dt);
         out.steer = self.steer;
 
-        // Скорость: присед на пологом, лёгкое торможение на крутом и перед теснинами.
-        // В чаще ход спокойнее, чем на открытом склоне.
+        // Speed: a crouch on the flat, light braking on the steep and before narrows. In thick
+        // forest the pace is calmer than on an open slope.
         self.dense += ((safe.2 * 4.0).min(1.0) - self.dense) * ease(2.0, dt);
         let target = lerp(self.cruise, self.cruise.min(11.5), self.dense).min(5.0 + safe.1 * 0.45);
         out.pitch = if speed < target - 1.5 {
@@ -217,17 +221,17 @@ impl Autopilot {
         } else {
             0.0
         };
-        // Впереди тупик: тормозить всерьёз, пока есть место.
+        // A dead end ahead: brake in earnest while there is room.
         if safe.1 < speed * 1.5 && speed > 6.0 {
             out.pitch = -1.0;
         }
-        // Бугор впереди выбросит так, что посадка выйдет жёсткой: сбросить ход, если это поможет.
+        // A bump ahead will throw the rider into a hard landing: slow down if that helps.
         if f.contact.grounded && speed > 9.0 && too_fast(world, pos, dir, speed) {
             out.pitch = -1.0;
         }
 
         self.tricks(world, f, pos, dir, speed, safe.1, dt, &mut out);
-        // Лежащий поперёк ствол, который не объехать: присесть заранее и перепрыгнуть.
+        // A trunk across the way that cannot be avoided: crouch in advance and jump over it.
         if f.contact.grounded && speed > 5.0 {
             let hit = |d: f32, up: f32| {
                 let p = pos + dir * d;
@@ -235,14 +239,15 @@ impl Autopilot {
                 self.solid.near(p).any(|c| contact(c, p, 0.3).is_some()) || self.live.iter().any(|(c, v, hop)| *hop && contact(c, p - *v * (d / speed), 0.3).is_some())
             };
             let near = (0..24).map(|i| speed * 0.055 * i as f32).find(|&d| hit(d, 0.4));
-            // Ствол ещё качается, и на миг его можно потерять: расстояние до прыжка помнится.
+            // The trunk is still rocking and may be lost for a moment: the distance to the jump is
+            // remembered.
             self.hop = match near {
                 Some(d) if hit(d, 1.1) => None,
                 Some(d) if d < speed * 0.85 => Some(d),
                 _ => self.hop.map(|d| d - speed * dt).filter(|&d| d > 0.0),
             };
             if let Some(d) = self.hop {
-                // Толчок с таким упреждением, чтобы бревно оказалось под серединой полёта.
+                // The pop comes early enough for the log to be under the middle of the flight.
                 out.jump = d > speed * 0.50;
                 out.pitch = out.pitch.max(0.0);
                 self.jump = 0.0;
@@ -255,14 +260,16 @@ impl Autopilot {
         out
     }
 
-    /// Лучший руль рядом с желаемым, расстояние до препятствия на этом пути и доля закрытых путей.
+    /// The best steering near the desired one, the distance to an obstacle on that path and the
+    /// share of blocked paths.
     fn avoid(&self, world: &World, pos: Vec3, dir: Vec3, speed: f32, want: f32) -> (f32, f32, f32) {
         let mut shut = 0.0;
         let reach = (speed * 2.6).clamp(14.0, 42.0);
         let mut best = (f32::MAX, want, reach);
         for k in 0..=FAN {
             let s = if k == FAN { want } else { -1.0 + 2.0 * k as f32 / (FAN - 1) as f32 };
-            // После первой дуги можно выправиться или уйти в обратную: берётся лучшее продолжение.
+            // After the first arc one can straighten out or go into the opposite one: the best
+            // continuation is taken.
             let mut clear = (0.0, 1.0);
             for (then, turn) in [(s * 0.25, 1.0), (-0.8, 0.8), (0.8, 0.8), (-0.8, 0.4), (0.8, 0.4)] {
                 let c = self.clear(world, pos, dir, speed, [s, then, turn], reach);
@@ -283,16 +290,16 @@ impl Autopilot {
         (best.1, best.2, shut)
     }
 
-    /// Проехать дугу мысленно: (путь до удара, теснота по дороге).
+    /// Rides an arc in the mind: (distance to a hit, tightness on the way).
     fn clear(&self, world: &World, pos: Vec3, dir: Vec3, speed: f32, steer: [f32; 3], reach: f32) -> (f32, f32) {
         let step = 1.2;
         let (mut p, mut d, mut s, mut tight) = (pos, dir, 0.0, 0.0f32);
         let (mut now, mut fly) = (self.turn, 0.0);
         while s < reach {
-            // Дуга набирается не мгновенно, потом сменяется второй.
+            // An arc does not build up instantly and then gives way to the second one.
             let t = s / speed.max(5.0);
             let rate = turn_rate(steer[(t > steer[2]) as usize], speed);
-            // Склон сам доворачивает вниз, а в прыжке через бревно руля нет.
+            // The slope itself turns downhill, and there is no steering in a jump over a log.
             let rate = if s < fly { 0.0 } else { rate + self.pull.dot(d.cross(Vec3::Y)) / speed.max(6.0) };
             now += (rate - now) * (step / speed.max(5.0) * 5.0).min(1.0);
             d = Quat::from_rotation_y(-now * step / speed.max(5.0)) * d;
@@ -309,7 +316,7 @@ impl Autopilot {
                 let body = body - gone;
                 if contact(c, body, 0.75).is_some() {
                     if hop && low(c, body - Vec3::Y * 0.75) {
-                        // Лежащее бревно не стена: через него прыгают, но лучше его объехать.
+                        // A lying log is not a wall: it can be jumped, but going around is better.
                         tight = tight.max(0.3 * (1.0 - s / reach));
                         fly = s + speed * 0.45;
                         continue;
@@ -330,7 +337,7 @@ impl Autopilot {
         if !f.contact.grounded && !f.tumbling {
             self.air += dt;
             self.jump = 0.0;
-            // Грэб, когда прыжок вышел высоким.
+            // A grab when the jump comes out high.
             let gap = pos.y - world.height(pos.x, pos.z);
             if self.show && self.air > 0.16 && (gap > 0.55 || self.air > 0.4) {
                 out.grab = true;
@@ -347,7 +354,7 @@ impl Autopilot {
         if self.jump > 0.0 {
             self.jump += dt;
             out.steer *= 0.4;
-            // Толчок у самой кромки.
+            // A pop right at the lip.
             if lip(world, pos, dir, 1.0 + speed * 0.13) || self.jump > 1.3 {
                 self.jump = 0.0;
                 self.cooldown = 3.0;
@@ -362,9 +369,10 @@ impl Autopilot {
             return;
         }
         let go = self.tricks && self.cooldown < 0.0 && speed > 8.0 && clear > speed * 1.6 && !f.tumbling;
-        // В полёте не свернуть: прямо по курсу должно быть просторно до самого приземления.
+        // There is no turning in flight: the way straight ahead must be clear all the way to the
+        // landing.
         let open = || self.clear(world, pos, dir, speed, [0.0; 3], speed * 2.4) == (speed * 2.4, 0.0);
-        // И приземлиться надо у оси трассы, а не под стеной леса.
+        // And the landing should be near the axis of the course, not by the wall of the forest.
         let near_axis = || {
             let p = pos + dir * (speed * 1.6);
             xz(route::point(&world.route, route::locate(&world.route, p, self.at).at) - p).length() < 7.0
@@ -376,12 +384,12 @@ impl Autopilot {
     }
 }
 
-/// Препятствие ниже прыжка; `p` точка снега под серединой пути.
+/// The obstacle is lower than a jump; `p` is the point of the snow under the middle of the path.
 fn low(c: &Collider, p: Vec3) -> bool {
     !matches!(c, Collider::Cylinder { .. }) && contact(c, p + Vec3::Y * 1.1, 0.3).is_none()
 }
 
-/// Перегиб на расстоянии `d`: дальше склон заметно круче, чем до него.
+/// A break of slope at distance `d`: beyond it the slope is noticeably steeper than before it.
 fn lip(world: &World, pos: Vec3, dir: Vec3, d: f32) -> bool {
     let h = |s: f32| {
         let p = pos + dir * s;
@@ -391,18 +399,19 @@ fn lip(world: &World, pos: Vec3, dir: Vec3, d: f32) -> bool {
     (b - a) / 2.5 - (c - b) / 5.0 > 0.24
 }
 
-/// Кромки прямо по курсу на ближайшие две секунды пути, м.
+/// The lips straight ahead over the next two seconds of the way, m.
 fn lips(world: &World, pos: Vec3, dir: Vec3, speed: f32) -> impl Iterator<Item = f32> {
     (0..(speed * 2.0 / 1.5) as i32).map(|i| 2.0 + 1.5 * i as f32).filter(move |&d| lip(world, pos, dir, d))
 }
 
-/// Удар о склон после полёта с кромки в `d` метрах, м/с поперёк снега. `pop` прибавка хода вверх от толчка.
+/// The impact on the slope after a flight from a lip `d` metres away, m/s across the snow. `pop` is the
+/// extra upward speed from the push.
 fn landing(world: &World, pos: Vec3, dir: Vec3, d: f32, speed: f32, pop: f32) -> f32 {
     let h = |s: f32| {
         let p = pos + dir * s;
         world.height(p.x, p.z)
     };
-    // Ход по касательной к снегу перед кромкой, дальше баллистика.
+    // Velocity tangent to the snow before the lip, ballistics after it.
     let rise = (h(d) - h(d - 2.0)) / 2.0;
     let run = speed / (1.0 + rise * rise).sqrt();
     let up = rise * run + pop;
@@ -415,12 +424,13 @@ fn landing(world: &World, pos: Vec3, dir: Vec3, d: f32, speed: f32, pop: f32) ->
     -Vec3::new(0.0, up - 9.81 * t, run).dot(n)
 }
 
-/// На этом ходу посадка с бугра выйдет жёсткой, а до более мягкой ещё можно успеть затормозить.
-/// Медленнее не всегда мягче: на полном ходу перелетают полку, на среднем падают прямо на неё.
+/// At this speed the landing off a bump will be hard, and there is still time to brake for a softer
+/// one. Slower is not always softer: at full speed the shelf is cleared, at medium speed the fall
+/// ends right on it.
 fn too_fast(world: &World, pos: Vec3, dir: Vec3, speed: f32) -> bool {
     lips(world, pos, dir, speed).any(|d| {
         let now = landing(world, pos, dir, d, speed, 0.0);
-        // Торможение снимает около 3.5 м/с за секунду.
+        // Braking takes off about 3.5 m/s per second.
         let least = (speed * speed - 7.0 * d).max(49.0).sqrt();
         now > 10.5 && (1..=8).map(|i| speed - i as f32).take_while(|&v| v >= least).any(|v| landing(world, pos, dir, d, v, 0.0) < 9.5)
     })
@@ -435,13 +445,13 @@ fn turn_rate(steer: f32, speed: f32) -> f32 {
     steer * (0.6 + 0.4 * steer.abs()) * 11.0 / speed.max(6.0)
 }
 
-/// Преследование точки: руль, при котором дуга проходит через цель.
+/// Pursuit of a point: the steering at which the arc passes through the target.
 fn steer_to(dir: Vec3, to: Vec3, speed: f32) -> f32 {
     let d = to.length().max(1.0);
     let sin = dir.cross(to / d).y;
     let turn = -2.0 * sin / d * speed;
     let s = turn / turn_rate(1.0, speed);
-    // Обратная к форме отклика руля.
+    // The inverse of the steering response curve.
     let a = s.abs().min(1.0);
     (a / (0.6 + 0.4 * a.sqrt())).min(1.0) * s.signum()
 }

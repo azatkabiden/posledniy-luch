@@ -1,4 +1,4 @@
-//! Кирпичики полей расстояний. Те же формулы, что в references/src/scene.glsl.
+//! Building blocks of distance fields. The same formulas as in references/src/scene.glsl.
 use core3d::noise::noise3;
 use glam::{Vec2, Vec3};
 
@@ -14,7 +14,7 @@ pub fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
-/// Мягкое объединение с радиусом `k`.
+/// A soft union with radius `k`.
 #[inline]
 pub fn smin(a: f32, b: f32, k: f32) -> f32 {
     let h = (k - (a - b).abs()).max(0.0) / k;
@@ -24,14 +24,14 @@ pub fn smin(a: f32, b: f32, k: f32) -> f32 {
 pub fn smax(a: f32, b: f32, k: f32) -> f32 {
     -smin(-a, -b, k)
 }
-/// Капсула с переменным радиусом.
+/// A capsule with a varying radius.
 #[inline]
 pub fn cap(p: Vec3, a: Vec3, b: Vec3, ra: f32, rb: f32) -> f32 {
     let (pa, ba) = (p - a, b - a);
     let h = (pa.dot(ba) / ba.length_squared()).clamp(0.0, 1.0);
     (pa - ba * h).length() - mix(ra, rb, h)
 }
-/// Скруглённая коробка.
+/// A rounded box.
 #[inline]
 pub fn rbox(p: Vec3, b: Vec3, r: f32) -> f32 {
     let q = p.abs() - b + r;
@@ -47,7 +47,7 @@ pub fn ellipsoid(p: Vec3, r: Vec3) -> f32 {
     let (k0, k1) = ((p / r).length(), (p / (r * r)).length());
     if k1 < 1e-6 { -r.min_element() } else { k0 * (k0 - 1.0) / k1 }
 }
-/// Расстояние до отрезка на плоскости.
+/// Distance to a segment in the plane.
 #[inline]
 pub fn seg2(p: Vec2, a: Vec2, b: Vec2) -> f32 {
     let (pa, ba) = (p - a, b - a);

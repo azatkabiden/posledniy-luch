@@ -1,4 +1,5 @@
-//! Сборка моделей из простых тел: доски, брёвна, трубки, точёные детали, снежные подушки из полей.
+//! Assembles models from simple solids: planks, logs, tubes, turned parts, snow pillows from
+//! fields.
 use crate::mesher::{Raw, gradient, optimize, polygonize, simplify};
 use core3d::{
     mesh::{FLAG_ALPHA_TEST, FLAG_GLASS, FLAG_TWO_SIDED, Material, MeshData, Vertex, unorm},
@@ -8,7 +9,7 @@ use glam::{Affine3A, Vec2, Vec3};
 use rayon::prelude::*;
 use std::{collections::HashMap, f32::consts::TAU};
 
-/// Два оттенка и шум между ними в локальных координатах детали: волокна дерева, пятна металла.
+/// Two shades and noise between them in the part's local coordinates: wood grain, stains on metal.
 #[derive(Clone, Copy)]
 pub struct Paint {
     pub a: Material,
@@ -33,7 +34,7 @@ impl Paint {
         if self.freq == Vec3::ZERO {
             return self.a;
         }
-        // Свой оттенок у каждой детали плюс волокна внутри неё.
+        // Every part has its own shade, plus grain inside it.
         let own = hu((self.seed * 977.0) as i32 as u32 ^ 0x51) as f32 / u32::MAX as f32;
         lerp(&self.a, &self.b, (0.35 * own + 0.65 * noise3(p * self.freq + self.seed * 7.31)).clamp(0.0, 1.0))
     }
@@ -52,7 +53,7 @@ pub fn lerp(a: &Material, b: &Material, t: f32) -> Material {
 
 pub struct Geo {
     pub m: MeshData,
-    /// Текущее положение детали в модели.
+    /// The current position of the part in the model.
     pub x: Affine3A,
 }
 impl Default for Geo {
@@ -65,7 +66,7 @@ impl Geo {
         self.x = x;
         self
     }
-    /// Тонкий лист без толщины (ткань, жесть): виден с обеих сторон.
+    /// A thin sheet with no thickness (fabric, tin): visible from both sides.
     pub fn both(&mut self, f: impl FnOnce(&mut Self)) {
         let from = self.m.vertices.len();
         f(self);
@@ -82,7 +83,7 @@ impl Geo {
     fn tri(&mut self, a: u32, b: u32, c: u32) {
         self.m.indices.extend([a, b, c]);
     }
-    /// Плоский выпуклый многоугольник, обход против часовой стрелки снаружи.
+    /// A flat convex polygon, counter-clockwise as seen from outside.
     pub fn poly(&mut self, p: &[Vec3], paint: impl Into<Paint>) {
         let paint = paint.into();
         let n = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or(Vec3::Y);
@@ -91,7 +92,8 @@ impl Geo {
             self.tri(i[0], i[k], i[k + 1]);
         }
     }
-    /// Коробка с фаской `bevel` (0 без фаски). Нормали на фасках сглажены, блик ловится на ребре.
+    /// A box with a `bevel` (0 for none). Normals on the bevels are smoothed, so the edge catches a
+    /// glint.
     pub fn block(&mut self, c: Vec3, half: Vec3, bevel: f32, paint: impl Into<Paint>) {
         let paint = paint.into();
         let inner = half - bevel;
@@ -122,7 +124,7 @@ impl Geo {
             return;
         }
         for a in 0..3 {
-            // Ребро вдоль оси a между гранями u и w.
+            // The edge along axis a between faces u and w.
             let (iu, iw) = ((a + 1) % 3, (a + 2) % 3);
             for s in 0..4usize {
                 let b = (s & 1) << iu | (s >> 1) << iw;
@@ -143,7 +145,7 @@ impl Geo {
             }
         }
     }
-    /// Гладкая сетка nu×nv по функции (u, v) -> точка. Лицевая сторона du × dv.
+    /// A smooth nu×nv mesh from a function (u, v) -> point. The front side is du × dv.
     pub fn grid(&mut self, nu: usize, nv: usize, f: impl Fn(f32, f32) -> Vec3, mat: impl Fn(f32, f32, Vec3) -> Material) {
         let w = nu + 1;
         let uv = |i: usize, j: usize| (i as f32 / nu as f32, j as f32 / nv as f32);
@@ -160,7 +162,8 @@ impl Geo {
                 }
             }
         }
-        // Вырожденные треугольники у полюсов не нужны, нормали складываем по совпадающим точкам (шов, полюс).
+        // Degenerate triangles at the poles are not needed; normals are summed over coinciding points (seam,
+        // pole).
         t.retain(|f| f.map(|i| p[i as usize]).windows(2).all(|e| e[0] != e[1]) && p[f[0] as usize] != p[f[2] as usize]);
         let n = smooth_normals(&p, &t);
         let base = self.m.vertices.len() as u32;
@@ -170,7 +173,7 @@ impl Geo {
         }
         self.m.indices.extend(t.iter().flatten().map(|i| i + base));
     }
-    /// Трубка по точкам с радиусами. Торцы закрыты.
+    /// A tube along points with radii. The ends are closed.
     pub fn tube(&mut self, path: &[Vec3], r: &[f32], sides: usize, paint: impl Into<Paint>) {
         let paint = paint.into();
         self.tube_with(path, |i, _| r[i.min(r.len() - 1)], sides, |_, p| paint.at(p), Some(&|p| paint.at(p)));
@@ -212,7 +215,8 @@ impl Geo {
                     let world = self.m.vertices[(base + end as u32 * w + s) as usize].pos;
                     let p = self.x.inverse().transform_point3(world.into());
                     let id = self.vert(p, t, &cap(p));
-                    // Ровно та же точка, что у стенки: обратное преобразование теряет младшие биты.
+                    // Exactly the same point as on the wall: the inverse transform loses the low
+                    // bits.
                     self.m.vertices[id as usize].pos = world;
                     id
                 })
@@ -222,7 +226,7 @@ impl Geo {
             }
         }
     }
-    /// Бревно от a до b: сужение, неровность, торцы с годовыми кольцами.
+    /// A log from a to b: taper, unevenness, ends with growth rings.
     pub fn log(&mut self, a: Vec3, b: Vec3, r: f32, sides: usize, segs: usize, bark: Paint, wood: Paint, rings: bool) {
         let seed = bark.seed;
         let path: Vec<Vec3> = (0..=segs).map(|i| a.lerp(b, i as f32 / segs as f32)).collect();
@@ -234,7 +238,7 @@ impl Geo {
         if !rings {
             return;
         }
-        // Торец: сердцевина, светлые и тёмные кольца, кора по краю.
+        // The end: heartwood, light and dark rings, bark along the edge.
         let w = sides + 1;
         for (end, dir) in [(0, -d), (segs, d)] {
             let c = path[end];
@@ -268,11 +272,12 @@ impl Geo {
             }
         }
     }
-    /// Точёная деталь: профиль (радиус, высота) вокруг оси Y, снизу вверх по наружной стороне.
+    /// A turned part: a profile (radius, height) around the Y axis, from the bottom up along the
+    /// outside.
     pub fn lathe(&mut self, prof: &[Vec2], sides: usize, paint: impl Into<Paint>) {
         let paint = paint.into();
         for w in prof.windows(2) {
-            // Каждое звено со своими нормалями: у точёных деталей рёбра чёткие.
+            // Every link has its own normals: turned parts have crisp edges.
             let (a, b) = (w[0], w[1]);
             if a.x < 1e-5 && b.x < 1e-5 {
                 continue;
@@ -305,7 +310,7 @@ impl Geo {
         self.lathe(prof, sides, paint);
         self.x = old;
     }
-    /// Тело из поля расстояний, упрощённое до `target` треугольников.
+    /// A solid from a distance field, simplified to `target` triangles.
     pub fn solid(&mut self, f: &(impl Fn(Vec3) -> f32 + Sync), lo: Vec3, hi: Vec3, cell: f32, target: usize, sharp: bool, mat: impl Fn(Vec3, Vec3) -> Material) {
         let raw = simplify(&polygonize(f, lo, hi, cell, sharp), target);
         self.raw(&raw, |p| gradient(f, p, cell * 0.6), mat);
@@ -318,7 +323,8 @@ impl Geo {
         }
         self.m.indices.extend(raw.t.iter().flatten().map(|i| i + base));
     }
-    /// Сетка с острыми рёбрами: у вершины своя нормаль на каждую группу граней, расходящихся меньше чем на угол с косинусом `cos`.
+    /// A mesh with sharp edges: a vertex has its own normal for each group of faces that diverge by less than the angle
+    /// with cosine `cos`.
     pub fn facets(&mut self, raw: &Raw, cos: f32, mat: impl Fn(Vec3, Vec3) -> Material) {
         let face: Vec<Vec3> = raw.t.iter().map(|t| { let [a, b, c] = t.map(|i| raw.p[i as usize]); (b - a).cross(c - a) }).collect();
         let unit: Vec<Vec3> = face.iter().map(|n| n.normalize_or(Vec3::Y)).collect();
@@ -333,14 +339,15 @@ impl Geo {
                 self.vert(p, n, &mat(p, n))
             });
             self.m.indices.extend(ids);
-            // На остром гребне упрощение изредка складывает грань изнанкой наружу: её видно с обеих сторон.
+            // On a sharp crest simplification occasionally folds a face inside out: such a face is visible
+            // from both sides.
             let near = t.iter().flat_map(|&i| &at[i as usize]).filter(|&&o| o != k && unit[o].dot(unit[k]) < -0.2 && raw.t[o].iter().filter(|i| t.contains(i)).count() == 2);
             if near.count() >= 4 {
                 ids.iter().for_each(|&i| self.m.vertices[i as usize].wind[3] |= FLAG_TWO_SIDED);
             }
         }
     }
-    /// Сосулька: чуть кривой конус вниз.
+    /// An icicle: a slightly crooked cone pointing down.
     pub fn icicle(&mut self, p: Vec3, len: f32, r: f32, sides: usize, m: Material) {
         let k = hash1(p.x * 91.7 + p.z * 37.3) - 0.5;
         let path = [p + Vec3::Y * 0.02, p - Vec3::Y * len * 0.45 + Vec3::X * k * 0.02, p - Vec3::Y * len + Vec3::X * k * 0.05];
@@ -351,7 +358,7 @@ impl Geo {
 pub fn hash1(x: f32) -> f32 {
     hu((x * 1024.0).round() as i32 as u32) as f32 / 4_294_967_296.0
 }
-/// Нормали по площади граней; совпадающие точки (швы, полюса) считаются одной.
+/// Normals weighted by face area; coinciding points (seams, poles) count as one.
 pub fn smooth_normals(p: &[Vec3], t: &[[u32; 3]]) -> Vec<Vec3> {
     let mut at: HashMap<[u32; 3], Vec3> = HashMap::new();
     let key = |v: Vec3| (v + 0.0).to_array().map(f32::to_bits);
@@ -365,8 +372,8 @@ pub fn smooth_normals(p: &[Vec3], t: &[[u32; 3]]) -> Vec<Vec3> {
     p.iter().map(|&q| at.get(&key(q)).copied().unwrap_or(Vec3::Y).normalize_or(Vec3::Y)).collect()
 }
 
-/// Привести сетку к виду для рендера: слить одинаковые вершины, непрозрачное вперёд, за ним карточки с альфой, стекло последним,
-/// в каждой части порядок под кеш вершин.
+/// Brings a mesh into the form the renderer needs: merges equal vertices, puts opaque faces first, then alpha cards,
+/// glass last, each part ordered for the vertex cache.
 pub fn finish(m: &mut MeshData) {
     finish_with(m, &mut Vec::<u8>::new());
 }
@@ -390,9 +397,9 @@ pub fn finish_with<T: Copy>(m: &mut MeshData, extra: &mut Vec<T>) {
     }
 }
 
-/// Дерево коробок для лучей затенения.
+/// A box tree for the shading rays.
 struct Bvh {
-    nodes: Vec<(Vec3, Vec3, u32, u32)>, // коробка, начало, число (0 = внутренний узел: дети start и start+1)
+    nodes: Vec<(Vec3, Vec3, u32, u32)>, // box, start, count (0 = inner node: children start and start+1)
     tris: Vec<[Vec3; 3]>,
 }
 impl Bvh {
@@ -416,7 +423,7 @@ impl Bvh {
         }
         Self { nodes, tris }
     }
-    /// Расстояние до ближайшего пересечения не дальше `max`.
+    /// Distance to the nearest hit no further than `max`.
     fn hit(&self, o: Vec3, d: Vec3, max: f32) -> f32 {
         let inv = d.recip();
         let (mut best, mut stack, mut sp) = (max, [0u32; 48], 1);
@@ -454,8 +461,8 @@ impl Bvh {
         best
     }
 }
-/// Запечь видимость неба в params.a (умножается на то, что уже записано).
-/// `reach` дальность лучей, `ground` учитывать ли снег на y = 0, `rays` число лучей.
+/// Bakes sky visibility into params.a (multiplied by what is already there). `reach` is the ray
+/// length, `ground` whether to count snow at y = 0, `rays` the number of rays.
 pub fn bake_ao(m: &mut MeshData, reach: f32, ground: bool, rays: usize, floor: f32) {
     let vs = &m.vertices;
     let tris: Vec<[Vec3; 3]> = m.indices.as_chunks::<3>().0.iter().filter(|t| vs[t[0] as usize].wind[3] & (FLAG_ALPHA_TEST | FLAG_GLASS) == 0).map(|t| t.map(|i| Vec3::from(vs[i as usize].pos))).collect();
@@ -477,7 +484,7 @@ pub fn bake_ao(m: &mut MeshData, reach: f32, ground: bool, rays: usize, floor: f
             let h = bvh.hit(o, d, reach) / reach;
             let mut w = h * h;
             if ground && d.y < 0.0 {
-                // Снег под моделью светлый: гасит свет только вплотную.
+                // The snow under a model is bright: it only dims the light close up.
                 w = w.min(0.45 + 0.55 * (o.y.max(0.0) / -d.y / reach).min(1.0));
             }
             open += w;
@@ -487,8 +494,8 @@ pub fn bake_ao(m: &mut MeshData, reach: f32, ground: bool, rays: usize, floor: f
     });
 }
 
-/// Непрозрачные грани, чья изнанка видна снаружи: (середина, площадь, доля видимого неба с лица и с изнанки, материал).
-/// `ground`: лучи ниже снега (y = 0) не считаются.
+/// Opaque faces whose back can be seen from outside: (middle, area, share of sky visible from the front and from the
+/// back, material). `ground`: rays below the snow (y = 0) are not counted.
 #[cfg(test)]
 pub fn open_backs(m: &MeshData, ground: bool) -> Vec<(Vec3, f32, f32, f32, [u8; 4])> {
     let p = |i: u32| Vec3::from(m.vertices[i as usize].pos);

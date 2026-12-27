@@ -1,7 +1,8 @@
-//! Партии одного такта: барабаны, бас, аккорды, мелодия, стекло и то, чем уровни отличаются друг от друга.
+//! The parts of a single bar: drums, bass, chords, melody, glass and whatever makes the levels differ from
+//! each other.
 use super::*;
 
-/// Рисунки аккордов: доля, длительность, сила.
+/// Chord patterns: beat, duration, strength.
 const COMP: [&[(f32, f32, f32)]; 5] = [
     &[(0.0, 3.5, 0.56)],
     &[(0.0, 1.5, 0.54), (1.75, 2.0, 0.42)],
@@ -9,15 +10,15 @@ const COMP: [&[(f32, f32, f32)]; 5] = [
     &[(0.0, 1.1, 0.52), (1.5, 0.6, 0.34), (2.75, 1.2, 0.46)],
     &[(0.0, 2.2, 0.54), (2.5, 1.3, 0.42)],
 ];
-/// Короткие удары погони.
+/// The short stabs of a chase.
 const STABS: [&[(f32, f32, f32)]; 3] = [&[(0.0, 0.9, 0.52), (2.75, 0.5, 0.44)], &[(0.5, 0.45, 0.44), (1.75, 0.45, 0.40), (3.0, 0.8, 0.46)], &[(0.0, 0.5, 0.50), (0.75, 0.5, 0.40), (2.5, 1.2, 0.46)]];
-/// Ответ в паузе мелодии: доля и какой звук аккорда.
+/// The answer in a rest of the melody: beat and which note of the chord.
 const REPLY: [&[(f32, usize)]; 3] = [&[(1.0, 1), (1.5, 2), (2.5, 3)], &[(0.5, 2), (1.0, 3), (1.75, 1), (2.5, 2)], &[(2.0, 3), (2.5, 2), (3.25, 1)]];
-/// Деревяшки лесопилки: шестнадцатая и какая из трёх.
+/// Wood blocks of the sawmill: the sixteenth and which of the three.
 const WOOD: [&[(u8, u8, f32)]; 3] = [&[(2, 0, 0.55), (5, 1, 0.70), (8, 0, 0.45), (11, 1, 0.72), (14, 2, 0.55)], &[(0, 2, 0.50), (3, 0, 0.72), (6, 1, 0.50), (9, 0, 0.55), (13, 1, 0.68)], &[(3, 1, 0.70), (4, 0, 0.42), (7, 2, 0.60), (11, 0, 0.72), (15, 1, 0.52)]];
 
 impl Music {
-    /// Сыграть один такт текущей темы.
+    /// Plays one bar of the current theme.
     pub(super) fn measure(&mut self) {
         let th = &THEMES[self.theme];
         let sec = &th.sections[self.plan.section];
@@ -33,7 +34,8 @@ impl Music {
         let chase = matches!(self.scene, Scene::Hunt | Scene::Slide);
         let kit = self.plan.kit[(bar >= self.plan.enter) as usize];
         let kit = if self.plan.intro && bar < 2 { Kit::Out } else { kit };
-        // Пока райдер стоит, бит играет вполголоса: это музыка у подъёмника, а не спуск.
+        // While the rider stands still the beat plays under its breath: this is music by the lift,
+        // not a run.
         let kit = if !chase && self.ride < 0.04 && kit == Kit::Full && self.theme != FINALE { Kit::Soft } else { kit };
         let soon = self.plan.kit[(bar + 1 >= self.plan.enter) as usize];
         let arc = (0.92 + 0.12 * (std::f32::consts::PI * (bar as f32 + 0.5) / bars as f32).sin()) * if chase { 0.86 + 0.18 * self.heat } else { 1.0 };
@@ -67,10 +69,11 @@ impl Music {
         let chase = matches!(self.scene, Scene::Hunt | Scene::Slide);
         let (h, ride) = (self.heat, self.ride);
         let last = bar + 1 == bars;
-        // Заполнение: в конце восьмитакта всегда, в середине иногда, и обязательно перед возвратом барабанов.
+        // A fill: always at the end of the eight bars, sometimes in the middle, and always before the drums
+        // return.
         let fill = if last || rise || bar * 2 + 2 == bars && self.plan.fill & 8 == 0 { Some(((self.plan.fill >> 4) as usize + bar) % 4) } else { None };
         if rise && kit == Kit::Out {
-            // Пустой такт на вдохе, и только в конце короткий подъём.
+            // An empty bar on a breath in, with a short rise only at the end.
             for (at, v) in [(3.0, 0.26), (3.5, 0.40), (3.75, 0.52)] {
                 self.play(at, 8.0, 5.0, Inst::Snare, 0, v, 0.2);
             }
@@ -94,7 +97,7 @@ impl Music {
             if fill == Some(1) && at > 8 {
                 continue;
             }
-            // Малый чуть опаздывает: от этого бит и кажется ленивым.
+            // The snare is slightly late: that is what makes the beat feel lazy.
             let who = if full { Inst::Snare } else { Inst::Rim };
             self.play(at as f32 * 0.25, 15.0, 4.0, who, 0, v * if full { 0.84 } else { 0.55 }, 0.3);
         }
@@ -106,7 +109,7 @@ impl Music {
                 }
             }
         }
-        // Хэты: восьмые, на ходу с шестнадцатыми; в погоне счёт удваивается.
+        // Hats: eighths, with sixteenths while moving; in a chase the count doubles.
         let double = self.theme == HUNT || self.theme == SLIDE && h > 0.45;
         let open = full && !chase && self.rng.chance(0.18);
         for k in 0..16u8 {
@@ -120,7 +123,7 @@ impl Music {
             self.play(k as f32 * 0.25, 4.0, 6.0, who, 0, v, 0.2);
         }
         if double && h > 0.66 && bar % 2 == 1 {
-            // Дробь тридцать вторыми.
+            // A roll in thirty-seconds.
             for k in 0..3 {
                 self.play(3.0 + 0.125 * (k * 2 + 1) as f32, 4.0, 3.0, Inst::Hat, 0, 0.18 + 0.05 * k as f32, 0.1);
             }
@@ -138,7 +141,7 @@ impl Music {
             Some(3) => for (at, v) in [(3.5, 0.52), (3.75, 0.66)] {
                 self.play(at, 0.0, 4.0, Inst::Kick, 0, v, 0.4);
             },
-            // Снятие: вторая половина такта повисает в воздухе.
+            // A drop: the second half of the bar hangs in the air.
             _ => {}
         }
     }
@@ -147,13 +150,13 @@ impl Music {
         let ok = |n: u8| ch.scale >> (n % 12) & 1 == 1;
         let fifth = [ch.bass + 7, ch.bass].into_iter().find(|n| *n <= 50 && ok(*n)).unwrap_or(ch.bass);
         let high = if ch.bass <= 41 { ch.bass + 12 } else { fifth };
-        // Подход к следующему аккорду: по ладу снизу или сверху.
+        // The approach to the next chord: along the scale from below or above.
         let near = if next.bass > ch.bass { [next.bass - 2, next.bass - 1] } else { [next.bass + 2, next.bass + 1] };
         let lead = near.into_iter().find(|n| ok(*n)).unwrap_or(ch.bass);
         let h = self.heat;
         match self.theme {
             HUNT => {
-                // Пульс восьмыми: сперва через один, под самой лапой ровный.
+                // A pulse in eighths: every other one at first, even once the paw is right behind.
                 for (k, v) in [0.86, 0.46, 0.60, 0.50, 0.72, 0.62, 0.56, 0.52].into_iter().enumerate() {
                     if matches!(k, 0 | 3 | 5) || h > 0.25 + 0.05 * k as f32 {
                         let n = if k == 7 && next.bass != ch.bass { lead } else if k == 5 && self.plan.fill & 1 == 0 { high } else { ch.bass };
@@ -185,7 +188,7 @@ impl Music {
         }
     }
 
-    /// Аккорд ленивым перекатом снизу вверх; верхний звук чуть ярче.
+    /// A chord in a lazy roll from the bottom up; the top note is slightly brighter.
     pub(super) fn strum(&mut self, at: f32, inst: Inst, ch: Chord, vel: f32, dur: f32) {
         for (k, n) in ch.v.into_iter().enumerate() {
             self.play(at, 14.0 + 11.0 * k as f32, 5.0, inst, n, vel * (0.90 + 0.05 * k as f32), dur);
@@ -195,7 +198,7 @@ impl Music {
     fn chords(&mut self, kit: Kit, ch: Chord, bar: usize, bars: usize, arc: f32) {
         let chase = matches!(self.scene, Scene::Hunt | Scene::Slide);
         if self.theme == SLIDE {
-            // Широко и низко, под остинато.
+            // Wide and low, under the ostinato.
             self.strum(0.0, Inst::Keys, ch, 0.56 * arc, 3.7);
             let steps = if self.heat > 0.62 { 16 } else { 8 };
             for k in 0..steps {
@@ -225,7 +228,7 @@ impl Music {
             let v = v * arc * if who == Inst::Piano { 0.74 } else { 1.0 };
             self.strum(at, who, ch, v, d);
         }
-        // Второй план: ломаный аккорд щипком, не в каждом восьмитакте.
+        // The second plane: a broken chord on the pluck, not in every eight bars.
         if kit == Kit::Full && self.plan.fill & 6 == 0 {
             for (k, i) in [0usize, 2, 1, 3, 2, 1].into_iter().enumerate() {
                 if self.rng.chance(0.70) {
@@ -251,9 +254,9 @@ impl Music {
             if p.lift && bar * 2 >= bars && midi <= 72 || p.lead == Inst::Box && midi < 74 || p.lead == Inst::Kalimba && midi < 66 {
                 m += 12;
             }
-            // Длинная вершина мотива поётся, проходящие ноты легче.
+            // The long peak of the motif is sung, passing notes are lighter.
             let v = soft * arc * if dur >= 1.0 { 1.0 } else if strong { 0.88 } else { 0.80 };
-            // Мелодия лежит за битом.
+            // The melody lies behind the beat.
             self.play(at, 26.0, 11.0, p.lead, m, v, dur * 1.06);
             if p.double || self.theme == FINALE {
                 self.play(at, 30.0, 9.0, Inst::Box, if m < 77 { m + 12 } else { m }, v * 0.62, dur);
@@ -261,7 +264,7 @@ impl Music {
             if chase && self.heat > 0.6 && p.lead != Inst::Piano {
                 self.play(at, 26.0, 6.0, Inst::Piano, m, v * 0.5, dur);
             }
-            // Форшлаг снизу по ладу.
+            // A grace note from below, along the scale.
             if !chase && dur >= 1.5 && i == 0 && self.rng.chance(0.18) {
                 let g = if ch.scale >> ((m - 2) % 12) & 1 == 1 { m - 2 } else { m - 1 };
                 if ch.scale >> (g % 12) & 1 == 1 {
@@ -271,14 +274,14 @@ impl Music {
         }
     }
 
-    /// Щипок или калимба договаривает за молчащую мелодию.
+    /// The pluck or the kalimba finishes the thought for the silent melody.
     fn reply(&mut self, ch: Chord, arc: f32) {
         let who = if self.plan.fill & 32 == 0 { Inst::Pluck } else { Inst::Kalimba };
         for &(at, i) in REPLY[self.rng.bits() as usize % 3] {
             self.play(at, 20.0, 10.0, who, ch.v[i] + 12, 0.48 * arc, 0.8);
         }
     }
-    /// Одна-две льдинки высоко над аккордом.
+    /// One or two bits of ice high above the chord.
     fn glass(&mut self, ch: Chord, arc: f32) {
         let at = [1.5, 2.0, 2.75, 3.25][self.rng.bits() as usize % 4];
         let i = self.rng.bits() as usize % 4;
@@ -287,7 +290,7 @@ impl Music {
             self.play(at + 0.5, 10.0, 16.0, Inst::Box, ch.v[(i + 1) % 4] + 24, 0.24 * arc, 2.0);
         }
     }
-    /// Музыкальная шкатулка тихо перебирает аккорд, пока барабаны отдыхают.
+    /// The music box quietly picks at the chord while the drums rest.
     fn music_box(&mut self, ch: Chord, bar: usize, arc: f32) {
         let turn = [[0usize, 2, 1, 3], [1, 3, 2, 0]][bar % 2];
         for (k, i) in turn.into_iter().enumerate() {
@@ -297,7 +300,7 @@ impl Music {
         }
     }
 
-    /// Лесопилка: деревяшки спорят с битом.
+    /// The sawmill: wood blocks argue with the beat.
     fn wood(&mut self, kit: Kit) {
         if kit == Kit::Out {
             return;
@@ -310,7 +313,8 @@ impl Music {
         }
     }
 
-    /// Деревня: бубенцы вдалеке и россыпь колокольчиков, в финале гуще.
+    /// The village: sleigh bells in the distance and a scatter of small bells, denser in the
+    /// finale.
     fn feast(&mut self, kit: Kit, ch: Chord, arc: f32) {
         let grand = self.theme == FINALE;
         if kit == Kit::Full {
@@ -329,7 +333,8 @@ impl Music {
         }
     }
 
-    /// Лавина: томы накатывают волной, под ними тянется низкий гул электропиано.
+    /// The avalanche: toms roll in as a wave, with the low hum of the electric piano stretching
+    /// below them.
     fn rumble(&mut self, ch: Chord, bar: usize, bars: usize) {
         let h = self.heat;
         self.play(0.0, 0.0, 4.0, Inst::Keys, ch.bass, 0.72, 3.8);

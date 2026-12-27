@@ -1,9 +1,10 @@
-//! Скелет: прямая кинематика от таза, аналитическая IK ног к доске, смешивание поз.
+//! The skeleton: forward kinematics from the pelvis, analytic IK from the legs to the board,
+//! blending of poses.
 use crate::math::*;
 use core3d::glam::{Mat4, Quat, Vec3};
 use core3d::rig::{BIND, BONES, Bone, PARENT, RiderPose, SKIS};
 
-/// Готовые мировые положения и повороты костей.
+/// Finished world positions and rotations of the bones.
 #[derive(Clone, Copy)]
 pub struct Skel {
     pub pos: [Vec3; BONES],
@@ -16,7 +17,7 @@ impl Skel {
     pub fn q(&self, b: Bone) -> Quat {
         self.rot[b as usize]
     }
-    /// Точка bind-позы, закреплённая на кости.
+    /// A bind pose point fixed to a bone.
     pub fn point(&self, b: Bone, bind: Vec3) -> Vec3 {
         self.p(b) + self.q(b) * (bind - BIND[b as usize])
     }
@@ -24,7 +25,7 @@ impl Skel {
         let par = PARENT[b as usize];
         self.pos[b as usize] = self.point(par, BIND[b as usize]);
     }
-    /// Кадр между двумя шагами физики.
+    /// A frame between two physics steps.
     pub fn pose(&self, next: &Skel, t: f32) -> RiderPose {
         RiderPose {
             bones: std::array::from_fn(|i| {
@@ -34,17 +35,19 @@ impl Skel {
     }
 }
 
-/// Поза в параметрах: их можно смешивать, длины костей при этом сохраняются.
+/// A pose in parameters: they can be blended while the bone lengths are preserved.
 #[derive(Clone, Copy)]
 pub struct Rig {
     pub board_p: Vec3,
     pub board_q: Quat,
     pub pelvis: Vec3,
-    /// Повороты относительно родителя (у таза мировой). Ноги считаются IK.
+    /// Rotations relative to the parent (the pelvis's is in the world). The legs are computed by
+    /// IK.
     pub local: [Quat; BONES],
-    /// Куда смотрит колено, мировые направления: передняя, задняя.
+    /// Where the knees point, world directions: front, back.
     pub knee: [Vec3; 2],
-    /// Две лыжи: положение и поворот левой и правой. Тогда доска это точка между ними.
+    /// Two skis: position and rotation of the left and the right. The board is then the point
+    /// between them.
     pub skis: Option<[(Vec3, Quat); 2]>,
 }
 
@@ -55,7 +58,7 @@ pub fn bind_vec(a: Bone, b: Bone) -> Vec3 {
     BIND[l(b)] - BIND[l(a)]
 }
 
-/// Положение среднего сустава двухзвенной цепи. Возвращает (сустав, достижимая цель).
+/// The position of the middle joint of a two-link chain. Returns (joint, reachable target).
 pub fn two_bone(root: Vec3, target: Vec3, a: f32, b: f32, pole: Vec3) -> (Vec3, Vec3) {
     let d = target - root;
     let len = d.length().clamp((a - b).abs() + 0.02, (a + b) * 0.9985);
@@ -65,7 +68,7 @@ pub fn two_bone(root: Vec3, target: Vec3, a: f32, b: f32, pole: Vec3) -> (Vec3, 
     (root + dir * x + ortho(pole, dir) * y, root + dir * len)
 }
 
-/// Повороты двух костей по трём точкам сустава; `pole` задаёт плоскость сгиба.
+/// The rotations of two bones from three joint points; `pole` sets the bending plane.
 fn chain_rot(bind: [Vec3; 3], now: [Vec3; 3], pole: Vec3) -> (Quat, Quat) {
     let axis = |p: &[Vec3; 3], pole: Vec3| (p[2] - p[0]).cross(pole);
     let bind_pole = {
@@ -93,7 +96,7 @@ pub const ARMS: [Arm; 2] = [
 ];
 pub const LEGS: [(Bone, Bone, Bone); 2] = [(Bone::ThighF, Bone::ShinF, Bone::FootF), (Bone::ThighB, Bone::ShinB, Bone::FootB)];
 
-/// IK руки: мировые повороты плеча и предплечья к точке `target`.
+/// Arm IK: world rotations of the upper arm and forearm towards the point `target`.
 pub fn arm_ik(arm: &Arm, root: Vec3, target: Vec3, pole: Vec3) -> (Quat, Quat) {
     let (b, c, d) = (BIND[l(arm.upper)], BIND[l(arm.fore)], BIND[l(arm.hand)]);
     let (elbow, end) = two_bone(root, target, (c - b).length(), (d - c).length(), pole);
@@ -101,12 +104,12 @@ pub fn arm_ik(arm: &Arm, root: Vec3, target: Vec3, pole: Vec3) -> (Quat, Quat) {
 }
 
 impl Rig {
-    /// Передвинуть доску или лыжи.
+    /// Moves the board or the skis.
     pub fn shift(&mut self, d: Vec3) {
         self.board_p += d;
         self.skis.iter_mut().flatten().for_each(|s| s.0 += d);
     }
-    /// Голеностоп ноги `i`: на доске или на своей лыже.
+    /// The ankle of leg `i`: on the board or on its own ski.
     pub fn ankle(&self, i: usize) -> Vec3 {
         let foot = LEGS[i].2;
         match &self.skis {
@@ -114,7 +117,7 @@ impl Rig {
             None => self.board_p + self.board_q * BIND[l(foot)],
         }
     }
-    /// Куда «наружу» от передней (левой) ноги.
+    /// Where "outwards" is from the front (left) leg.
     pub fn aside(&self) -> Vec3 {
         self.skis.as_ref().map_or(self.board_q, |s| s[0].1) * Vec3::Z
     }
@@ -154,7 +157,8 @@ impl Rig {
         s
     }
 
-    /// Подтянуть таз, если ноги не достают до креплений: стопы важнее, они не отрываются от доски.
+    /// Pulls the pelvis up if the legs do not reach the bindings: the feet matter more, they do not
+    /// leave the board.
     pub fn fitted(&self) -> Vec3 {
         let q = self.local[l(Bone::Pelvis)];
         let mut p = self.pelvis;
@@ -168,7 +172,7 @@ impl Rig {
                 d * ((len - cap(len, full)) / len)
             })
         };
-        // Сначала мягко, чтобы у предела колено не дёргалось, потом наверняка.
+        // First gently, so that the knee does not twitch at the limit, then for certain.
         let [a, b] = shift(p, &|len, full| soft_cap(len, full * 0.88, full * 0.97));
         p += a + b;
         for _ in 0..3 {
@@ -178,8 +182,8 @@ impl Rig {
         p
     }
 
-    /// Смесь с позой `o`. `seen` помнит, с какой стороны шёл поворот каждой кости: пока цель движется,
-    /// кратчайший путь может смениться на противоположный, и сустав прыгнул бы.
+    /// A blend with the pose `o`. `seen` remembers which way the rotation of each bone went: while the
+    /// target moves, the shortest way may switch to the opposite one, and the joint would jump.
     pub fn blend(&self, o: &Rig, t: f32, seen: &mut [Quat; BONES]) -> Rig {
         let mut turn = |i: usize, a: Quat, b: Quat| {
             let b = if b.dot(seen[i]) < 0.0 { -b } else { b };
@@ -196,14 +200,15 @@ impl Rig {
                 if o.skis.is_none() {
                     return norm_or(a.lerp(b, t), b);
                 }
-                // После кувырка колено может смотреть почти назад: идёт по дуге, а не сквозь ноль.
+                // After a tumble a knee may point almost backwards: it goes along an arc, not
+                // through zero.
                 let (a, b) = (norm_or(a, b), norm_or(b, a));
                 Quat::from_axis_angle(norm_or(a.cross(b), a.any_orthonormal_vector()), a.dot(b).clamp(-1.0, 1.0).acos() * t) * a
             }),
             skis: match (&self.skis, &o.skis) {
                 (Some(a), Some(b)) => {
                     let mut s: [(Vec3, Quat); 2] = std::array::from_fn(|i| (a[i].0.lerp(b[i].0, t), turn(l(SKIS[i].0), a[i].1, b[i].1)));
-                    // Из кувырка лыжи приходят в любом порядке: на полпути они не должны пройти друг сквозь друга.
+                    // Skis come out of a tumble in any order: halfway they must not pass through each other.
                     let along = norm_or(s[0].1 * Vec3::X + s[1].1 * Vec3::X, Vec3::X);
                     let gap = (s[0].0 - s[1].0).reject_from_normalized(along);
                     let push = gap.normalize_or(s[0].1 * Vec3::Z) * ((gap.length().clamp(0.17, lerp(1.6, 0.7, t)) - gap.length()) * 0.5);
@@ -215,7 +220,7 @@ impl Rig {
             },
         }
     }
-    /// Начальные стороны поворотов для `blend`.
+    /// The initial sides of the rotations for `blend`.
     pub fn sides(&self) -> [Quat; BONES] {
         let mut s = self.local;
         s[l(Bone::Board)] = self.board_q;
@@ -226,7 +231,7 @@ impl Rig {
     }
 }
 
-/// Поворот от `a` к `b` по дуге как есть, без выбора кратчайшей.
+/// A rotation from `a` to `b` along the arc as it is, without choosing the shortest.
 fn arc(a: Quat, b: Quat, t: f32) -> Quat {
     let angle = a.dot(b).clamp(-1.0, 1.0).acos();
     let s = angle.sin();

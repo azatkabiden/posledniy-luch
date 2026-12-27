@@ -1,28 +1,30 @@
-//! Медведь: рёв, рык перед рывком, ворчание в такт галопу, сопение.
+//! The bear: the roar, the snarl before a lunge, grunting in time with the gallop, sniffing.
 //!
-//! Голос крупного зверя это не нота, а рокот: складки толстые и рыхлые, каждый период своей длины и силы,
-//! через один провал, поверх всего неровная пульсация 20–35 Гц. Длинная глотка усиливает 200–300, 500–700
-//! и около 1100 Гц, грудь гудит ниже, выше полутора килогерц только влажный хрип.
+//! The voice of a large animal is a rumble rather than a note: the folds are thick and loose, every
+//! period has its own length and strength, every other one drops out, and an uneven pulsation of 20–35 Hz
+//! lies over it all. The long throat amplifies 200–300, 500–700 and around 1100 Hz, the chest hums lower,
+//! and above one and a half kilohertz there is only a wet rasp.
 use crate::dsp::*;
 use crate::link::{BEAR, Controls};
 use crate::spot::Spot;
 
-/// Голосовые складки и их пульсация.
+/// The vocal folds and their pulsation.
 struct Glottis {
     rng: Rng,
     ph: f32,
-    /// Номер толчка в узоре субгармоники и длина узора: два, иногда три.
+    /// The number of the push in the subharmonic pattern and the length of the pattern: two,
+    /// sometimes three.
     beat: u8,
     group: u8,
     len: f32,
     amp: f32,
-    /// Пульсация: фаза, частота и глубина текущей волны.
+    /// The pulsation: phase, frequency and depth of the current wave.
     flut: f32,
     rate: f32,
     deep: f32,
 }
 impl Glottis {
-    /// (толчок воздуха, открытость складок, пульсация 0..1).
+    /// (push of air, openness of the folds, pulsation 0..1).
     #[inline(always)]
     fn tick(&mut self, hz: f32, sub: f32, rough: f32, beat: &Beat) -> (f32, f32, f32) {
         self.ph += hz * self.len / SR;
@@ -44,14 +46,15 @@ impl Glottis {
             self.deep = self.rng.range(beat.deep.0, beat.deep.1);
         }
         let am = 1.0 - rough * 0.85 * self.deep * (0.5 - 0.5 * sin_turn(self.flut + 0.25));
-        // Раскрываются плавно, смыкаются вдвое быстрее, без острого излома: он и давал бы жужжание.
+        // They open smoothly and close twice as fast, without a sharp kink: that is what would
+        // buzz.
         let p = self.ph;
         let flow = if p < 0.44 { 0.5 - 0.5 * sin_turn(p * (0.5 / 0.44) + 0.25) } else if p < 0.68 { 0.5 + 0.5 * sin_turn((p - 0.44) * (0.5 / 0.24) + 0.25) } else { 0.0 };
         (flow * self.amp * am, flow, am)
     }
 }
 
-/// Пульсация складок: границы частоты, Гц, и глубины каждой волны.
+/// Pulsation of the folds: limits of the frequency, Hz, and of the depth of each wave.
 #[derive(Clone, Copy)]
 struct Beat {
     rate: (f32, f32),
@@ -59,23 +62,23 @@ struct Beat {
 }
 const BEAT: Beat = Beat { rate: (20.0, 35.0), deep: (0.45, 0.95) };
 
-/// Одна реплика: от вдоха до выдоха.
+/// One utterance: from breathing in to breathing out.
 #[derive(Clone, Copy)]
 struct Say {
-    /// Прошло и всего, с.
+    /// Elapsed and total, s.
     t: f32,
     len: f32,
     loud: f32,
-    /// Основной тон в начале и в конце, Гц: только вниз.
+    /// The fundamental at the start and at the end, Hz: only downwards.
     tone: (f32, f32),
     rise: f32,
-    /// Насколько открывается пасть.
+    /// How far the mouth opens.
     mouth: f32,
     rough: f32,
     sub: f32,
-    /// Сила хрипа и выдоха в конце.
+    /// Strength of the rasp and of the breath at the end.
     breath: f32,
-    /// Сколько тянется выдох после голоса, с, и насколько он прерывается посередине.
+    /// How long the breath lasts after the voice, s, and how much it breaks off in the middle.
     tail: f32,
     catch: f32,
     beat: Beat,
@@ -84,19 +87,21 @@ struct Say {
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Shape {
-    /// Начинается ворчанием и распахивается.
+    /// Starts as a grunt and opens wide.
     Bloom,
-    /// Одно ворчание: пасть так и не открылась.
+    /// A grunt only: the mouth never opened.
     Mutter,
-    /// Сразу настежь и на спад.
+    /// Wide open at once, then fading.
     Burst,
 }
-/// Голос этого медведя. Все реплики собраны из него: тот же тембр, та же хрипота, меняются размах и длина.
+/// The voice of this bear. All utterances are built from it: the same timbre and hoarseness, with a
+/// different range and length.
 const BASE: Say = Say {
     t: 9.0, len: 2.516729, loud: 0.0, tone: (81.40558, 47.328823), rise: 0.19, mouth: 1.0, rough: 0.90, sub: 0.38, breath: 0.80, tail: 0.55, catch: 0.0, beat: BEAT, shape: Shape::Bloom, rank: 0,
 };
-/// Рёв: первый выбран на слух и не меняется, остальные три близкие вариации (тон ±5%, длина ±12%).
-/// Второй ниже и длиннее с редкой глубокой пульсацией, третий выше и короче с частой, четвёртый с прерванным выдохом.
+/// The roars: the first was chosen by ear and does not change, the other three are close variations (tone ±5%, length
+/// ±12%). The second is lower and longer with a slow deep pulsation, the third higher and shorter with a fast one,
+/// the fourth has a broken breath.
 const ROARS: [Say; 4] = [
     BASE,
     Say { len: BASE.len * 1.10, tone: (BASE.tone.0 * 0.955, BASE.tone.1 * 0.955), breath: 0.95, tail: 0.78, beat: Beat { rate: (18.5, 28.0), deep: (0.60, 1.0) }, ..BASE },
@@ -108,7 +113,7 @@ impl Say {
     fn live(&self) -> bool {
         self.t < self.len + self.tail
     }
-    /// (громкость голоса, пасть, выдох) сейчас.
+    /// (loudness of the voice, mouth, breath) right now.
     fn now(&self) -> (f32, f32, f32) {
         let (t, x) = (self.t, self.t / self.len);
         let edge = step(0.0, self.rise, t) * (1.0 - step(0.52, 1.0, x));
@@ -131,29 +136,31 @@ pub struct Beast {
     form: [Svf; 3],
     chest: Svf,
     wet: Svf,
-    /// Два среза подряд после насыщения: выше полутора килогерц голосу делать нечего.
+    /// Two cuts in a row after saturation: the voice has no business above one and a half
+    /// kilohertz.
     top: [Svf; 2],
     thin: Lp1,
-    /// Даль глушит, лес возвращает.
+    /// Distance muffles, the forest gives it back.
     far: [Lp1; 2],
     wood: Delay,
     wood_lp: [Lp1; 2],
     say: Say,
-    /// Последний рёв и какие уже прозвучали: колода из четырёх раздаётся до конца.
+    /// The last roar and which ones have been heard: the deck of four is dealt to the end.
     last: usize,
     dealt: u8,
     wait: f32,
     tone: f32,
     mouth: f32,
     spit: f32,
-    /// Сила выдоха и вдоха галопа и время от начала выдоха, с.
+    /// Strength of the gallop's breath out and in, and the time since the start of the breath out,
+    /// s.
     puff: (f32, f32),
     loud: Glide,
     gust: Glide,
     since: f32,
     env: [f32; 2],
     air: [Svf; 3],
-    /// Сопение: до следующего, сколько вдохов осталось.
+    /// Sniffing: time to the next one, how many sniffs are left.
     sniff: (f32, u8),
     pink: Pink,
     wander: [Drift; 3],
@@ -203,21 +210,22 @@ impl Beast {
             self.dealt = 0;
         }
         let from = self.rng.bits() as usize % 4;
-        // Знакомство с медведем всегда одним и тем же голосом.
+        // The bear is always introduced by the same voice.
         self.last = if self.last > 3 { 0 } else { (0..4).map(|k| (from + k) % 4).find(|k| self.dealt >> k & 1 == 0 && *k != self.last).unwrap_or(from) };
         self.dealt |= 1 << self.last;
-        // Вариации ещё чуть дышат, оставаясь в тех же пределах; выбранный рёв точен.
+        // The variations still breathe a little within the same limits; the chosen roar is exact.
         let (j, k) = (self.rng.range(-0.004, 0.004), self.rng.range(-0.01, 0.01));
         let (j, k) = if self.last == 0 { (1.0, 1.0) } else { (1.0 + j, 1.0 + k) };
         let q = ROARS[self.last];
         self.speak(Say { loud: s, rank: 3, len: q.len * k, tone: (q.tone.0 * j, q.tone.1 * j), ..q });
     }
-    /// Короткий рык: сейчас рванёт. Тот же рёв, начатый сразу с раскрытой пасти и быстро брошенный.
+    /// A short snarl: about to lunge. The same roar, started with the mouth already open and
+    /// quickly dropped.
     pub fn snarl(&mut self, s: f32) {
         let (len, k) = (self.rng.range(0.58, 0.82), self.rng.range(0.88, 0.96));
         self.speak(Say { len, tone: (BASE.tone.0 * k, BASE.tone.0 * k * 0.80), rise: 0.09, mouth: 0.60, breath: 0.55, tail: 0.40, loud: 0.62 * s, shape: Shape::Burst, rank: 2, ..BASE });
     }
-    /// Медведь дышит шагом: выдох, когда передние лапы бьют в снег, вдох в полёте.
+    /// The bear breathes in stride: out when the front paws hit the snow, in while airborne.
     pub fn stride(&mut self, paw: u8, s: f32) {
         if paw < 2 && self.since > 0.26 {
             self.since = 0.0;
@@ -237,7 +245,7 @@ impl Beast {
             self.wait -= DT * (0.30 + 1.2 * threat);
             if self.wait <= 0.0 {
                 self.wait = self.rng.range(1.2, 3.0);
-                // Ворчание это начало рёва, которое так и не раскрылось.
+                // A grunt is the start of a roar that never opened up.
                 let (len, k, loud) = (self.rng.range(0.7, 1.4), self.rng.range(0.70, 0.80), (0.35 + 0.65 * threat) * self.rng.range(0.22, 0.32));
                 self.speak(Say { len, tone: (BASE.tone.0 * k, BASE.tone.0 * k * 0.86), breath: 0.35, tail: 0.45, loud, shape: Shape::Mutter, rank: 1, ..BASE });
             }
@@ -251,7 +259,8 @@ impl Beast {
             (rough, sub) = (q.rough, q.sub);
         }
         if level < 0.12 && self.env[0] > 1e-3 {
-            // Глухое «хуф» грудью вместе с выдохом: ворчание попадает в такт галопу.
+            // A dull chesty "huff" together with the breath out: the grunt falls in time with the
+            // gallop.
             level = level.max(self.env[0] * 0.26);
             (mouth, tone, rough, sub) = (mouth.max(0.15), 56.0, BASE.rough, BASE.sub);
         }
@@ -263,7 +272,7 @@ impl Beast {
         self.form[2].set(1010.0 + 150.0 * m, 3.2);
         self.chest.set(96.0 + 34.0 * m, 1.2);
         self.wet.set(480.0 + 420.0 * m, 0.55);
-        // Чем тише голос, тем он глуше.
+        // The quieter the voice, the more muffled it is.
         let lid = 900.0 + 1000.0 * m;
         self.top[0].set(lid, 0.62);
         self.top[1].set(lid * 1.25, 0.60);
@@ -271,7 +280,7 @@ impl Beast {
         self.far[0].set(cut * 1.6);
         self.far[1].set(cut * 2.2);
         let back = 0.75 * step(12.0, 90.0, s.dist);
-        // Сопит, когда идёт шагом или принюхивается.
+        // Sniffs when walking or catching a scent.
         if c.bear && c.bear_speed < 4.0 && !self.say.live() && self.since > 1.0 {
             self.sniff.0 -= DT;
             if self.sniff.0 <= 0.0 {
@@ -294,26 +303,27 @@ impl Beast {
         for (i, o) in x.iter_mut().enumerate() {
             let p = self.pink.tick(self.rng.white());
             let (g, open, am) = self.glot.tick(hz, sub, rough, &beat);
-            // Слюна в глотке лопается редкими мягкими комочками.
+            // Saliva in the throat pops in rare soft lumps.
             if self.rng.unit() < 70.0 / SR {
                 self.spit += 0.4 + 1.4 * self.rng.unit();
             }
             self.spit *= 0.9965;
             let src = self.thin.hp(g - 0.26);
-            // Хрип живёт только в открытой щели и дышит вместе с пульсацией.
+            // The rasp lives only in the open gap and breathes with the pulsation.
             let rasp = self.wet.bp(p) * (0.20 + 0.80 * open) * am * (0.55 + 0.60 * self.spit.min(2.0));
             let v = src * 1.0 + rasp * 1.05;
             let v = self.chest.bp(v) * 0.40 + self.form[0].bp(v) * 1.95 + self.form[1].bp(v) * 1.35 + self.form[2].bp(v) * 0.80 + src * 0.06;
-            // Насыщение плодит обертоны 150–500 Гц: по ним низкий тон слышен и там, где баса нет.
+            // Saturation breeds overtones at 150–500 Hz: they make the low tone audible even where
+            // there is no bass.
             let v = (soft(v * 3.6 + 0.25) - 0.2451) * loud.at(i) * 0.95;
-            // Выдох выходит через ту же глотку, поэтому глухой, как голос.
+            // The breath leaves through the same throat, so it is as muffled as the voice.
             let sigh = (self.air[0].bp(p) + 0.75 * self.air[1].bp(p)) * (gust.at(i) * 0.55 * (0.7 + 0.3 * am) + puff[0].at(i) * 1.5);
             let inh = self.air[2].bp(p) * puff[1].at(i) * 0.75;
             let v = self.top[0].lp(v + sigh + inh);
             let y = self.top[1].lp(v);
             let y = self.far[0].lp(y);
             let y = self.far[1].lp(y);
-            // Стена леса отвечает трижды, каждый раз глуше.
+            // The wall of the forest answers three times, more muffled each time.
             let e = self.wood_lp[0].lp(self.wood.tap(8_350) * 0.9 + self.wood.tap(14_100) * 0.6);
             let e = self.wood_lp[1].lp(e + self.wood.tap(21_700) * 0.45);
             self.wood.push(y);

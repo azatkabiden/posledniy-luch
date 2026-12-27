@@ -1,5 +1,5 @@
-//! Экраны игры и навигация по ним. Чистая логика: ни рисования, ни системы.
-//! `Menu::screen` это единственный источник правды о том, в каком состоянии игра.
+//! The screens of the game and navigation between them. Pure logic: no drawing and no system.
+//! `Menu::screen` is the only source of truth about the state the game is in.
 use crate::{
     ending::Finds,
     layout::Layout,
@@ -17,49 +17,50 @@ use quest::{Page, Progress, Report, journal::ENTRIES};
 pub enum Screen {
     Loading,
     Title,
-    /// «Кто едет?»: герой стоит на снегу, камера облетает его.
+    /// "Who's riding?": the hero stands on the snow, the camera flies around.
     Hero,
-    /// Карта горы: уровни истории на склоне, остальные под ним.
+    /// The mountain map: the levels of the story on the slope, the others below it.
     Levels,
-    /// «Как едем?»: список режимов.
+    /// "How do we ride?": the list of modes.
     Modes,
-    /// Журнал: места, трюки и встречи тремя вкладками.
+    /// The journal: places, tricks and encounters in three tabs.
     Journal,
     Ride,
     Pause,
     Settings,
-    /// Настройки камеры: открываются из настроек, как и управление.
+    /// Camera settings: opened from the settings, like the controls.
     Camera,
     Controls,
     Photo,
     Finish,
-    /// Игрок решил посидеть у костра: интерфейса нет, любое нажатие вернёт финиш.
+    /// The player decided to sit by the fire: there is no interface, any press brings the finish
+    /// back.
     Rest,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Item {
-    /// Самый первый запуск: сначала выбрать героя.
+    /// The very first launch: choose a hero first.
     Begin,
     Continue,
-    /// Спуск дня: влево прошлые дни, вправо обратно к сегодняшнему.
+    /// The Daily Run: left goes to past days, right back to today's.
     Today,
     Levels,
     Journal,
-    /// Запись журнала, номер в `ENTRIES`.
+    /// A journal entry, a number in `ENTRIES`.
     Entry(u8),
     Hero,
     Who,
-    /// Наряд героя.
+    /// The hero's outfit.
     Outfit,
     Go,
     Level(LevelId),
     Modes,
     Mode(Mode),
-    /// Час спуска: свой у каждого уровня или глубокая ночь.
+    /// The hour of the run: each level's own or deep night.
     Hour,
     Sky,
-    /// Лучший спуск едет рядом.
+    /// The best run rides alongside.
     Ghost,
     Settings,
     Quit,
@@ -77,7 +78,7 @@ pub enum Item {
     Music,
     Effects,
     Blur,
-    /// Экран настроек камеры.
+    /// The camera settings screen.
     Camera,
     Reach,
     View,
@@ -85,7 +86,7 @@ pub enum Item {
     Invert,
     Captions,
     Large,
-    /// «Уменьшить движение».
+    /// "Reduce motion".
     Still,
     Language,
     Controls,
@@ -95,12 +96,12 @@ pub enum Item {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
     Button,
-    /// Кнопка, которую ещё и листают стрелками: `options` это «раньше» и «позже».
+    /// A button that can also be leafed with the arrows: `options` are "earlier" and "later".
     Days,
     Choice(&'static [Text]),
-    /// Кружки нарядов, порядок как в `OUTFITS`.
+    /// The circles of the outfits, in the order of `OUTFITS`.
     Outfits,
-    /// Громкость 0..=10, рисуется гирляндой.
+    /// Volume 0..=10, drawn as fairy lights.
     Level,
 }
 
@@ -162,12 +163,13 @@ impl Item {
             Item::Today => Kind::Days,
             Item::Captions => Kind::Choice(const { &[t("Все", "All"), t("Важные", "Important"), t("Нет", "None")] }),
             Item::Hour => Kind::Choice(const { &[t("Обычное", "Usual"), t("Ночь", "Night")] }),
-            // Порядок как в `Weather::ALL`.
+            // The order of `Weather::ALL`.
             Item::Sky => Kind::Choice(const { &[t("Ясно", "Clear"), t("Снег", "Snow"), t("Облака", "Clouds"), t("Туман", "Fog"), t("Метель", "Storm")] }),
             Item::Reach => Kind::Choice(const { &[t("Ближе", "Near"), t("Обычно", "Usual"), t("Дальше", "Far")] }),
             Item::View => Kind::Choice(const { &[t("Уже", "Narrow"), t("Обычно", "Usual"), t("Шире", "Wide")] }),
             Item::Ghost | Item::Fullscreen | Item::Invert | Item::Shake | Item::Large | Item::Still => Kind::Choice(const { &[t("Нет", "Off"), t("Да", "On")] }),
-            // Язык называет себя сам: так его найдёт и тот, кто не читает на текущем.
+            // A language names itself: that way it can also be found by those who cannot read the
+            // current one.
             Item::Language => Kind::Choice(const { &[same("Русский"), same("English")] }),
             Item::Master | Item::Music | Item::Effects | Item::Blur => Kind::Level,
             _ => Kind::Button,
@@ -176,7 +178,7 @@ impl Item {
 }
 
 impl Screen {
-    /// `begun`: героя уже выбирали. `next`: за этим финишем есть следующий уровень.
+    /// `begun`: a hero has been chosen before. `next`: there is a next level beyond this finish.
     pub fn items(self, begun: bool, next: bool) -> &'static [Item] {
         use Item::*;
         match self {
@@ -190,13 +192,14 @@ impl Screen {
             Screen::Camera => &[Reach, View, Shake, Invert, Back],
             Screen::Controls => &[Back],
             Screen::Finish if next => &[Next, Again, Home, Settings],
-            // Внизу, в деревне, есть костёр.
+            // At the bottom, in the village, there is a fire.
             Screen::Finish => &[Again, Rest, Home, Settings],
-            // Записи журнала знает только `Menu`.
+            // Only `Menu` knows the journal entries.
             Screen::Loading | Screen::Ride | Screen::Photo | Screen::Rest | Screen::Journal => &[],
         }
     }
-    /// Мир живёт под этим экраном (иначе он замер и кадры почти не рисуются).
+    /// The world is alive under this screen (otherwise it is frozen and hardly any frames are
+    /// drawn).
     pub fn is_live(self) -> bool {
         matches!(self, Screen::Title | Screen::Hero | Screen::Levels | Screen::Modes | Screen::Journal | Screen::Ride | Screen::Finish | Screen::Rest)
     }
@@ -219,35 +222,36 @@ pub enum Pointer {
     Up,
 }
 
-/// Что приложение должно сделать в ответ.
+/// What the application must do in response.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Action {
-    /// Ехать этот уровень с начала.
+    /// Ride this level from the start.
     Play(LevelId),
-    /// Продолжить с того же места.
+    /// Continue from the same place.
     Resume,
-    /// Этот же спуск с начала.
+    /// The same run from the start.
     Restart,
-    /// В главное меню.
+    /// To the main menu.
     Home,
-    /// Герой выбран и подтверждён.
+    /// The hero is chosen and confirmed.
     Chosen,
     EnterPhoto,
     LeavePhoto,
     Quit,
-    /// Изменилась настройка: применить и сохранить.
+    /// A setting has changed: apply and save it.
     Changed(Item),
-    /// Только звук отклика.
+    /// Only the sound of a response.
     Moved,
     Opened,
 }
 
-/// Настройкам и карте горы с двенадцатью уровнями, выбором режима и выходом хватает четырнадцати.
+/// Fourteen are enough for the settings and for the mountain map with twelve levels, the mode
+/// choice and the exit.
 pub const MAX_ROWS: usize = 15;
-/// Журнал длиннее: он прокручивается.
+/// The journal is longer: it scrolls.
 const MAX_LIST: usize = 40;
 
-/// Пункты карты. Уровни истории идут первыми: на склоне стоит фонарь каждого из них.
+/// The items of the map. The story levels come first: a lamp for each of them stands on the slope.
 const MAP: [Item; LEVELS.len() + 2] = {
     let mut out = [Item::Back; LEVELS.len() + 2];
     let (mut n, mut i) = (0, 0);
@@ -275,55 +279,57 @@ const WAYS: [Item; MODES.len() + 4] = {
     (out[i], out[i + 1], out[i + 2]) = (Item::Hour, Item::Sky, Item::Ghost);
     out
 };
-const _: () = assert!(MAP.len() <= MAX_ROWS && WAYS.len() <= MAX_ROWS, "меню длиннее, чем умеет экран");
+const _: () = assert!(MAP.len() <= MAX_ROWS && WAYS.len() <= MAX_ROWS, "the menu is longer than the screen can take");
 
 pub struct Menu {
     pub settings: Settings,
     pub reduce_motion: bool,
-    /// Доля загрузки 0..1.
+    /// The share loaded, 0..1.
     pub progress: f32,
-    /// Пройденное и герой.
+    /// What has been completed, and the hero.
     pub story: Progress,
-    /// Героя уже выбирали: главное меню предлагает продолжить.
+    /// A hero has been chosen before: the main menu offers to continue.
     pub begun: bool,
-    /// Уровень, названный при запуске (`--level`): «Продолжить» ведёт на него, пока он не пройден.
+    /// The level named at launch (`--level`): Continue leads to it until it is completed.
     pub asked: Option<LevelId>,
-    /// Сегодняшняя дата по местному времени. Её приносит приложение.
+    /// Today's date in local time. The application brings it.
     pub today: Day,
-    /// Прошлый день, до которого долистали; пусто, пока на экране сегодняшний.
+    /// The past day leafed to; empty while today's is on the screen.
     past: Option<Day>,
-    /// Едет спуск дня. Дата взята на старте: полночь посреди спуска ничего не меняет.
+    /// A Daily Run is under way. The date was taken at the start: midnight in the middle of a run
+    /// changes nothing.
     pub daily: Option<Daily>,
-    /// Уровень, который сейчас загружен.
+    /// The level that is loaded now.
     pub playing: LevelId,
-    /// Итог последнего спуска и новый ли это рекорд.
+    /// The result of the last run and whether it is a new record.
     pub report: Option<(Report, bool)>,
-    /// Что нового записал в журнал последний спуск.
+    /// What the last run added to the journal.
     pub finds: Finds,
-    /// Наряды, открытые ещё до него, битами `Progress::closet`.
+    /// The outfits unlocked before it, as the bits of `Progress::closet`.
     pub closet: u8,
-    /// Закрытый наряд, на который сейчас смотрят. Надеть его нельзя, поэтому прогресс о нём не знает.
+    /// The locked outfit being looked at now. It cannot be put on, so the progress does not know
+    /// about it.
     tried: Option<usize>,
-    /// Спуск, который ждёт на паузе.
+    /// The run waiting on pause.
     pub ride: Option<Report>,
-    /// Открытая страница журнала, её строки и верхняя видимая.
+    /// The open page of the journal, its rows and the top visible one.
     page: Page,
     entries: Vec<Item>,
     pub top: usize,
-    /// Пункты карты горы; проверки подставляют карту длиннее.
+    /// The items of the mountain map; checks put a longer map in.
     #[doc(hidden)]
     pub map: &'static [Item],
     screen: Screen,
     prev: Screen,
-    /// Сколько секунд показан текущий экран.
+    /// How many seconds the current screen has been shown.
     age: f32,
     focus: usize,
-    /// Подсветка строк: плавно догоняет фокус.
+    /// The highlight of the rows: it smoothly catches up with the focus.
     lit: [f32; MAX_LIST],
-    /// Куда вернуться из настроек и из режима фото.
+    /// Where to return from the settings and from photo mode.
     origin: Screen,
     photo_origin: Screen,
-    /// Герой выбирается перед первым спуском, дальше откроется карта.
+    /// The hero is being chosen before the first run, and the map opens next.
     first: bool,
     dragging: bool,
 }
@@ -387,7 +393,7 @@ impl Menu {
     pub fn page(&self) -> Page {
         self.page
     }
-    /// Открыть страницу журнала. Фокус встаёт на первую запись.
+    /// Opens a page of the journal. The focus goes to the first entry.
     pub fn turn_to(&mut self, page: Page) -> Option<Action> {
         let same = page == self.page && self.screen == Screen::Journal;
         self.page = page;
@@ -400,7 +406,7 @@ impl Menu {
         self.light();
         (!same).then_some(Action::Moved)
     }
-    /// Подсветка сразу на фокусе.
+    /// The highlight goes straight to the focus.
     fn light(&mut self) {
         self.lit = [0.0; MAX_LIST];
         if let Some(l) = self.lit.get_mut(self.focus) {
@@ -410,7 +416,8 @@ impl Menu {
     pub fn focused(&self) -> Option<Item> {
         self.items().get(self.focus).copied()
     }
-    /// Передышка посреди спуска вместе со всем, что из неё открыто. В остальных меню музыка играет полно.
+    /// A pause in the middle of a run together with everything opened from it. In the other menus the
+    /// music plays in full.
     pub fn resting(&self) -> bool {
         match self.screen {
             Screen::Pause => true,
@@ -419,11 +426,11 @@ impl Menu {
             _ => false,
         }
     }
-    /// Куда ведёт «Продолжить».
+    /// Where Continue leads.
     pub fn target(&self) -> LevelId {
         self.asked.or(self.settings.aside.filter(|id| self.story.is_open(*id))).unwrap_or_else(|| self.story.current())
     }
-    /// Какой день показывает пункт меню. Будущего нет, даже если часы перевели назад.
+    /// Which day the menu item shows. There is no future, even if the clock was turned back.
     pub fn day(&self) -> Day {
         self.past.map_or(self.today, |d| d.min(self.today))
     }
@@ -435,11 +442,11 @@ impl Menu {
         self.past = (to != self.today).then_some(to);
         Some(Action::Moved)
     }
-    /// Ночь открывает деревня: сначала гору проходят при своём свете.
+    /// The village opens the night: first the mountain is completed in its own light.
     pub fn night_open(&self) -> bool {
         self.story.best(LevelId::Village).done
     }
-    /// Уровень, который вот-вот понадобится: его можно готовить заранее.
+    /// The level about to be needed: it can be prepared in advance.
     pub fn wanted(&self) -> Option<LevelId> {
         match (self.screen, self.focused()) {
             (Screen::Levels, Some(Item::Level(id))) => Some(id).filter(|id| self.story.is_open(*id)),
@@ -452,7 +459,8 @@ impl Menu {
     pub fn lit(&self, row: usize) -> f32 {
         self.lit[row]
     }
-    /// Идёт ли переход или подсветка: пока да, кадры нужны с полной частотой.
+    /// Whether a transition or highlight is under way: while it is, frames are needed at the full
+    /// rate.
     pub fn animating(&self) -> bool {
         self.age < 0.5 || self.lit.iter().enumerate().any(|(i, l)| (l - self.glow(i)).abs() > 0.004)
     }
@@ -484,13 +492,13 @@ impl Menu {
             self.turn_to(self.page);
             return;
         }
-        // Возврат на прежний экран возвращает и фокус на пункт, из которого ушли.
+        // Going back to the previous screen also returns the focus to the item it was left from.
         let came_from = match from {
             Screen::Settings => Item::Settings,
             Screen::Hero if to == Screen::Title => Item::Hero,
             Screen::Levels if to == Screen::Title => Item::Levels,
             Screen::Journal => Item::Journal,
-            // После спуска дня меню стоит на нём же.
+            // After a Daily Run the menu stands on it.
             _ if to == Screen::Title && self.daily.is_some() => Item::Today,
             Screen::Modes => Item::Modes,
             _ if to == Screen::Modes => Item::Mode(self.settings.mode),
@@ -506,7 +514,7 @@ impl Menu {
     }
 
     pub fn nav(&mut self, n: Nav) -> Option<Action> {
-        // Клавиша уводит фокус с громкости: тянуть дальше уже нечего.
+        // A key takes the focus off the volume: there is nothing left to drag.
         self.dragging = false;
         match (self.screen, n) {
             (Screen::Loading, _) => return None,
@@ -528,9 +536,10 @@ impl Menu {
         }
         let (items, now) = (self.items().len(), self.focused()?);
         match n {
-            // «Кто едет?»: влево и вправо выбирают героя, на какой бы строке ни стоял фокус, кроме самих нарядов.
+            // "Who's riding?": left and right choose the hero whichever row has the focus, except the outfits
+            // themselves.
             Nav::Left | Nav::Right if self.screen == Screen::Hero && now != Item::Outfit => self.adjust(Item::Who, if n == Nav::Left { -1 } else { 1 }),
-            // Журнал листают так же, с любой записи.
+            // The journal is leafed the same way, from any entry.
             Nav::Left | Nav::Right if self.screen == Screen::Journal => {
                 let i = Page::ALL.iter().position(|p| *p == self.page).unwrap_or(0) as i32 + if n == Nav::Left { -1 } else { 1 };
                 Page::ALL.get(usize::try_from(i).ok()?).and_then(|p| self.turn_to(*p))
@@ -546,7 +555,8 @@ impl Menu {
                     Some(Action::Resume)
                 }
                 Screen::Settings | Screen::Camera | Screen::Controls | Screen::Hero | Screen::Levels | Screen::Modes | Screen::Journal => self.accept(Item::Back),
-                // На старте и у костра назад идти некуда: случайный Esc не должен закрывать игру.
+                // At the start and by the fire there is nowhere to go back to: an accidental Esc
+                // must not close the game.
                 _ => None,
             },
         }
@@ -570,7 +580,7 @@ impl Menu {
                 self.first = item == Item::Begin;
                 (Screen::Hero, Action::Opened)
             }
-            // На закрытый можно только смотреть.
+            // A locked one can only be looked at.
             Item::Outfit if self.tried.is_some() => return None,
             Item::Who | Item::Outfit | Item::Go => {
                 self.begun = true;
@@ -579,13 +589,13 @@ impl Menu {
             Item::Levels => (Screen::Levels, Action::Opened),
             Item::Modes => (Screen::Modes, Action::Opened),
             Item::Journal => (Screen::Journal, Action::Opened),
-            // Запись уже показана рядом.
+            // The entry is already shown alongside.
             Item::Entry(_) => return None,
             Item::Mode(m) => {
                 self.settings.mode = m;
                 (Screen::Levels, Action::Changed(item))
             }
-            // Закрытый уровень молчит: что его откроет, написано рядом.
+            // A locked level stays silent: what opens it is written alongside.
             Item::Level(id) if !self.story.is_open(id) => return None,
             Item::Level(id) => (Screen::Ride, Action::Play(id)),
             Item::Continue => (Screen::Ride, Action::Play(self.target())),
@@ -604,9 +614,10 @@ impl Menu {
             Item::Back if self.screen == Screen::Modes => (Screen::Levels, Action::Opened),
             Item::Back if matches!(self.screen, Screen::Hero | Screen::Levels | Screen::Journal) => (Screen::Title, Action::Opened),
             Item::Back => (self.origin, Action::Opened),
-            // Закрытая ночь молчит, как закрытый уровень.
+            // The locked night stays silent, like a locked level.
             Item::Hour if !self.night_open() => return None,
-            // Ввод на переключателе листает варианты по кругу, на громкости ничего не делает.
+            // Enter on a switch goes through the options in a circle, on the volume it does
+            // nothing.
             _ => {
                 let Kind::Choice(o) = item.kind() else { return None };
                 self.set(item, (self.value(item) + 1) % o.len());
@@ -635,10 +646,11 @@ impl Menu {
             return None;
         }
         self.set(item, v);
-        // Взгляд на закрытый наряд ничего не меняет, но мир под меню должен его показать.
+        // Looking at a locked outfit changes nothing, but the world under the menu must show it.
         Some(if item == Item::Outfit && self.tried.is_some() { Action::Moved } else { Action::Changed(item) })
     }
-    /// Во что сейчас одет герой. На его экране виден и закрытый наряд, силуэтом.
+    /// What the hero is wearing now. On the hero screen a locked outfit is visible too, as a
+    /// silhouette.
     pub fn look(&self, who: Character) -> Look {
         match self.tried.filter(|_| who == self.story.character) {
             Some(i) => Look { outfit: i as u8, shut: true },
@@ -709,20 +721,21 @@ impl Menu {
         }
     }
 
-    /// Мышь: наведение переносит фокус, нажатие выбирает, громкость можно тянуть.
+    /// The mouse: hovering moves the focus, clicking chooses, the volume can be dragged.
     pub fn pointer(&mut self, layout: &Layout, p: Vec2, what: Pointer) -> Option<Action> {
         if what == Pointer::Up {
             self.dragging = false;
             return None;
         }
-        // Движение без нажатой кнопки: отпускание досталось другому окну.
+        // A move without a button held: another window got the release.
         self.dragging &= what == Pointer::Drag;
         if self.dragging {
             let item = self.focused()?;
             let row = layout.rows.iter().find(|r| r.index == self.focus)?;
             return self.change(item, row.level_at(p.x));
         }
-        // Раскладка могла остаться от прошлого экрана: в кадре перехода мышь не слушаем.
+        // The layout may be left over from the previous screen: the mouse is ignored in the frame
+        // of a transition.
         if layout.screen != self.screen {
             return None;
         }
@@ -773,7 +786,7 @@ mod tests {
         m.open(s);
         m
     }
-    /// Пройти уровень, как это делает приложение.
+    /// Completes a level the way the application does.
     fn pass(m: &mut Menu, id: LevelId) {
         let mut r = Report { level: id, ..crate::story::tests::report() };
         let record = m.story.record(&mut r);
@@ -793,18 +806,18 @@ mod tests {
         let mut m = Menu::new(Settings::default());
         m.open(Screen::Title);
         assert_eq!(m.items(), [Item::Begin, Item::Settings, Item::Quit]);
-        assert_eq!(m.nav(Back), None, "Esc на старте не закрывает игру");
+        assert_eq!(m.nav(Back), None, "Esc at the start does not close the game");
         m.nav(Accept);
         assert_eq!(m.screen(), Screen::Hero);
         assert_eq!(m.nav(Right), Some(Action::Changed(Item::Who)));
         assert_eq!((m.nav(Right), m.story.character), (None, Character::Skier));
         m.nav(Down);
         m.nav(Down);
-        assert_eq!(m.nav(Left), Some(Action::Changed(Item::Who)), "стрелки выбирают героя с любой строки, кроме нарядов");
+        assert_eq!(m.nav(Left), Some(Action::Changed(Item::Who)), "arrows choose the hero from any row except the outfits");
         assert_eq!(m.nav(Accept), Some(Action::Chosen));
         assert_eq!((m.screen(), m.focused()), (Screen::Levels, Some(Item::Level(LevelId::Summit))));
         m.nav(Down);
-        assert_eq!((m.nav(Accept), m.screen()), (None, Screen::Levels), "второй уровень ещё закрыт");
+        assert_eq!((m.nav(Accept), m.screen()), (None, Screen::Levels), "the second level is still locked");
         m.nav(Up);
         assert_eq!(m.nav(Accept), Some(Action::Play(LevelId::Summit)));
         assert_eq!(m.screen(), Screen::Ride);
@@ -817,7 +830,7 @@ mod tests {
         ENTRIES.iter().filter(|e| e.page == Page::Places).take(6).for_each(|e| _ = m.story.find(e.key));
         let who = Character::Snowboarder;
         m.nav(Down);
-        // Первый ещё закрыт: виден, но не надет и с экрана не уносится.
+        // The first is still locked: visible, but not worn and not carried off the screen.
         assert_eq!((m.focused(), m.nav(Right)), (Some(Item::Outfit), Some(Action::Moved)));
         assert_eq!((m.look(who), m.story.outfit(who)), (Look { outfit: 1, shut: true }, None));
         assert_eq!(m.nav(Accept), None);
@@ -826,12 +839,12 @@ mod tests {
         m.nav(Up);
         m.nav(Right);
         assert_eq!((m.nav(Right), m.story.outfit(who)), (Some(Action::Changed(Item::Outfit)), Some("pine")));
-        assert_eq!((m.look(who).outfit, m.look(Character::Skier)), (2, Look::default()), "у каждого свой");
+        assert_eq!((m.look(who).outfit, m.look(Character::Skier)), (2, Look::default()), "each has their own");
         (0..9).for_each(|_| _ = m.nav(Right));
         assert_eq!((m.value(Item::Outfit), m.nav(Right)), (OUTFITS.len() - 1, None));
         m.nav(Back);
         assert_eq!((m.look(who), m.screen()), (Look { outfit: 2, shut: false }, Screen::Title));
-        // Мышью то же самое, а «Дальше» после взгляда на закрытый оставляет надетый.
+        // The same with the mouse, and Next after a look at a locked one leaves what is worn.
         m.open(Screen::Hero);
         let l = laid(&m);
         assert_eq!(m.pointer(&l, mid(l.rows[1].options[4]), Pointer::Down), Some(Action::Moved));
@@ -859,30 +872,31 @@ mod tests {
         m.today = today;
         STORY.iter().for_each(|id| pass(&mut m, *id));
         m.nav(Down);
-        assert_eq!((m.focused(), m.day(), m.nav(Right)), (Some(Item::Today), today, None), "завтра ещё нет");
+        assert_eq!((m.focused(), m.day(), m.nav(Right)), (Some(Item::Today), today, None), "there is no tomorrow yet");
         assert_eq!(m.nav(Left), Some(Action::Moved));
         m.nav(Left);
         let past = m.story.daily(Day(today.0 - 2));
         assert_eq!((m.day(), m.wanted()), (past.day, Some(past.level)));
         assert_eq!((m.nav(Accept), m.daily, m.screen()), (Some(Action::Play(past.level)), Some(past), Screen::Ride));
-        // «Начать сначала» это тот же день, а меню открывается на нём же и помнит, где листали.
+        // "Start over" means the same day, and the menu opens on it and remembers where it was
+        // leafed to.
         m.nav(Back);
         (0..3).for_each(|_| _ = m.nav(Down));
         assert_eq!((m.nav(Accept), m.daily), (Some(Action::Restart), Some(past)));
         m.nav(Back);
         (0..4).for_each(|_| _ = m.nav(Down));
         assert_eq!((m.nav(Accept), m.daily, m.focused(), m.day()), (Some(Action::Home), None, Some(Item::Today), past.day));
-        // Мышью: стрелки листают, сама строка едет.
+        // With the mouse: the arrows leaf, the row itself starts the ride.
         let l = laid(&m);
         let r = l.rows.iter().find(|r| r.item == Item::Today).unwrap();
         assert_eq!((m.pointer(&l, mid(r.options[1]), Pointer::Down), m.day()), (Some(Action::Moved), Day(today.0 - 1)));
         m.pointer(&l, mid(r.options[1]), Pointer::Down);
         assert_eq!((m.pointer(&l, mid(r.options[1]), Pointer::Down), m.day()), (None, today));
-        // Полночь: сегодняшний сменился сам.
+        // Midnight: today's changed by itself.
         m.today = Day(today.0 + 1);
         assert_eq!(m.day(), m.today);
         assert!(matches!(m.pointer(&l, r.label, Pointer::Down), Some(Action::Play(_))));
-        // Обычный спуск о дне не помнит.
+        // An ordinary run does not remember the day.
         m.open(Screen::Title);
         m.nav(Up);
         m.nav(Accept);
@@ -895,7 +909,7 @@ mod tests {
         m.nav(Up);
         m.nav(Up);
         assert_eq!((m.focused(), m.nav(Accept)), (Some(Item::Modes), Some(Action::Opened)));
-        // Список открывается на том, что выбрано сейчас.
+        // The list opens on what is chosen now.
         assert_eq!((m.screen(), m.focused()), (Screen::Modes, Some(Item::Mode(Mode::Usual))));
         m.nav(Down);
         assert_eq!((m.settings.mode, m.nav(Accept)), (Mode::Usual, Some(Action::Changed(Item::Mode(Mode::Zen)))));
@@ -913,7 +927,7 @@ mod tests {
         while m.focused() != Some(Item::Hour) {
             m.nav(Down);
         }
-        assert_eq!((m.value(Item::Hour), m.nav(Right), m.nav(Accept)), (0, None, None), "до деревни ночь закрыта");
+        assert_eq!((m.value(Item::Hour), m.nav(Right), m.nav(Accept)), (0, None, None), "the night is locked before the village");
         let l = laid(&m);
         let night = l.rows.iter().find(|r| r.item == Item::Hour).unwrap().options[1];
         assert_eq!(m.pointer(&l, mid(night), Pointer::Down), None);
@@ -924,7 +938,7 @@ mod tests {
         (0..9).for_each(|_| _ = m.nav(Right));
         assert_eq!((m.focused(), m.settings.weather), (Some(Item::Sky), Weather::Storm));
         m.nav(Accept);
-        assert_eq!(m.settings.weather, Weather::Clear, "по кругу");
+        assert_eq!(m.settings.weather, Weather::Clear, "around the circle");
     }
 
     #[test]
@@ -942,7 +956,7 @@ mod tests {
         m.nav(Accept);
         assert_eq!(m.screen(), Screen::Settings);
         m.nav(Up);
-        assert_eq!(m.focused(), Some(Item::Back), "по кругу");
+        assert_eq!(m.focused(), Some(Item::Back), "around the circle");
         m.nav(Up);
         m.nav(Accept);
         assert_eq!(m.screen(), Screen::Controls);
@@ -966,12 +980,12 @@ mod tests {
         m.nav(Accept);
         assert_eq!(m.screen(), Screen::Levels);
         m.nav(Back);
-        assert_eq!(m.focused(), Some(Item::Levels), "фокус вернулся на пункт, из которого ушли");
+        assert_eq!(m.focused(), Some(Item::Levels), "the focus returned to the item it was left from");
         m.nav(Down);
         m.nav(Down);
         m.nav(Accept);
         assert_eq!(m.nav(Accept), Some(Action::Chosen));
-        assert_eq!((m.screen(), m.focused()), (Screen::Title, Some(Item::Hero)), "смена героя возвращает в меню");
+        assert_eq!((m.screen(), m.focused()), (Screen::Title, Some(Item::Hero)), "changing the hero returns to the menu");
     }
 
     #[test]
@@ -983,14 +997,15 @@ mod tests {
         m.pointer(&l, vec2(r.control.x + 1.0, y), Pointer::Down);
         m.pointer(&l, right, Pointer::Drag);
         assert_eq!(m.settings.master, 10);
-        // Кнопка мыши ещё нажата, а стрелки уже увели фокус на переключатель из трёх вариантов.
+        // The mouse button is still held, but the arrows have already moved the focus to a switch
+        // with three options.
         while m.focused() != Some(Item::Quality) {
             m.nav(Up);
         }
         let quality = m.settings.quality;
         assert_eq!(m.pointer(&l, right, Pointer::Drag), Some(Action::Moved));
         assert_eq!(m.settings.quality, quality);
-        // Отпускание потерялось: простое движение громкость не меняет.
+        // The release got lost: a simple move does not change the volume.
         m.pointer(&l, right, Pointer::Down);
         m.pointer(&l, vec2(r.control.x + 1.0, y), Pointer::Move);
         assert_eq!(m.settings.master, 10);
@@ -1048,7 +1063,7 @@ mod tests {
     fn values_clamp_and_cycle() {
         let mut m = at(Screen::Settings);
         assert_eq!(m.nav(Right), Some(Action::Changed(Item::Quality)));
-        assert_eq!(m.nav(Right), None, "у края не листает");
+        assert_eq!(m.nav(Right), None, "does not leaf at the edge");
         assert_eq!(m.nav(Accept), Some(Action::Changed(Item::Quality)));
         assert_eq!(m.settings.quality, Quality::Quiet);
         for _ in 0..3 {
@@ -1092,23 +1107,23 @@ mod tests {
     fn journal_turns_pages_and_scrolls() {
         let mut m = at(Screen::Title);
         m.open(Screen::Journal);
-        assert_eq!(m.items(), [Item::Back], "пустая страница");
+        assert_eq!(m.items(), [Item::Back], "an empty page");
         m.nav(Back);
         assert_eq!((m.screen(), m.focused()), (Screen::Title, Some(Item::Journal)));
         ENTRIES.iter().for_each(|e| _ = m.story.find(e.key));
         m.nav(Accept);
         let places = ENTRIES.iter().filter(|e| e.page == Page::Places).count();
-        assert_eq!((m.items().len(), m.nav(Accept)), (places + 1, None), "запись только читают");
-        // Фокус всегда на экране, а рядом с ним видна и следующая запись.
+        assert_eq!((m.items().len(), m.nav(Accept)), (places + 1, None), "an entry can only be read");
+        // The focus is always on the screen, and the entry next to it is visible too.
         for i in 1..=places {
             let l = laid(&m);
             m.top = l.first;
-            let k = l.rows.iter().position(|r| r.index == i - 1).expect("фокус виден");
+            let k = l.rows.iter().position(|r| r.index == i - 1).expect("the focus is visible");
             assert!(k + 1 < l.rows.len() && l.rows[k + 1].index == i, "{i}");
             assert!(l.rows.iter().all(|r| r.hit.bottom() <= 800.0) && l.rows.last().unwrap().item == Item::Back);
             m.nav(Down);
         }
-        assert_eq!((m.focused(), m.nav(Left)), (Some(Item::Back), None), "левее страниц нет");
+        assert_eq!((m.focused(), m.nav(Left)), (Some(Item::Back), None), "there are no pages further left");
         assert_eq!((m.nav(Right), m.page(), m.focus()), (Some(Action::Moved), Page::Tricks, 0));
         let l = laid(&m);
         assert_eq!((m.pointer(&l, mid(l.tabs[2]), Pointer::Down), m.page()), (Some(Action::Moved), Page::Encounters));
@@ -1125,14 +1140,14 @@ mod tests {
         assert_eq!(m.focus(), 5);
         m.pointer(&l, mid(l.rows[5].hit), Pointer::Down);
         assert_eq!(m.screen(), Screen::Settings);
-        assert_eq!(m.pointer(&l, mid(l.rows[2].hit), Pointer::Down), None, "старая раскладка не нажимается");
+        assert_eq!(m.pointer(&l, mid(l.rows[2].hit), Pointer::Down), None, "an old layout cannot be clicked");
         let l = laid(&m);
         let row = l.rows.iter().position(|r| r.item == Item::Music).unwrap();
         let c = l.rows[row].control;
         m.pointer(&l, vec2(c.x - 1.0, c.y + c.h * 0.5), Pointer::Down);
         assert_eq!(m.settings.music, 0);
         m.pointer(&l, vec2(c.right() + 300.0, 0.0), Pointer::Drag);
-        assert_eq!(m.settings.music, 10, "тянется и за пределами строки");
+        assert_eq!(m.settings.music, 10, "drags beyond the row as well");
         m.pointer(&l, vec2(c.x, c.y), Pointer::Up);
         assert_eq!(m.pointer(&l, mid(l.rows[0].options[0]), Pointer::Down), Some(Action::Changed(Item::Quality)));
         assert_eq!(m.settings.quality, Quality::Quiet);
@@ -1144,8 +1159,8 @@ mod tests {
 
         let mut m = at(Screen::Levels);
         let l = laid(&m);
-        assert_eq!(m.pointer(&l, l.rows[2].bulb, Pointer::Down), None, "закрытый фонарь не нажимается");
-        assert_eq!(m.focused(), Some(Item::Level(LevelId::BearForest)), "но о нём можно прочитать");
+        assert_eq!(m.pointer(&l, l.rows[2].bulb, Pointer::Down), None, "a locked lamp cannot be clicked");
+        assert_eq!(m.focused(), Some(Item::Level(LevelId::BearForest)), "but one can read about it");
         assert_eq!(m.pointer(&l, l.rows[0].bulb, Pointer::Down), Some(Action::Play(LevelId::Summit)));
     }
 }

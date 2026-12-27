@@ -1,4 +1,4 @@
-//! Кривые, заданные ключами по Z и разложенные в таблицу с шагом 1 м.
+//! Curves given by keys along Z and unrolled into a table with a 1 m step.
 
 #[inline]
 pub fn smooth(a: f32, b: f32, x: f32) -> f32 {
@@ -9,7 +9,7 @@ pub fn smooth(a: f32, b: f32, x: f32) -> f32 {
 pub fn mix(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
-/// Гладкий максимум с шириной перехода k.
+/// Smooth maximum with a transition of width k.
 #[inline]
 pub fn smax(a: f32, b: f32, k: f32) -> f32 {
     let h = (k - (a - b).abs()).max(0.0) / k;
@@ -30,12 +30,12 @@ impl Table {
     pub fn from_fn(z0: i32, z1: i32, f: impl Fn(f32) -> f32) -> Self {
         Self { z0: z0 as f32, v: (z0..=z1).map(|z| f(z as f32)).collect() }
     }
-    /// Естественный кубический сплайн: кривизна непрерывна, поэтому повороты читаются как одна дуга.
-    /// За крайними ключами значение постоянно.
+    /// A natural cubic spline: its curvature is continuous, so a turn reads as a single arc.
+    /// Constant beyond the outermost keys.
     pub fn spline(keys: &[(f32, f32)]) -> Self {
         let n = keys.len();
         let mut m = vec![0.0f32; n];
-        // Прогонка для вторых производных.
+        // The tridiagonal sweep for the second derivatives.
         let (mut c, mut d) = (vec![0.0f32; n], vec![0.0f32; n]);
         for i in 1..n - 1 {
             let (h0, h1) = (keys[i].0 - keys[i - 1].0, keys[i + 1].0 - keys[i].0);
@@ -55,7 +55,7 @@ impl Table {
             p * a + q * b + ((p * p * p - p) * m[i] + (q * q * q - q) * m[i + 1]) * h * h / 6.0
         })
     }
-    /// Ключи с плавными переходами без перелётов: для уклонов и ширин.
+    /// Keys with smooth transitions and no overshoot: for slopes and widths.
     pub fn ease(keys: &[(f32, f32)]) -> Self {
         Self::from_fn(keys[0].0 as i32, keys[keys.len() - 1].0 as i32, |z| {
             let i = keys.windows(2).position(|w| z <= w[1].0).unwrap_or(keys.len() - 2);

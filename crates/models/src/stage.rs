@@ -1,5 +1,6 @@
-//! Предметы уровней: ворота, перила, ратрак, лесопилка, берлога, верёвочный мост, огонёк.
-//! Начало координат на снегу, лицо в −Z; то, что ездит (ратрак, сани), смотрит вперёд по +Z.
+//! Props of the levels: the gate, rails, the snowcat, the sawmill, the den, the rope bridge, the
+//! light. The origin is on the snow, the front towards −Z; whatever drives (the snowcat, the
+//! sleigh) faces +Z.
 use crate::{
     geo::{Paint, hash1, lerp},
     house::{Roof, Wall, walls},
@@ -20,10 +21,10 @@ const STEEL: Material = Material::new(0.46, 0.47, 0.50, 0.17);
 const GOLD: Material = Material::new(0.60, 0.36, 0.11, 0.30);
 const CREAM: Material = Material::new(0.72, 0.62, 0.46, 0.5);
 const ORANGE: Material = Material::new(0.56, 0.175, 0.040, 0.42);
-/// Тёплое стекло фонарей и кабин.
+/// The warm glass of lanterns and cabins.
 const WARM: Material = Material { emissive: 16.0, ..Material::new(0.34, 0.17, 0.056, 0.4) };
 
-/// Модель предмета уровня. `lod`: 0 вблизи, 1 издали.
+/// The model of a level's prop. `lod`: 0 up close, 1 from afar.
 pub fn stage_prop(kind: StageProp, lod: u8) -> MeshData {
     let k = Kit::new(lod.min(1));
     match kind {
@@ -47,8 +48,8 @@ pub fn stage_prop(kind: StageProp, lod: u8) -> MeshData {
     }
 }
 
-// ---------- перила ----------
-/// Ломаная с длиной вдоль: точка и направление на расстоянии `s`.
+// ---------- rails ----------
+/// A polyline with its length: the point and direction at distance `s`.
 struct Line {
     p: Vec<Vec3>,
     s: Vec<f32>,
@@ -70,7 +71,7 @@ impl Line {
         let t = (b - a).normalize_or(Vec3::Z);
         (a + t * (d - self.s[i - 1]), t)
     }
-    /// Равномерный шаг стоек с отступом от концов.
+    /// An even spacing of posts with an inset from the ends.
     fn posts(&self, step: f32, inset: f32) -> Vec<(Vec3, Vec3)> {
         let l = (self.len() - 2.0 * inset).max(0.1);
         let n = (l / step).ceil().max(1.0) as usize;
@@ -80,15 +81,16 @@ impl Line {
 fn side_of(t: Vec3) -> Vec3 {
     Vec3::Y.cross(t).normalize_or(Vec3::X)
 }
-/// Стойки уходят вниз на столько от линии скольжения: рельеф под ними может быть неровным.
+/// The posts go this far down from the sliding line: the terrain under them may be uneven.
 const POST: f32 = 1.6;
 
-/// Перила по точкам `rail.points` (в тех же координатах, что и точки). `Edge` своей модели не имеет.
+/// A rail along `rail.points` (in the same coordinates as the points). `Edge` has no model of its
+/// own.
 pub fn rail(r: &Rail) -> MeshData {
     if r.kind == RailKind::Edge || r.points.len() < 2 {
         return MeshData::default();
     }
-    // Считаем рядом с началом координат: вдали от него у шума и затенения не хватает точности.
+    // Computed near the origin: far from it noise and shading lack precision.
     let base = r.points[0];
     let line = Line::new(r.points.iter().map(|p| *p - base).collect());
     let mut k = Kit::new(0);
@@ -105,7 +107,7 @@ fn steel_rail(k: &mut Kit, line: &Line) {
     const R: f32 = 0.04;
     let down = |p: Vec3, d: f32| p - Vec3::Y * d;
     let ((a, ta), (b, tb)) = (line.at(0.0), line.at(line.len()));
-    // Концы загнуты вниз и входят в нижнюю тягу: о них нельзя зацепиться.
+    // The ends curve down into the lower bar: there is nothing to catch on.
     let bend = |p: Vec3, t: Vec3| [(0.10, R + 0.012), (0.165, R + 0.065), (0.185, R + 0.15), (0.185, 0.46)].map(|(f, d)| down(p + t * f, d));
     let mut path: Vec<Vec3> = bend(a, -ta).into_iter().rev().collect();
     path.extend(line.p.iter().map(|p| down(*p, R)));
@@ -117,7 +119,7 @@ fn steel_rail(k: &mut Kit, line: &Line) {
     for (p, t) in [(a, -ta), (b, tb)] {
         let c = p + t * 0.185;
         k.rod(down(c, 0.40), down(c, POST), 0.030, 9, paint);
-        // Заглушка-муфта на сгибе.
+        // A sleeve at the bend.
         k.rod(down(c, 0.34), down(c, 0.47), 0.050, 12, ORANGE);
         k.rod(down(c, 0.470), down(c, 0.485), 0.057, 12, IRON);
     }
@@ -126,7 +128,7 @@ fn steel_rail(k: &mut Kit, line: &Line) {
         k.rod(down(p, R * 1.6), down(p, POST), 0.030, 9, paint);
         k.rod(down(p, R * 1.7), down(p, R * 1.7 + 0.055), 0.041, 10, IRON);
         k.rod(down(p, 0.40), down(p, 0.48), 0.040, 9, IRON);
-        // Косынки держат трубу вдоль хода.
+        // Gussets hold the pipe along the ride.
         for e in [-1.0f32, 1.0] {
             k.stick(down(p, 0.30), down(p + t * e * 0.19, R * 1.8), Vec2::new(0.007, 0.022), s, paint);
         }
@@ -134,7 +136,7 @@ fn steel_rail(k: &mut Kit, line: &Line) {
             k.hat(down(p, 0.425) + t * 0.05, 0.055, 0.055);
         }
     }
-    // Снежок на нижней тяге: кусками, рабочая труба чистая.
+    // A little snow on the lower bar, in pieces; the riding pipe is clean.
     let step = 1.1;
     for i in 0..(line.len() / step) as i32 {
         if hash1(i as f32 * 1.9 + line.len()) < 0.42 {
@@ -147,15 +149,15 @@ fn steel_rail(k: &mut Kit, line: &Line) {
 fn box_rail(k: &mut Kit, line: &Line, width: f32) {
     let h = width * 0.5;
     let len = line.len();
-    // Точка настила: `x` поперёк, `y` вниз от линии.
+    // A point of the deck: `x` across, `y` down from the line.
     let at = |s: f32, x: f32, y: f32| { let (p, t) = line.at(s.clamp(0.0, len)); p + side_of(t) * x - Vec3::Y * y };
-    // Рисунок шевронами: полосы идут углом по ходу, цвета заката.
+    // A chevron design: stripes at an angle to the ride, in sunset colours.
     let art = [Material::new(0.62, 0.21, 0.040, 0.30), Material::new(0.72, 0.56, 0.34, 0.30), Material::new(0.34, 0.045, 0.040, 0.30), Material::new(0.045, 0.075, 0.16, 0.30), Material::new(0.035, 0.17, 0.18, 0.30)];
     let (skew, step) = (0.55, 0.24);
     let hh = h - 0.018;
     let n = ((len + skew * h) / step).ceil() as i32;
     for i in 0..n {
-        // Крупные поля тёмно-синего, между ними пачка цветных полос.
+        // Large fields of dark blue with a bunch of coloured stripes between them.
         let m = match i % 14 { 0 | 4 => art[1], 1 => art[0], 2 | 3 => art[2], 5 => art[4], _ => art[3] };
         for e in [-1.0f32, 1.0] {
             let (s0, s1) = (i as f32 * step, (i + 1) as f32 * step);
@@ -177,7 +179,7 @@ fn box_rail(k: &mut Kit, line: &Line, width: f32) {
             }
         }
     }
-    // Стальные канты, деревянные борта из двух досок, нижняя полка со снегом.
+    // Steel edges, wooden sides of two boards, a lower shelf with snow.
     let run = |k: &mut Kit, x: f32, y: f32, half: Vec2, paint: Paint| {
         for (i, w) in line.s.windows(2).enumerate() {
             let (a, b) = (at(w[0], x, y), at(w[1], x, y));
@@ -195,7 +197,7 @@ fn box_rail(k: &mut Kit, line: &Line, width: f32) {
     for (s, e) in [(0.0, -1.0f32), (len, 1.0)] {
         let (p, t) = line.at(s);
         let side = side_of(t);
-        // Торец: щит с солнцем и стальная заглушка сверху.
+        // The end: a shield with a sun and a steel cap on top.
         let c = p + t * e * 0.012 - Vec3::Y * 0.165;
         k.stick(c - side * h, c + side * h, Vec2::new(0.014, 0.165), Vec3::Y, RED.seed(e));
         k.rod(p - side * h - Vec3::Y * 0.018, p + side * h - Vec3::Y * 0.018, 0.020, 8, STEEL);
@@ -218,7 +220,7 @@ fn box_rail(k: &mut Kit, line: &Line, width: f32) {
 fn log_rail(k: &mut Kit, line: &Line, width: f32) {
     let r = (width * 0.62).max(0.17);
     let len = line.len();
-    // Ствол стёсан сверху: плоская дорожка на линии скольжения.
+    // The trunk is hewn on top: a flat track on the sliding line.
     let (cut, sides) = (0.80f32, 13usize);
     let flat = (1.0 - cut * cut).sqrt();
     let a0 = cut.acos();
@@ -227,7 +229,7 @@ fn log_rail(k: &mut Kit, line: &Line, width: f32) {
     let frame = |s: f32| { let (p, t) = line.at(s); (p - Vec3::Y * r * cut, side_of(t)) };
     let bark = bark_paint(3.0);
     let skin = |s: f32, a: f32| {
-        // `a` 0..1 вокруг ствола от одной кромки затёски до другой через низ.
+        // `a` 0..1 goes around the trunk from one edge of the hewn face to the other, underneath.
         let q = a0 + a * (TAU - 2.0 * a0);
         let (c, side) = frame(s);
         let edge = smoothstep(0.0, 0.10, a) * smoothstep(1.0, 0.90, a);
@@ -236,11 +238,11 @@ fn log_rail(k: &mut Kit, line: &Line, width: f32) {
     };
     k.g.grid(n * 2, sides, |u, a| skin(u * len, a), |u, a, p| {
         let m = bark.at(p);
-        // Морозный налёт на плечах ствола.
+        // Hoarfrost on the shoulders of the trunk.
         let up = (1.0 - (a - 0.5).abs() * 2.0).powi(2);
         lerp(&m, &SNOW, 0.25 * smoothstep(0.75, 0.25, up) * smoothstep(0.52, 0.72, noise3(p * v(3.0, 3.0, 3.0) + u)))
     });
-    // Затёска: следы топора поперёк, светлая древесина.
+    // The hewn face: axe marks across it, light wood.
     k.g.grid(n * 2, 3, |u, a| { let (c, side) = frame(u * len); c + Vec3::Y * r * cut + side * (1.0 - 2.0 * a) * -flat * r }, |u, a, p| {
         let mut m = CUT.at(p * v(1.0, 1.0, 1.0));
         let hew = hash1((u * len / 0.42 * 2.0).round() * 1.7);
@@ -248,7 +250,7 @@ fn log_rail(k: &mut Kit, line: &Line, width: f32) {
         m.roughness = 0.55;
         m
     });
-    // Торцы по контуру затёсанного ствола.
+    // The ends follow the outline of the hewn trunk.
     for (s, e) in [(0.0, -1.0f32), (len, 1.0)] {
         let (c, _) = frame(s);
         let t = line.at(s).1 * e;
@@ -270,7 +272,7 @@ fn log_rail(k: &mut Kit, line: &Line, width: f32) {
             prev = ids;
         }
     }
-    // Козлы из жердей крест-накрест.
+    // Trestles of crossed poles.
     for (i, (p, t)) in line.posts(3.0, 0.8f32.min(len * 0.2)).into_iter().enumerate() {
         let s = side_of(t);
         let low = p - Vec3::Y * (r * cut + r * 0.86);
@@ -281,14 +283,14 @@ fn log_rail(k: &mut Kit, line: &Line, width: f32) {
             k.g.log(c - d * (r + 0.26), c + d * (POST - r), 0.062, 8, 2, bark_paint(i as f32 + e), CUT.seed(i as f32), false);
             k.hat(c - d * (r + 0.27), 0.068, 0.075);
         }
-        // Верёвка на перекрестье.
+        // Rope at the crossing.
         for j in 0..3 {
             let c = low - Vec3::Y * (0.01 + 0.028 * j as f32);
             let ring: Vec<Vec3> = (0..=8).map(|q| { let a = q as f32 / 8.0 * TAU; c + s * a.cos() * 0.080 + t * a.sin() * 0.150 }).collect();
             k.g.tube(&ring, &[0.013], 4, Material::new(0.30, 0.20, 0.10, 0.9));
         }
     }
-    // Спиленные сучки по бокам.
+    // Sawn-off knots at the sides.
     for i in 0..(len / 1.3) as i32 {
         let h = hash1(i as f32 * 3.1 + len);
         let s = (i as f32 + 0.3 + 0.4 * h) * 1.3;
@@ -299,7 +301,7 @@ fn log_rail(k: &mut Kit, line: &Line, width: f32) {
         k.fan(b, d, 0.034, 7, h);
     }
 }
-/// Солнце с лучами на плоскости: полукруг `r` и лучи до `r2`. Лицо в −Z.
+/// A sun with rays on a plane: a half disc `r` and rays up to `r2`. Faces −Z.
 fn sun(k: &mut Kit, c: Vec3, r: f32, r2: f32, rays: usize, m: Material) {
     let at = |a: f32, q: f32| c + v(-a.cos(), a.sin(), 0.0) * q;
     let n = k.pick(10, 4);
@@ -313,8 +315,8 @@ fn sun(k: &mut Kit, c: Vec3, r: f32, r2: f32, rays: usize, m: Material) {
     }
 }
 
-// ---------- общие детали ----------
-/// Подвесной фонарь: центр стекла в `c`, `s` масштаб (1: стекло 16 × 32 см).
+// ---------- shared parts ----------
+/// A hanging lantern: the centre of the glass is at `c`, `s` is the scale (1: glass of 16 × 32 cm).
 pub(crate) fn lantern(k: &mut Kit, c: Vec3, s: f32) {
     let old = k.g.x;
     k.g.x = old * glam::Affine3A::from_scale_rotation_translation(Vec3::splat(s), Quat::IDENTITY, c);
@@ -341,17 +343,18 @@ pub(crate) fn lantern(k: &mut Kit, c: Vec3, s: f32) {
     }
     k.g.x = old;
 }
-/// Полоса из грани со швами по кругу: замкнутая лента гусеницы, обвязка.
+/// A strip of faces with seams around it: a closed track belt, a lashing.
 fn loop_path(n: usize, f: impl Fn(f32) -> Vec3) -> Vec<Vec3> {
     (0..=n).map(|i| f((i % n) as f32 / n as f32)).collect()
 }
-/// Крыша с открытым коньком: брус верхом ровно на `top`, снег начинается ниже него по скатам.
+/// A roof with an open ridge: a beam whose top is exactly at `top`; the snow starts below it down
+/// the slopes.
 fn ridge_roof(k: &mut Kit, top: f32, tan: f32, ex: f32, ez: f32, th: f32, tris: (usize, usize), icicles: usize) -> Roof {
     let roof = Roof { ridge: top - 0.10, tan, ex, ez, purlins: ez > 5.0 };
     roof.boards(k, PLANK);
     roof.snow(k, th, &[(v(0.0, top + 0.55, 0.0), v(0.86, 0.72 + 0.55 * tan, ez + 2.0))], tris);
     roof.icicles(k, icicles);
-    // Конёк: гладкий затёсанный брус, накатанный сверху.
+    // The ridge: a smooth hewn beam, worn by riding on top.
     let n = k.pick((ez * 2.0 / 2.2).round() as i32, 1);
     for i in 0..n {
         let w = ez / n as f32;
@@ -364,13 +367,13 @@ fn ridge_roof(k: &mut Kit, top: f32, tan: f32, ex: f32, ez: f32, th: f32, tris: 
     roof
 }
 
-// ---------- предметы ----------
+// ---------- props ----------
 fn gate(mut k: Kit) -> MeshData {
     let near = k.near();
     let k = &mut k;
     for s in [-1.0f32, 1.0] {
         let x = s * 4.78;
-        // Опора: толстый ствол, второй тоньше снаружи, раскос и каменный башмак.
+        // A support: a thick trunk, a thinner one outside it, a brace and a stone footing.
         let (sides, segs) = k.pick((14, 6), (6, 1));
         k.g.log(v(x, -1.2, 0.0), v(x, 4.62, 0.0), 0.215, sides, segs, LOG.seed(s), CUT, false);
         k.g.log(v(x + s * 0.62, -1.2, 0.0), v(x + s * 0.50, 3.05, 0.0), 0.135, k.pick(10, 5), segs, LOG.seed(s + 4.0), CUT, false);
@@ -395,7 +398,7 @@ fn gate(mut k: Kit) -> MeshData {
             pebble(k, v(x + s * 0.14 + 0.52 * a.cos(), 0.06 + 0.06 * h, 0.42 * a.sin()), v(0.21, 0.17, 0.19) * (0.8 + 0.4 * h), h * 31.0, STONE);
         }
         k.mound(v(x + s * 0.18, -0.02, 0.0), 1.15, 1.35, 0.20);
-        // Полотнище на внутренней стороне: красное с солнцем, с обеих сторон.
+        // A banner on the inner side: red with a sun, on both faces.
         for f in [0.0, PI] {
             k.g.at(turn(v(x - s * 0.62, 2.35, 0.0), f));
             let w = 0.27;
@@ -418,7 +421,7 @@ fn gate(mut k: Kit) -> MeshData {
             k.ball(v(x - s * 0.95, 3.21, 0.0), 0.05, 8, BRASS);
         }
     }
-    // Перекладины: два бревна, между ними резное панно.
+    // The crossbeams: two logs with a carved panel between them.
     for (y, r, half) in [(4.02, 0.135, 5.45), (4.66, 0.150, 5.45)] {
         k.g.log(v(-half, y, 0.0), v(half, y, 0.0), r, k.pick(12, 6), k.pick(10, 1), LOG.seed(y), CUT.seed(y), near);
     }
@@ -428,7 +431,7 @@ fn gate(mut k: Kit) -> MeshData {
         sun(k, v(0.0, 0.0, -0.052), 0.155, 0.43, 13, GOLD);
         if near {
             for s in [-1.0f32, 1.0] {
-                // Резные ромбы и волны по обе стороны от солнца.
+                // Carved diamonds and waves on both sides of the sun.
                 for i in 0..8 {
                     let x = s * (0.72 + 0.47 * i as f32);
                     let m = if i % 2 == 0 { CREAM } else { Material::new(0.045, 0.16, 0.15, 0.6) };
@@ -437,7 +440,7 @@ fn gate(mut k: Kit) -> MeshData {
                     k.g.poly(&[q(0.06, 0.0), q(0.0, -0.06), q(-0.06, 0.0), q(0.0, 0.06)].map(|p| p - Vec3::Z * 0.006), RED.seed(i as f32));
                 }
             }
-            // Зубчатый подзор под нижним бревном.
+            // A toothed fringe under the lower log.
             for i in 0..31 {
                 let x = (i as f32 - 15.0) * 0.285;
                 k.g.both(|g| g.poly(&[v(x + 0.135, -0.28, -0.030), v(x, -0.40, -0.030), v(x - 0.135, -0.28, -0.030), v(x - 0.135, -0.20, -0.030), v(x + 0.135, -0.20, -0.030)], TRIM.seed(i as f32)));
@@ -445,7 +448,7 @@ fn gate(mut k: Kit) -> MeshData {
         }
         k.g.home();
     }
-    // Двускатная кровля вдоль перекладины.
+    // A gable roof along the crossbeam.
     k.g.at(turn(Vec3::ZERO, FRAC_PI_2));
     let roof = Roof { ridge: 5.18, tan: 0.62, ex: 0.72, ez: 5.55, purlins: false };
     roof.boards(k, PLANK);
@@ -470,7 +473,7 @@ fn flag(mut k: Kit) -> MeshData {
     for y in k.pick(vec![0.45, 0.62, 0.79], vec![]) {
         k.rod(v(0.0, y, 0.0), v(0.0, y + 0.07, 0.0), 0.0185, 8, CREAM);
     }
-    // Вымпел с волной, две стороны.
+    // A pennant with a wave, two faces.
     let (nu, nv) = k.pick((12, 5), (3, 1));
     for s in [-1.0f32, 1.0] {
         k.both(|k| k.g.grid(
@@ -502,7 +505,8 @@ fn flag(mut k: Kit) -> MeshData {
 
 fn kicker(mut k: Kit) -> MeshData {
     let near = k.near();
-    // Борт: три доски с полосами, верхняя кромка вровень со снегом, лицо вниз по склону (+Z).
+    // The side: three boards with stripes, the upper edge level with the snow, facing down the
+    // slope (+Z).
     k.g.at(turn(Vec3::ZERO, PI));
     let stripes = [ORANGE, CREAM, Material::new(0.035, 0.15, 0.16, 0.45), CREAM];
     let rows = k.pick(3, 1);
@@ -530,7 +534,7 @@ fn kicker(mut k: Kit) -> MeshData {
         }
     }
     k.g.home();
-    // Вешки по краям видны ещё с разгона.
+    // Marker poles at the edges can be seen from the run-up.
     for s in [-1.0f32, 1.0] {
         let c = v(s * 2.09, 0.0, -0.02);
         k.g.tube(&[c - Vec3::Y * 1.2, c + Vec3::Y * 0.30, c + v(0.0, 0.62, 0.0)], &[0.030, 0.030, 0.026], k.pick(9, 4), BEAM.seed(s));
@@ -538,7 +542,7 @@ fn kicker(mut k: Kit) -> MeshData {
         k.rod(c + Vec3::Y * 0.51, c + Vec3::Y * 0.56, 0.033, 9, CREAM);
         k.hat(c + Vec3::Y * 0.615, 0.036, 0.055);
     }
-    // Лёд и снег, свисающие через борт.
+    // Ice and snow hanging over the side.
     k.cornice(v(-1.98, 0.030, -0.045), v(1.98, 0.030, -0.045), 0.060, 0.050, 22);
     k.icicles(v(-1.9, 0.0, 0.070), v(1.9, 0.0, 0.070), 22, 0.30);
     k.done(0.5, false)
@@ -547,7 +551,8 @@ fn kicker(mut k: Kit) -> MeshData {
 fn sleigh(mut k: Kit) -> MeshData {
     let near = k.near();
     let k = &mut k;
-    // Силуэт борта: верхняя кромка по длине. Перед (+Z) закручен, зад высокий.
+    // The silhouette of a side panel: its upper edge along the length. The front (+Z) curls, the
+    // back is high.
     let top = |z: f32| {
         let front = smoothstep(0.35, 1.25, z);
         let back = smoothstep(-0.35, -1.15, z);
@@ -555,7 +560,7 @@ fn sleigh(mut k: Kit) -> MeshData {
     };
     let low = |z: f32| 0.42 + 0.10 * smoothstep(0.7, 1.3, z) + 0.05 * smoothstep(-0.8, -1.25, z);
     let half = |z: f32, y: f32| 0.46 + 0.09 * smoothstep(0.40, 1.1, y) - 0.10 * smoothstep(0.75, 1.30, z);
-    // Торцы бортов завалены наружу вслед за спинкой и передком.
+    // The ends of the side panels lean out, following the back and the front.
     let lean = |z: f32| 0.04 * smoothstep(0.75, 1.24, z) - 0.10 * smoothstep(-0.70, -1.18, z);
     let n = k.pick(26, 4);
     let zs = |u: f32| -1.18 + 2.42 * u;
@@ -564,7 +569,7 @@ fn sleigh(mut k: Kit) -> MeshData {
     for s in [-1.0f32, 1.0] {
         let m = k.pick(7, 2);
         let skin = |u: f32, t: f32, off: f32| { let z = zs(u); let y = mix(low(z), top(z), t); v(s * (half(z, y) - off), y, z + lean(z) * t) };
-        // Наружная и внутренняя стороны борта, поверх филёнка другого цвета.
+        // The outer and inner faces of a side panel, with an inset of another colour on top.
         k.g.grid(n, m, |u, t| skin(if s > 0.0 { 1.0 - u } else { u }, t, 0.0), |_, _, p| red.at(p));
         k.g.grid(n, m, |u, t| skin(if s > 0.0 { u } else { 1.0 - u }, t, 0.03), |_, _, p| PLANK.at(p));
         if near {
@@ -572,7 +577,7 @@ fn sleigh(mut k: Kit) -> MeshData {
             for t in [0.22, 0.80] {
                 let e: Vec<Vec3> = (0..=n).map(|i| skin(0.095 + 0.81 * i as f32 / n as f32, t, -0.008)).collect();
                 k.g.tube(&e, &[0.009], 6, GOLD);
-                // Обойные гвозди вдоль рамки.
+                // Upholstery nails along the frame.
                 for i in 0..26 {
                     k.ball(skin(0.11 + 0.78 * i as f32 / 25.0, t + if t < 0.5 { -0.055 } else { 0.055 }, -0.003), 0.0075, 5, BRASS);
                 }
@@ -580,7 +585,7 @@ fn sleigh(mut k: Kit) -> MeshData {
             for u in [0.095, 0.905] {
                 k.g.tube(&[skin(u, 0.22, -0.008), skin(u, 0.51, -0.008), skin(u, 0.80, -0.008)], &[0.009], 6, GOLD);
             }
-            // Стыки досок борта изнутри и железные угольники.
+            // Board joints of the side panel from inside and iron corner plates.
             for i in 1..5 {
                 let t = i as f32 / 5.0;
                 let e: Vec<Vec3> = (0..=n).map(|j| skin(0.02 + 0.96 * j as f32 / n as f32, t, 0.032)).collect();
@@ -589,7 +594,7 @@ fn sleigh(mut k: Kit) -> MeshData {
             for (u, d) in [(0.02f32, 1.0f32), (0.98, -1.0)] {
                 k.g.tube(&[skin(u + d * 0.055, 0.045, -0.004), skin(u, 0.045, -0.004), skin(u, 0.17, -0.004)], &[0.010], 5, IRON);
             }
-            // Листья аканта по углам филёнки: веер лепестков.
+            // Acanthus leaves in the corners of the inset: a fan of petals.
             for (u0, d) in [(0.115f32, 1.0f32), (0.885, -1.0)] {
                 for i in 0..5 {
                     let a = (-0.95 + 0.475 * i as f32) * 0.95;
@@ -598,7 +603,7 @@ fn sleigh(mut k: Kit) -> MeshData {
                     k.g.tube(&[at(0.004), at(long * 0.55), at(long)], &[0.004, 0.012, 0.002], 5, GOLD);
                 }
             }
-            // Золотые завитки на филёнке.
+            // Golden scrolls on the inset.
             for c in [0.30f32, 0.52, 0.74] {
                 for d in [-1.0f32, 1.0] {
                     let p: Vec<Vec3> = (0..=20).map(|i| { let q = i as f32 / 20.0; let a = q * TAU * 1.75; let r = 0.008 + 0.050 * q; skin(c + d * (0.040 + a.cos() * r * 0.42 - 0.016 * q), 0.51 + a.sin() * r * 2.6, -0.010) }).collect();
@@ -607,12 +612,12 @@ fn sleigh(mut k: Kit) -> MeshData {
                 k.ball(skin(c, 0.51, -0.010), 0.015, 8, BRASS);
             }
         }
-        // Угловые стойки закрывают торцы бортов.
+        // Corner posts cover the ends of the side panels.
         for u in [0.0f32, 1.0] {
             let e: Vec<Vec3> = (0..=m).map(|i| skin(u, i as f32 / m as f32, 0.013)).collect();
             k.g.tube(&e, &[0.023], k.pick(7, 4), GOLD);
         }
-        // Кромка борта с завитком спереди.
+        // The rim of the side panel with a scroll in front.
         let mut e: Vec<Vec3> = (0..=n).map(|i| { let z = zs(i as f32 / n as f32); v(s * (half(z, top(z)) - 0.015), top(z), z + lean(z)) }).collect();
         let c = e[e.len() - 1] + v(0.0, 0.10, 0.015);
         for i in 1..=k.pick(9, 3) {
@@ -621,7 +626,7 @@ fn sleigh(mut k: Kit) -> MeshData {
             e.push(c + v(0.0, -a.cos() * r, a.sin() * r));
         }
         k.g.tube(&e, &[0.024], k.pick(8, 4), GOLD);
-        // Полоз: длинная трубка с загнутым носом и стойки.
+        // A runner: a long tube with a curved nose, and its uprights.
         let x = s * 0.50;
         let run: Vec<Vec3> = [(-1.30, 0.045), (-1.22, 0.022), (0.0, 0.020), (0.95, 0.022), (1.22, 0.085), (1.40, 0.24), (1.42, 0.42), (1.32, 0.53), (1.21, 0.49), (1.20, 0.41)].map(|(z, y)| v(x, y, z)).to_vec();
         k.g.tube(&run, &[0.021], k.pick(8, 4), IRON);
@@ -631,7 +636,7 @@ fn sleigh(mut k: Kit) -> MeshData {
             for z in [-1.05f32, -0.62, -0.32, 0.20, 0.46, 0.90] {
                 k.g.tube(&[v(x, 0.066, z - 0.014), v(x, 0.066, z + 0.014)], &[0.039], 9, IRON);
             }
-            // Ступенька на кованых кронштейнах.
+            // A step on wrought brackets.
             let (sx, sy) = (s * 0.63, 0.30);
             for z in [0.02f32, 0.30] {
                 k.g.tube(&[v(s * 0.46, 0.44, z), v(s * 0.56, 0.42, z), v(sx, sy - 0.012, z)], &[0.011], 6, IRON);
@@ -640,7 +645,7 @@ fn sleigh(mut k: Kit) -> MeshData {
             for i in 0..3 {
                 k.slat(v(sx + 0.04 * (i as f32 - 1.0), sy + 0.014, 0.16), v(0.006, 0.004, 0.18), IRON);
             }
-            // Снег на полозе и в завитке.
+            // Snow on the runner and in the scroll.
             for (z, r) in [(-1.12f32, 0.055f32), (-0.42, 0.040), (0.78, 0.050), (1.16, 0.045)] {
                 k.blob(v(x, 0.098 + 0.10 * smoothstep(0.95, 1.25, z), z), v(0.55, 0.42, 1.9) * r, 9, SNOW);
             }
@@ -648,7 +653,7 @@ fn sleigh(mut k: Kit) -> MeshData {
         for z in [-0.85, -0.10, 0.65] {
             k.g.tube(&[v(x, 0.07, z), v(x * 0.98, 0.25, z + 0.03), v(s * 0.42, 0.43, z)], &[0.024, 0.018, 0.024], k.pick(7, 3), IRON);
             if near {
-                // Кованая волюта между стойкой и дном.
+                // A wrought volute between the upright and the floor.
                 let p: Vec<Vec3> = (0..=14).map(|i| { let q = i as f32 / 14.0; let a = q * TAU * 0.95; let r = 0.075 * (1.0 - 0.68 * q); v(mix(x, x * 0.96, q), 0.22 - a.cos() * r, z + 0.115 + a.sin() * r) }).collect();
                 k.g.tube(&p, &[0.0105, 0.0105, 0.010, 0.010, 0.010, 0.009, 0.009, 0.009, 0.008, 0.008, 0.008, 0.007, 0.007], 5, IRON);
                 k.g.tube(&[v(x, 0.09, z + 0.03), v(x, 0.145, z + 0.115), v(x * 0.97, 0.38, z + 0.23)], &[0.010], 5, IRON);
@@ -658,7 +663,7 @@ fn sleigh(mut k: Kit) -> MeshData {
     for z in [-0.85, -0.10, 0.65] {
         k.rod(v(-0.44, 0.40, z), v(0.44, 0.40, z), 0.024, 6, IRON);
     }
-    // Дно, спинка, передок.
+    // Floor, back, front.
     k.board(v(0.0, 0.445, 0.02), v(0.46, 0.028, 1.18), PLANK);
     k.board(v(0.0, 0.495, 1.215), v(0.375, 0.042, 0.022), BEAM);
     let m = k.pick(6, 2);
@@ -675,13 +680,13 @@ fn sleigh(mut k: Kit) -> MeshData {
         let e: Vec<Vec3> = (0..=8).map(|i| { let a = i as f32 / 4.0 - 1.0; v(a * (half(z, y) - 0.02), y + 0.05 * (1.0 - a * a), z + lean) }).collect();
         k.g.tube(&e, &[0.024], k.pick(7, 4), GOLD);
     }
-    // Сиденье с подушкой, плед, мешок и свёртки.
+    // A seat with a cushion, a blanket, a sack and parcels.
     let quilt = |p: Vec3| { let q = (((p.x * 11.0).floor() + (p.z * 11.0 + p.y * 7.0).floor()) as i32).rem_euclid(3); Material { sheen: 0.7, ..[Material::new(0.30, 0.035, 0.028, 0.95), Material::new(0.40, 0.27, 0.13, 0.95), Material::new(0.055, 0.075, 0.12, 0.95)][q as usize] } };
     let soft = |r: f32, g: f32, b: f32| Material { sheen: 0.8, ..Material::new(r, g, b, 0.95) };
     k.board(v(0.0, 0.62, -0.72), v(0.43, 0.16, 0.30), BEAM);
     let (nu, nv) = k.pick((24, 32), (3, 3));
     let bump = |x: f32| (1.0 - x.abs().powi(4)).max(0.0).sqrt();
-    // Обивка стёжкой в ромб: у пуговиц подушка втянута, между ними бугры.
+    // Diamond-quilted upholstery: the cushion is drawn in at the buttons and bulges between them.
     let tuft = |a: f32, b: f32| if near { let (p, q) = (a * 4.0 + b * 3.0, a * 4.0 - b * 3.0); 0.030 * ((p * PI).sin().abs() * (q * PI).sin().abs()).powf(0.45) } else { 0.02 };
     let seat = |z: f32, x: f32| { let (z1, x1) = (2.0 * z - 1.0, 2.0 * x - 1.0); let b = bump(x1) * bump(z1); v(x1 * 0.44, 0.76 + (0.10 + tuft(x, z)) * b, -0.72 + z1 * 0.33) };
     let rest = |t: f32, x: f32| { let x1 = 2.0 * x - 1.0; v(-x1 * 0.41, 0.86 + 0.375 * t, -1.14 + (0.10 + tuft(x, t)) * bump(x1) * bump(2.0 * t - 1.0) - 0.06 * t) };
@@ -692,7 +697,7 @@ fn sleigh(mut k: Kit) -> MeshData {
     if near {
         for i in 0..=8 {
             for j in 0..=6 {
-                // Пуговицы там, где сходятся швы ромбов.
+                // Buttons where the seams of the diamonds meet.
                 let (a, b) = (i as f32 / 8.0, j as f32 / 6.0);
                 if (i + j) % 2 == 0 && i > 0 && i < 8 && j > 0 && j < 6 {
                     k.ball(seat(b, a) + Vec3::Y * 0.003, 0.0105, 6, GOLD);
@@ -700,13 +705,13 @@ fn sleigh(mut k: Kit) -> MeshData {
                 }
             }
         }
-        // Кант по спинке и овчина, брошенная через край.
+        // Piping along the back and a sheepskin thrown over the edge.
         let e: Vec<Vec3> = (0..=12).map(|i| { let a = i as f32 / 12.0 * 2.0 - 1.0; v(-a * 0.41, 1.238 - 0.02 * a.abs().powi(6), -1.195) }).collect();
         k.g.tube(&e, &[0.013], 7, GOLD);
         let wool = |t: f32, x: f32| {
             let e = 0.90 + 0.22 * noise3(v(x * 7.0, t * 6.0, 9.0));
             let c = v(0.235 + (x - 0.5) * 0.36 * e, 0.0, 0.0);
-            // Перегиб через спинку: спереди свисает на сиденье.
+            // It folds over the back: in front it hangs down onto the seat.
             let q = t * 0.78;
             let p = if q < 0.10 { v(0.0, 1.02 + q * 2.4, -1.325) } else if q < 0.16 { let a = (q - 0.10) / 0.06 * PI; v(0.0, 1.265 + 0.035 * a.sin(), -1.265 - 0.060 * a.cos()) } else { v(0.0, 1.265 - (q - 0.16) * 0.62, -1.190 + 0.42 * (q - 0.16).powf(0.6)) };
             c + p + v(0.0, 0.010, 0.022) * (noise3(v(x * 34.0, t * 40.0, 2.0)) + 0.5 * noise3(v(x * 80.0, t * 90.0, 5.0))) * if q > 0.10 { 1.0 } else { -1.0 }
@@ -714,18 +719,18 @@ fn sleigh(mut k: Kit) -> MeshData {
         k.g.both(|g| g.grid(40, 18, wool, |t, x, _| { let h = noise3(v(x * 34.0, t * 40.0, 2.0)); Material { sheen: 1.0, ..Material::new(mix(0.34, 0.62, h), mix(0.27, 0.54, h), mix(0.19, 0.42, h), 0.95) } }));
     }
     if near {
-        // Плед свешивается с сиденья на бок и вперёд.
+        // The blanket hangs from the seat to the side and forward.
         let fold = |z: f32, x: f32| {
             let hang = smoothstep(0.55, 1.0, z);
             v(-0.40 + 0.46 * x, 0.912 - 0.33 * hang + 0.018 * noise3(v(x * 6.0, z * 6.0, 1.0)), -0.92 + 0.62 * z.min(0.80) - 0.03 * hang + 0.02 * (x * 13.0).sin() * hang)
         };
         k.g.both(|g| g.grid(26, 18, fold, |_, _, p| quilt(p)));
-        // Бахрома по свисающему краю.
+        // Fringe along the hanging edge.
         for i in 0..22 {
             let a = fold(1.0, i as f32 / 21.0);
             k.g.tube(&[a, a + v(0.004 * (i as f32 * 2.1).sin(), -0.022, 0.004), a + v(0.0, -0.046, 0.002)], &[0.0045, 0.004, 0.0025], 4, CREAM);
         }
-        // Мешок с горловиной.
+        // A sack with a gathered neck.
         let c = v(0.16, 0.0, 0.18);
         k.g.grid(26, 12, |a, t| {
             let a = -(if a >= 1.0 { 0.0 } else { a }) * TAU;
@@ -733,7 +738,7 @@ fn sleigh(mut k: Kit) -> MeshData {
             let y = [0.0, 0.01, 0.08, 0.18, 0.28, 0.38, 0.47, 0.54, 0.585, 0.62, 0.68, 0.70, 0.66][(t * 12.0).round() as usize];
             c + v(a.cos() * r * (1.0 + 0.07 * (a * 5.0).sin()), 0.475 + y, a.sin() * r * (1.0 + 0.06 * (a * 4.0 + 1.0).cos()))
         }, |_, t, p| { let m = Paint::new(soft(0.20, 0.115, 0.055), soft(0.33, 0.205, 0.105), v(16.0, 16.0, 16.0)).at(p); if (0.70..0.80).contains(&t) { GOLD } else { m } });
-        // Верёвка на горловине, заплата и торчащие из мешка трости.
+        // Rope around the neck, a patch, and canes sticking out of the sack.
         for i in 0..3 {
             let y = 1.068 + 0.013 * i as f32;
             let p: Vec<Vec3> = (0..12).map(|j| { let a = j as f32 / 12.0 * TAU; c + v(a.cos() * 0.064, y - 0.0, a.sin() * 0.064) }).collect();
@@ -752,7 +757,7 @@ fn sleigh(mut k: Kit) -> MeshData {
             k.slat(Vec3::ZERO, v(0.018, h.y + 0.003, h.z + 0.003), b);
             k.slat(Vec3::ZERO, v(h.x + 0.003, h.y + 0.003, 0.018), b);
             for s in [-1.0f32, 1.0] {
-                // Бант: петля и хвостик ленты.
+                // A bow: a loop and a tail of ribbon.
                 k.g.tube(&[v(0.0, h.y + 0.004, 0.0), v(s * 0.030, h.y + 0.046, 0.0), v(s * 0.066, h.y + 0.044, 0.004), v(s * 0.062, h.y + 0.014, 0.004), v(0.0, h.y + 0.006, 0.0)], &[0.006, 0.013, 0.015, 0.011, 0.005], 6, b);
                 k.g.tube(&[v(0.0, h.y + 0.006, 0.0), v(s * 0.028, h.y + 0.010, 0.032), v(s * 0.050, h.y + 0.004, 0.062)], &[0.006, 0.011, 0.008], 4, b);
             }
@@ -762,11 +767,11 @@ fn sleigh(mut k: Kit) -> MeshData {
     } else {
         k.slat(v(0.0, 0.64, 0.28), v(0.32, 0.17, 0.36), Material::new(0.26, 0.13, 0.06, 0.9));
     }
-    // Фонарь на гнутом кронштейне спереди и оглобли.
+    // A lantern on a bent bracket in front, and the shafts.
     k.g.tube(&[v(0.40, 1.02, 1.22), v(0.40, 1.42, 1.24), v(0.38, 1.60, 1.33), v(0.34, 1.60, 1.46), v(0.34, 1.55, 1.48)], &[0.014], k.pick(6, 3), IRON);
     lantern(k, v(0.34, 1.33, 1.48), 0.62);
     if near {
-        // Солнце на спинке снаружи, ремень с бубенцами по передку, второй фонарь.
+        // A sun on the outside of the back, a strap of bells along the front, a second lantern.
         k.g.at(place(v(0.0, 0.80, -1.247), Quat::from_rotation_x(0.10)));
         sun(k, Vec3::ZERO, 0.095, 0.235, 11, GOLD);
         k.slat(v(0.0, -0.030, -0.002), v(0.27, 0.007, 0.006), GOLD);
@@ -781,7 +786,7 @@ fn sleigh(mut k: Kit) -> MeshData {
         }
         k.g.tube(&[v(-0.40, 1.02, 1.22), v(-0.40, 1.42, 1.24), v(-0.38, 1.60, 1.33), v(-0.34, 1.60, 1.46), v(-0.34, 1.55, 1.48)], &[0.014], 6, IRON);
         lantern(k, v(-0.34, 1.33, 1.48), 0.62);
-        // Снег, набившийся по углам дна.
+        // Snow packed into the corners of the floor.
         for (x, z, r) in [(0.30f32, 1.02f32, 0.12f32), (-0.31, 0.98, 0.10), (0.33, 0.52, 0.07)] {
             k.mound(v(x, 0.47, z), r, r * 1.1, r * 0.35);
         }
@@ -792,7 +797,8 @@ fn sleigh(mut k: Kit) -> MeshData {
     std::mem::replace(k, Kit::new(0)).done(0.6, true)
 }
 
-/// Цех лесопилки: сруб с проездом насквозь вдоль Z, внутри пилорама и лампы.
+/// The hall of the sawmill: log walls with a passage right through along Z, the saw and lamps
+/// inside.
 fn hall(mut k: Kit) -> MeshData {
     let near = k.near();
     let k = &mut k;
@@ -821,7 +827,7 @@ fn hall(mut k: Kit) -> MeshData {
                 k.face(v(0.0, 0.0, -0.19), v(0.62, 0.66, 0.02), TRIM.seed(s));
                 k.g.poly(&[v(0.50, -0.54, -0.22), v(-0.50, -0.54, -0.22), v(-0.50, 0.54, -0.22), v(0.50, 0.54, -0.22)], glow(Material::new(0.33, 0.165, 0.055, 0.5), 11.0));
             } else {
-                // Простое окно: светлое стекло в раме.
+                // A plain window: light glass in a frame.
                 k.g.poly(&[v(0.52, -0.56, -0.12), v(-0.52, -0.56, -0.12), v(-0.52, 0.56, -0.12), v(0.52, 0.56, -0.12)], glow(Material::new(0.33, 0.165, 0.055, 0.5), 11.0));
                 for x in [-0.55, 0.0, 0.55] {
                     k.face(v(x, 0.0, -0.16), v(if x == 0.0 { 0.02 } else { 0.05 }, 0.62, 0.06), TRIM.seed(x + s));
@@ -833,12 +839,12 @@ fn hall(mut k: Kit) -> MeshData {
         }
     }
     k.g.home();
-    // Ворота с обеих сторон: рама, распахнутые створки, окно в щипце, вывеска, фонари.
+    // Gates at both ends: a frame, open leaves, a window in the gable, a sign, lanterns.
     for (f, z) in [(0.0, -hz), (PI, hz)] {
         k.g.at(turn(v(0.0, 0.0, z), f));
         for s in [-1.0f32, 1.0] {
             k.slat(v(s * (pass + 0.02), 1.98, -0.02), v(0.13, 2.32, 0.24), BEAM.seed(s + z));
-            // Створка прижата к стене.
+            // The leaf is pressed against the wall.
             let c = v(s * (pass + 1.22), 2.05, -0.30);
             let n = k.pick(6, 1);
             for i in 0..n {
@@ -865,14 +871,14 @@ fn hall(mut k: Kit) -> MeshData {
                 drawing(k, what, v(x, 4.88, -0.283), 0.40, CREAM);
             }
             k.pillow(v(0.0, 5.145, -0.24), 1.76, 0.06, 0.08, 8, 1);
-            // Намёт у воротных столбов, проезд свободен.
+            // Snow blown up against the gateposts; the passage is clear.
             for s in [-1.0f32, 1.0] {
                 k.mound(v(s * (pass + 1.3), -0.02, -0.75), 1.15, 0.65, 0.30);
             }
         }
     }
     k.g.home();
-    // Внутренняя обшивка и помосты по бокам от проезда.
+    // Inner cladding and platforms on both sides of the passage.
     for s in [-1.0f32, 1.0] {
         let n = k.pick(13, 2);
         for i in 0..n {
@@ -883,7 +889,7 @@ fn hall(mut k: Kit) -> MeshData {
             for j in 0..m {
                 let w = (hz - 0.1) / m as f32;
                 let z = -hz + 0.1 + w * (2 * j + 1) as f32;
-                // Доски внахлёст: нижняя кромка выступает и бросает тень на соседнюю.
+                // Overlapping boards: the lower edge sticks out and casts a shadow on the next one.
                 let lap = x - s * k.pick(0.026, 0.0);
                 let q = [v(lap, y - h, z - w), v(lap, y - h, z + w), v(x, y + h, z + w), v(x, y + h, z - w)];
                 if near {
@@ -900,7 +906,7 @@ fn hall(mut k: Kit) -> MeshData {
             k.slat(v(s * (hx + pass + 0.1) * 0.5, 0.05, -hz + 0.2 + w * (2 * j + 1) as f32), v((hx - pass - 0.1) * 0.5, 0.11, w * 0.995), PLANK.seed(s * 5.0 + j as f32 * 1.7));
         }
         for e in [-1.0f32, 1.0] {
-            // Стена по сторонам проезда изнутри и щипец над ним.
+            // The wall on both sides of the passage from inside, and the gable above it.
             let z = e * (hz - 0.16);
             let quad = |k: &mut Kit, p: [Vec3; 4], seed: f32| { let p = if e > 0.0 { [p[1], p[0], p[3], p[2]] } else { p }; k.g.both(|g| g.poly(&p, PLANK.seed(seed))) };
             let (a, b) = if s > 0.0 { (pass, hx) } else { (-hx, -pass) };
@@ -910,7 +916,7 @@ fn hall(mut k: Kit) -> MeshData {
             quad(k, [v(a, 4.15, z), v(b, 4.15, z), v(b, y(b), z), v(a, y(a), z)], s * 2.0 + e);
         }
     }
-    // Фермы: затяжка выше проезда, бабка, подкосы, под каждой второй лампа.
+    // Trusses: a tie beam above the passage, a king post, braces, a lamp under every other one.
     let trusses = k.pick(vec![-6.8, -3.4, 0.0, 3.4, 6.8], vec![-3.4, 3.4]);
     for (i, z) in trusses.into_iter().enumerate() {
         let y = 4.72;
@@ -935,19 +941,19 @@ fn hall(mut k: Kit) -> MeshData {
     if near {
         crate::works::mill(k, hx, hz, |x| roof.y(x));
     } else {
-        // Издали в проёме читаются пилорама, кряжи и штабель.
+        // From afar the opening shows the saw, the logs and a stack.
         k.slat(v(-3.72, 0.72, 0.9), v(0.46, 0.36, 3.0), TEAL.a);
         k.slat(v(-3.84, 1.38, 2.7), v(0.22, 0.22, 1.5), bark_paint(8.0));
         k.slat(v(3.88, 0.60, 4.4), v(0.82, 0.48, 2.1), bark_paint(3.0));
         k.slat(v(3.80, 0.46, -3.9), v(0.58, 0.32, 1.75), CUT);
     }
-    // Сугробы вдоль боковых стен.
+    // Drifts along the side walls.
     for s in [-1.0f32, 1.0] {
         let n = k.pick(12, 5);
         let path: Vec<Vec3> = (0..=n).map(|i| v(s * (hx + 0.17), 0.0, -s * (-hz - 0.1 + (2.0 * hz + 0.2) * i as f32 / n as f32))).rev().map(|p| v(p.x, 0.0, p.z)).collect();
         k.drift(&path, |u| 0.45 * (1.0 - (2.0 * u - 1.0).abs().powi(8)) + 0.03, 1.1);
     }
-    // Свет ламп внутри запечён: без него проезд был бы чёрным.
+    // The light of the lamps inside is baked: without it the passage would be black.
     let z: &[f32] = if near { &[-6.8, 0.0, 6.8] } else { &[-3.4, 3.4] };
     let gain = k.pick(1.0, 1.4) * 2.2 / 16.0;
     for q in &mut k.g.m.vertices {
@@ -960,13 +966,14 @@ fn hall(mut k: Kit) -> MeshData {
         q.params[1] = unorm(e * gain);
     }
     let mut m = std::mem::replace(k, Kit::new(0)).done(1.8, true);
-    // Небо светит в оба проёма и окна, снег в проезде отбрасывает свет вверх: глухой тени внутри нет.
+    // The sky shines into both openings and the windows, and the snow in the passage throws light
+    // upwards: there is no deep shade inside.
     for q in m.vertices.iter_mut().filter(|q| q.pos[0].abs() < hx - 0.05 && q.pos[2].abs() < hz - 0.10 && q.pos[1] < roof.y(q.pos[0]) - 0.05) {
         q.params[3] = unorm(0.24 + 0.76 * q.params[3] as f32 / 255.0);
     }
     m
 }
-/// Открытый навес на столбах со штабелями досок. Конёк вдоль Z.
+/// An open shed on posts with stacks of boards. The ridge runs along Z.
 fn shed(mut k: Kit) -> MeshData {
     let near = k.near();
     let k = &mut k;
@@ -995,7 +1002,7 @@ fn shed(mut k: Kit) -> MeshData {
     for s in [-1.0f32, 1.0] {
         k.board(v(s * hx, roof.y(hx) - 0.02, 0.0), v(0.08, 0.10, hz + 0.45), BEAM.seed(s * 6.0));
     }
-    // Штабели досок на прокладках.
+    // Stacks of boards on spacers.
     for (x, z, rows, wide, long) in [(-1.55, -1.7, 9, 4, 2.0), (-1.5, 2.3, 6, 4, 1.6), (1.6, 0.6, 11, 4, 2.4)] {
         if !near {
             let h = rows as f32 * 0.0475;
@@ -1021,7 +1028,7 @@ fn shed(mut k: Kit) -> MeshData {
         }
     }
     if near {
-        // Фонарь под коньком, козлы, снег, занесённый ветром под край.
+        // A lantern under the ridge, a trestle, snow the wind has carried under the edge.
         k.rod(v(0.0, top - 1.15, 0.0), v(0.0, top - 1.50, 0.0), 0.010, 4, IRON);
         for z in [-0.35f32, 0.35] {
             for s in [-1.0f32, 1.0] {
@@ -1038,7 +1045,7 @@ fn shed(mut k: Kit) -> MeshData {
         let path: Vec<Vec3> = (0..=n).map(|i| v(s * (hx + 0.55), 0.0, -s * (hz + 0.5) * (1.0 - 2.0 * i as f32 / n as f32))).collect();
         k.drift(&path, |u| 0.26 * (1.0 - (2.0 * u - 1.0).abs().powi(6)), 0.8);
         if near {
-            // Обратный скат намёта внутрь навеса.
+            // The far side of the drift, sloping into the shed.
             let path: Vec<Vec3> = path.iter().rev().copied().collect();
             k.drift(&path, |u| 0.26 * (1.0 - (2.0 * u - 1.0).abs().powi(6)), 0.5);
         }
@@ -1046,7 +1053,7 @@ fn shed(mut k: Kit) -> MeshData {
     std::mem::replace(k, Kit::new(0)).done(1.2, true)
 }
 
-/// Кряж вдоль X: кора бороздами, спилы с кольцами. Общий вид для штабеля и катящегося бревна.
+/// A log along X: grooved bark, cuts with rings. The stack and the rolling log share this look.
 fn trunk(k: &mut Kit, c: Vec3, half: f32, r: f32, seed: f32, sides: usize, segs: usize) {
     let bark = bark_paint(seed);
     let skin = |x: f32, a: f32| {
@@ -1057,7 +1064,7 @@ fn trunk(k: &mut Kit, c: Vec3, half: f32, r: f32, seed: f32, sides: usize, segs:
     let near = k.near();
     k.g.grid(sides, segs, |a, t| skin(half * (2.0 * t - 1.0), a), |_, _, p| {
         let m = bark.at(p);
-        // Светлые проплешины, где кора слетела.
+        // Light bald patches where the bark has come off.
         let bare = if near { smoothstep(0.66, 0.74, noise3((p - c) * v(1.4, 4.0, 4.0) + seed * 5.0)) } else { 0.0 };
         lerp(&m, &Material::new(0.36, 0.215, 0.115, 0.75), bare)
     });
@@ -1082,7 +1089,7 @@ fn log_stack(mut k: Kit) -> MeshData {
             let c = spot(j, i);
             let h = hash1((j * 9 + i) as f32 + 0.4);
             trunk(&mut k, c, 2.42 + 0.10 * h, r * (0.96 + 0.05 * h), h * 20.0 + j as f32, sides, segs);
-            // Снег на плечах брёвен, на верхних толще.
+            // Snow on the shoulders of the logs, thicker on the top ones.
             let open = i == 0 || i + 1 == n;
             if j + 1 == rows.len() || open {
                 let s: f32 = if j + 1 == rows.len() { 0.0 } else if i == 0 { -0.55 } else { 0.55 };
@@ -1091,7 +1098,7 @@ fn log_stack(mut k: Kit) -> MeshData {
             }
         }
     }
-    // Колья держат штабель, верёвка стянута поверх.
+    // Stakes hold the stack, with a rope tightened over it.
     for x in [-1.75f32, 1.75] {
         for s in [-1.0f32, 1.0] {
             let z = s * (5.0 * r * 1.02 + 0.09);
@@ -1120,12 +1127,12 @@ fn log_stack(mut k: Kit) -> MeshData {
     }
     k.done(0.8, true)
 }
-/// Начало координат на оси бревна: оно катится вокруг X.
+/// The origin is on the axis of the log: it rolls around X.
 fn rolling_log(mut k: Kit) -> MeshData {
     let r = 0.28;
     let (sides, segs) = k.pick((22, 26), (8, 3));
     trunk(&mut k, Vec3::ZERO, 2.5, r, 4.0, sides, segs);
-    // Спиленные сучья по кругу: по ним видно вращение.
+    // Sawn-off branches all around: they show that it is turning.
     for i in 0..k.pick(9, 3) {
         let h = hash1(i as f32 * 2.3 + 0.1);
         let a = i as f32 * 2.4;
@@ -1135,7 +1142,7 @@ fn rolling_log(mut k: Kit) -> MeshData {
         k.drum(p, q, 0.040 + 0.015 * h, k.pick(8, 4), bark_paint(h * 9.0));
         k.fan(q, d, 0.040 + 0.015 * h, k.pick(8, 4), h);
     }
-    // Налипший снег пятнами.
+    // Snow stuck on in patches.
     let f = |p: Vec3| {
         let q = v(0.0, p.y, p.z).length();
         let n = noise3(p * v(1.5, 2.6, 2.6) + 13.0);
@@ -1146,7 +1153,7 @@ fn rolling_log(mut k: Kit) -> MeshData {
     k.done(0.4, false)
 }
 
-/// Ледяная глыба: сколотые грани, внутри синева, сверху снег.
+/// A block of ice: chipped facets, blue inside, snow on top.
 fn ice_block(mut k: Kit) -> MeshData {
     let near = k.near();
     let lay = v(0.18, 1.0, -0.12).normalize();
@@ -1154,7 +1161,7 @@ fn ice_block(mut k: Kit) -> MeshData {
     let body = |p: Vec3, round: f32| crags.iter().fold(9.0, |d: f32, c| smin(d, c.dist(p, round), 0.02 + round * 0.6));
     let shape = |p: Vec3| {
         let w = noise3(p * v(3.2, 1.3, 3.2) + 2.0);
-        // Раковистые сколы: мягкие вмятины с чёткими рёбрами между ними.
+        // Conchoidal chips: soft dents with crisp edges between them.
         let dent = (w * 5.0).fract();
         (body(p, 0.0) + 0.020 * (dent - 0.5) - 0.03 * (noise3(p * 1.9) - 0.5)) * 0.72
     };
@@ -1162,7 +1169,8 @@ fn ice_block(mut k: Kit) -> MeshData {
     let (cell, a, b) = k.pick((0.036, 2600, 800), (0.080, 260, 150));
     let raw = simplify(&polygonize(&shape, lo, hi, cell, true), a);
     k.g.facets(&raw, 0.86, |p, n| {
-        // Толща синее у низа и на гранях, отвёрнутых от неба; на сколах светлее, трещины белёсые.
+        // The mass is bluer near the bottom and on facets turned away from the sky; lighter on the
+        // chips, with whitish cracks.
         let deep = (0.75 - 0.55 * p.y / 1.4 - 0.25 * n.y + 0.5 * (noise3(p * 2.2 + 8.0) - 0.5)).clamp(0.0, 1.0);
         let mut c = v(0.30, 0.60, 0.80).lerp(v(0.030, 0.200, 0.390), deep);
         let crack = 1.0 - ((noise3(p * v(2.6, 1.5, 2.6) + 17.0) - 0.5).abs() * 22.0).min(1.0);
@@ -1179,7 +1187,7 @@ fn ice_block(mut k: Kit) -> MeshData {
     };
     k.g.solid(&snow, v(-1.5, -0.3, -1.5), v(1.6, 1.75, 1.5), cell * 1.2, b, false, |_, _| SNOW);
     if near {
-        // Осколки вокруг.
+        // Fragments around it.
         for i in 0..9 {
             let h = hash1(i as f32 * 1.7 + 0.2);
             let a = i as f32 / 9.0 * TAU + h;
@@ -1193,7 +1201,7 @@ fn ice_block(mut k: Kit) -> MeshData {
     k.done(0.8, true)
 }
 
-/// Костёр контрольной точки: каменная тумба, железная корзина с углями, вешка с лентой.
+/// A checkpoint fire: a stone pedestal, an iron basket of embers, a marker pole with a ribbon.
 fn beacon(mut k: Kit) -> MeshData {
     let near = k.near();
     let rows = k.pick(4, 2);
@@ -1213,7 +1221,7 @@ fn beacon(mut k: Kit) -> MeshData {
     k.g.at(turn(v(0.0, 0.0, 0.0), 0.0));
     let n = k.pick(12, 6);
     k.g.lathe(&[Vec2::new(0.36, 0.40), Vec2::new(0.34, 0.68), Vec2::new(0.0, 0.70)], n, STONE.seed(5.0));
-    // Корзина: обручи и прутья с отгибом.
+    // The basket: hoops and bars bent outwards.
     let iron = Material::new(0.060, 0.050, 0.046, 0.5);
     k.g.lathe(&[Vec2::new(0.0, 0.70), Vec2::new(0.10, 0.70), Vec2::new(0.10, 0.76), Vec2::new(0.27, 0.80), Vec2::new(0.26, 0.82), Vec2::new(0.0, 0.80)], n, iron);
     for (r, y) in [(0.285, 0.83), (0.325, 0.97), (0.355, 1.10)] {
@@ -1224,7 +1232,7 @@ fn beacon(mut k: Kit) -> MeshData {
         let d = v(a.cos(), 0.0, a.sin());
         k.g.tube(&[d * 0.27 + Vec3::Y * 0.80, d * 0.33 + Vec3::Y * 0.98, d * 0.36 + Vec3::Y * 1.12, d * 0.42 + Vec3::Y * 1.20], &[0.013, 0.013, 0.013, 0.005], k.pick(5, 3), iron);
     }
-    // Угли горкой и обугленные поленья: пламя рисует fx.
+    // A mound of embers and charred logs: fx draws the flame.
     let char = Paint::new(Material::new(0.012, 0.010, 0.010, 0.85), Material::new(0.060, 0.045, 0.038, 0.85), v(12.0, 12.0, 12.0));
     for i in 0..k.pick(34, 8) {
         let h = hash1(i as f32 + 0.3);
@@ -1241,7 +1249,7 @@ fn beacon(mut k: Kit) -> MeshData {
         let (p, q) = (v(a.cos() * 0.24, 0.93, a.sin() * 0.24), v(-a.cos() * 0.07, 1.30 + 0.05 * hash1(a), -a.sin() * 0.07 + 0.02));
         k.g.tube(&[p, p.lerp(q, 0.5), q], &[0.045, 0.042, 0.030], k.pick(7, 4), char.seed(a));
     }
-    // Вешка с лентами и резным солнцем.
+    // The marker pole with ribbons and a carved sun.
     let x = 0.86;
     k.g.log(v(x, -0.8, 0.12), v(x, 2.05, 0.12), 0.062, k.pick(9, 5), k.pick(4, 1), LOG.seed(7.0), CUT, false);
     k.hat(v(x, 2.04, 0.12), 0.072, 0.095);
@@ -1270,7 +1278,8 @@ fn beacon(mut k: Kit) -> MeshData {
     std::mem::replace(k, Kit::new(0)).done(0.6, true)
 }
 
-/// Берлога: валуны и вывернутый пень над чёрным лазом. Вход в −Z, проём 1.7 × 1.35 м.
+/// The den: boulders and an uprooted stump over a black opening. The entrance faces −Z, 1.7 × 1.35
+/// m.
 fn den(mut k: Kit) -> MeshData {
     let near = k.near();
     let lay = v(0.10, 1.0, 0.16).normalize();
@@ -1279,7 +1288,7 @@ fn den(mut k: Kit) -> MeshData {
         c(-1.55, -0.60, 0.95, 1.55, 3.0), c(1.60, -0.55, 0.98, 1.75, 21.0), c(0.05, 0.75, 1.55, 2.25, 38.0), c(-1.75, 1.10, 1.05, 1.35, 55.0),
         c(1.85, 1.05, 1.00, 1.25, 72.0), c(-2.55, 0.10, 0.62, 0.72, 90.0), c(2.65, -0.10, 0.58, 0.80, 107.0), c(0.0, 2.05, 1.20, 1.10, 124.0),
     ];
-    // Каменная перемычка над входом.
+    // A stone lintel above the entrance.
     let lintel = |p: Vec3| rbox(Quat::from_rotation_z(0.07) * (p - v(0.0, 1.74, -0.55)), v(1.45, 0.34, 0.72), 0.14);
     let hole = |p: Vec3| {
         let t = smoothstep(-1.7, 1.2, p.z);
@@ -1301,7 +1310,7 @@ fn den(mut k: Kit) -> MeshData {
     k.g.facets(&raw, 0.80, |p, n| {
         let mut m = grit.at(p);
         m.albedo *= 0.75 + 0.45 * hash1((p.dot(lay) * 3.2 + 0.5 * noise3(p * 1.1)).floor() * 5.1);
-        // Лишайник снаружи, внутри земля и темнота.
+        // Lichen outside, earth and darkness inside.
         m.albedo = m.albedo.lerp(v(0.17, 0.150, 0.070), 0.45 * smoothstep(0.60, 0.80, noise3(p * 2.3 + 30.0)));
         let inside = smoothstep(0.10, -0.12, hole(p) - 0.05) * smoothstep(-1.25, -0.35, p.z);
         m.albedo = m.albedo.lerp(v(0.020, 0.014, 0.010), 0.93 * inside);
@@ -1313,17 +1322,17 @@ fn den(mut k: Kit) -> MeshData {
         let d = body(v(p.x, p.y.max(0.04), p.z), 0.16).max(0.0);
         let mound = p.y - (0.34 * (0.5 + 0.9 * noise3(v(p.x, 1.0, p.z))) * (-3.2 * d).exp() - 0.04);
         let s = smin(cap, mound.max(d - 0.75), 0.12).max(-p.y - 0.10);
-        // Вход и дорожка перед ним чистые.
+        // The entrance and the path in front of it are clear.
         let path = v(p.x / 1.0, (p.y - 0.35) / 1.15, 1.0).truncate().length() - 1.0;
         smax(smax(s, -(path.max(p.z - 0.9)) * 0.8, 0.22), 0.20 - hole(p), 0.10) * 0.66
     };
     k.g.solid(&snow, lo - v(0.5, 0.0, 0.5), hi + v(0.5, 0.6, 0.5), cell * 1.15, b, false, |_, _| SNOW);
-    // Пень и корни, обнявшие камни.
+    // The stump and its roots hugging the stones.
     let root = Paint::new(Material::new(0.055, 0.032, 0.020, 0.9), Material::new(0.175, 0.105, 0.062, 0.9), v(8.0, 8.0, 8.0));
     let s0 = v(0.25, 2.55, 0.05);
     k.g.tube(&[s0 - v(0.0, 0.55, 0.0), s0, s0 + v(0.06, 0.35, 0.05), s0 + v(0.16, 0.72, 0.10)], &[0.52, 0.36, 0.29, 0.26], k.pick(12, 6), root);
     if near {
-        // Рваный излом: щепа торчит по краю, внутри снег.
+        // A ragged break: splinters stick out along the edge, snow inside.
         for i in 0..13 {
             let (a, h) = (i as f32 / 13.0 * TAU, hash1(i as f32 * 1.9 + 0.3));
             let c = s0 + v(0.16 + 0.215 * a.cos(), 0.68, 0.10 + 0.215 * a.sin());
@@ -1343,7 +1352,7 @@ fn den(mut k: Kit) -> MeshData {
         &[(0.05, 2.40, 0.35), (-0.45, 2.22, 1.15), (-0.95, 1.35, 2.05), (-1.45, 0.10, 2.65)],
     ];
     for (i, r) in roots.iter().enumerate().take(k.pick(9, 7)) {
-        // Сглаженный путь: корень не ломается, а гнётся.
+        // A smoothed path: a root bends rather than breaks.
         let p: Vec<Vec3> = r.iter().map(|&(x, y, z)| v(x, y, z)).collect();
         let m = k.pick(4, 1);
         let l = p.len();
@@ -1358,7 +1367,7 @@ fn den(mut k: Kit) -> MeshData {
         let rr: Vec<f32> = (0..=n).map(|q| thick * (1.0 - 0.72 * q as f32 / n as f32) * (0.85 + 0.3 * hash1(q as f32 + i as f32 * 7.0))).collect();
         k.g.tube(&path, &rr, k.pick(8, 4), root.seed(i as f32));
         if near {
-            // Мочки.
+            // Rootlets.
             for q in (2..n).step_by(3) {
                 let h = hash1(q as f32 * 1.3 + i as f32);
                 let d = v(h - 0.5, -0.75, -0.55).normalize() * (0.18 + 0.22 * h);
@@ -1367,7 +1376,7 @@ fn den(mut k: Kit) -> MeshData {
         }
     }
     if near {
-        // Лежалые ветки и следы жизни у порога.
+        // Old branches and signs of life by the threshold.
         for i in 0..14 {
             let h = hash1(i as f32 * 2.1 + 0.7);
             let a = v(-0.8 + 1.6 * h, 0.02 + 0.05 * hash1(h * 3.0), -1.55 + 0.9 * hash1(h * 9.0));
@@ -1379,7 +1388,7 @@ fn den(mut k: Kit) -> MeshData {
     k.done(1.4, true)
 }
 
-/// Снежная пушка: турбина на поворотной вилке и санях, дует в −Z.
+/// A snow gun: a turbine on a swivelling fork and a sled, blowing towards −Z.
 fn snowgun(mut k: Kit) -> MeshData {
     let near = k.near();
     let k = &mut k;
@@ -1387,19 +1396,19 @@ fn snowgun(mut k: Kit) -> MeshData {
     let dark = Material::new(0.045, 0.045, 0.050, 0.45);
     let zinc = Material::new(0.300, 0.305, 0.315, 0.32);
     let p2 = |q: &[(f32, f32)]| q.iter().map(|&(r, y)| Vec2::new(r, y)).collect::<Vec<_>>();
-    // Сани-основание и стойка.
+    // The sled base and the post.
     for s in [-1.0f32, 1.0] {
         k.g.tube(&[v(s * 0.52, 0.10, 0.78), v(s * 0.52, 0.06, 0.60), v(s * 0.52, 0.06, -0.60), v(s * 0.52, 0.13, -0.84), v(s * 0.52, 0.28, -0.95)], &[0.045], k.pick(10, 4), dark);
         for z in [-0.45f32, 0.45] {
             k.beam(v(s * 0.52, 0.14, z), v(0.0, 0.62, 0.0), Vec2::new(0.045, 0.045), Vec3::Y, teal.seed(s + z));
             if near {
-                // Косынка у стойки и хомут на полозе.
+                // A gusset by the post and a clamp on the runner.
                 k.g.tube(&[v(s * 0.52, 0.062, z - 0.05), v(s * 0.52, 0.062, z + 0.05)], &[0.054], 10, zinc);
                 k.g.both(|g| g.poly(&[v(s * 0.09, 0.66, z * 0.16), v(s * 0.24, 0.42, z * 0.46), v(s * 0.09, 0.44, z * 0.16)], teal));
                 for t in [0.12f32, 0.88] {
                     crate::groomer::bolt(k, v(s * 0.52, 0.14, z).lerp(v(0.0, 0.62, 0.0), t) + v(0.0, 0.052, 0.0), v(s * 0.68, 0.74, z), 0.018);
                 }
-                // Винтовая опора с пятой.
+                // A screw jack with its foot.
                 k.rod(v(s * 0.66, 0.02, z), v(s * 0.66, 0.30, z), 0.014, 7, zinc);
                 k.g.lathe_at(v(s * 0.66, 0.0, z), &p2(&[(0.0, 0.0), (0.075, 0.0), (0.070, 0.016), (0.022, 0.030), (0.0, 0.031)]), 12, zinc);
                 k.board(v(s * 0.59, 0.13, z), v(0.085, 0.028, 0.030), dark);
@@ -1413,7 +1422,7 @@ fn snowgun(mut k: Kit) -> MeshData {
     let n = k.pick(20, 7);
     k.g.lathe(&p2(&[(0.13, 0.50), (0.11, 0.62), (0.085, 0.70), (0.085, 1.10), (0.15, 1.12), (0.15, 1.20), (0.0, 1.20)]), n, teal);
     if near {
-        // Поворотный круг с болтами и винтовой подъёмник.
+        // A turntable with bolts and a screw lift.
         k.g.lathe(&p2(&[(0.151, 1.135), (0.166, 1.140), (0.166, 1.180), (0.151, 1.185)]), n, zinc);
         for i in 0..10 {
             let a = i as f32 / 10.0 * TAU;
@@ -1426,7 +1435,7 @@ fn snowgun(mut k: Kit) -> MeshData {
             k.rod(v(-0.21, 0.84, 0.0), v(-0.21, 0.84 + a.sin() * 0.095, a.cos() * 0.095), 0.007, 5, zinc);
         }
     }
-    // Вилка.
+    // The fork.
     let hub = v(0.0, 1.92, 0.0);
     for s in [-1.0f32, 1.0] {
         k.beam(v(s * 0.05, 1.20, 0.0), v(s * 0.56, 1.42, 0.0), Vec2::new(0.055, 0.045), Vec3::Y, teal.seed(s));
@@ -1443,7 +1452,8 @@ fn snowgun(mut k: Kit) -> MeshData {
         }
         k.g.home();
     }
-    // Труба: ось лежит вдоль Y токарной детали, дульный срез вперёд и вверх на 28°.
+    // The barrel: its axis lies along Y of the turned part, the muzzle points forward and up by
+    // 28°.
     let pitch = 0.49f32;
     let aim = Quat::from_rotation_x(-FRAC_PI_2 + pitch);
     k.g.at(place(hub, aim));
@@ -1452,14 +1462,15 @@ fn snowgun(mut k: Kit) -> MeshData {
     k.g.lathe(&out[..5], n, teal);
     k.g.lathe(&out[4..], n, ORANGE);
     k.g.lathe(&p2(&[(0.420, -0.10), (0.426, -0.09), (0.426, 0.02), (0.420, 0.03)]), n, CREAM);
-    // Нутро: стенка ствола от среза вниз и дно, до которого видно вентилятор.
+    // The inside: the wall of the barrel from the muzzle down, and a floor deep enough to show the
+    // fan.
     k.g.lathe(&p2(&[(0.40, 0.60), (0.37, 0.56), (0.36, -0.10)]), n, dark);
     k.g.lathe(&p2(&[(0.36, -0.10), (0.0, -0.10)]), n, DARK);
-    // Обтекатель двигателя и лопасти.
+    // The engine fairing and the blades.
     k.g.lathe(&p2(&[(0.13, -0.10), (0.13, 0.20), (0.118, 0.27), (0.085, 0.335), (0.040, 0.372), (0.0, 0.38)]), k.pick(18, 6), Material::new(0.20, 0.20, 0.21, 0.35));
     let ringed = |k: &mut Kit, r: f32, y: f32, w: f32, sides: usize, m: Material| { let p: Vec<Vec3> = (0..24).map(|i| { let a = i as f32 / 24.0 * TAU; v(a.cos() * r, y, a.sin() * r) }).collect(); crate::groomer::ring(&mut k.g, &p, w, sides, m) };
     if near {
-        // Лопасти винтом: у корня круче, к концу положе.
+        // Propeller blades: steeper at the root, flatter towards the tip.
         for i in 0..9 {
             let a = i as f32 / 9.0 * TAU;
             k.g.both(|g| g.grid(3, 4, |c, t| {
@@ -1470,7 +1481,7 @@ fn snowgun(mut k: Kit) -> MeshData {
                 v(q.cos() * r, 0.05 + c * w * pitch.sin() + 0.012 * (1.0 - c * c), q.sin() * r)
             }, |_, t, _| if t > 0.9 { ORANGE } else { Material::new(0.16, 0.16, 0.17, 0.4) }));
         }
-        // Направляющие лопатки держат двигатель, за ними три кольца форсунок.
+        // Guide vanes hold the engine, with three rings of nozzles behind them.
         for i in 0..6 {
             let a = i as f32 / 6.0 * TAU + 0.3;
             let d = v(a.cos(), 0.0, a.sin());
@@ -1484,7 +1495,7 @@ fn snowgun(mut k: Kit) -> MeshData {
                 k.g.tube(&[d * r + Vec3::Y * y, d * r + Vec3::Y * y + e.normalize() * 0.030, d * r + Vec3::Y * y + e.normalize() * 0.048], &[0.0165, 0.0150, 0.0070], 6, BRASS);
             }
         }
-        // Коллекторы воды и воздуха, рёбра жёсткости, стяжной хомут.
+        // Water and air manifolds, stiffening ribs, a clamping band.
         ringed(k, 0.470, 0.385, 0.013, 6, zinc);
         ringed(k, 0.436, 0.26, 0.018, 7, zinc);
         ringed(k, 0.432, 0.18, 0.012, 6, BRASS);
@@ -1496,7 +1507,7 @@ fn snowgun(mut k: Kit) -> MeshData {
             k.g.tube(&[d * 0.45 + Vec3::Y * 0.245, d * 0.52 + Vec3::Y * 0.245], &[0.016, 0.012], 7, BRASS);
             k.g.tube(&[d * 0.515 + Vec3::Y * 0.215, d * 0.515 + Vec3::Y * 0.285], &[0.007], 5, RED.a);
         }
-        // Защитная решётка сзади: кольца и спицы с выгибом.
+        // The guard grille at the back: rings and curved spokes.
         for i in 0..6 {
             let r = 0.055 + 0.058 * i as f32;
             ringed(k, r, -0.650 + 0.12 * r * r, 0.0055, 4, STEEL);
@@ -1509,13 +1520,13 @@ fn snowgun(mut k: Kit) -> MeshData {
         for i in 0..8 {
             let a = i as f32 / 8.0 * TAU + 0.2;
             let d = v(a.cos(), 0.0, a.sin());
-            // Рёбра на корпусе и болты фланца.
+            // Ribs on the housing and flange bolts.
             k.stick(d * 0.418 - Vec3::Y * 0.31, d * 0.418 - Vec3::Y * 0.14, Vec2::new(0.012, 0.026), d, teal.seed(i as f32));
             for y in [-0.53f32, 0.46] {
                 crate::groomer::bolt(k, d * 0.4515 + Vec3::Y * y, d, 0.014);
             }
         }
-        // Рым-болты, табличка с солнцем.
+        // Eye bolts, a plate with a sun.
         for y in [-0.25f32, 0.12] {
             let p: Vec<Vec3> = (0..9).map(|i| { let a = i as f32 / 9.0 * TAU; v(a.sin() * 0.032, y, 0.452 + a.cos() * 0.032) }).collect();
             crate::groomer::ring(&mut k.g, &p, 0.009, 5, zinc);
@@ -1524,11 +1535,11 @@ fn snowgun(mut k: Kit) -> MeshData {
     k.g.lathe(&p2(&[(0.36, -0.62), (0.36, -0.59)]).iter().rev().copied().collect::<Vec<_>>(), n, DARK);
     k.g.lathe(&p2(&[(0.0, -0.585), (0.36, -0.59)]), n, DARK);
     k.g.home();
-    // Щит управления, шланг, снег.
+    // The control cabinet, a hose, snow.
     let cabinet = Material::new(0.55, 0.50, 0.42, 0.45);
     k.board(v(0.0, 0.88, 0.22), v(0.20, 0.27, 0.10), cabinet);
     if near {
-        // Дверца, замок, экран, кнопки, петли, кабельные вводы, козырёк.
+        // The door, lock, screen, buttons, hinges, cable glands, a hood.
         k.board(v(0.0, 0.88, 0.326), v(0.182, 0.252, 0.010), Material { albedo: cabinet.albedo * 0.92, ..cabinet });
         k.slat(v(0.0, 0.99, 0.338), v(0.125, 0.075, 0.004), dark);
         for i in 0..5 {
@@ -1556,7 +1567,7 @@ fn snowgun(mut k: Kit) -> MeshData {
         let (a, b) = (hose[40], hose[39]);
         let d = (a - b).normalize();
         k.g.tube(&[a - d * 0.03, a + d * 0.05, a + d * 0.055, a + d * 0.095], &[0.046, 0.046, 0.054, 0.054], 10, BRASS);
-        // Снег на корпусе: шапка по верхней дуге трубы.
+        // Snow on the housing: a cap along the upper arc of the barrel.
         k.g.both(|g| g.grid(16, 14, |t, a| {
             let y = -0.50 + 0.80 * t;
             let a = (1.0 - a * 2.0) * (0.70 + 0.45 * noise3(v(y * 5.0, if a > 0.5 { 3.0 } else { 8.0 }, 1.0)));
@@ -1574,17 +1585,17 @@ fn snowgun(mut k: Kit) -> MeshData {
     std::mem::replace(k, Kit::new(0)).done(0.8, true)
 }
 
-/// Провис настила верёвочного моста в точке `z`: концы на y = 0, середина на 0.45 м ниже.
+/// The sag of the rope bridge deck at point `z`: the ends are at y = 0, the middle is 0.45 m lower.
 pub fn bridge_sag(z: f32) -> f32 {
     -0.45 * (1.0 - (z / 8.0).powi(2))
 }
-/// Верёвочный мост вдоль Z: настил 16 м, поручень на 1 м выше настила при x = ±1.02.
+/// The rope bridge along Z: a 16 m deck, handrails 1 m above it at x = ±1.02.
 fn rope_bridge(mut k: Kit) -> MeshData {
     let near = k.near();
     let k = &mut k;
     let (half, w) = (8.0f32, 0.92f32);
     let rope = Paint::new(Material::new(0.20, 0.130, 0.068, 0.92), Material::new(0.38, 0.265, 0.145, 0.92), v(30.0, 30.0, 30.0));
-    // Настил: доски разной длины с щелями, местами старые и светлые.
+    // The deck: boards of different lengths with gaps, some of them old and light.
     let n = k.pick(50, 8);
     for i in 0..n {
         let z = -half + (i as f32 + 0.5) * 2.0 * half / n as f32;
@@ -1594,14 +1605,15 @@ fn rope_bridge(mut k: Kit) -> MeshData {
         k.slat(Vec3::ZERO, v(w + 0.07 * (hash1(h * 7.0) - 0.5), 0.026, half / n as f32 * k.pick(0.90, 0.97)), if h < 0.3 { GREY.seed(h * 9.0) } else { PLANK.seed(h * 9.0) });
     }
     k.g.home();
-    // Канаты: два несущих под настилом и поручни; верх поручня ровно на метр выше досок.
+    // Ropes: two load-bearing ones under the deck and the handrails; the top of a handrail is
+    // exactly a metre above the boards.
     let m = k.pick(20, 5);
     let along = |x: f32, up: f32| -> Vec<Vec3> { (0..=m).map(|i| { let z = -half - 0.25 + (2.0 * half + 0.5) * i as f32 / m as f32; v(x, bridge_sag(z.clamp(-half, half)) + up, z) }).collect() };
     for s in [-1.0f32, 1.0] {
         k.g.tube(&along(s * 0.72, -0.092), &[0.036], k.pick(6, 3), rope.seed(s));
         k.g.tube(&along(s * 1.02, 0.962), &[0.038], k.pick(8, 4), rope.seed(s + 2.0));
         k.g.tube(&along(s * 1.00, 0.46), &[0.020], k.pick(5, 3), rope.seed(s + 4.0));
-        // Вертикальные обвязки с узлами.
+        // Vertical lashings with knots.
         let q = k.pick(16, 6);
         for i in 0..q {
             let z = -half + (i as f32 + 0.5) * 2.0 * half / q as f32;
@@ -1618,7 +1630,7 @@ fn rope_bridge(mut k: Kit) -> MeshData {
             }
         }
     }
-    // Береговые опоры: столбы, перекладина под настилом, оттяжки, снег.
+    // Supports on the banks: posts, a crossbeam under the deck, guy ropes, snow.
     for e in [-1.0f32, 1.0] {
         let z = e * (half + 0.22);
         for s in [-1.0f32, 1.0] {
@@ -1657,10 +1669,11 @@ fn rope_bridge(mut k: Kit) -> MeshData {
     std::mem::replace(k, Kit::new(0)).done(0.7, false)
 }
 
-/// Огонёк для сбора: живой фонарик-светлячок около 18 см, начало координат в центре свечения.
+/// A light to gather: a living firefly lantern of about 18 cm, the origin at the centre of the
+/// glow.
 pub fn light_orb() -> MeshData {
     let mut k = Kit::new(0);
-    // Сияющая капля: сердцевина светлее, к низу теплее.
+    // A glowing drop: a lighter core, warmer towards the bottom.
     k.g.grid(
         14,
         10,
@@ -1672,7 +1685,7 @@ pub fn light_orb() -> MeshData {
         },
         |_, b, _| { let t = 1.0 - (2.0 * b - 1.0).abs(); glow(Material::new(0.80, mix(0.36, 0.56, t), mix(0.085, 0.23, t), 0.3), 16.0) },
     );
-    // Латунная шапочка, донце и гнутые рёбра.
+    // A brass cap, a base and bent ribs.
     k.g.lathe(&[Vec2::new(0.044, 0.046), Vec2::new(0.047, 0.050), Vec2::new(0.036, 0.064), Vec2::new(0.014, 0.072), Vec2::new(0.010, 0.080), Vec2::new(0.0, 0.081)], 12, BRASS);
     k.g.lathe(&[Vec2::new(0.0, 0.040), Vec2::new(0.044, 0.046)], 12, BRASS);
     k.g.lathe(&[Vec2::new(0.0, -0.066), Vec2::new(0.012, -0.063), Vec2::new(0.024, -0.054), Vec2::new(0.026, -0.044), Vec2::new(0.0, -0.040)], 12, BRASS);
@@ -1683,7 +1696,7 @@ pub fn light_orb() -> MeshData {
     }
     let ring: Vec<Vec3> = loop_path(12, |t| v((t * TAU).sin() * 0.014, 0.092 - (t * TAU).cos() * 0.014, 0.0));
     k.g.tube(&ring, &[0.0030], 5, BRASS);
-    // Крылышки светятся слабее огонька.
+    // The little wings glow more faintly than the light.
     for s in [-1.0f32, 1.0] {
         for (up, long, wide) in [(0.62f32, 0.080f32, 0.024f32), (0.05, 0.062, 0.019)] {
             let d = v(s, up, 0.22).normalize();

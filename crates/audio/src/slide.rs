@@ -1,4 +1,5 @@
-//! Лавина: гул ниже слуха, рокот катящихся глыб и шипение снежной пыли. Растёт с близостью и заполняет всё вокруг.
+//! The avalanche: a hum below hearing, the rumble of rolling blocks and the hiss of snow dust. It grows as it
+//! nears and fills everything around.
 use crate::dsp::*;
 use crate::link::{Controls, SLIDE};
 
@@ -9,7 +10,7 @@ struct Ear {
     mass: Svf,
     dust: Svf,
     far: Lp1,
-    /// Глыбы: огибающие ударов в трёх полосах.
+    /// Blocks: envelopes of the hits in three bands.
     lump: [f32; 3],
     soft: [Lp1; 3],
     swell: Drift,
@@ -21,7 +22,7 @@ pub struct Slide {
     near: Glide,
     side: Glide,
     slow: [Drift; 2],
-    /// Насколько лавина сейчас заглушает остальной мир, 0..1.
+    /// How much the avalanche muffles the rest of the world now, 0..1.
     pub mask: f32,
 }
 impl Slide {
@@ -41,7 +42,8 @@ impl Slide {
     }
     pub fn run(&mut self, c: &Controls, out: [&mut Buf; 2], send: [&mut Buf; 2]) {
         let s = &c.src[SLIDE];
-        // Слышно саму массу снега в движении: замершая лавина молчит, даже если лежит рядом.
+        // You hear the mass of snow itself in motion: an avalanche that has stopped is silent even
+        // if it lies close by.
         let force = c.slide * step(0.5, 14.0, c.slide_speed);
         let near = self.near.to(s.gain * force).end();
         let level = self.level.to(force * (0.30 * s.gain.powf(0.6) + 0.70 * s.gain * (0.55 + 0.45 * c.slide_threat)));
@@ -61,7 +63,7 @@ impl Slide {
             e.roll[2].set(290.0 * (1.0 - 0.15 * w), 1.0);
             e.mass.set(330.0 + 240.0 * near + 60.0 * w, 0.55);
             e.dust.set(1500.0 + 2100.0 * near, 0.45);
-            // Издалека пыль не слышна, у самой спины она шипит, но без резкого верха.
+            // From afar the dust is not heard; right behind you it hisses, but without a harsh top.
             e.far.set(500.0 + 5200.0 * near * near);
             g[n] = (1.0 + if n == 0 { -side } else { side }) * heave;
         }
@@ -81,7 +83,7 @@ impl Slide {
                         e.lump[k] += 0.5 + 2.2 * u * u * u;
                     }
                     e.lump[k] *= fall[k];
-                    // Удар глыбы сглажен: лавина катится, а не щёлкает.
+                    // The hit of a block is smoothed: the avalanche rolls rather than clicks.
                     let env = e.soft[k].lp(e.lump[k]);
                     roll += e.roll[k].bp(p) * (0.30 + env) * [1.5, 1.15, 0.8][k];
                 }

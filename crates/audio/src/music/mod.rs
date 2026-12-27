@@ -1,6 +1,6 @@
-//! Генеративный зимний lo-fi: выбирает тему по времени суток или уровню, собирает аранжировку восьмитактами
-//! (вход, снятие и возврат барабанов, ответы, заполнения) и играет её ленивыми живыми руками.
-//! Погони, спасение и финиш живут в `scenes`, рисунок отдельных партий в `parts`.
+//! Generative winter lo-fi: picks a theme by time of day or by level, assembles an arrangement in eight-bar
+//! phrases (the entry, drums dropping out and returning, answers, fills) and plays it with lazy live hands.
+//! Chases, escape and the finish live in `scenes`, the patterns of the parts in `parts`.
 mod parts;
 mod scenes;
 pub mod score;
@@ -15,7 +15,7 @@ use scenes::Scene;
 use score::*;
 use voices::*;
 
-/// Сыгранная нота: по этому журналу проверяется гармония.
+/// A note that was played: this log is used to check the harmony.
 #[derive(Clone, Copy, Debug)]
 pub struct Played {
     pub time: f64,
@@ -42,37 +42,38 @@ struct Due {
     ch: Chord,
 }
 
-/// Сколько барабанов играет.
+/// How much of the drums is playing.
 #[derive(Clone, Copy, Default, PartialEq, PartialOrd, Debug)]
 enum Kit {
-    /// Только воздух, аккорды и шкатулка.
+    /// Only air, chords and the music box.
     #[default]
     Out,
-    /// Бочка вполсилы и обод вместо малого.
+    /// The kick at half strength and the rim instead of the snare.
     Soft,
     Full,
 }
 
-/// Чем занят текущий восьмитакт.
+/// What the current eight bars are doing.
 #[derive(Clone, Copy)]
 struct Plan {
     section: usize,
-    /// Номер фразы; `None` это пауза мелодии: слышны бит, аккорды и короткие ответы.
+    /// The number of the phrase; `None` is a rest in the melody: the beat, chords and short answers
+    /// are heard.
     phrase: Option<usize>,
     lead: Inst,
-    /// Мелодию удваивает шкатулка.
+    /// The music box doubles the melody.
     double: bool,
-    /// Перенести хвост фразы на октаву.
+    /// Moves the tail of the phrase by an octave.
     lift: bool,
-    /// Барабаны до такта `enter` и начиная с него.
+    /// Drums before bar `enter` and from it on.
     kit: [Kit; 2],
     enter: usize,
     kick: usize,
     comp: [usize; 2],
-    /// Аккорды берёт войлочное пианино вместо электро.
+    /// The felt piano takes the chords instead of the electric one.
     felt: bool,
     fill: u32,
-    /// Первые два такта темы без барабанов.
+    /// The first two bars of a theme are without drums.
     intro: bool,
 }
 
@@ -87,60 +88,61 @@ pub struct Music {
     pass: usize,
     plan: Plan,
     last_phrase: [usize; 2],
-    /// Секунд до следующего такта.
+    /// Seconds until the next bar.
     left: f32,
     tempo: Drift,
     tod: f32,
     speed: f32,
-    /// Уверенная езда 0..1: бит плотнее и светлее.
+    /// Confident riding 0..1: the beat is denser and brighter.
     ride: f32,
-    /// Лента: медленная волна, дрожь и случайный увод.
+    /// Tape: a slow wave, a tremble and a random drift.
     tape: [Delay; 2],
     wow: [f32; 2],
     sway: Drift,
     wow_at: f32,
     warm: [[Lp1; 2]; 2],
-    /// Ленточное эхо на колокольчиках и щипке.
+    /// Tape echo on the bells and the pluck.
     echo: [Delay; 2],
     echo_lp: [Lp1; 2],
     echo_at: f32,
     dust: (Pink, Svf, f32, f32),
     muffle: Glide,
     lp: [Svf; 2],
-    /// Барабаны идут через свой фильтр: в полёте он закрывается.
+    /// The drums go through a filter of their own: it closes during a flight.
     skins: Glide,
     drum_lp: [Svf; 2],
     level: Glide,
-    /// Уровень истории (`LevelId` числом), 0 свободный спуск.
+    /// The story level (`LevelId` as a number), 0 is Free Ride.
     stage: LevelId,
     scene: Scene,
     next: Option<Scene>,
-    /// Кто сейчас гонится и сколько секунд как отстал.
+    /// Who is chasing now and how many seconds ago they fell behind.
     chaser: Option<Scene>,
     calm_for: f32,
-    /// Накал погони 0..1: близость и скорость.
+    /// Heat of the chase 0..1: closeness and speed.
     heat: f32,
-    /// Доля и такт, с.
+    /// A beat and a bar, s.
     beat: f32,
     len: f32,
     show: bool,
-    /// Долгий полёт: музыка уходит вглубь и глохнет, остаётся ветер.
+    /// A long flight: the music sinks and goes dull, and the wind remains.
     hold: Glide,
-    /// Открытое тихое место: музыка чуть отступает перед ветром и скольжением.
+    /// An open quiet place: the music steps back slightly before the wind and the glide.
     open: Glide,
     riff: (u32, f32),
-    /// Аккорд, который звучит сейчас.
+    /// The chord sounding now.
     pub now: Chord,
-    /// В этом блоке начался такт на тоническом аккорде.
+    /// A bar on the tonic chord started in this block.
     pub tonic: bool,
     pub clock: f64,
-    /// Журнал для офлайн-проверки; в игре он пуст и память не трогает.
+    /// A log for offline checks; in the game it is empty and touches no memory.
     pub log: Vec<Played>,
 }
 
-/// С какой секунды полёта музыка начинает уходить и когда уходит совсем. Прыжки на уровнях длятся до двух секунд.
+/// At which second of a flight the music starts to leave and when it is gone. Jumps on the levels last up to two
+/// seconds.
 const LONG: (f32, f32) = (0.85, 1.25);
-/// Срез фильтра в самой глубине, Гц: остаются бас и гул аккорда.
+/// The filter cutoff at the deepest point, Hz: the bass and the hum of the chord remain.
 const DEEP: f32 = 520.0;
 
 impl Music {
@@ -195,8 +197,8 @@ impl Music {
         }
     }
 
-    /// Тема по времени суток, с запасом на границах: туда-обратно темы не дёргаются.
-    /// В истории у каждого уровня тема своя.
+    /// The theme by time of day, with a margin at the borders: going back and forth does not make
+    /// themes twitch. In the story each level has its own theme.
     fn wanted(&self, tod: f32) -> usize {
         match self.stage.info().theme {
             Theme::ByHour => {}
@@ -218,7 +220,8 @@ impl Music {
         }
     }
 
-    /// Секунды от начала такта до доли `at`: слабые восьмые и шестнадцатые оттянуты, бит качается.
+    /// Seconds from the start of the bar to beat `at`: weak eighths and sixteenths are pulled back,
+    /// so the beat swings.
     fn feel(&self, at: f32) -> f32 {
         let (e, s) = THEMES[self.theme.min(7)].style.swing;
         let x = at.fract() * 4.0;
@@ -226,16 +229,17 @@ impl Music {
         let p = [0.0, e * s, e, e + (1.0 - e) * s, 1.0];
         (at.floor() + lerp(p[k], p[k + 1], x - k as f32)) * self.beat
     }
-    /// Нота на доле `at`, оттянутая на `lay` мс и сыгранная с неточностью до `ms`.
+    /// A note at beat `at`, laid back by `lay` ms and played with an imprecision of up to `ms`.
     fn play(&mut self, at: f32, lay: f32, ms: f32, inst: Inst, midi: u8, vel: f32, dur: f32) {
         let t = self.feel(at) + 0.012 + (lay + ms * self.rng.human()) * 0.001;
         let v = vel * (1.0 + 0.08 * self.rng.human());
         self.due(t, inst, midi, v, dur * self.beat);
     }
 
-    /// Собрать следующий восьмитакт.
+    /// Assembles the next eight bars.
     fn plan(&mut self) {
-        // Большая форма длиннее трёх минут: барабаны приходят, уходят и возвращаются, мелодия отдыхает, припев не стоит на одном месте.
+        // The large form is longer than three minutes: drums come, go and return, the melody rests, the chorus does not
+        // stay in one place.
         use Kit::*;
         let chase = matches!(self.scene, Scene::Hunt | Scene::Slide);
         let first = self.pass == 0;
@@ -262,7 +266,7 @@ impl Music {
         };
         let th = &THEMES[self.theme.min(7)];
         let n = th.sections[section].phrases.len();
-        // Первая фраза каждой темы это мотив: по нему уровень и узнаётся.
+        // The first phrase of every theme is the motif: the level is recognised by it.
         let phrase = if rest {
             None
         } else if first {
@@ -287,7 +291,7 @@ impl Music {
         self.plan = Plan {
             section,
             phrase,
-            // Когда барабаны ушли, мотив поёт шкатулка.
+            // When the drums are gone, the music box sings the motif.
             lead: if breakdown && !chase { Inst::Box } else { lead },
             double: !chase && !breakdown && self.pass % 8 == 6 && self.theme != MILL,
             lift: !first && r.chance(0.22),
@@ -301,20 +305,20 @@ impl Music {
         };
     }
 
-    /// Сочинить следующий такт.
+    /// Composes the next bar.
     fn compose(&mut self) {
         if self.staged() {
             return;
         }
         let want = self.wanted(self.tod);
         if self.theme > 7 || (want != self.theme && self.bar % 2 == 0) {
-            // Темы сцепляются на границе такта: прежние ноты дозвучат поверх общего тона.
+            // Themes link at the bar line: the earlier notes ring out over the shared tone.
             let quick = self.theme <= 7 && self.pass + self.bar > 0;
             self.theme = want;
             (self.bar, self.pass) = (0, 0);
             self.plan();
             if quick {
-                // На ходу бит не обрывается: новая тема подхватывает его сразу.
+                // While moving the beat does not break off: the new theme picks it up at once.
                 self.plan.intro = false;
             }
         } else if self.bar >= THEMES[self.theme].sections[self.plan.section].chords.len() {
@@ -325,7 +329,7 @@ impl Music {
         self.measure();
     }
 
-    /// Аранжировка слоёв: у каждой темы своя, езда и угроза её двигают.
+    /// The arrangement of layers: each theme has its own, and riding and danger shift it.
     fn mix(&self) -> Mix {
         let ride = self.ride;
         let h = self.heat;
@@ -348,8 +352,9 @@ impl Music {
         }
     }
 
-    /// Насколько вокруг пусто и тихо, 0..1: на вершине целиком, на открытых склонах ниже наполовину.
-    /// В лесу, у деревни, на лесопилке, в погоне и на финише музыка играет полно.
+    /// How empty and quiet it is around, 0..1: fully on the summit, by half on the open slopes
+    /// below. In the forest, by the village, at the sawmill, in a chase and at the finish the music
+    /// plays in full.
     fn quiet(&self, c: &Controls) -> f32 {
         let place = match self.theme {
             RIDGE => 1.0,
@@ -392,7 +397,8 @@ impl Music {
         let mix = self.mix();
         self.band.run(&mix, [&mut l, &mut r], [&mut dl, &mut dr], [&mut sl, &mut sr], &mut ping);
 
-        // Эхо на три шестнадцатых: темп меняется, и лента догоняет его, а не прыгает.
+        // An echo of three sixteenths: when the tempo changes the tape catches up instead of
+        // jumping.
         let want = (self.beat * 0.75 * SR).clamp(9000.0, 46_000.0);
         let next = self.echo_at + (want - self.echo_at).clamp(-6.0, 6.0);
         let at = Ramp::line(self.echo_at, next);
@@ -400,7 +406,7 @@ impl Music {
         for i in 0..BLOCK {
             let a = self.echo_lp[0].lp(self.echo[0].frac(at.at(i)));
             let b = self.echo_lp[1].lp(self.echo[1].frac(at.at(i)));
-            // Слева, справа, слева: повторы ходят по кругу и глохнут.
+            // Left, right, left: the repeats go around and grow dull.
             self.echo[0].push(ping[i] * 0.7 + b * 0.42);
             self.echo[1].push(a * 0.80);
             l[i] += a * 0.40;
@@ -408,7 +414,8 @@ impl Music {
             sl[i] += b * 0.18;
             sr[i] += a * 0.18;
         }
-        // Короткий прыжок музыку не трогает, долгий уносит её вглубь: сама она стихает раньше своего зала.
+        // A short jump leaves the music alone, a long one carries it into the depth: it dies down sooner
+        // than its hall does.
         let air = c.flight > LONG.0 && c.height > 0.5 && !c.grind;
         let hold = self.hold.to(if air { step(LONG.0, LONG.1, c.flight) } else { 0.0 });
         for i in 0..BLOCK {
@@ -420,7 +427,7 @@ impl Music {
         self.hall.set(2.7, 2300.0);
         self.hall.run([&sl, &sr], [&mut l, &mut r], Ramp::line(0.62, 0.62));
 
-        // Кассета: медленная волна, быстрая дрожь и редкий увод; четыре–шесть центов, не больше.
+        // The cassette: a slow wave, a fast tremble and a rare drift; four to six cents, no more.
         self.wow[0] = (self.wow[0] + 0.55 * DT).fract();
         self.wow[1] = (self.wow[1] + 6.1 * DT).fract();
         let at = 80.0 + 30.0 * sin_turn(self.wow[0]) + 0.75 * sin_turn(self.wow[1]) + 22.0 * self.sway.next();
@@ -428,7 +435,8 @@ impl Music {
         self.wow_at = at;
 
         let chase = matches!(self.scene, Scene::Hunt | Scene::Slide);
-        // Погоня открывает фильтр вместе с угрозой. Пауза и падение в снег накрывают музыку, как подушкой.
+        // A chase opens the filter along with the danger. A pause and a fall into the snow cover the music
+        // like a pillow.
         let open = if chase { 1500.0 * 6.0f32.powf(self.heat) } else { 9500.0 };
         let cut = self.muffle.to(if paused { 1100.0 } else if c.tumble > 0.5 { 900.0 } else { open }).end();
         let cut = cut * (DEEP / cut.max(DEEP)).powf(hold);
@@ -440,14 +448,15 @@ impl Music {
             f.set(dull, 0.62);
         }
         let skins = self.skins.to(1.0 - 0.6 * hold);
-        // У костра, когда ехать уже некуда, музыка отступает и даёт послушать вечер.
+        // By the fire, with nowhere left to ride, the music steps back and lets you listen to the
+        // evening.
         let hearth = 1.0 - 0.16 * step(0.60, 0.70, self.tod) * (1.0 - step(0.3, 4.0, self.speed));
         let open = self.open.to(self.quiet(c)).end();
         let level = self.level.to((1.0 - 0.30 * open) * if paused { 0.50 } else { hearth * self.trim() * (1.0 - 0.25 * hold) });
         let [ol, or] = out;
         for i in 0..BLOCK {
             let w = self.rng.white();
-            // Пластинка: редкие мягкие песчинки и почти неслышный шорох.
+            // The record: rare soft grains and an almost inaudible rustle.
             if self.rng.unit() < 7.0 / SR {
                 self.dust.2 = 0.10 + self.rng.unit().powi(4);
                 self.dust.3 = self.rng.range(0.30, 0.70);
@@ -460,7 +469,7 @@ impl Music {
                 let d = soft(self.drum_lp[n].lp(d) * 2.4) * 0.42 * skins.at(i);
                 self.tape[n].push(x + d);
                 let x = self.tape[n].frac(tape.at(i));
-                // Чётная гармоника с лампы, постоянная составляющая уйдёт на мастере.
+                // An even harmonic as from a valve; the master will remove the DC.
                 let x = soft((x + 0.14 * x * x) * 2.6) + hiss + tick * side;
                 let x = self.warm[n][0].lp(x);
                 let x = self.warm[n][1].lp(x) * 1.14;

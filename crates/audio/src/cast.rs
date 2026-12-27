@@ -1,4 +1,5 @@
-//! Игровой поток: кто сейчас на сцене. Сводит `Actors` и предметы уровня к источникам и событиям.
+//! The game thread: who is on the scene now. Reduces `Actors` and the level's props to sources and
+//! events.
 use crate::dsp::{Rng, step};
 use crate::link::*;
 use crate::tracker::ok;
@@ -6,7 +7,7 @@ use core3d::actors::Actors;
 use core3d::level::{LevelData, StageProp};
 use glam::Vec3;
 
-/// Голова слушателя.
+/// The listener's head.
 #[derive(Clone, Copy)]
 pub struct Head {
     pub eye: Vec3,
@@ -14,7 +15,7 @@ pub struct Head {
     pub ahead: Vec3,
 }
 impl Head {
-    /// На расстоянии `near` громкость полная, за `far` звука уже нет.
+    /// Full loudness at distance `near`, no sound beyond `far`.
     pub fn hear(&self, p: Vec3, near: f32, far: f32) -> Source {
         let rel = p - self.eye;
         let d = rel.length().max(0.01);
@@ -28,21 +29,21 @@ impl Head {
     }
 }
 
-/// Скользит ли райдер по перилам. Заполняет игра из физики.
+/// Whether the rider is sliding along a rail. The game fills it in from the physics.
 #[derive(Clone, Copy, Debug)]
 pub struct Grind {
     pub kind: core3d::level::RailKind,
-    /// Скорость вдоль перил, м/с.
+    /// Speed along the rail, m/s.
     pub speed: f32,
-    /// Длина перил, м, и пройденная их доля 0..1.
+    /// Length of the rail, m, and the share of it covered, 0..1.
     pub length: f32,
     pub at: f32,
-    /// 0 доска вдоль перил .. 1 поперёк.
+    /// 0 is the board along the rail .. 1 is sideways.
     pub side: f32,
 }
 
-/// Ракеты фейерверка идут по тому же расписанию, что в `fx` (`Events::salvo`): хлопок должен совпасть со вспышкой.
-/// Обе стороны считают его от номера ракеты, поэтому договариваться в кадре не о чем.
+/// Firework rockets follow the same schedule as in `fx` (`Events::salvo`): the bang has to match the flash. Both
+/// sides compute it from the rocket's number, so there is nothing to agree on within a frame.
 struct Shell {
     start: f32,
     flight: f32,
@@ -58,7 +59,7 @@ fn salvo(i: u32) -> Shell {
     let flight = r.range(0.95, 1.25);
     let kind = [0u32, 1, 3, 2, 4, 0, 5, 2][(r.next_u32() >> 9) as usize % 8];
     if kind != 2 {
-        r.f(); // срок жизни искр: звуку не нужен, но ряд случайных чисел общий
+        r.f(); // lifetime of the sparks: sound does not need it, but the random sequence is shared
     }
     let a = r.range(0.0, std::f32::consts::TAU);
     let from = Vec3::new(a.cos(), 0.0, a.sin()) * r.range(3.0, 13.0);
@@ -69,12 +70,12 @@ fn salvo(i: u32) -> Shell {
 const LOGS_MAX: usize = 24;
 
 pub struct Cast {
-    /// Неподвижная техника уровня: ратрак на стоянке урчит на холостом ходу.
+    /// The level's parked machines: a snowcat at rest rumbles at idle.
     parked: Vec<(StageProp, Vec3)>,
-    /// Какие сосны сейчас слышны.
+    /// Which pines can be heard now.
     pines: [Option<u16>; 2],
     roaring: f32,
-    /// Обычная скорость медведя и сколько он не рычал: рывок слышен как превышение.
+    /// The bear's usual speed and how long it has not snarled: a lunge is heard as going above it.
     pace: f32,
     snarled: f32,
     since_paw: [f32; 4],
@@ -84,7 +85,7 @@ pub struct Cast {
     show: f32,
     grind: bool,
     since_rail: f32,
-    /// Скольжение, о котором рассказала игра.
+    /// The slide the game told us about.
     pub rail: Option<Grind>,
     pub skier: bool,
     side: f32,
@@ -104,7 +105,7 @@ impl Cast {
         }
     }
 
-    /// `edge` закантовка со знаком. Вызывается после того, как трекер заполнил `ctl` по райдеру.
+    /// `edge` is the signed edge angle. Called after the tracker has filled `ctl` for the rider.
     pub fn update(&mut self, a: &Actors, head: &Head, edge: f32, dt: f32, fresh: bool, c: &mut Controls, emit: &mut impl FnMut(Event)) {
         self.bear(a, head, dt, c, emit);
         self.avalanche(a, head, fresh, c, emit);
@@ -158,7 +159,7 @@ impl Cast {
             (c.slide, c.slide_threat, self.had_slide) = (0.0, 0.0, false);
             return;
         };
-        // Фронт широкий: слышен ближайший его край, а не середина.
+        // The front is wide: you hear its nearest edge, not its middle.
         let wide = ok(v.half_width, 0.0, 200.0) * 0.6;
         let across = Vec3::new(v.dir.z, 0.0, -v.dir.x).normalize_or(Vec3::X);
         let slip = (head.eye - v.front).dot(across).clamp(-wide, wide);
@@ -168,7 +169,8 @@ impl Cast {
         c.slide = (height / 12.0).clamp(0.02, 1.0);
         c.slide_threat = ok(v.threat, 0.0, 1.0);
         c.slide_speed = ok(v.speed, 0.0, 60.0);
-        // Сход слышен как трещина. После возврата к контрольной точке лавина уже идёт, второй раз склон не лопается.
+        // The release is heard as a crack. After a return to a checkpoint the avalanche is already moving, and the
+        // slope does not crack a second time.
         if !self.had_slide && !fresh && height < 5.0 {
             emit(Event::Slab { at });
         }
@@ -198,7 +200,7 @@ impl Cast {
                 }
                 continue;
             }
-            // Слышно не больше двух сразу: третья подождёт места.
+            // No more than two are heard at once: a third waits for a slot.
             if let Some(k) = slot.or_else(|| self.pines.iter().position(|p| p.is_none())) {
                 self.pines[k] = Some(t.index);
                 c.src[PINE_A + k] = head.hear(base + up * 0.55, 18.0, 300.0);
@@ -238,7 +240,7 @@ impl Cast {
                 }
                 StageProp::RollingLog => {
                     if seen < LOGS_MAX {
-                        // Бревно ударилось: скорость сломалась за один кадр.
+                        // A log hit something: its speed broke within one frame.
                         let jolt = (m.vel - self.log_vel[seen]).length();
                         self.log_vel[seen] = m.vel;
                         if !fresh && jolt > 1.1 && jolt < 25.0 && self.since_log > 0.07 {
@@ -275,14 +277,15 @@ impl Cast {
             return;
         };
         c.show = true;
-        // Счёт с начала или после скачка времени: пропущенные залпы не догоняют толпой.
+        // Counting from the start or after a jump in time: missed salvos do not catch up in a
+        // crowd.
         let was = if self.show < 0.0 || t < self.show || t - self.show > 0.5 { t - 1e-3 } else { self.show };
         self.show = t;
         let last = (t.clamp(0.0, 600.0) / SHOT_EVERY) as u32;
         for n in last.saturating_sub(4)..=last {
             let s = salvo(n);
             let hit = |x: f32| was < x && x <= t;
-            // Большой разрыв раз в три ракеты: ровная пальба быстро превращается в стук.
+            // A big burst every third rocket: even firing quickly turns into knocking.
             let kind = if s.kind == 2 { 1 } else if n % 3 == 0 { 2 } else { 0 };
             if hit(s.start) {
                 emit(Event::Shell { up: true, kind, at: head.hear(at + s.from, 34.0, 900.0) });
@@ -293,7 +296,7 @@ impl Cast {
         }
     }
 
-    /// Перила и палки.
+    /// Rails and poles.
     fn ride(&mut self, edge: f32, dt: f32, fresh: bool, c: &mut Controls, emit: &mut impl FnMut(Event)) {
         self.since_rail += dt;
         let on = self.rail.is_some();
@@ -303,12 +306,13 @@ impl Cast {
             c.rail_len = ok(g.length, 1.0, 200.0).max(1.0);
             c.rail_at = ok(g.at, 0.0, 1.0);
             c.rail_side = ok(g.side.abs(), 0.0, 1.0);
-            // Под доской металл, а не снег, и это не полёт.
+            // There is metal under the board rather than snow, and this is not a flight.
             (c.ground, c.height, c.flight) = (0.0, 0.0, 0.0);
         }
         c.grind = on;
         if on != self.grind {
-            // Дребезг контакта: повторное касание сразу после схода звучит, но не чаще восьми раз в секунду.
+            // Contact chatter: touching again right after leaving is heard, but no more than eight times a
+            // second.
             if !fresh && self.since_rail > 0.12 {
                 self.since_rail = 0.0;
                 emit(Event::Rail { on, kind: c.rail, s: (c.rail_speed / 12.0).clamp(0.3, 1.0) });
@@ -320,7 +324,7 @@ impl Cast {
         if !self.skier || !edge.is_finite() {
             return;
         }
-        // Палка ставится на перекантовке, со стороны нового поворота.
+        // A pole is planted at the edge change, on the side of the new turn.
         let side = if edge > 0.10 { 1.0 } else if edge < -0.10 { -1.0 } else { self.side };
         if side != self.side {
             self.side = side;

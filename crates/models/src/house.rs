@@ -1,29 +1,31 @@
-//! Дома: сруб из отдельных брёвен, доски крыши, снежная шапка из поля расстояний, окна с комнатами.
+//! Houses: walls of separate logs, roof boards, a snow cap from a distance field, windows with
+//! rooms behind them.
 use crate::{geo::hash1, kit::*, sdf::*};
 use core3d::{mesh::*, noise::noise3};
 use glam::{Vec2, Vec3};
 use std::f32::consts::{FRAC_PI_2, PI};
 
-/// Угол сруба издали: среднее между корой и светлыми торцами.
+/// The corner of the log walls from afar: the average of bark and light log ends.
 const LOG_ENDS: Material = Material::new(0.270, 0.148, 0.072, 0.8);
 
-/// Двускатная крыша: конёк вдоль Z.
+/// A gable roof: the ridge runs along Z.
 #[derive(Clone, Copy)]
 pub(crate) struct Roof {
     pub ridge: f32,
-    /// Тангенс уклона и вылеты за стены.
+    /// The tangent of the slope and the overhangs beyond the walls.
     pub tan: f32,
     pub ex: f32,
     pub ez: f32,
-    /// Есть ли прогоны под фронтонным свесом: у открытого навеса их концы висели бы в воздухе.
+    /// Whether there are purlins under the gable overhang: on an open shed their ends would hang in
+    /// the air.
     pub purlins: bool,
 }
 impl Roof {
-    /// Верх досок над точкой x.
+    /// The top of the boards above point x.
     pub fn y(&self, x: f32) -> f32 {
         self.ridge - self.tan * x.abs()
     }
-    /// Нормаль правого ската.
+    /// The normal of the right slope.
     fn n(&self) -> Vec2 {
         Vec2::new(self.tan, 1.0).normalize()
     }
@@ -39,7 +41,7 @@ impl Roof {
                 let c = v(0.0, self.ridge, 0.0) + along * (w * (i as f32 + 0.5)) - up * 0.035;
                 k.stick(c - Vec3::Z * self.ez, c + Vec3::Z * self.ez, Vec2::new(w * 0.49, 0.035), up, paint.seed(i as f32 + s));
             }
-            // Стропильные хвосты под свесом и ветровые доски по торцам.
+            // Rafter tails under the overhang and bargeboards at the ends.
             if k.near() {
                 let m = (self.ez * 2.0 / 1.15).round() as i32;
                 for i in 0..=m {
@@ -53,7 +55,7 @@ impl Roof {
                 k.stick(a, a + along * (len + 0.02), Vec2::new(0.022, 0.115), up, TRIM.seed(s * 3.0 + e));
             }
         }
-        // Прогоны, выпущенные под фронтонный свес.
+        // Purlins extended under the gable overhang.
         if k.near() && self.purlins {
             for x in [0.0, 0.52 * self.ex, -0.52 * self.ex] {
                 for e in [-1.0f32, 1.0] {
@@ -63,14 +65,14 @@ impl Roof {
             }
         }
     }
-    /// Снежная шапка: толстая, с мягкой кромкой, языком свисает с карнизов.
+    /// The snow cap: thick, with a soft edge, hanging from the eaves like a tongue.
     pub fn snow(&self, k: &mut Kit, th: f32, holes: &[(Vec3, Vec3)], tris: (usize, usize)) {
         let n = self.n();
         let (rx, rz) = (0.17, 0.15);
         let f = |p: Vec3| {
             let ax = (p.x * p.x + 0.05).sqrt();
             let seed = self.ridge;
-            // У карниза пласт провисает и собирается валиком.
+            // By the eaves the layer sags and gathers into a roll.
             let edge = smoothstep(self.ex - 0.30, self.ex + 0.25, ax);
             let lump = noise3(v(p.x * 0.9 + seed, 0.0, p.z * 0.9)) - 0.5;
             let small = noise3(v(p.x * 2.6, seed, p.z * 2.6)) - 0.5;
@@ -104,7 +106,7 @@ pub(crate) struct Wall {
     pub at: Vec3,
     pub yaw: f32,
     pub half: f32,
-    /// Фронтон: стена продолжается до конька.
+    /// The gable: the wall continues up to the ridge.
     pub gable: bool,
     pub opens: Vec<Open>,
 }
@@ -116,7 +118,7 @@ pub(crate) fn walls(k: &mut Kit, list: &[Wall], rows: usize, roof: &Roof) {
         for r in 0..rows {
             let y = base + r as f32 * PITCH;
             let course = |k: &mut Kit| k.course(y, w.half, 0.168, &w.opens, i as f32 * 17.3 + r as f32 * 1.37, 0.27, i == 0);
-            // Нижний венец виден и снизу, где сугроб отходит от стены.
+            // The bottom course is visible from below too, where the drift leaves the wall.
             if r == 0 { k.both(course) } else { course(k) }
         }
         if !w.gable {
@@ -134,7 +136,7 @@ pub(crate) fn walls(k: &mut Kit, list: &[Wall], rows: usize, roof: &Roof) {
         }
     }
     k.g.home();
-    // Вдали перевязка углов это два бруса на ряд.
+    // From afar the corner joints are two beams per course.
     if !k.near() {
         for (sx, sz) in [(-1.0f32, -1.0f32), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
             let (x, z) = (list.iter().map(|w| w.at.x).fold(0.0, f32::max), list.iter().map(|w| w.at.z).fold(0.0, f32::max));
@@ -145,7 +147,8 @@ pub(crate) fn walls(k: &mut Kit, list: &[Wall], rows: usize, roof: &Roof) {
     }
 }
 
-/// Труба из камня: ряды с разбежкой, плита, снег. `c` центр по x и z, от `lo` до `hi`.
+/// A stone chimney: staggered courses, a slab, snow. `c` is the centre in x and z, from `lo` to
+/// `hi`.
 fn chimney(k: &mut Kit, c: Vec2, r: f32, lo: f32, hi: f32) {
     let top = hi - 0.34;
     k.slat(v(c.x, (lo + top) * 0.5, c.y), v(r * 0.93, (top - lo) * 0.5, r * 0.93), Material::new(0.10, 0.085, 0.075, 0.95));
@@ -160,7 +163,8 @@ fn chimney(k: &mut Kit, c: Vec2, r: f32, lo: f32, hi: f32) {
                 k.g.at(turn(v(c.x, y, c.y), a));
                 for (x0, x1, s) in [(0.0, split, 0.0), (split, 1.0, 1.0)] {
                     let seed = (i * 8 + side) as f32 * 2.3 + s;
-                    // У угла камень доходит до соседней грани: сбоку не видно пустоты.
+                    // At a corner the stone reaches the neighbouring face: no gap shows from the
+                    // side.
                     let end = |x: f32| (-r + 2.0 * r * x).clamp(-r * 0.93 - 0.022, r * 0.93 + 0.022);
                     let (a, b) = (if x0 > 0.0 { end(x0) + 0.010 } else { end(x0) }, if x1 < 1.0 { end(x1) - 0.010 } else { end(x1) });
                     let paint = if hash1(seed) < 0.35 { STONE } else { crate::geo::Paint::new(Material::new(0.150, 0.092, 0.070, 0.9), Material::new(0.330, 0.215, 0.165, 0.9), v(6.0, 6.0, 6.0)) };
@@ -175,14 +179,14 @@ fn chimney(k: &mut Kit, c: Vec2, r: f32, lo: f32, hi: f32) {
     k.pillow(v(c.x, top + 0.085, c.y), r + 0.08, r + 0.08, 0.20, 4, 4);
 }
 
-/// Крыльцо: настил, ступени, перила, столбы. Возвращает переднюю кромку по z.
+/// The porch: deck, steps, railing, posts. Returns the front edge in z.
 struct Porch {
     half: f32,
-    /// Стена и передняя кромка (обе по −Z).
+    /// The wall and the front edge (both along −Z).
     z0: f32,
     z1: f32,
     y: f32,
-    /// Высота столбов до балки.
+    /// Height of the posts up to the beam.
     top: f32,
     posts: &'static [f32],
 }
@@ -196,7 +200,7 @@ fn porch(k: &mut Kit, p: &Porch) {
     for z in [p.z1 + 0.10, p.z0 - 0.10] {
         k.slat(v(0.0, p.y * 0.5 - 0.06, z), v(p.half - 0.05, p.y * 0.5, 0.07), BEAM);
     }
-    // Ступени.
+    // The steps.
     for i in 0..2 {
         let y = p.y * (0.64 - 0.34 * i as f32);
         k.board(v(0.0, y - 0.05, p.z1 - 0.17 - 0.29 * i as f32), v(0.70, 0.05, 0.16), PLANK.seed(30.0 + i as f32));
@@ -208,7 +212,7 @@ fn porch(k: &mut Kit, p: &Porch) {
     }
     for &x in p.posts {
         k.g.tube(&[v(x, p.y - 0.1, p.z1 + 0.13), v(x, p.top, p.z1 + 0.13)], &[0.082, 0.072], k.pick(8, 4), LOG.seed(x * 3.3));
-        // Подкосы под балку.
+        // Braces under the beam.
         if k.near() {
             for s in [-1.0f32, 1.0] {
                 if (x + s * 0.4).abs() < p.half {
@@ -217,7 +221,7 @@ fn porch(k: &mut Kit, p: &Porch) {
             }
         }
     }
-    // Перила: по бокам и спереди, кроме прохода.
+    // The railing: at the sides and in front, except for the entrance.
     let (rail, foot) = (p.y + 0.82, p.y + 0.16);
     let mut runs = vec![];
     let end = p.posts[p.posts.len() - 1];
@@ -239,7 +243,7 @@ fn railing(k: &mut Kit, a: Vec3, b: Vec3, foot: f32, rail: f32) {
         let n = (a.distance(b) / 0.23).round() as i32;
         for i in 1..n {
             let q = a.lerp(b, i as f32 / n as f32);
-            // Плоские балясины с вырезом: три дощечки разной ширины.
+            // Flat balusters with a cut-out: three slats of different widths.
             let side = if (b - a).x.abs() > (b - a).z.abs() { Vec2::new(1.0, 0.0) } else { Vec2::new(0.0, 1.0) };
             let mid = (rail + foot) * 0.5;
             let w = 0.036;
@@ -250,7 +254,7 @@ fn railing(k: &mut Kit, a: Vec3, b: Vec3, foot: f32, rail: f32) {
     }
 }
 
-/// Поленница у стены: `x` стена, ряды вдоль Z, торцы наружу.
+/// A woodpile by the wall: `x` is the wall, rows along Z, log ends outwards.
 fn stack(k: &mut Kit, x: f32, z: f32, len: f32, rows: i32) {
     let s = x.signum();
     let r = 0.070;
@@ -278,7 +282,7 @@ fn stack(k: &mut Kit, x: f32, z: f32, len: f32, rows: i32) {
     k.pillow(v(x + s * 0.17, top, z), 0.24, len * 0.5 + 0.08, 0.15, 3, 6);
 }
 
-/// Сугробы вокруг сруба с разрывом у входа.
+/// Drifts around the log walls with a gap at the door.
 fn drifts(k: &mut Kit, hx: f32, hz: f32, gap: f32, h: f32) {
     let r = 0.17;
     let (x, z) = (hx + r, hz + r);
@@ -317,7 +321,7 @@ pub fn cabin_small(lod: u8) -> MeshData {
         10,
         &roof,
     );
-    // Окна.
+    // The windows.
     for s in [-1.0f32, 1.0] {
         k.g.at(turn(v(s * 1.42, 1.80, -hz), 0.0));
         k.window(0.42, 0.54, 3.0 + s, Shutters::Red, true);
@@ -335,7 +339,7 @@ pub fn cabin_small(lod: u8) -> MeshData {
     k.g.home();
     k.wreath(v(0.0, 1.36, -hz - 0.10), 0.13);
     k.sconce(v(0.72, 2.08, -hz - 0.16));
-    // Крыльцо под навесом.
+    // A porch under a canopy.
     let p = Porch { half: 1.32, z0: -hz - 0.14, z1: -hz - 1.45, y: 0.28, top: 2.52, posts: &[-1.18, 1.18] };
     porch(&mut k, &p);
     canopy(&mut k, 1.45, -hz - 0.12, -hz - 1.72, 3.02, 2.58);
@@ -348,7 +352,7 @@ pub fn cabin_small(lod: u8) -> MeshData {
     k.done(1.3, true)
 }
 
-/// Навес на балке со снежной подушкой: от стены `z0` на высоте `y0` до `z1` на `y1`.
+/// A canopy on a beam with a pillow of snow: from the wall `z0` at height `y0` to `z1` at `y1`.
 fn canopy(k: &mut Kit, half: f32, z0: f32, z1: f32, y0: f32, y1: f32) {
     let d = v(0.0, y1 - y0, z1 - z0);
     let up = Vec3::X.cross(d).normalize() * -1.0;
@@ -424,7 +428,7 @@ pub fn cabin_large(lod: u8) -> MeshData {
     for s in [-1.0, 1.0] {
         k.sconce(v(s * 0.92, 2.06, -hz - 0.16));
     }
-    // Крыльцо во весь фасад, над ним балкон.
+    // A porch along the whole facade, a balcony above it.
     let p = Porch { half: 3.35, z0: -hz - 0.14, z1: -hz - 1.65, y: 0.33, top: 2.92, posts: &[-3.15, -1.05, 1.05, 3.15] };
     porch(&mut k, &p);
     let (y, z0, z1) = (3.12, -hz - 0.14, -hz - 1.62);
@@ -464,14 +468,15 @@ pub fn cabin_large(lod: u8) -> MeshData {
     k.done(1.5, true)
 }
 
-/// Часовня: сруб с крутой крышей, над входом башенка со звонницей и шатром.
+/// The chapel: log walls with a steep roof, and above the door a small tower with a belfry and a
+/// spire.
 pub fn chapel(lod: u8) -> MeshData {
     let mut k = Kit::new(lod);
     let (hx, hz) = (3.0, 5.0);
     let roof = Roof { ridge: 6.45, tan: 1.02, ex: hx + 0.55, ez: hz + 0.45, purlins: true };
     let front = vec![Open { c: 0.0, half: 1.05, lo: 0.0, hi: 9.0 }];
     let side: Vec<Open> = [-2.4, 0.4, 3.2].map(|c| Open { c, half: 0.40, lo: 1.05, hi: 2.85 }).to_vec();
-    // Стены смотрят друг на друга, поэтому слева ось вдоль стены обратная.
+    // The walls face each other, so on the left the axis along the wall is reversed.
     let left: Vec<Open> = side.iter().map(|o| Open { c: -o.c, ..*o }).collect();
     walls(
         &mut k,
@@ -484,7 +489,7 @@ pub fn chapel(lod: u8) -> MeshData {
         11,
         &roof,
     );
-    // Стрельчатые окна: обычная коробка с цветным стеклом и острым верхом.
+    // Lancet windows: an ordinary box with coloured glass and a pointed top.
     for s in [-1.0f32, 1.0] {
         for (i, z) in [-2.4, 0.4, 3.2].into_iter().enumerate() {
             k.g.at(turn(v(s * hx, 1.95, z), -s * FRAC_PI_2));
@@ -492,11 +497,11 @@ pub fn chapel(lod: u8) -> MeshData {
         }
     }
     k.g.home();
-    // Башня.
+    // The tower.
     let (t, z) = (1.12, -hz + 0.25);
     let (belfry, eave) = (7.15, 8.55);
     let lap = |k: &mut Kit, y0: f32, y1: f32, half: f32| {
-        // Обшивка вертикальными досками с нащельниками.
+        // Cladding of vertical boards with battens.
         let n = k.pick(7, 1);
         for f in 0..4 {
             k.g.at(turn(v(0.0, 0.0, z), f as f32 * FRAC_PI_2));
@@ -523,7 +528,7 @@ pub fn chapel(lod: u8) -> MeshData {
             k.g.home();
         }
     }
-    // Звонница: столбы с арками, внутри колокол и тёплая лампа.
+    // The belfry: posts with arches, a bell and a warm lamp inside.
     for (x, zz) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
         k.board(v(x * (t - 0.10), (belfry + eave) * 0.5, z + zz * (t - 0.10)), v(0.10, (eave - belfry) * 0.5, 0.10), TRIM.seed(x + zz * 2.0));
     }
@@ -542,15 +547,15 @@ pub fn chapel(lod: u8) -> MeshData {
     k.g.lathe(&[Vec2::new(0.0, eave - 0.60), Vec2::new(0.27, eave - 0.72)], sides, DARK);
     k.ball(v(0.0, eave - 0.78, 0.0), 0.055, 6, IRON);
     k.ball(v(0.0, belfry + 0.30, 0.0), 0.085, 8, glow(Material::new(0.34, 0.17, 0.056, 0.5), 15.0));
-    // Шатёр: гранёный, с черепицей рядами и снегом на подветренных гранях.
+    // The spire: faceted, with rows of shingles and snow on the lee faces.
     k.g.home();
     spire(&mut k, v(0.0, eave + 0.06, z), t + 0.34, 11.42 - eave);
-    // Крест.
+    // The cross.
     let c = v(0.0, 11.40, z);
     k.slat(c + v(0.0, 0.30, 0.0), v(0.022, 0.32, 0.022), BRASS);
     k.slat(c + v(0.0, 0.40, 0.0), v(0.14, 0.020, 0.020), BRASS);
     k.ball(c + v(0.0, 0.02, 0.0), 0.065, 8, BRASS);
-    // Вход: дверь, круглое окно, фонарь, навес.
+    // The entrance: a door, a round window, a lantern, a canopy.
     k.g.at(turn(v(0.0, 0.30, z - t - 0.02), 0.0));
     k.door(0.52, 2.0, RED);
     k.g.home();
@@ -574,13 +579,13 @@ pub fn chapel(lod: u8) -> MeshData {
     k.done(1.4, true)
 }
 
-/// Стрельчатое окно с цветным переплётом, наружу −Z.
+/// A lancet window with coloured tracery, facing −Z.
 fn lancet(k: &mut Kit, w: f32, h: f32, seed: f32, deep: f32) {
     let near = k.near();
     let spring = h - w * 1.25;
-    // Контур: снизу слева против часовой, если смотреть снаружи (−Z).
+    // The outline: counter-clockwise from the bottom left as seen from outside (−Z).
     let arch = |t: f32| {
-        // t 0..1 вдоль дуги от правой пяты к вершине и вниз.
+        // t 0..1 runs along the arch from the right springing to the apex and down.
         let u = t * 2.0 - 1.0;
         let y = (1.0 - u.abs().powf(1.7)).max(0.0);
         Vec2::new(-u * w, spring + (h - spring) * y)
@@ -596,13 +601,13 @@ fn lancet(k: &mut Kit, w: f32, h: f32, seed: f32, deep: f32) {
             k.g.m.indices.extend([mid, ids[i], ids[(i + 1) % ids.len()]]);
         }
     };
-    // Простенок над аркой: доска за рамой.
+    // The wall above the arch: a board behind the frame.
     k.slat(v(0.0, 0.0, if near { 0.03 } else { 0.07 - deep }), v(w + 0.06, h + 0.06, 0.03), BEAM.seed(seed));
     if !near {
         face(k, -deep, 1.0, &|_| glow(Material::new(0.33, 0.16, 0.055, 0.5), 14.0));
         return;
     }
-    // Стёкла: ромбы трёх цветов, каждый своим плоским тоном.
+    // The panes: diamonds in three colours, each in a flat tone of its own.
     let tint = [v(0.36, 0.17, 0.05), v(0.36, 0.085, 0.030), v(0.30, 0.20, 0.09), v(0.10, 0.17, 0.13)];
     let inside = |p: Vec2| p.x.abs() <= w * 1.02 && p.y >= -h * 1.02 && (p.y <= spring || { let u = (p.x / w).abs(); p.y <= spring + (h - spring) * (1.0 - u.powf(1.7)) * 1.02 });
     face(k, -0.02, 1.0, &|_| glow(Material::new(0.20, 0.10, 0.035, 0.5), 9.0));
@@ -618,7 +623,7 @@ fn lancet(k: &mut Kit, w: f32, h: f32, seed: f32, deep: f32) {
             }
         }
     }
-    // Каменная рама по контуру.
+    // A stone frame along the outline.
     let n = rim.len();
     let path: Vec<Vec3> = (0..=n).map(|i| { let p = rim[i % n]; v(p.x * 1.10, p.y * 1.04, -deep) }).collect();
     for e in path.windows(2) {
@@ -628,7 +633,7 @@ fn lancet(k: &mut Kit, w: f32, h: f32, seed: f32, deep: f32) {
     k.pillow(v(0.0, -h - 0.035, -deep * 1.5), w + 0.10, 0.09, 0.08, 3, 1);
 }
 
-/// Круглое окно-роза.
+/// A round rose window.
 fn rose(k: &mut Kit, c: Vec3, r: f32) {
     let n = k.pick(16, 8);
     let ring = |q: f32, z: f32| -> Vec<Vec3> { (0..n).map(|i| { let a = i as f32 / n as f32 * std::f32::consts::TAU; c + v(a.cos() * r * q, a.sin() * r * q, z) }).collect() };
@@ -656,10 +661,11 @@ fn rose(k: &mut Kit, c: Vec3, r: f32) {
     }
 }
 
-/// Шатёр башни: восемь граней от квадрата к острию, ряды дранки, снег.
+/// The spire of the tower: eight faces from a square to the tip, rows of shingles, snow.
 fn spire(k: &mut Kit, c: Vec3, half: f32, h: f32) {
     let rows = k.pick(10, 3);
-    // Сечение: квадрат внизу, выше восьмигранник; у основания грань отгибается наружу.
+    // The cross-section: a square at the bottom, an octagon above; at the base the faces flare
+    // outwards.
     let ring = |t: f32, grow: f32| -> [Vec3; 8] {
         let r = half * (1.0 - t).powf(1.0) * (0.80 + 0.20 * (1.0 - t).powi(6)) + grow;
         let cut = 0.42 + 0.0 * t;
@@ -671,12 +677,12 @@ fn spire(k: &mut Kit, c: Vec3, half: f32, h: f32) {
     k.g.poly(&under, PLANK);
     for j in 0..rows {
         let (t0, t1) = (j as f32 / rows as f32, (j + 1) as f32 / rows as f32);
-        // Нижний край ряда нависает над предыдущим.
+        // The lower edge of a row overhangs the one before.
         let (a, b) = (ring(t0, k.pick(0.035, 0.0)), ring(t1, 0.0));
         let low = ring(t0, 0.0);
         for i in 0..8 {
             let n = (i + 1) % 8;
-            // Ряд белый там, где снег держится: каждая вторая дранка своя.
+            // A row is white where snow holds: every other shingle is different.
             let paint = tile.seed((j * 9 + i) as f32);
             if j + 1 == rows {
                 k.g.poly(&[a[n], a[i], b[i]], paint);
@@ -688,14 +694,15 @@ fn spire(k: &mut Kit, c: Vec3, half: f32, h: f32) {
             }
         }
     }
-    // Снег пластами: поле «шатёр, поднятый на толщину», прорежённое шумом.
+    // Snow in slabs: the field is "the spire raised by the thickness", thinned with noise.
     let f = |p: Vec3| {
         let q = p - c;
         let t = (q.y / h).clamp(0.0, 1.0);
         let r = half * (1.0 - t) * (0.80 + 0.20 * (1.0 - t).powi(6));
         let (x, z) = (q.x.abs(), q.z.abs());
         let d = (x.max(z) - r).max((x + z) * 0.7042 - r) * 0.90;
-        // Где шум мал, поверхность снега уходит под дранку, остаются пятна с мягкой кромкой.
+        // Where the noise is low the snow surface goes under the shingles, leaving patches with a
+        // soft edge.
         let n = 0.7 * noise3(p * v(1.3, 0.8, 1.3) + 3.0) + 0.3 * noise3(p * v(3.0, 1.8, 3.0));
         let th = 0.17 * smoothstep(0.30, 0.66, n + 0.30 * smoothstep(0.22, 0.0, t)) * (1.0 - smoothstep(0.80, 1.0, t)) - 0.045;
         smax(d - th, (-q.y - 0.04).max(q.y - h * 0.97), 0.05) * 0.70
@@ -704,18 +711,19 @@ fn spire(k: &mut Kit, c: Vec3, half: f32, h: f32) {
     k.g.solid(&f, c + v(-half - 0.2, -0.2, -half - 0.2), c + v(half + 0.2, h + 0.1, half + 0.2), cell, target, false, |_, _| SNOW);
 }
 
-/// Нижняя станция подъёмника: помост, навес на фермах, приводное колесо, будка оператора. Линия уходит в +Z.
+/// The lower lift station: a platform, a canopy on trusses, the drive wheel, the operator's booth. The line
+/// leaves towards +Z.
 pub fn station(lod: u8) -> MeshData {
     let mut k = Kit::new(lod);
     let roof = Roof { ridge: 6.35, tan: 0.42, ex: 3.35, ez: 5.15, purlins: false };
-    // Фундамент и помост.
+    // Foundation and platform.
     k.board(v(0.0, 0.10, 0.0), v(3.0, 0.16, 5.0), STONE);
     let n = k.pick(16, 1);
     for i in 0..n {
         let w = 5.0 / n as f32;
         k.slat(v(0.0, 0.28, -5.0 + w * (2 * i + 1) as f32), v(2.92, 0.03, w * 0.96), PLANK.seed(i as f32 * 1.1));
     }
-    // Столбы, балки, фермы.
+    // Posts, beams, trusses.
     for z in [-4.6, -1.5, 1.5, 4.6] {
         for s in [-1.0f32, 1.0] {
             k.board(v(s * 2.75, 2.55, z), v(0.12, 2.30, 0.12), BEAM.seed(s + z));
@@ -744,7 +752,7 @@ pub fn station(lod: u8) -> MeshData {
     roof.boards(&mut k, PLANK);
     roof.snow(&mut k, 0.42, &[], (1300, 320));
     roof.icicles(&mut k, 26);
-    // Приводное колесо: кабель входит на высоте 4.2 при x = ±2 в плоскости z = 1.
+    // The drive wheel: the cable enters at a height of 4.2 at x = ±2 in the plane z = 1.
     let hub = v(0.0, 4.2, 1.0);
     let steel = Material::new(0.20, 0.055, 0.030, 0.45);
     let m = k.pick(36, 12);
@@ -768,19 +776,19 @@ pub fn station(lod: u8) -> MeshData {
     k.g.home();
     k.board(hub + v(0.0, 0.62, 0.0), v(0.55, 0.12, 0.85), IRON);
     k.board(hub + v(0.0, 0.60, -1.25), v(0.30, 0.22, 0.42), Material::new(0.12, 0.17, 0.15, 0.5));
-    // Мачта привода от помоста.
+    // The drive mast, up from the platform.
     k.board(v(0.0, 2.15, 1.0), v(0.17, 1.86, 0.17), steel);
-    // Будка оператора.
+    // The operator's booth.
     let (bx, bz) = (-1.55, -3.35);
     booth(&mut k, v(bx, 0.30, bz));
-    // Ограждение очереди и табличка.
+    // Queue railings and a plate.
     for x in [0.2, 1.3, 2.4] {
         k.rod(v(x, 0.3, -4.4), v(x, 1.25, -4.4), 0.032, 6, IRON);
         k.rod(v(x, 0.3, -2.2), v(x, 1.25, -2.2), 0.032, 6, IRON);
         k.rod(v(x, 1.22, -4.4), v(x, 1.22, -2.2), 0.028, 6, Material::new(0.42, 0.075, 0.035, 0.5));
         k.rod(v(x, 0.78, -4.4), v(x, 0.78, -2.2), 0.020, 5, IRON);
     }
-    // Лампы под навесом.
+    // Lamps under the canopy.
     for (x, z) in [(1.2, -4.95), (-1.2, 4.6), (1.2, 4.6)] {
         k.rod(v(x, 4.85, z), v(x, 4.52, z), 0.010, 4, IRON);
         k.g.at(turn(v(x, 4.36, z), 0.0));
@@ -790,7 +798,7 @@ pub fn station(lod: u8) -> MeshData {
         k.ball(v(0.0, 0.035, 0.0), 0.055, 8, glow(Material::new(0.34, 0.18, 0.062, 0.4), 16.0));
         k.g.home();
     }
-    // Вывеска на фасаде.
+    // The sign on the facade.
     k.board(v(0.0, 5.42, -5.24), v(1.25, 0.26, 0.035), RED.seed(4.0));
     if k.near() {
         for y in [-0.24, 0.24] {
@@ -827,7 +835,7 @@ fn booth(k: &mut Kit, c: Vec3) {
             k.slat(v(0.0, 0.98, -off - 0.03), v(half + 0.02, 0.025, 0.07), TRIM);
             k.slat(v(0.0, 1.50, -off + 0.03), v(0.020, 0.52, 0.025), TRIM);
             if k.near() && f == 0 {
-                // Силуэт оператора в тёплом окне.
+                // The operator's silhouette in a warm window.
                 let s = glow(Material::new(0.05, 0.022, 0.010, 0.9), 3.0);
                 k.blob(v(0.36, 1.36, -off + 0.04), v(0.11, 0.13, 0.012), 8, s);
                 k.blob(v(0.36, 1.08, -off + 0.04), v(0.20, 0.20, 0.012), 8, s);

@@ -1,4 +1,5 @@
-//! История: участки одной горы (`plan::SITES`). Дальние горы и рельеф общие, уровень это окно в них.
+//! The story: sections of one mountain (`plan::SITES`). The distant mountains and the terrain are
+//! shared, and a level is a window onto them.
 mod place;
 pub(crate) mod plan;
 mod relief;
@@ -18,10 +19,11 @@ use relief::Slope;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-/// Дальняя сетка сдвинута к вершине: позади старта остаётся четыре километра гор.
+/// The far grid is shifted towards the summit: four kilometres of mountains remain behind the
+/// start.
 const FAR_ORIGIN: Vec2 = vec2(-16000.0, -10496.0);
 
-/// Дальние горы истории и их горизонт солнца, одни на все уровни.
+/// The story's distant mountains and their sun horizon, shared by all levels.
 pub(crate) struct Around {
     far: Grid<f32>,
     sun: Grid<f32>,
@@ -48,12 +50,12 @@ fn around() -> Around {
 fn files(cache_dir: &Path, k: usize) -> [PathBuf; 2] {
     [cache_dir.join("story-far.bin"), cache_dir.join(format!("story-{}.bin", k + 1))]
 }
-/// Стоит ли уровень на этой горе.
+/// Whether the level stands on this mountain.
 #[cfg(test)]
 pub(crate) fn on_mountain(id: LevelId) -> bool {
     number(id).is_some()
 }
-/// Есть ли готовый файл уровня именно этой версии.
+/// Whether there is a finished level file of exactly this version.
 pub fn cached(cache_dir: &Path, id: LevelId) -> bool {
     let ready = |p: &Path| cache::current(p, cache::stamp());
     match (levels::find(id), number(id)) {
@@ -63,7 +65,7 @@ pub fn cached(cache_dir: &Path, id: LevelId) -> bool {
     }
 }
 
-/// Уровень из кеша; чего не хватает, строится и записывается.
+/// A level from the cache; whatever is missing is built and written.
 pub fn load_level(cache_dir: &Path, id: LevelId) -> Level {
     if let Some(own) = levels::find(id) {
         return own.load(cache_dir);
@@ -73,7 +75,7 @@ pub fn load_level(cache_dir: &Path, id: LevelId) -> Level {
     let around = cache::load_far(&wide, stamp).map(|(far, sun)| Around { far, sun }).unwrap_or_else(|_| {
         let a = around();
         if let Err(e) = cache::save_far(&a.far, &a.sun, &wide, stamp) {
-            eprintln!("world: кеш не записан ({}): {e}", wide.display());
+            eprintln!("world: cache not written ({}): {e}", wide.display());
         }
         a
     });
@@ -82,13 +84,14 @@ pub fn load_level(cache_dir: &Path, id: LevelId) -> Level {
         if data.stage.len() + data.loose_trees.len() == glow.len() {
             let mut far = around.far;
             sink(&mut far, &w.near);
-            return relight(w, data, &glow, (far, around.sun)).expect("свет уже сверен");
+            return relight(w, data, &glow, (far, around.sun)).expect("light already checked");
         }
     }
     keep(build(k, around), &own, stamp)
 }
 
-/// Собрать уровень из кеша: вернуть подвижным предметам и соснам их запечённый свет. Пусто, если их стало другое число.
+/// Assembles a level from the cache: gives moving props and pines their baked light back. Empty if their number has
+/// changed.
 pub(crate) fn relight(mut w: World, mut data: LevelData, glow: &[cache::Glow], (far, sun): (Grid<f32>, Grid<f32>)) -> Option<Level> {
     if glow.len() != data.stage.len() + data.loose_trees.len() {
         return None;
@@ -100,15 +103,16 @@ pub(crate) fn relight(mut w: World, mut data: LevelData, glow: &[cache::Glow], (
     (w.far, w.far_sun_horizon) = (far, sun);
     Some(Level { world: w, data })
 }
-/// Записать построенный уровень в кеш.
+/// Writes a built level to the cache.
 pub(crate) fn keep(level: Level, path: &Path, stamp: u64) -> Level {
     let glow: Vec<cache::Glow> =
         level.data.stage.iter().map(|s| (s.lamp_dir, s.lamp)).chain(level.data.loose_trees.iter().map(|t| (t.lamp_dir, t.lamp))).map(|(d, l)| [d.x, d.y, d.z, l]).collect();
-    // Дальние горы лежат в своём файле, на время записи уровня вынимаем их.
+    // The distant mountains live in a file of their own, so they are taken out while the level is
+    // written.
     let Level { mut world, data } = level;
     let (far, sun) = (std::mem::take(&mut world.far), std::mem::take(&mut world.far_sun_horizon));
     if let Err(e) = cache::save_level(&world, &glow, path, stamp) {
-        eprintln!("world: кеш не записан ({}): {e}", path.display());
+        eprintln!("world: cache not written ({}): {e}", path.display());
     }
     (world.far, world.far_sun_horizon) = (far, sun);
     Level { world, data }
@@ -132,7 +136,7 @@ fn build(k: usize, Around { mut far, sun }: Around) -> Level {
     let clock = std::time::Instant::now();
     let lap = |what: &str| {
         if std::env::var_os("WORLD_TIMING").is_some() {
-            eprintln!("{what}: {:.2} с", clock.elapsed().as_secs_f32());
+            eprintln!("{what}: {:.2} s", clock.elapsed().as_secs_f32());
         }
     };
     let s = slope();
@@ -140,22 +144,22 @@ fn build(k: usize, Around { mut far, sun }: Around) -> Level {
     let id = SITES[k];
     let (lo, hi) = window(k);
     let near = near_grid(lo, hi, &far, |p| s.padded(p));
-    lap("рельеф");
+    lap("terrain");
     let end = if k == LAST { l.finish() } else { s.plan.point(start(k + 1), 0.0) };
     let route = route(l, &near, start(k), end);
     let mut things = place::scatter(s, &near);
-    lap("расстановка");
+    lap("placement");
     let stage::Built { mut data, colliders } = stage::build(s, id, &near, &route);
     things.colliders.extend(colliders);
     things.lamps.extend(data.stage_lamps.iter().copied());
     sink(&mut far, &near);
 
     let sun_horizon = bake::sun_near(&near, &far, &things.trees);
-    lap("горизонт солнца");
+    lap("sun horizon");
     let houses = if k == LAST { &l.houses[..] } else { &[] };
     let sky = bake::sky(&near, &things.trees, houses);
-    lap("открытость неба");
-    // Подвижные предметы получают свет ламп вместе с обычными: на время запекания подставляем их в общий список.
+    lap("sky openness");
+    // Moving props get lamp light together with the ordinary ones: they join the shared list while it is baked.
     let (trees, props) = (things.trees.len(), things.props.len());
     things.trees.extend(data.loose_trees.iter().copied());
     things.props.extend(data.stage.iter().map(|i| PropInstance { kind: PropKind::Stump, pos: i.pos, yaw: i.yaw, scale: i.scale, lamp_dir: Vec3::Y, lamp: 0.0 }));
@@ -167,19 +171,20 @@ fn build(k: usize, Around { mut far, sun }: Around) -> Level {
         (t.lamp_dir, t.lamp) = (b.lamp_dir, b.lamp);
     }
     things.lamps.sort_by(|a, b| a.pos.z.total_cmp(&b.pos.z));
-    lap("лампы");
+    lap("lamps");
     let surface = place::surface(s, &near, &sky);
 
     let on = |p: Vec2| vec3(p.x, near.bspline(p).0, p.y);
     let landmarks = landmarks(s, id, k).into_iter().map(|(p, radius, name)| Landmark { pos: on(p), radius, name }).collect();
     let (spawn, finish) = (on(s.plan.point(start(k), 0.0)), on(end));
-    lap("готово");
+    lap("done");
     let crate::scatter::Scatter { trees, props, lamps, garlands, cables, smoke, colliders } = things;
     let world = World { near, surface, far, sun_horizon, far_sun_horizon: sun, lamp_map, trees, props, lamps, garlands, cables, smoke, colliders, route, landmarks, spawn, spawn_yaw: s.plan.yaw(start(k)), finish };
     Level { world, data }
 }
 
-/// Места уровня: (точка, радиус, имя). Имена лежат в общем списке, из кеша они читаются по номеру.
+/// Places of a level: (point, radius, name). The names are in a shared list, and the cache refers
+/// to them by number.
 fn landmarks(s: &Slope, id: LevelId, k: usize) -> Vec<(Vec2, f32, Text)> {
     let at = |d: f32, off: f32| s.plan.point(start(k) + d, off);
     let n = |i: usize| crate::NAMES[10 + i];
@@ -196,7 +201,7 @@ fn landmarks(s: &Slope, id: LevelId, k: usize) -> Vec<(Vec2, f32, Text)> {
     }
 }
 
-/// Трамплины и обрывы уровня.
+/// Jumps and drops of a level.
 pub fn level_jumps(id: LevelId, w: &World) -> Vec<Jump> {
     let Some(k) = number(id) else { return levels::find(id).map_or_else(|| crate::jumps(w), |own| (own.jumps)(w)) };
     let plan = &slope().plan;
@@ -204,7 +209,7 @@ pub fn level_jumps(id: LevelId, w: &World) -> Vec<Jump> {
     crate::lips(&plan.l, &own, w)
 }
 
-/// Осевые боковых петель, попавших в уровень.
+/// Axes of the side loops that fall inside the level.
 pub fn level_trails(id: LevelId) -> Vec<Vec<Vec2>> {
     let Some(k) = number(id) else { return if levels::find(id).is_some() { vec![] } else { crate::side_trails() } };
     let of = |t: &crate::layout::Trail| (0..).map(|i| t.x.z0 + i as f32 * 8.0).take_while(|z| *z <= t.x.z1()).map(|z| vec2(t.x.at(z), z)).collect();

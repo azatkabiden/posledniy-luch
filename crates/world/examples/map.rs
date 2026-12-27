@@ -1,5 +1,5 @@
-//! Картинки для проверки мира глазами: `cargo run -p world --release --example map [что]`.
-//! Пишет в shots/world: карты сверху, профиль маршрута, панорамы.
+//! Pictures for checking the world by eye: `cargo run -p world --release --example map [what]`.
+//! Writes to shots/world: maps from above, the route profile, panoramas.
 use core3d::atmosphere::{Atmosphere, lamp_level, smooth, sun_azimuth};
 use core3d::image::save_rgba8;
 use core3d::noise::{fbm2, hash2i, noise2};
@@ -52,8 +52,8 @@ fn q(v: f32) -> u8 {
 const LIT: Vec3 = Vec3::new(1.0, 0.90, 0.78);
 const DARK: Vec3 = Vec3::new(0.30, 0.38, 0.62);
 
-/// Вид сверху: Z вправо (вниз по склону), +X вверх. Один пиксель `m` метров.
-/// Что нарисовать поверх рельефа: тропы, трамплины, содержание уровня.
+/// A view from above: Z to the right (down the slope), +X up, `m` metres per pixel. What to draw
+/// over the terrain: trails, jumps, the level's contents.
 struct Marks<'a> {
     trails: Vec<Vec<Vec2>>,
     jumps: Vec<world::Jump>,
@@ -183,10 +183,10 @@ fn far_map(w: &World, name: &str) {
     }
     img.save(name);
     let top = g.data.iter().copied().fold(f32::MIN, f32::max);
-    println!("дальние горы: высшая точка {top:.0} м");
+    println!("distant mountains: highest point {top:.0} m");
 }
 
-/// Условный лес на дальних склонах, только для этих картинок.
+/// A made-up forest on the distant slopes, for these pictures only.
 fn forest(p: Vec2, h: f32, ny: f32) -> f32 {
     smooth((noise2(p / 260.0 + 2.0, 5) - 0.36) / 0.22) * smooth((480.0 + 260.0 * (noise2(p / 700.0, 6) - 0.5) - h) / 160.0) * smooth((ny - 0.74) / 0.12) * smooth((h + 78.0) / 14.0)
 }
@@ -213,7 +213,7 @@ fn profile(w: &World, jumps: &[world::Jump], name: &str) {
     }
     img.save(name);
 }
-/// (z, высота, уклон в градусах вдоль пути) через метр.
+/// (z, height, slope in degrees along the path), one per metre.
 fn samples(w: &World) -> Vec<(f32, f32, f32)> {
     let mut v = vec![];
     for s in w.route.windows(2) {
@@ -342,7 +342,7 @@ fn pano(w: &World, level: Option<&LevelData>, eye: Vec3, yaw: f32, pitch: f32, t
             let near = w.near.contains(xz);
             let mut n = if near { w.near.normal(xz) } else { w.far.normal(xz) };
             if near && t < 160.0 {
-                // Намёк на заструги, чтобы на картинке читались уклон и масштаб.
+                // A hint of wind ridges, so the picture shows slope and scale.
                 let r = |q: Vec2| noise2(vec2(q.x * 0.9 + q.y * 0.4, q.y * 2.2 - q.x * 0.9), 4) + 0.5 * noise2(q * 4.3, 5);
                 let e = 0.12 + 0.004 * t;
                 let k = 0.055 * (1.0 - t / 160.0);
@@ -372,7 +372,7 @@ fn pano(w: &World, level: Option<&LevelData>, eye: Vec3, yaw: f32, pitch: f32, t
         .enumerate()
         .map(|(k, h)| if h.1 == f32::MAX { h.1 } else { h.1 * cam.ray((k % iw) as f32 + 0.5, (k / iw) as f32 + 0.5, iw, ih).dot(cam.f) })
         .collect();
-    // Ёлки ярусными конусами, предметы коробками: важны масштаб и силуэт.
+    // Firs as tiers of cones, props as boxes: scale and silhouette are what matter.
     let mut order: Vec<usize> = (0..w.trees.len()).collect();
     order.sort_by(|a, b| w.trees[*b].pos.distance_squared(eye).total_cmp(&w.trees[*a].pos.distance_squared(eye)));
     for i in order {
@@ -422,7 +422,7 @@ fn pano(w: &World, level: Option<&LevelData>, eye: Vec3, yaw: f32, pitch: f32, t
         let lift = if p.kind == Gate { 4.9 } else { half.y };
         Some((p.pos + Vec3::Y * lift, p.yaw, half, c))
     });
-    // Цех проездной, поэтому рисуем его по коллайдерам.
+    // You ride through the hall, so it is drawn from its colliders.
     let halls = level.into_iter().flat_map(|l| l.stage.iter().filter(|p| p.kind == StageProp::SawmillHall)).flat_map(|p| {
         w.colliders.iter().filter_map(move |c| match *c {
             core3d::scene::Collider::Box { center, half, yaw } if center.distance(p.pos) < 11.0 => Some((center, yaw, half, vec3(0.2, 0.1, 0.05))),
@@ -471,7 +471,7 @@ fn pano(w: &World, level: Option<&LevelData>, eye: Vec3, yaw: f32, pitch: f32, t
                         let col = if n.y > 0.5 { vec3(0.85, 0.9, 0.95) } else { *col };
                         let mut e = col * (a.sun_color * n.dot(sun).max(0.0) / std::f32::consts::PI + a.amb_up);
                         if half.x > 2.0 && half.y > 1.0 && n.y < 0.5 {
-                            // Окна: тёплая полоса, чтобы видеть фасады вечером.
+                            // Windows: a warm band, to make the facades visible in the evening.
                             let q = o + d * t0;
                             if q.y > -0.6 && q.y < 0.6 && (q.x * 0.9 + q.z * 0.9).rem_euclid(2.4) < 1.0 {
                                 e += vec3(1.0, 0.5, 0.17) * 2.2 * lamp_level(tod, 0.62);
@@ -548,7 +548,7 @@ fn levels(only: Option<usize>, pano_too: bool) {
         let g = samples(&w);
         let run: Vec<f32> = g.iter().map(|s| s.2).collect();
         println!(
-            "{} за {took:.2} с: перепад {:.0} м ({:.0} → {:.0}), путь {:.0} м, уклон {:.1}..{:.1}°, средний {:.1}°\n  {} деревьев + {} падающих, {} предметов, {} ламп, {} коллайдеров, {} перил на {:.0} м, {} огоньков, {} событий",
+            "{} in {took:.2} s: drop {:.0} m ({:.0} → {:.0}), path {:.0} m, slope {:.1}..{:.1}°, average {:.1}°\n  {} trees + {} falling, {} props, {} lamps, {} colliders, {} rails over {:.0} m, {} lights, {} events",
             id.title(), w.spawn.y - w.finish.y, w.spawn.y, w.finish.y, w.route.windows(2).map(|s| s[0].distance(s[1])).sum::<f32>(), run.iter().copied().fold(90.0, f32::min),
             run.iter().copied().fold(-90.0, f32::max), run.iter().sum::<f32>() / run.len() as f32, w.trees.len(), data.loose_trees.len(), w.props.len() + data.stage.len(), w.lamps.len(), w.colliders.len(),
             data.rails.len(), data.rails.iter().flat_map(|r| r.points.windows(2)).map(|s| s[0].distance(s[1])).sum::<f32>(), data.lights.len(), data.events.len()
@@ -585,11 +585,11 @@ fn main() {
     let on = |s: &str| want.is_empty() || want == s;
     let t = std::time::Instant::now();
     let w = world::load(Path::new("cache"));
-    println!("мир за {:.2} с: {} деревьев, {} предметов, {} ламп, {} коллайдеров", t.elapsed().as_secs_f32(), w.trees.len(), w.props.len(), w.lamps.len(), w.colliders.len());
+    println!("world in {:.2} s: {} trees, {} props, {} lamps, {} colliders", t.elapsed().as_secs_f32(), w.trees.len(), w.props.len(), w.lamps.len(), w.colliders.len());
     let g = samples(&w);
     let run: Vec<f32> = g.iter().filter(|s| s.0 < 2500.0).map(|s| s.2).collect();
     println!(
-        "перепад {:.0} м, путь {} м, уклон до деревни {:.1}..{:.1}°, средний {:.1}°",
+        "drop {:.0} m, path {} m, slope before the village {:.1}..{:.1}°, average {:.1}°",
         w.spawn.y - w.finish.y, w.route.windows(2).map(|s| s[0].distance(s[1])).sum::<f32>() as i32, run.iter().copied().fold(90.0, f32::min), run.iter().copied().fold(-90.0, f32::max), run.iter().sum::<f32>() / run.len() as f32
     );
     if on("top") {
@@ -616,9 +616,9 @@ fn main() {
         shot(2620.0, 0.0, 2.3, 0.0, -0.06, "6-village");
         shot(3480.0, 0.0, 2.3, 0.0, -0.04, "7-plaza");
         shot(200.0, 60.0, 90.0, 0.1, -0.22, "8-air");
-        // Из жёлоба ручья на мостик: видно стенки и просвет под настилом.
+        // From the stream gully towards the bridge: shows the walls and the gap under the deck.
         let b = w.props.iter().find(|p| p.kind == PropKind::Bridge).unwrap().pos;
-        println!("просвет под мостиком {:.1} м", b.y - w.height(b.x, b.z));
+        println!("gap under the bridge {:.1} m", b.y - w.height(b.x, b.z));
         let bed = world::side_trails().pop().unwrap();
         let p = *bed.iter().find(|p| p.y > b.z - 34.0).unwrap();
         pano(&w, None, vec3(p.x, w.height(p.x, p.y) + 2.0, p.y), (b.x - p.x).atan2(b.z - p.y), -0.12, tod_at(p.y), "shots/world/pano-9-stream.png");

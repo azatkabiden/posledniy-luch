@@ -1,7 +1,9 @@
-//! Тихая строка во время езды. Всегда одна, внизу кадра, без подложки; большую часть спуска её нет.
+//! The quiet line during a ride. Always a single one, at the bottom of the frame, without a
+//! backing; for most of a run it is absent.
 //!
-//! Вход для остальной игры один: [`Hud::post`] с [`Notice`]. Когда сообщение появится и появится ли, решает очередь:
-//! опасность и перемотка приходят сразу, остальное ждёт спокойной минуты, а не дождавшись, пропадает.
+//! The rest of the game has one way in: [`Hud::post`] with a [`Notice`]. When a message appears, and whether it
+//! does, is up to the queue: danger and rewinding come at once, the rest waits for a calm minute and disappears if
+//! none comes.
 use crate::{
     layout::{MOUSE, SPACE},
     settings::Captions,
@@ -13,8 +15,8 @@ use core3d::{
     level::Goal,
 };
 
-/// Уроки управления и строка режима фото. Номер это бит в `Settings::seen`, поэтому пропуски не занимать:
-/// 3, 4, 7 и 8 были подсказками прежних версий.
+/// Lessons in the controls and the photo mode line. The number is a bit in `Settings::seen`, so do not
+/// fill the gaps: 3, 4, 7 and 8 were hints of earlier versions.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
 pub enum Hint {
@@ -26,11 +28,11 @@ pub enum Hint {
     Balance = 9,
 }
 
-/// Кусок строки.
+/// A piece of a line.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Seg {
     Key(Words),
-    /// Стик геймпада: буква в кольце.
+    /// A gamepad stick: a letter in a ring.
     Stick(Words),
     Text(Words),
 }
@@ -49,7 +51,7 @@ const BACK: Seg = Text(t("назад", "back"));
 const REWIND: Seg = Text(t("удержать: отмотать", "hold to rewind"));
 
 impl Hint {
-    /// В том порядке, в каком учат.
+    /// In the order they are taught.
     pub const LESSONS: [Self; 5] = [Self::Steer, Self::Balance, Self::Jump, Self::Flip, Self::Grab];
     fn bit(self) -> u16 {
         1 << self as u8
@@ -71,37 +73,39 @@ impl Hint {
         }
     }
 }
-/// Упал: чем отмотать назад.
+/// Fell: what to rewind with.
 pub fn fall_segments(pad: bool) -> &'static [Seg] {
     if pad { const { &[key("B"), REWIND] } } else { const { &[key("Tab"), REWIND] } }
 }
 
-/// Всё, о чём игра может сказать во время езды.
+/// Everything the game can say during a ride.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Notice {
-    /// Появляется сразу, даже в полёте. На знакомом уровне только `short`.
+    /// Appears at once, even in flight. On a familiar level only `short`.
     Danger { text: Words, short: Words },
-    /// Огоньки собираются: половина цели. Второй раз за спуск не покажется.
+    /// Lights are being gathered: half of the goal. It is not shown a second time in a run.
     Half { have: u8, of: u8 },
-    /// Цель выполнена. Цели, которые решаются на финише, молчат сами.
+    /// A goal is completed. Goals decided at the finish stay silent on their own.
     Goal(Goal),
-    /// Новый для журнала трюк или комбо: `linked` это сколько трюков связано. Меньше трёх показывается только имя.
+    /// A trick or combo new to the journal: `linked` is how many tricks are linked. With fewer than three only the
+    /// name is shown.
     Trick { name: Line, linked: u8 },
-    /// Первая находка: её имя.
+    /// The first find: its name.
     Find(Words),
-    /// Первый раз в этом месте.
+    /// The first time in this place.
     Place(Words),
-    /// Совет уровня.
+    /// A piece of advice for the level.
     Advice(Words),
-    /// Райдер упал, и спуск можно отмотать. Звать один раз на падение.
+    /// The rider fell, and the run can be rewound. Call once per fall.
     Fall,
-    /// Идёт перемотка: сколько запаса осталось, 0..1. Звать каждый кадр, пока держат кнопку.
+    /// Rewinding is under way: how much is left in store, 0..1. Call every frame while the button
+    /// is held.
     Rewind(f32),
-    /// Урок управления. Очередь выбирает его сама.
+    /// A lesson in the controls. The queue picks it itself.
     Lesson(Hint),
 }
 impl Notice {
-    /// Чем меньше, тем важнее.
+    /// The smaller, the more important.
     fn rank(&self) -> u8 {
         match self {
             Self::Danger { .. } => 0,
@@ -116,7 +120,7 @@ impl Notice {
             Self::Place(_) => 9,
         }
     }
-    /// Сколько секунд согласно ждать спокойной минуты.
+    /// How many seconds it agrees to wait for a calm minute.
     fn patience(&self) -> f32 {
         match self {
             Self::Danger { .. } => 1.0,
@@ -138,7 +142,7 @@ impl Notice {
             },
         }
     }
-    /// Появление, показ, уход, с.
+    /// Appearing, showing, leaving, s.
     fn times(&self, known: bool) -> (f32, f32, f32) {
         match self {
             Self::Danger { .. } => (0.25, if known { 0.85 } else { 1.65 }, 0.5),
@@ -151,7 +155,7 @@ impl Notice {
             Self::Rewind(_) => (0.3, f32::MAX, 0.3),
         }
     }
-    /// По одному сообщению каждого вида, самые длинные: для проверок и `--say`.
+    /// One message of each kind, the longest ones: for checks and `--say`.
     #[doc(hidden)]
     pub fn samples() -> [(&'static str, Self); 14] {
         let trick = |name: core3d::lang::Text| Line::from(name.get());
@@ -174,18 +178,18 @@ impl Notice {
     }
 }
 
-/// Погоня за спиной: насколько близка и с какой стороны.
+/// A chase from behind: how close it is and from which side.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Threat {
-    /// 0 спокойно .. 1 вот-вот догонит.
+    /// 0 calm .. 1 about to catch up.
     pub level: f32,
-    /// -1 слева .. 1 справа.
+    /// -1 on the left .. 1 on the right.
     pub side: f32,
-    /// Снежная стена, а не зверь.
+    /// A wall of snow, not a beast.
     pub snow: bool,
 }
 
-/// Что происходит на склоне: из этого выбирается подходящая минута.
+/// What is happening on the slope: a suitable minute is chosen from this.
 #[derive(Clone, Copy, Debug)]
 pub struct RideInfo {
     pub speed: f32,
@@ -196,20 +200,20 @@ pub struct RideInfo {
     pub pitching: bool,
     pub jumping: bool,
     pub grabbing: bool,
-    /// Спокойный уровень: здесь учат повороту, прыжку и первому сальто.
+    /// A calm level: the turn, the jump and the first flip are taught here.
     pub lessons: bool,
-    /// На уровне важны перила: здесь учат балансу.
+    /// Rails matter on this level: balance is taught here.
     pub rails: bool,
-    /// В ближайшие секунды прыжок, перила или препятствие.
+    /// A jump, a rail or an obstacle in the next few seconds.
     pub ahead: bool,
-    /// Секунд до финиша при нынешнем ходе.
+    /// Seconds to the finish at the present pace.
     pub left: f32,
-    /// Уровень уже пройден раньше.
+    /// The level has been completed before.
     pub known: bool,
     pub captions: Captions,
     pub threat: Threat,
     pub tod: f32,
-    /// Управляют геймпадом.
+    /// Played with a gamepad.
     pub pad: bool,
 }
 impl Default for RideInfo {
@@ -236,16 +240,16 @@ impl Default for RideInfo {
     }
 }
 
-/// Урок держится не меньше первого и не дольше второго.
+/// A lesson stays no less than the first and no longer than the second.
 const LESSON: (f32, f32) = (1.5, 2.5);
-/// Погоня заметна с этой близости.
+/// A chase is noticeable from this closeness.
 const NOTICE: f32 = 0.3;
-/// С этой близости погоне не мешают.
+/// From this closeness the chase is not interrupted.
 const TENSE: f32 = 0.35;
-/// Полёт короче этого это кочка.
+/// A flight shorter than this is a bump.
 const HOP: f32 = 0.12;
 const CAPACITY: usize = 8;
-/// Сколько прошлых надписей помнить: за сорок секунд больше не бывает.
+/// How many past captions to remember: there are never more in forty seconds.
 const PAST: usize = 16;
 const WINDOW: f32 = 40.0;
 
@@ -253,7 +257,7 @@ struct Shown {
     what: Notice,
     age: f32,
     known: bool,
-    /// Когда начала таять и за сколько растает.
+    /// When it began to fade and how long the fade takes.
     out: Option<(f32, f32)>,
 }
 impl Shown {
@@ -264,11 +268,12 @@ impl Shown {
         let gone = self.out.map_or(0.0, |(at, len)| smooth((self.age - at) / len));
         smooth(self.age / self.what.times(self.known).0) * (1.0 - gone)
     }
-    /// Уйти за `len` секунд, если сама не уходит быстрее.
+    /// Leave within `len` seconds, unless it is already leaving faster.
     fn leave(&mut self, len: f32) {
         let end = self.age + len;
         if self.out.is_none_or(|(at, l)| at + l > end) {
-            // Уже тает: новый ход подхватывает нынешнюю видимость, а не начинает с полной.
+            // Already fading: the new course picks up the current visibility instead of starting
+            // from full.
             let done = self.out.map_or(0.0, |(at, l)| ((self.age - at) / l).clamp(0.0, 0.95));
             let whole = len / (1.0 - done);
             self.out = Some((self.age - whole * done, whole));
@@ -284,31 +289,31 @@ pub struct Hud {
     shown: Option<Shown>,
     queue: [Option<(Notice, f32)>; CAPACITY],
     clock: f32,
-    /// Когда надписи были на экране: начало и конец.
+    /// When captions were on the screen: start and end.
     past: [(f32, f32); PAST],
     last: usize,
-    /// Конец последней надписи.
+    /// The end of the last caption.
     ended: f32,
-    /// Секунд на снегу, в полёте и на снегу лёжа.
+    /// Seconds on the snow, in flight and lying on the snow.
     ground: f32,
     air: f32,
     down: f32,
-    /// Секунд с начала погони; отрицательно, пока её нет.
+    /// Seconds since the start of the chase; negative while there is none.
     chase: f32,
-    /// Сколько прыжков было с последнего урока.
+    /// Whether there has been a jump since the last lesson.
     jumped: bool,
     half: bool,
-    /// Падения за всё время, пока игра открыта.
+    /// Falls for as long as the game has been open.
     falls: u8,
-    /// Перемотка подтверждена столько секунд назад.
+    /// The rewind was confirmed this many seconds ago.
     held: Option<f32>,
     pub pad: bool,
     known: bool,
     threat: Threat,
     tod: f32,
-    /// Режим фото: своя строка, спуск под ней ждёт.
+    /// Photo mode: its own line, the run beneath it waits.
     photo: Option<(Photo, f32)>,
-    /// Показать и держать: снимки и замеры.
+    /// Show and hold: shots and measurements.
     pinned: bool,
 }
 #[derive(Clone, Copy)]
@@ -323,12 +328,12 @@ impl Hud {
         h.restart();
         h
     }
-    /// Новый спуск. Падения помнятся: про перемотку говорят только первые два раза.
+    /// A new run. Falls are remembered: rewinding is mentioned only the first two times.
     pub fn restart(&mut self) {
         *self = Self { pad: self.pad, falls: self.falls, chase: -1.0, ended: -100.0, past: [(-100.0, -100.0); PAST], ..Self::default() };
     }
 
-    /// Единственный вход: сказать игроку о чём-то.
+    /// The only way in: tell the player something.
     pub fn post(&mut self, n: Notice) {
         if self.pinned {
             return;
@@ -342,7 +347,7 @@ impl Hud {
                     *now = left;
                     return;
                 }
-                // Прежний запас в очереди устарел.
+                // The previous store in the queue is out of date.
                 self.drop(|q| matches!(q, Notice::Rewind(_)));
             }
             Notice::Half { .. } => {
@@ -354,14 +359,14 @@ impl Hud {
                 if story::goal_done(g).is_none() {
                     return;
                 }
-                // Одно событие, одна строка.
+                // One event, one line.
                 self.drop(|q| match g {
                     Goal::Lights(_) => matches!(q, Notice::Half { .. }),
                     Goal::Flips(_) | Goal::Spins(_) => matches!(q, Notice::Trick { .. }),
                     _ => false,
                 });
             }
-            // Каждое звено связки приходит заново: говорит последнее.
+            // Every link of a combo arrives anew: the last one speaks.
             Notice::Trick { .. } => self.drop(|q| matches!(q, Notice::Trick { .. })),
             Notice::Fall => {
                 self.falls = self.falls.saturating_add(1);
@@ -369,7 +374,7 @@ impl Hud {
             }
             _ => {}
         }
-        // Полная очередь теряет самое неважное.
+        // A full queue loses the least important.
         let slot = self.queue.iter().position(Option::is_none).or_else(|| {
             let worst = (0..CAPACITY).max_by_key(|i| self.queue[*i].map_or(0, |q| q.0.rank()))?;
             self.queue[worst].is_some_and(|q| q.0.rank() > n.rank()).then_some(worst)
@@ -386,7 +391,7 @@ impl Hud {
         }
     }
 
-    /// Вызывать каждый кадр езды. `seen` хранится в настройках; возвращает true, если он изменился.
+    /// Call every frame of a ride. `seen` is kept in the settings; returns true if it has changed.
     pub fn ride(&mut self, dt: f32, info: &RideInfo, seen: &mut u16) -> bool {
         (self.pad, self.known, self.tod) = (info.pad, info.known, info.tod);
         self.clock += dt;
@@ -419,7 +424,7 @@ impl Hud {
             }
         }
 
-        // --- то, что на экране ---
+        // --- what is on the screen ---
         let down = self.down;
         if let Some(s) = &mut self.shown {
             if !s.what.allowed(info.captions, info.known) {
@@ -450,7 +455,7 @@ impl Hud {
             }
         }
 
-        // --- что дальше ---
+        // --- what comes next ---
         let mut best: Option<(u8, usize)> = None;
         for (i, q) in self.queue.iter().enumerate() {
             let Some((n, _)) = q else { continue };
@@ -464,7 +469,8 @@ impl Hud {
             }
         }
         if let Some(s) = &mut self.shown {
-            // Срочное вытесняет обычное и более раннее срочное; две строки сразу не горят никогда.
+            // The urgent displaces the ordinary and an earlier urgent; two lines are never shown at
+            // once.
             if best.is_some_and(|b| b.0 <= 2 && s.what.rank() >= b.0) {
                 s.leave(0.12);
             }
@@ -483,7 +489,7 @@ impl Hud {
         false
     }
 
-    /// Урок, для которого сейчас подходящая минута.
+    /// The lesson for which this is a suitable minute.
     fn lesson(&self, info: &RideInfo, seen: u16) -> Option<Hint> {
         Hint::LESSONS.into_iter().find(|h| {
             seen & h.bit() == 0
@@ -499,11 +505,12 @@ impl Hud {
         })
     }
 
-    /// Можно ли сейчас отвлечь игрока этой строкой.
+    /// Whether the player may be distracted by this line now.
     fn calm(&self, info: &RideInfo, n: &Notice) -> bool {
         let (gap, budget) = if info.known { (6.0, 4.0) } else { (4.0, 8.0) };
         let (rise, hold, fall) = n.times(info.known);
-        // После приземления нужна передышка, а на старте снег под доской с самого начала.
+        // After a landing a breather is needed, while at the start there is snow under the board
+        // from the very beginning.
         self.ground >= 0.5
             && self.air == 0.0
             && !info.ahead
@@ -514,7 +521,7 @@ impl Hud {
             && self.clock - self.ended >= gap
             && self.spoken() + rise + hold + fall <= budget
     }
-    /// Сколько из последних сорока секунд на экране был текст.
+    /// How much of the last forty seconds had text on the screen.
     fn spoken(&self) -> f32 {
         let from = self.clock - WINDOW;
         self.past.iter().map(|(a, b)| (b - a.max(from)).max(0.0)).sum()
@@ -525,7 +532,8 @@ impl Hud {
         self.past[self.last] = (self.clock, self.clock);
     }
 
-    /// Двигает времена; вызывать каждый кадр, кроме паузы. В режиме фото строка спуска ждёт.
+    /// Moves the times; call every frame except when paused. In photo mode the line of the run
+    /// waits.
     pub fn update(&mut self, dt: f32, photo: bool) {
         if let Some((what, t)) = &mut self.photo {
             *t += dt;
@@ -550,30 +558,30 @@ impl Hud {
         }
     }
 
-    /// Показать сразу и держать, пока не скажут другое: снимки, замеры и проверки вида.
+    /// Show at once and hold until told otherwise: shots, measurements and checks of the look.
     #[doc(hidden)]
     pub fn hold(&mut self, n: Notice) {
         self.shown = Some(Shown { age: 0.8, ..Shown::new(n, self.known) });
         self.pinned = true;
     }
 
-    /// Строка этого кадра и её видимость.
+    /// The line of this frame and its visibility.
     pub fn line(&self) -> Option<(&Notice, f32)> {
         self.shown.as_ref().map(|s| (&s.what, s.alpha())).filter(|s| s.1 > 0.004)
     }
-    /// На знакомом уровне опасность называют одним словом.
+    /// On a familiar level danger is named with one word.
     pub fn brief(&self) -> bool {
         self.shown.as_ref().is_some_and(|s| s.known)
     }
 
-    /// Режим фото: клавиши полёта.
+    /// Photo mode: the flight keys.
     pub fn enter_photo(&mut self) {
         self.photo = Some((Photo::Keys, 0.0));
     }
     pub fn leave_photo(&mut self) {
         self.photo = None;
     }
-    /// Ответ режима фото: записался ли снимок.
+    /// The answer of photo mode: whether the shot was saved.
     pub fn say(&mut self, text: Words) {
         self.photo = Some((Photo::Said(text), 0.0));
     }
@@ -587,7 +595,7 @@ impl Hud {
         })
     }
 
-    /// Погоня: сила 0..1 после порога, сторона, снег ли это, время суток.
+    /// A chase: strength 0..1 past the threshold, side, whether it is snow, time of day.
     pub fn threat(&self) -> Option<(f32, f32, bool, f32)> {
         let k = smooth((self.threat.level - NOTICE) / (1.0 - NOTICE));
         (k > 0.004).then_some((k, self.threat.side, self.threat.snow, self.tod))
@@ -635,7 +643,7 @@ mod tests {
     fn new() -> Hud {
         Hud::new()
     }
-    /// Сколько секунд из `secs` на экране был текст.
+    /// How many of `secs` seconds had text on the screen.
     fn run(h: &mut Hud, secs: f32, info: RideInfo, seen: &mut u16) -> f32 {
         let mut lit = 0.0;
         for _ in 0..(secs / DT).round() as i32 {
@@ -656,18 +664,18 @@ mod tests {
         run(&mut h, 2.6, still, &mut seen);
         assert!(is(&h, |n| matches!(n, Notice::Lesson(Hint::Steer))));
         run(&mut h, 2.5, RideInfo { steering: true, ..still }, &mut seen);
-        assert!(h.line().is_none(), "повернул, урок ушёл");
+        assert!(h.line().is_none(), "turned, the lesson has left");
         run(&mut h, 5.5, still, &mut seen);
         assert!(is(&h, |n| matches!(n, Notice::Lesson(Hint::Jump))));
-        assert!(run(&mut h, 60.0, still, &mut seen) < 2.5, "пока не прыгал, про сальто рано");
+        assert!(run(&mut h, 60.0, still, &mut seen) < 2.5, "no jump yet, too early for the flip");
         for want in [Hint::Flip, Hint::Grab] {
-            assert_eq!(run(&mut h, 0.8, RideInfo { airborne: true, ..still }, &mut seen), 0.0, "в полёте не до чтения");
+            assert_eq!(run(&mut h, 0.8, RideInfo { airborne: true, ..still }, &mut seen), 0.0, "no time to read in flight");
             run(&mut h, 1.0, still, &mut seen);
             assert!(is(&h, |n| matches!(n, Notice::Lesson(h) if *h == want)));
             run(&mut h, 40.0, still, &mut seen);
         }
         let mut again = new();
-        assert_eq!(run(&mut again, 30.0, still, &mut seen), 0.0, "увиденное не повторяется");
+        assert_eq!(run(&mut again, 30.0, still, &mut seen), 0.0, "what was seen is not repeated");
         let mut h = new();
         run(&mut h, 2.6, RideInfo { rails: true, ..RIDE }, &mut 0);
         assert!(is(&h, |n| matches!(n, Notice::Lesson(Hint::Balance))));
@@ -690,13 +698,13 @@ mod tests {
             h.post(PINE);
             assert_eq!(run(&mut h, 6.0, b, &mut seen), 0.0, "{b:?}");
             run(&mut h, 1.2, RIDE, &mut seen);
-            assert!(is(&h, |n| matches!(n, Notice::Goal(_))), "цель дождалась");
-            assert!(run(&mut h, 20.0, RIDE, &mut seen) < 2.5, "место не дождалось");
+            assert!(is(&h, |n| matches!(n, Notice::Goal(_))), "the goal waited long enough");
+            assert!(run(&mut h, 20.0, RIDE, &mut seen) < 2.5, "the place did not get its turn");
             h.post(LOGS);
             run(&mut h, 0.5, b, &mut seen);
-            assert!(is(&h, |n| matches!(n, Notice::Danger { .. })), "опасность не ждёт: {b:?}");
+            assert!(is(&h, |n| matches!(n, Notice::Danger { .. })), "danger does not wait: {b:?}");
         }
-        // Погоня только началась: первые секунды принадлежат ей.
+        // The chase has only begun: the first seconds belong to it.
         let (mut h, mut seen) = (new(), ALL_SEEN);
         run(&mut h, 10.0, RIDE, &mut seen);
         h.post(Notice::Goal(Goal::Lights(12)));
@@ -712,13 +720,13 @@ mod tests {
         h.post(PINE);
         run(&mut h, 0.8, RIDE, &mut seen);
         assert!(h.line().is_some());
-        // Кочка строку не гасит, прыжок гасит за треть секунды.
+        // A bump does not put the line out, a jump does so in a third of a second.
         run(&mut h, 0.1, RideInfo { airborne: true, ..RIDE }, &mut seen);
         run(&mut h, 0.4, RIDE, &mut seen);
         assert!(is(&h, |_| true));
         run(&mut h, 0.5, RideInfo { airborne: true, ..RIDE }, &mut seen);
         assert!(h.line().is_none());
-        assert_eq!(run(&mut h, 10.0, RIDE, &mut seen), 0.0, "и не возвращается");
+        assert_eq!(run(&mut h, 10.0, RIDE, &mut seen), 0.0, "and does not come back");
     }
 
     #[test]
@@ -731,7 +739,7 @@ mod tests {
         run(&mut h, 0.45, RIDE, &mut seen);
         assert!(is(&h, |n| matches!(n, Notice::Danger { .. })));
         assert!((run(&mut h, 10.0, RIDE, &mut seen) - 2.05).abs() < 0.1);
-        // Знакомый уровень: одно слово и вдвое короче.
+        // A familiar level: one word and half as long.
         let known = RideInfo { known: true, ..RIDE };
         run(&mut h, 0.1, known, &mut seen);
         h.post(LOGS);
@@ -749,7 +757,7 @@ mod tests {
         }
         h.post(Notice::Goal(Goal::Grind(120.0)));
         run(&mut h, 0.6, RIDE, &mut seen);
-        assert!(is(&h, |n| matches!(n, Notice::Goal(_))), "полная очередь уступает место цели");
+        assert!(is(&h, |n| matches!(n, Notice::Goal(_))), "a full queue makes room for a goal");
         for known in [false, true] {
             let (mut h, info) = (new(), RideInfo { known, ..RIDE });
             let mut lit = 0.0;
@@ -766,7 +774,7 @@ mod tests {
         let (mut h, mut seen) = (new(), ALL_SEEN);
         run(&mut h, 5.0, RideInfo { ahead: true, ..RIDE }, &mut seen);
         h.post(Notice::Half { have: 6, of: 12 });
-        h.post(Notice::Trick { name: "Сальто назад".into(), linked: 1 });
+        h.post(Notice::Trick { name: "Back flip".into(), linked: 1 });
         h.post(Notice::Goal(Goal::Lights(12)));
         h.post(Notice::Goal(Goal::Flips(1)));
         h.post(Notice::Goal(Goal::Clean));
@@ -786,9 +794,9 @@ mod tests {
             assert_eq!(run(&mut h, 5.0, info, &mut ALL_SEEN.clone()) > 0.0, captions != Captions::None);
             let mut seen = 0;
             run(&mut h, 60.0, info, &mut seen);
-            assert_eq!(seen != 0, captions != Captions::None, "непоказанный урок не считается пройденным");
+            assert_eq!(seen != 0, captions != Captions::None, "a lesson not shown does not count as learned");
         }
-        // Выключили посреди фразы: гаснет сразу.
+        // Switched off in mid-phrase: it goes out at once.
         let mut h = new();
         run(&mut h, 3.0, RIDE, &mut ALL_SEEN.clone());
         h.post(LOGS);
@@ -805,11 +813,11 @@ mod tests {
             run(&mut h, 6.0, RIDE, &mut seen);
             h.post(Notice::Fall);
             run(&mut h, 1.0, down, &mut seen);
-            assert_eq!(is(&h, |n| matches!(n, Notice::Fall)), fall <= 2, "падение {fall}");
+            assert_eq!(is(&h, |n| matches!(n, Notice::Fall)), fall <= 2, "fall {fall}");
             run(&mut h, 2.8, down, &mut seen);
-            assert!(is(&h, |n| matches!(n, Notice::Fall)), "лежит долго: подсказать");
+            assert!(is(&h, |n| matches!(n, Notice::Fall)), "lying for long: give a hint");
             run(&mut h, 0.4, RIDE, &mut seen);
-            assert!(h.line().is_none(), "встал: подсказка ушла");
+            assert!(h.line().is_none(), "stood up: the hint has left");
         }
         h.post(PINE);
         for i in 0..90 {
@@ -817,7 +825,7 @@ mod tests {
             run(&mut h, DT, down, &mut seen);
         }
         assert!(is(&h, |n| matches!(n, Notice::Rewind(left) if *left < 0.05)));
-        assert!(run(&mut h, 10.0, RIDE, &mut seen) < 0.5, "отпустил: погасла, а очередь пуста");
+        assert!(run(&mut h, 10.0, RIDE, &mut seen) < 0.5, "released: it went out, and the queue is empty");
     }
 
     #[test]
@@ -833,7 +841,7 @@ mod tests {
         (0..60).for_each(|_| h.update(DT, true));
         assert!(h.photo().is_some_and(|p| p.1.is_some()));
         h.leave_photo();
-        assert!(is(&h, |n| matches!(n, Notice::Place(_))), "строка спуска ждала");
+        assert!(is(&h, |n| matches!(n, Notice::Place(_))), "the line of the run was waiting");
         run(&mut h, 3.0, RIDE, &mut seen);
         assert!(!h.busy());
     }

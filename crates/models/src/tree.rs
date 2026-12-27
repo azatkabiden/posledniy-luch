@@ -1,5 +1,6 @@
-//! Заснеженная ель высотой 1. Форма лап, наклон и вихры взяты из `fir()` референса:
-//! ярусы лап со свисанием, сверху снежная подушка, снизу тёмная хвоя с рваным краем.
+//! A snowy fir of height 1. The shape of the boughs, the lean and the tufts come from `fir()` in
+//! the reference: drooping tiers of boughs, a pillow of snow on top, dark needles with a ragged
+//! edge below.
 use crate::{
     geo::{Geo, Paint, bake_ao, finish, hash1, lerp},
     sdf::*,
@@ -11,7 +12,8 @@ use core3d::{
 use glam::{Vec2, Vec3};
 use std::f32::consts::TAU;
 
-/// Цвет хвои без снега: шейдер возвращается к нему там, где снега меньше порога.
+/// The colour of needles without snow: the shader returns to it where there is less snow than the
+/// threshold.
 pub const NEEDLE: Vec3 = v(0.034, 0.054, 0.036);
 const SNOW: Material = Material { albedo: v(0.88, 0.91, 0.95), roughness: 0.85, snow: 1.0, emissive: 0.0, sheen: 0.0, sss: 0.30 };
 const BARK: Paint = Paint::new(Material::new(0.10, 0.056, 0.034, 0.85), Material::new(0.19, 0.115, 0.075, 0.85), v(60.0, 9.0, 60.0));
@@ -23,30 +25,30 @@ fn needles(tone: f32) -> Material {
 }
 
 struct Spec {
-    /// Радиус нижних лап и доля высоты, с которой они начинаются.
+    /// Radius of the lower boughs and the share of the height where they begin.
     radius: f32,
     base: f32,
-    /// Шаг ярусов и число лап в ярусе.
+    /// Spacing of the tiers and the number of boughs per tier.
     step: f32,
     count: f32,
-    /// Изгиб ствола, свисание лап, толщина снега, тон хвои.
+    /// Bend of the trunk, droop of the boughs, thickness of the snow, tone of the needles.
     crook: f32,
     droop: f32,
     puff: f32,
     tone: f32,
-    /// Выше этой доли высоты дерево сухое.
+    /// Above this share of the height the tree is dry.
     dry: f32,
 }
 const SPECS: [Spec; core3d::scene::TREE_VARIANTS] = [
-    Spec { radius: 0.170, base: 0.085, step: 0.050, count: 5.2, crook: 0.006, droop: 0.62, puff: 1.00, tone: 0.35, dry: 2.0 }, // стройная
-    Spec { radius: 0.222, base: 0.070, step: 0.060, count: 5.6, crook: 0.008, droop: 0.52, puff: 1.05, tone: 0.55, dry: 2.0 }, // широкая
-    Spec { radius: 0.198, base: 0.095, step: 0.053, count: 5.4, crook: 0.050, droop: 0.58, puff: 0.95, tone: 0.20, dry: 2.0 }, // кривоватая
-    Spec { radius: 0.238, base: 0.060, step: 0.082, count: 5.0, crook: 0.012, droop: 0.42, puff: 1.35, tone: 0.90, dry: 2.0 }, // молодая
-    Spec { radius: 0.190, base: 0.110, step: 0.054, count: 5.0, crook: 0.020, droop: 0.66, puff: 0.80, tone: 0.10, dry: 0.80 }, // сухая верхушка
-    Spec { radius: 0.186, base: 0.075, step: 0.056, count: 5.6, crook: 0.014, droop: 0.98, puff: 1.80, tone: 0.45, dry: 2.0 }, // под тяжёлым снегом
+    Spec { radius: 0.170, base: 0.085, step: 0.050, count: 5.2, crook: 0.006, droop: 0.62, puff: 1.00, tone: 0.35, dry: 2.0 }, // slender
+    Spec { radius: 0.222, base: 0.070, step: 0.060, count: 5.6, crook: 0.008, droop: 0.52, puff: 1.05, tone: 0.55, dry: 2.0 }, // wide
+    Spec { radius: 0.198, base: 0.095, step: 0.053, count: 5.4, crook: 0.050, droop: 0.58, puff: 0.95, tone: 0.20, dry: 2.0 }, // crooked
+    Spec { radius: 0.238, base: 0.060, step: 0.082, count: 5.0, crook: 0.012, droop: 0.42, puff: 1.35, tone: 0.90, dry: 2.0 }, // young
+    Spec { radius: 0.190, base: 0.110, step: 0.054, count: 5.0, crook: 0.020, droop: 0.66, puff: 0.80, tone: 0.10, dry: 0.80 }, // dry top
+    Spec { radius: 0.186, base: 0.075, step: 0.056, count: 5.6, crook: 0.014, droop: 0.98, puff: 1.80, tone: 0.45, dry: 2.0 }, // under heavy snow
 ];
 
-/// Одна лапа: точка на стволе, направление, размеры.
+/// One bough: a point on the trunk, a direction, sizes.
 #[derive(Clone, Copy)]
 struct Paw {
     root: Vec3,
@@ -57,7 +59,7 @@ struct Paw {
     droop: f32,
     curl: f32,
     puff: f32,
-    /// Доля ширины лапы под снегом.
+    /// The share of the bough's width that is under snow.
     cover: f32,
     thick: f32,
     seed: f32,
@@ -69,17 +71,18 @@ impl Paw {
         let x = u * self.len;
         self.root + self.dir * x + Vec3::Y * (-self.droop * x + self.curl * x * u * u) + self.side * (0.22 * self.len * (hash1(self.seed) - 0.5) * u * u)
     }
-    /// Полуширина хвойного ложа, левая и правая стороны неровные по-своему.
+    /// Half width of the bed of needles; the left and right sides are uneven in their own ways.
     fn half(&self, u: f32, s: f32) -> f32 {
         let lobe = 0.72 + 0.56 * noise3(v(u * 3.4 + self.seed * 1.7, s * 3.0 + self.seed, 4.0));
         self.wide * self.len * lobe * (u + 0.02).sqrt() * (1.22 - u * 0.98).max(0.0)
     }
-    /// Точка ложа: края лапы свисают.
+    /// A point of the bed: the edges of the bough droop.
     fn bed(&self, u: f32, w: f32) -> Vec3 {
         let h = self.half(u, w.signum());
         self.spine(u) + self.side * (w * h) - Vec3::Y * (h * 0.42 * w * w)
     }
-    /// Верх снежной подушки: v = −1..1 поперёк. Она уже ложа, край округлый и неровный.
+    /// The top of the snow pillow: v = −1..1 across. It is narrower than the bed, with a rounded,
+    /// uneven edge.
     fn snow(&self, u: f32, w: f32) -> Vec3 {
         let e = w.abs();
         let lump = 0.62 + 0.76 * noise3(v(u * 3.7 + self.seed, w * 1.9 + self.seed * 3.0, 0.0));
@@ -87,7 +90,7 @@ impl Paw {
         let along = (1.0 - ((u - 0.40) / 0.62).abs().powf(3.0)).max(0.0).powf(0.6);
         let inset = self.cover * (0.70 + 0.55 * hash1(self.seed + (u * 7.0).round() * 1.3 + w.signum()));
         let b = self.bed(u * 0.95, w * inset);
-        // Валики поперёк лапы: снег лежит комьями между веточками.
+        // Ridges across the bough: the snow lies in lumps between the twigs.
         let clump = 0.80 + 0.32 * (u * 12.0 + self.seed + 1.3 * w).sin();
         b + Vec3::Y * (self.puff * (1.0 - 0.45 * u) * lump * clump * dome * along + self.puff * 0.10 * (1.0 - e))
     }
@@ -101,7 +104,7 @@ struct Trunk {
 impl Trunk {
     fn at(&self, y: f32) -> Vec3 {
         let k = self.crook;
-        // Изгиб уходит от нуля у земли, верхушка возвращается к вертикали.
+        // The bend starts from zero at the ground, and the top returns to vertical.
         v(k * ((y * 3.6 + self.a).sin() - self.a.sin()), y, k * ((y * 3.1 + self.b).sin() - self.b.sin()))
     }
 }
@@ -141,7 +144,7 @@ fn paws(s: &Spec, trunk: &Trunk, rng: &mut Rng) -> Vec<Vec<Paw>> {
     out
 }
 
-/// Ель. `lod`: 0 вблизи, 1 средний план, 2 вдали.
+/// A fir. `lod`: 0 up close, 1 middle distance, 2 far away.
 pub fn tree(variant: u8, lod: u8) -> MeshData {
     let s = &SPECS[variant as usize % SPECS.len()];
     let mut rng = Rng(0x51ab ^ (variant as u32) << 9);
@@ -149,13 +152,13 @@ pub fn tree(variant: u8, lod: u8) -> MeshData {
     let levels = paws(s, &trunk, &mut rng);
     let mut g = Geo::default();
 
-    // Ствол с расширением у земли.
+    // A trunk that widens at the ground.
     let (sides, segs) = [(7, 9), (5, 4), (3, 1)][lod as usize];
     let top = if s.dry < 1.0 { 0.985 } else { 0.965 };
     let path: Vec<Vec3> = (0..=segs).map(|i| trunk.at(-0.02 + (top + 0.02) * i as f32 / segs as f32)).collect();
     let rad: Vec<f32> = path.iter().map(|p| 0.0165 * (1.0 - p.y).max(0.02).powf(0.8) + 0.010 * (-(p.y.max(0.0)) * 40.0).exp()).collect();
     g.tube(&path, &rad, sides, BARK.seed(variant as f32));
-    // Тёмная сердцевина закрывает просветы между лапами у ствола.
+    // A dark core closes the gaps between the boughs near the trunk.
     let live = s.dry.min(0.93);
     let (cs, cn) = [(9, 6), (6, 3), (3, 1)][lod as usize];
     let core: Vec<Vec3> = (0..=cn).map(|i| trunk.at(s.base * 0.8 + (live - s.base * 0.8) * i as f32 / cn as f32)).collect();
@@ -163,7 +166,7 @@ pub fn tree(variant: u8, lod: u8) -> MeshData {
     dark.albedo *= 0.55;
     g.tube_with(&core, |i, a| s.radius * 0.24 * (1.0 - core[i].y / live).max(0.0).powf(0.85) * (0.75 + 0.5 * hash1(i as f32 * 3.0 + (a * cs as f32).round())), cs, |_, _| dark, None);
     g.m.vertices.iter_mut().for_each(|v| v.params[3] = unorm(0.35));
-    // Снежный холмик у корней.
+    // A mound of snow at the roots.
     if lod < 2 {
         let k = [10, 6][lod as usize];
         g.lathe(&[Vec2::new(0.085, -0.022), Vec2::new(0.052, 0.004), Vec2::new(0.022, 0.026), Vec2::new(0.0, 0.034)], k, SNOW);
@@ -181,7 +184,7 @@ pub fn tree(variant: u8, lod: u8) -> MeshData {
             dry_ring(&mut g, level, lod);
             continue;
         }
-        // Чем ниже ярус, тем меньше до него доходит света.
+        // The lower the tier, the less light reaches it.
         let depth = 0.62 + 0.38 * smoothstep(0.0, 0.85, y);
         match lod {
             0 | 1 => level.iter().for_each(|p| paw(&mut g, p, depth, lod, li * 100 > levels.len() * if lod == 0 { 52 } else { 45 })),
@@ -189,7 +192,7 @@ pub fn tree(variant: u8, lod: u8) -> MeshData {
             _ => tier(&mut g, level, depth, &trunk, s),
         }
     }
-    // Макушка: снежный колпачок на побеге.
+    // The crown: a cap of snow on the leader.
     if s.dry > 1.0 {
         let (a, b) = (trunk.at(0.945), trunk.at(1.0));
         let mut m = SNOW;
@@ -208,7 +211,8 @@ pub fn tree(variant: u8, lod: u8) -> MeshData {
     g.m
 }
 
-/// Нормаль, подмешанная к шару вокруг кроны: свет ложится на ель целиком, а не на каждую грань.
+/// A normal blended towards a sphere around the crown: light falls on the whole fir rather than on
+/// each face.
 fn soft(n: Vec3, p: Vec3, root: Vec3, k: f32) -> Vec3 {
     let out = v(p.x - root.x, 0.0, p.z - root.z).normalize_or(Vec3::Y);
     n.lerp((out * 0.85 + Vec3::Y * 0.55).normalize(), k).normalize_or(Vec3::Y)
@@ -217,7 +221,7 @@ fn soft(n: Vec3, p: Vec3, root: Vec3, k: f32) -> Vec3 {
 fn paw(g: &mut Geo, p: &Paw, depth: f32, lod: u8, small: bool) {
     let (nu, nv) = if lod == 1 { (2, 2) } else if small { (2, 4) } else if p.len > 0.13 { (5, 4) } else { (4, 4) };
     let from = g.m.vertices.len();
-    // Снежная подушка.
+    // The snow pillow.
     let us = |i: usize| if nu == 2 && lod == 0 { [0.06, 0.52, 1.0][i] } else if nu == 2 { [0.04, 0.55, 1.0][i] } else { (i as f32 / nu as f32).powf(0.85) * 0.98 + 0.02 };
     let grid = |i: usize, j: usize| if i == nu { p.snow(1.0, 0.0) } else { p.snow(us(i), j as f32 / nv as f32 * 2.0 - 1.0) };
     let mut idx = vec![[0u32; 5]; nu + 1];
@@ -230,7 +234,7 @@ fn paw(g: &mut Geo, p: &Paw, depth: f32, lod: u8, small: bool) {
             if n.y < 0.0 {
                 n = -n;
             }
-            // Кромка смотрит вбок и вперёд: свет огибает подушку.
+            // The edge faces sideways and forward: light wraps around the pillow.
             let u = us(i.min(nu));
             n = (n + p.side * w * w * w * 0.9 + p.dir * smoothstep(0.7, 1.0, u) * 0.9).normalize();
             let edge = (w.abs()).max(smoothstep(0.6, 1.1, u));
@@ -257,7 +261,7 @@ fn paw(g: &mut Geo, p: &Paw, depth: f32, lod: u8, small: bool) {
             }
         }
     }
-    // Хвойное ложе под снегом (вблизи) и бахрома, свисающая с его краёв.
+    // The bed of needles under the snow (up close) and the fringe hanging from its edges.
     let tone = needles(p.tone);
     let card = |g: &mut Geo, q: Vec3, n: Vec3, uv: Vec2, u: f32, ao: f32, snow: f32| {
         let mut m = tone;
@@ -279,7 +283,8 @@ fn paw(g: &mut Geo, p: &Paw, depth: f32, lod: u8, small: bool) {
         for i in 0..=fu {
             let u = fus(i);
             let e = p.bed(u, if i == fu { 0.0 } else { 0.86 * s });
-            // Верх карточки лежит на кромке снега, её рваный край даёт мягкую неровную границу.
+            // The top of a card lies on the edge of the snow, and its ragged edge gives a soft
+            // uneven border.
             let rim = p.snow(u.min(0.985), if i == fu { 0.0 } else { s });
             let out = (p.side * s * (1.0 - smoothstep(0.8, 1.0, u)) + p.dir * (0.35 + smoothstep(0.7, 1.0, u))).normalize();
             let low = e + out * (0.42 * p.thick) - Vec3::Y * hang(u, s);
@@ -293,7 +298,7 @@ fn paw(g: &mut Geo, p: &Paw, depth: f32, lod: u8, small: bool) {
         if lod == 1 {
             continue;
         }
-        // Ложе: веточка целиком, по половине на сторону, кончик выходит за снег.
+        // The bed: a whole twig, half on each side, its end reaching past the snow.
         let mut prev: Option<[u32; 2]> = None;
         for i in 0..=nu {
             let u = i as f32 / nu as f32;
@@ -307,7 +312,7 @@ fn paw(g: &mut Geo, p: &Paw, depth: f32, lod: u8, small: bool) {
             prev = Some(ids);
         }
     }
-    // Веточка, торчащая из-под снега.
+    // A twig sticking out from under the snow.
     if lod == 0 && !small && hash1(p.seed + 3.0) > 0.45 {
         let w = 0.22 * p.len + 0.006;
         let k = hash1(p.seed + 4.0) - 0.5;
@@ -330,7 +335,7 @@ fn paw(g: &mut Geo, p: &Paw, depth: f32, lod: u8, small: bool) {
     g.m.vertices[from..].iter_mut().for_each(|v| v.wind[2] = p.phase);
 }
 
-/// Ярус вдали: заснеженная звезда из кончиков лап, между лапами и под ней тёмная хвоя.
+/// A tier from afar: a snowy star of bough tips, with dark needles between the boughs and below.
 fn tier(g: &mut Geo, level: &[Paw], depth: f32, trunk: &Trunk, s: &Spec) {
     let y = level[0].root.y;
     let n = if y < 0.20 { 6 } else if y < 0.42 { 5 } else { 4 };
@@ -349,7 +354,8 @@ fn tier(g: &mut Geo, level: &[Paw], depth: f32, trunk: &Trunk, s: &Spec) {
     };
     let top = put(g, trunk.at(y + 0.30 * s.step + 0.10 * len), 0.80, 0.70, 0.0);
     let low = put(g, trunk.at(y - s.droop * len * 1.15 - (0.70 * s.step).min(0.30 * len)), 0.0, 0.30, 0.0);
-    // Верх яруса белый, подбой тёмный: у кромки своя вершина на каждую сторону, граница резкая.
+    // The top of a tier is white and its underside dark: each side has its own vertex at the edge,
+    // so the border is sharp.
     let mut rim = Vec::new();
     for i in 0..n {
         let q = &level[i * level.len() / n];
@@ -370,7 +376,7 @@ fn tier(g: &mut Geo, level: &[Paw], depth: f32, trunk: &Trunk, s: &Spec) {
     g.m.vertices[from..].iter_mut().for_each(|v| v.wind[2] = level[0].phase);
 }
 
-/// Голые сучья сухой верхушки с тонкой полоской снега.
+/// Bare branches of a dry top with a thin strip of snow.
 fn dry_ring(g: &mut Geo, level: &[Paw], lod: u8) {
     let from = g.m.vertices.len();
     let bark = Paint::new(Material::new(0.17, 0.125, 0.10, 0.85), Material::new(0.27, 0.215, 0.18, 0.85), v(90.0, 90.0, 90.0));
@@ -393,17 +399,19 @@ fn dry_ring(g: &mut Geo, level: &[Paw], lod: u8) {
     g.m.vertices[from..].iter_mut().for_each(|v| v.wind = [0, 60, phase, 0]);
 }
 
-/// Хвоя занимает левую половину атласа, правая отдана прядям шерсти.
+/// Needles take the left half of the atlas, the right one is given to strands of fur.
 const NEEDLE_HALF: Vec2 = Vec2::new(0.5, 1.0);
-/// Доля высоты атласа под бахрому; ниже лежит веточка целиком, её стебель на высоте `SPRAY_MID`.
+/// The share of the atlas height for the fringe; below it lies a whole twig, its stem at height
+/// `SPRAY_MID`.
 const FRINGE: f32 = 0.375;
 const SPRAY_MID: f32 = 0.697;
-/// Атлас хвои и шерсти: RGBA8, линейный. rgb множитель к цвету вершины, a покрытие (порог 0.5).
+/// The atlas of needles and fur: RGBA8, linear. rgb multiplies the vertex colour, a is coverage
+/// (threshold 0.5).
 pub struct Atlas {
     pub w: u32,
     pub h: u32,
     pub mips: u32,
-    /// Все уровни подряд, начиная с полного.
+    /// All levels in a row, starting with the full one.
     pub rgba: Vec<u8>,
 }
 impl Atlas {
@@ -421,7 +429,7 @@ struct Canvas {
     px: Vec<[f32; 4]>,
 }
 impl Canvas {
-    /// Иголка: сужающийся штрих, поверх уже нарисованных.
+    /// A needle: a tapering stroke over those already drawn.
     fn needle(&mut self, a: Vec2, b: Vec2, w: f32, c: Vec3) {
         let (lo, hi) = (a.min(b) - w - 1.0, a.max(b) + w + 1.0);
         let n = self.n as f32;
@@ -445,7 +453,7 @@ impl Canvas {
     }
 }
 impl Canvas {
-    /// Отрезок волоса с шириной на концах.
+    /// A segment of hair with its width at both ends.
     fn hair(&mut self, a: Vec2, b: Vec2, wa: f32, wb: f32, c: Vec3) {
         let w = wa.max(wb) + 1.0;
         let (lo, hi, n) = (a.min(b) - w, a.max(b) + w, self.n as f32);
@@ -463,9 +471,10 @@ impl Canvas {
         }
     }
 }
-/// Пряди шерсти: по четыре в двух рядах, корень сверху. Верхний ряд густой, нижний из редких остевых волос.
+/// Strands of fur: four in each of two rows, roots at the top. The upper row is thick, the lower one is of
+/// sparse guard hairs.
 pub const LOCKS: (usize, usize) = (4, 2);
-/// Прямоугольник пряди в атласе: (u0, v0, u1, v1).
+/// The rectangle of a strand in the atlas: (u0, v0, u1, v1).
 pub fn lock_uv(i: usize, wispy: bool) -> [f32; 4] {
     let (w, h) = (0.5 / LOCKS.0 as f32, 1.0 / LOCKS.1 as f32);
     let (u, v) = (0.5 + (i % LOCKS.0) as f32 * w, if wispy { h } else { 0.0 });
@@ -478,10 +487,11 @@ fn fur(n: usize) -> Vec<[f32; 4]> {
     for row in 0..LOCKS.1 {
         for col in 0..LOCKS.0 {
             let o = Vec2::new(col as f32 * w, row as f32 * h);
-            // Прядь это несколько пучков, волосы каждого сходятся к своему кончику. У густой густота тает к концу
-            // без общего края, иначе карточка читалась бы листиком.
+            // A strand is several tufts, and the hairs of each converge on its own tip. A thick one thins out
+            // towards the end with no common edge, otherwise the card would read as a leaf.
             let tips: Vec<(f32, f32, f32)> = (0..if row == 0 { 8 } else { 4 }).map(|i| { let k = (i as f32 + 0.5) / if row == 0 { 8.0 } else { 4.0 }; (k + r.range(-0.05, 0.05), 0.5 + 0.72 * (k - 0.5) + r.range(-0.05, 0.05), if row == 0 { r.range(0.52, 0.985) } else { r.range(0.80, 0.985) }) }).collect();
-            // Пучки разной длины и чуть разного тона: одна карточка читается как несколько тонких прядок.
+            // Tufts of different lengths and slightly different tones: one card reads as several fine
+            // locks.
             let tones: Vec<f32> = tips.iter().map(|_| r.range(0.74, 1.18)).collect();
             let layers: &[(usize, f32, f32)] = if row == 0 { &[(90, 0.80, 0.62), (100, 1.0, 0.82), (90, 1.0, 1.04)] } else { &[(16, 0.80, 0.70), (24, 1.0, 1.04)] };
             for &(count, reach, shade) in layers {
@@ -506,14 +516,16 @@ fn fur(n: usize) -> Vec<[f32; 4]> {
     }
     c.px
 }
-/// Слева хвоя: сверху бахрома, свисающая с края лапы, снизу веточка с боковыми побегами. Справа шерсть.
+/// Needles on the left: the fringe hanging from the edge of a bough on top, a twig with side shoots
+/// below. Fur on the right.
 pub fn needle_atlas() -> Atlas {
     const N: usize = 512;
     let mut c = Canvas { n: N, px: vec![[0.55, 0.55, 0.55, 0.0]; N * N] };
     let mut r = Rng(77);
     let tint = |r: &mut Rng, k: f32| v(1.0, 1.0, 0.92).lerp(v(0.80, 1.0, 0.95), r.f()) * k * r.range(0.72, 1.1);
     let fh = N as f32 * FRINGE;
-    // Бахрома в три слоя: сзади тёмная сплошная, спереди светлая и редкая, край рваный пучками.
+    // A fringe in three layers: dark and solid at the back, light and sparse in front, the edge
+    // ragged in tufts.
     for (count, reach, shade) in [(700, 0.70, 0.45), (620, 0.86, 0.70), (420, 1.0, 0.95)] {
         for _ in 0..count {
             let x = r.range(-20.0, N as f32 + 20.0);
@@ -529,7 +541,7 @@ pub fn needle_atlas() -> Atlas {
             c.needle(Vec2::new(x, y0 - 6.0), Vec2::new(x + lean * (y1 - y0), y1), r.range(2.0, 3.4), col);
         }
     }
-    // Верхний край фестонами: сквозь вырезы виден снег подушки.
+    // A scalloped upper edge: the snow of the pillow shows through the cut-outs.
     for x in 0..N {
         let t = x as f32 / N as f32 * 512.0;
         let bite = fh * (0.03 + 0.22 * noise3(v(t / 21.0, 3.0, 7.0)).powi(2) + 0.10 * noise3(v(t / 7.0, 5.0, 7.0)) + 0.02 * (hash1(x as f32) - 0.5));
@@ -539,7 +551,7 @@ pub fn needle_atlas() -> Atlas {
             q[3] = k * if (y as f32) < fh * 0.30 { 1.0 } else { q[3] };
         }
     }
-    // Веточка: стебель слева направо, побеги под углом, иголки вдоль них.
+    // The twig: a stem from left to right, shoots at an angle, needles along them.
     let (y0, y1) = (fh + 14.0, N as f32 - 4.0);
     let mid = (y0 + y1) * 0.5;
     let half = (y1 - y0) * 0.5;
@@ -570,11 +582,12 @@ pub fn needle_atlas() -> Atlas {
     }
     sprig(&mut c, &mut r, Vec2::new(2.0, mid), Vec2::new(N as f32 - 26.0, mid), 30.0);
 
-    // Мипы: цвет усредняется с весом альфы, затем альфа растягивается так, чтобы доля видимых
-    // точек при пороге 0.5 осталась как в полном уровне. Иначе дальние ели «лысеют».
+    // Mips: colour is averaged weighted by alpha, then alpha is stretched so that the share of
+    // visible points at a threshold of 0.5 stays the same as in the full level. Otherwise distant
+    // firs "go bald".
     let right = fur(N);
     let px: Vec<[f32; 4]> = (0..N).flat_map(|y| c.px[y * N..(y + 1) * N].iter().chain(&right[y * N..(y + 1) * N]).copied().collect::<Vec<_>>()).collect();
-    // Области со своим покрытием: столбцы и строки в долях стороны.
+    // Areas with a coverage of their own: columns and rows in shares of the side.
     let zones = [(0.0f32, 1.0f32, 0.0f32, FRINGE), (0.0, 1.0, FRINGE, 1.0), (1.0, 2.0, 0.0, 0.5), (1.0, 2.0, 0.5, 1.0)];
     let cells = |z: (f32, f32, f32, f32), n: usize| {
         let q = move |k: f32| (n as f32 * k).round() as usize;
@@ -610,7 +623,7 @@ pub fn needle_atlas() -> Atlas {
             o
         };
         if n == 1 {
-            // Последний уровень 1x1: атлас вдвое шире своей высоты.
+            // The last level is 1x1: the atlas is twice as wide as it is high.
             out.rgba.extend(average(&px).map(unorm));
             out.mips += 1;
             return out;

@@ -1,8 +1,8 @@
-//! Место звука в пространстве.
+//! The place of a sound in space.
 use crate::dsp::*;
 use crate::link::Source;
 
-/// Панорама, расстояние, воздух и тень головы для одного источника.
+/// Panning, distance, air and head shadow for one source.
 pub struct Spot {
     g: [Glide; 2],
     send: Glide,
@@ -21,7 +21,8 @@ impl Spot {
         let (l, r) = pan(s.pan * 0.85);
         let gl = self.g[0].to(l * s.gain * level);
         let gr = self.g[1].to(r * s.gain * level);
-        // Отражённый звук гаснет с расстоянием медленнее прямого: по этому ухо и слышит даль.
+        // Reflected sound fades with distance more slowly than direct sound: that is how the ear
+        // hears distance.
         let ws = self.send.to(s.gain.max(0.0).powf(0.7) * level * wet);
         let cut = self.cut.to(14_000.0 / (1.0 + s.dist / 70.0) * (1.0 - 0.45 * s.rear)).end();
         self.air[0].set(cut * (1.0 - 0.4 * s.pan.max(0.0)));

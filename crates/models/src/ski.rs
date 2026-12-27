@@ -1,10 +1,11 @@
-//! Снаряжение лыжника: лыжи с креплениями, ботинки, палки, шлем с маской.
+//! The skier's gear: skis with bindings, boots, poles, a helmet with goggles.
 //!
-//! Каждая деталь лежит в своих координатах: метры, Y вверх, +Z вперёд, +X влево от лыжника.
-//! - Лыжа: начало на верхней плоскости под серединой ботинка, скользяк на y = −0.015.
-//! - Ботинок: в той же системе, что и лыжа (подошва уже поднята креплением), поэтому обе вещи ставятся одной матрицей.
-//! - Палка: начало в середине рукоятки, остриё в (0, −1.10, 0).
-//! - Шлем: начало в центре головы (`rig`: Head + (−0.02, 0.045, 0)), лицо в +Z. Для костей, где лицо смотрит в −X, добавь поворот вокруг Y на −90°.
+//! Every part is in its own coordinates: metres, Y up, +Z forward, +X to the skier's left.
+//! - Ski: the origin is on the top plane under the middle of the boot, the base is at y = −0.015.
+//! - Boot: in the same frame as the ski (the binding has already raised the sole), so one matrix places both.
+//! - Pole: the origin is in the middle of the grip, the tip is at (0, −1.10, 0).
+//! - Helmet: the origin is at the centre of the head (`rig`: Head + (−0.02, 0.045, 0)), the face towards +Z. For bones
+//!   where the face looks towards −X, add a rotation of −90° around Y.
 use crate::{
     geo::{bake_ao, finish, finish_with},
     kit::{Kit, place},
@@ -22,16 +23,16 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 pub const SKI_LENGTH: f32 = 1.72;
 pub const SKI_WAIST: f32 = 0.084;
-/// Полная длина палки от верха рукоятки до острия.
+/// Full length of a pole from the top of the grip to the tip.
 pub const POLE_LENGTH: f32 = 1.18;
-/// Носок и пятка лыжи по Z от середины ботинка.
+/// The tip and tail of a ski along Z from the middle of the boot.
 pub const SKI_TIP: f32 = 0.93;
 pub const SKI_TAIL: f32 = SKI_TIP - SKI_LENGTH;
-/// Ось голеностопа внутри ботинка: сюда удобно ставить сустав стопы.
+/// The ankle axis inside the boot: a convenient place for the foot joint.
 pub const BOOT_ANKLE: Vec3 = v(0.0, 0.135, -0.045);
-/// Середина верхнего края голенища.
+/// The middle of the upper edge of the shaft.
 pub const BOOT_TOP: Vec3 = v(0.0, 0.360, 0.018);
-/// Полразмаха между лыжами, при котором солнце на носках складывается в целый круг.
+/// Half the spread between the skis at which the sun on their tips adds up to a full circle.
 pub const SKI_PAIR: f32 = 0.066;
 
 const CREAM: Material = Material::new(0.80, 0.66, 0.45, 0.30);
@@ -55,14 +56,14 @@ pub enum SkiPart {
 }
 pub const SKI_PARTS: [SkiPart; 7] = [SkiPart::SkiL, SkiPart::SkiR, SkiPart::BootL, SkiPart::BootR, SkiPart::PoleL, SkiPart::PoleR, SkiPart::Helmet];
 
-/// Весь набор, порядок как в `SKI_PARTS`.
+/// The whole set, in the order of `SKI_PARTS`.
 pub struct SkiGear(pub Vec<MeshData>);
 impl SkiGear {
     pub fn part(&self, p: SkiPart) -> &MeshData {
         &self.0[p as usize]
     }
-    /// Приставить деталь к телу: `at` ставит её в bind-позу, `skin` даёт веса по точке в координатах детали
-    /// (`rigid`, `ski_flex` или своя функция).
+    /// Attaches a part to the body: `at` places it in the bind pose, `skin` gives weights for a point in
+    /// the part's coordinates (`rigid`, `ski_flex` or a function of your own).
     pub fn mount(&self, body: &mut SkinnedMesh, p: SkiPart, at: Affine3A, skin: impl Fn(Vec3) -> SkinWeights) {
         let mut m = self.part(p).clone();
         body.skin.extend(m.vertices.iter().map(|q| skin(q.pos.into())));
@@ -73,17 +74,17 @@ impl SkiGear {
         }
         body.mesh.append(&m);
     }
-    /// Порядок вершин под кеш видеокарты. Вызвать один раз, когда всё собрано.
+    /// Vertex order for the graphics card's cache. Call once, when everything is assembled.
     pub fn seal(body: &mut SkinnedMesh) {
         finish_with(&mut body.mesh, &mut body.skin);
     }
 }
-/// Вся деталь на одной кости.
+/// The whole part on one bone.
 pub fn rigid(joint: u8) -> impl Fn(Vec3) -> SkinWeights {
     move |_| SkinWeights { joints: [joint, 0, 0, 0], weights: [255, 0, 0, 0] }
 }
-/// Лыжа с гибкими концами: середина на `mid`, носок на `tip`, пятка на `tail`.
-/// Суставы концов ставь в (0, 0, 0.36) и (0, 0, −0.32).
+/// A ski with flexible ends: the middle on `mid`, the tip on `tip`, the tail on `tail`. Put the
+/// joints of the ends at (0, 0, 0.36) and (0, 0, −0.32).
 pub fn ski_flex(mid: u8, tip: u8, tail: u8) -> impl Fn(Vec3) -> SkinWeights {
     move |p| {
         let w = (smoothstep(0.26, 0.58, if p.z > 0.0 { p.z } else { -p.z + 0.04 }) * 255.0).round() as u8;
@@ -91,7 +92,7 @@ pub fn ski_flex(mid: u8, tip: u8, tail: u8) -> impl Fn(Vec3) -> SkinWeights {
     }
 }
 
-/// Всё снаряжение сразу; `lod1` для теней и дальних планов.
+/// All the gear at once; `lod1` is for shadows and distant views.
 pub fn ski_gear(lod1: bool) -> SkiGear {
     SkiGear(SKI_PARTS.par_iter().with_max_len(1).map(|&p| ski_part(p, lod1)).collect())
 }
@@ -108,7 +109,7 @@ pub fn ski_part(p: SkiPart, lod1: bool) -> MeshData {
     }
 }
 
-/// Правая вещь из левой.
+/// The right item from the left one.
 fn mirror(mut m: MeshData) -> MeshData {
     for q in &mut m.vertices {
         q.pos[0] = -q.pos[0];
@@ -122,13 +123,13 @@ fn seal(mut m: MeshData, lod1: bool) -> MeshData {
     finish(&mut m);
     m
 }
-/// Лёгкая потёртость и пыль: чистый пластик выглядит игрушечным.
+/// Slight wear and dust: clean plastic looks like a toy.
 fn worn(mut m: Material, p: Vec3, k: f32) -> Material {
     m.albedo *= 1.0 - k + 2.0 * k * fbm3(p * 38.0);
     m
 }
 
-// ---------- лыжа ----------
+// ---------- ski ----------
 fn half_width(z: f32) -> f32 {
     let w = SKI_WAIST * 0.5;
     let w = if z > 0.0 { mix(w, 0.0645, (z / 0.74).min(1.0).powi(2)) } else { mix(w, 0.057, (-z / 0.68).min(1.0).powi(2)) };
@@ -136,11 +137,11 @@ fn half_width(z: f32) -> f32 {
     let tail = ((-z - 0.70) / (-SKI_TAIL - 0.70)).clamp(0.0, 1.0);
     w * (1.0 - tip.powf(1.9)).max(0.0).powf(0.62) * (1.0 - tail.powf(3.0)).max(0.0).powf(0.5)
 }
-/// Высота верхней плоскости: носок загнут круто, пятка чуть.
+/// Height of the top plane: the tip curves up steeply, the tail only slightly.
 fn rocker(z: f32) -> f32 {
     1.55 * (z - 0.66).max(0.0).powf(1.85) + 0.42 * (-z - 0.62).max(0.0).powf(1.7)
 }
-/// Толщина: под ботинком жёстче, к концам тоньше.
+/// Thickness: stiffer under the boot, thinner towards the ends.
 fn thick(z: f32) -> f32 {
     mix(0.015, 0.0085, smoothstep(0.30, 0.86, z.abs()))
 }
@@ -151,7 +152,8 @@ fn ridge(x: f32, k: f32, ph: f32) -> f32 {
     let t = |f: f32| ((x * f + ph).rem_euclid(1.0) - 0.5).abs() * 2.0;
     0.74 * t(k) + 0.26 * t(k * 2.7)
 }
-/// Рисунок доски, разложенный на пару: солнце, хребты и волны продолжаются с лыжи на лыжу. `x` уже в системе пары.
+/// The board design spread over the pair: the sun, ridges and waves continue from one ski to the other. `x` is
+/// already in the pair's frame.
 const ART: [fn(f32, f32) -> f32; 10] = [
     |x, z| Vec2::new(x, z - 0.665).length() - 0.066,
     |x, z| Vec2::new(x, z - 0.665).length() - 0.082,
@@ -164,7 +166,7 @@ const ART: [fn(f32, f32) -> f32; 10] = [
     |x, z| z + 0.560 + 0.35 * x + 0.009,
     |x, z| z + 0.590 + 0.35 * x,
 ];
-/// Скользяк: две светлые дорожки вдоль лыжи.
+/// The base: two light grooves along the ski.
 fn base_lines(p: Vec3) -> f32 {
     (p.x.abs() - 0.0135).abs() - 0.0038
 }
@@ -174,7 +176,7 @@ fn ski(s: f32, lod1: bool) -> MeshData {
         let k = t * 2.0 - 1.0;
         let z = mix(SKI_TAIL, SKI_TIP, 0.5 - 0.5 * (0.40 * k + 0.60 * (k * FRAC_PI_2).sin()));
         let (hw, th) = (half_width(z), thick(z));
-        // Верх с пологими скосами к канту, боковина, кант, скользяк.
+        // A topsheet with gentle bevels towards the edge, sidewall, edge, base.
         let q: [(f32, f32); 11] = [(1.0, 0.38), (0.90, 0.10), (0.62, 0.0), (0.0, -0.05), (-0.62, 0.0), (-0.90, 0.10), (-1.0, 0.38), (-1.0, 0.80), (-1.0, 1.0), (1.0, 1.0), (1.0, 0.80)];
         let (x, y) = q[(u * 11.0).round() as usize % 11];
         v(x * hw, top(z) - y * th, z)
@@ -186,7 +188,7 @@ fn ski(s: f32, lod1: bool) -> MeshData {
         for f in ART {
             b = b.cut(move |p| f(p.x + s * SKI_PAIR, p.z));
         }
-        // Прямые по одной: грань на всю ширину лыжи одна сложная линия пропустила бы.
+        // Straight lines one at a time: a face as wide as the ski would miss a single complex line.
         for x in [-0.0173f32, -0.0097, 0.0097, 0.0173] {
             b = b.cut(move |p| p.x - x);
         }
@@ -240,20 +242,20 @@ fn ski(s: f32, lod1: bool) -> MeshData {
     binding(&mut k);
     seal(k.g.m, lod1)
 }
-/// Крепление: пластина, носковая и пяточная головки, рычаг, скистоп.
+/// The binding: plate, toe and heel pieces, lever, ski brake.
 fn binding(k: &mut Kit) {
     let near = k.near();
     let y0 = -0.001;
     k.board(v(0.0, y0 + 0.004, -0.02), v(0.031, 0.005, 0.275), RUBBER);
-    // Носковая головка: корпус со скулами и два «крыла», держащие рант.
+    // The toe piece: a housing with cheeks and two "wings" that hold the welt.
     let toe = |p: Vec3| {
         let q = v(p.x.abs(), p.y, p.z - 0.215);
         let mut d = smax(rbox(q - v(0.0, 0.026, 0.0), v(0.031, 0.026, 0.050), 0.010), (q - v(0.0, 0.004, -0.004)).length() - 0.056, 0.012);
-        d = smax(d, (q.y - 0.040) * 0.9 + q.z * 0.44, 0.008); // спереди покатая
+        d = smax(d, (q.y - 0.040) * 0.9 + q.z * 0.44, 0.008); // sloping in front
         d = smin(d, cap(q, v(0.012, 0.045, -0.030), v(0.037, 0.045, -0.062), 0.0095, 0.0080), 0.010);
         d + 0.002 * smoothstep(0.002, 0.0, (q.y - 0.022).abs())
     };
-    // Пяточная: стойка, шток, рычаг назад и вверх.
+    // The heel piece: an upright, a rod, a lever back and up.
     let heel = |p: Vec3| {
         let q = v(p.x.abs(), p.y, p.z + 0.215);
         let mut d = rbox(q - v(0.0, 0.030, 0.0), v(0.027, 0.030, 0.034), 0.010);
@@ -273,7 +275,8 @@ fn binding(k: &mut Kit) {
     if !near {
         return;
     }
-    // Опоры под подошвой и скистоп: дуга под пяткой, прутки вдоль лыжи с накладками.
+    // Supports under the sole and the ski brake: an arc under the heel, rods along the ski with
+    // pads.
     k.board(v(0.0, 0.021, 0.112), v(0.028, 0.0125, 0.026), STEEL);
     k.board(v(0.0, 0.021, -0.112), v(0.028, 0.0125, 0.032), RUBBER);
     for e in [-1.0f32, 1.0] {
@@ -281,16 +284,16 @@ fn binding(k: &mut Kit) {
         k.g.tube(&[a(0.015, 0.016, -0.135), a(0.044, 0.018, -0.140), a(0.0505, 0.020, -0.155), a(0.0515, 0.026, -0.225)], &[0.0024], 6, STEEL);
         k.g.tube(&[a(0.0515, 0.025, -0.215), a(0.0520, 0.029, -0.262), a(0.0520, 0.032, -0.285)], &[0.0042, 0.0055, 0.0035], 6, RUBBER);
     }
-    // Окошко настройки и болты.
+    // The adjustment window and bolts.
     k.slat(v(0.0, 0.0335, 0.258), v(0.010, 0.004, 0.006), CREAM);
     for (x, z) in [(0.022, 0.07), (-0.022, 0.07), (0.022, -0.06), (-0.022, -0.06)] {
         k.g.lathe_at(v(x, y0 + 0.008, z), &[Vec2::new(0.0045, 0.0), Vec2::new(0.0040, 0.0025), Vec2::new(0.0, 0.0025)], 6, STEEL);
     }
 }
 
-// ---------- ботинок ----------
+// ---------- boot ----------
 const SOLE: f32 = 0.034;
-/// Ось голенища с наклоном вперёд.
+/// The axis of the shaft, leaning forward.
 fn shaft(y: f32) -> f32 {
     mix(-0.050, 0.030, (y - 0.10) / 0.28)
 }
@@ -299,7 +302,7 @@ fn shaft_d(p: Vec3, r: f32) -> f32 {
     let g = r + 0.012 * smoothstep(0.16, 0.36, p.y);
     (q.length() - g) * 0.94
 }
-/// Нижняя кромка манжеты: дугой от лодыжки к подъёму и вверх к заднику.
+/// The lower edge of the cuff: in an arc from the ankle to the instep and up to the back.
 fn cuff_low(p: Vec3) -> f32 {
     let z = p.z - shaft(p.y);
     0.176 + 0.30 * z + 0.9 * (z.max(0.0)).powi(2) - 0.035 * smoothstep(0.03, 0.062, p.x.abs())
@@ -312,19 +315,19 @@ fn boot_shell(p: Vec3) -> f32 {
     let f = v(p.x / toe, p.y, p.z);
     let foot = cap(f * v(0.95, 1.0, 1.0), v(0.0, 0.084, -0.086), v(0.0, 0.074, 0.098), 0.0445, 0.046);
     let mut d = smin(foot, smax(shaft_d(p, 0.055), p.y - 0.30, 0.01), 0.038);
-    // Плоские бока у носка: пластиковая скорлупа, а не носок.
+    // Flat sides at the toe: a plastic shell, not a sock.
     d = smin(d, rbox(p - v(0.0, 0.070, 0.045), v(0.045 * toe, 0.024, 0.098), 0.016), 0.020);
     d = smax(d, SOLE + 0.012 - p.y, 0.004);
-    // Рёбра жёсткости и стык нахлёста по подъёму.
+    // Stiffening ribs and the overlap joint along the instep.
     d += 0.0030 * smoothstep(0.0035, 0.0, (p.x - 0.012 - 0.25 * (p.z - 0.02)).abs()) * smoothstep(0.095, 0.105, p.y) * smoothstep(-0.02, 0.02, p.z);
     d += 0.0026 * smoothstep(0.003, 0.0, (p.y - 0.064 - 0.010 * smoothstep(0.05, 0.12, p.z)).abs());
     let sole = rbox(p - v(0.0, SOLE + 0.009, 0.0), v(0.034 - 0.006 * smoothstep(0.10, 0.155, p.z.abs()), 0.009, 0.157), 0.005) + 0.004 * smoothstep(0.55, 0.8, (p.z * 300.0).sin()) * smoothstep(SOLE + 0.004, SOLE, p.y);
     d.min(sole)
 }
 fn cuff(p: Vec3) -> f32 {
-    let d = shaft_d(p, 0.0645) - 0.004 * smoothstep(0.020, 0.012, p.x.abs()) * smoothstep(-0.02, -0.05, p.z - shaft(p.y)); // хребет задника
+    let d = shaft_d(p, 0.0645) - 0.004 * smoothstep(0.020, 0.012, p.x.abs()) * smoothstep(-0.02, -0.05, p.z - shaft(p.y)); // the spine of the back
     let d = smax(d, (cuff_low(p) - p.y).max(p.y - cuff_high(p)) * 0.95, 0.004);
-    // Внутри полая: туда уходит голень.
+    // Hollow inside: that is where the shin goes.
     let d = smax(d, -shaft_d(p, 0.0535).max(0.295 - p.y), 0.002);
     d + 0.0028 * smoothstep(0.003, 0.0, (p.x - 0.014).abs()) * smoothstep(0.0, 0.03, p.z - shaft(p.y))
 }
@@ -340,7 +343,7 @@ fn boot(lod1: bool) -> MeshData {
         .cut(|p| p.y - SOLE - 0.0165)
         .region(|c| (c.y > SOLE + 0.0165) as u32)
         .mat(|r, p, _| {
-            // Носок и подошва тёмные, скорлупа кремовая.
+            // The toe and the sole are dark, the shell is cream.
             worn(if r == 0 { RUBBER } else { Material::new(0.74, 0.61, 0.42, 0.36) }, p, if r == 0 { 0.1 } else { 0.05 })
         })
         .build(l)
@@ -356,7 +359,7 @@ fn boot(lod1: bool) -> MeshData {
             .0,
     );
     m.append(&Piece::sdf(liner, v(-0.09, 0.27, -0.12), v(0.09, 0.42, 0.14), 0.0052, 640, false, l).mat(|_, p, _| { let mut m = FLEECE; m.albedo *= mix(0.55, 1.12, smoothstep(0.25, 0.75, noise3(p * 105.0))); m }).build(l).0);
-    // Ремни с клипсами: внешняя сторона (+X) несёт рычаг, внутренняя зубчатую рейку.
+    // Buckled straps: the outer side (+X) carries the lever, the inner one the toothed ladder.
     let mut k = Kit::new(l as u8);
     let all = |p: Vec3| boot_shell(p).min(cuff(p));
     let c = |a: f32, y: f32, z: f32, r: f32| v(a.sin() * r, y, z + a.cos() * r);
@@ -367,7 +370,7 @@ fn boot(lod1: bool) -> MeshData {
         let strap = Piece::raw(r, Normal::Crease(0.6)).mat(|_, p, _| worn(RUBBER, p, 0.08)).build(l).0;
         k.g.home();
         k.g.m.append(&strap);
-        // Рычаг лежит на внешней трети ремня.
+        // The lever lies on the outer third of the strap.
         let (mut p, d) = (g[4].lerp(g[3], 0.45), (g[4] - g[3]).normalize());
         for _ in 0..10 {
             p -= gradient(&all, p, 0.004) * (all(p) - 0.0045) * 0.8;
@@ -382,7 +385,7 @@ fn boot(lod1: bool) -> MeshData {
         }
     }
     k.g.home();
-    // Шарнир манжеты с обеих сторон.
+    // The hinge of the cuff on both sides.
     for e in [-1.0f32, 1.0] {
         let mut p = v(e * 0.075, 0.158, shaft(0.158));
         for _ in 0..10 {
@@ -395,16 +398,16 @@ fn boot(lod1: bool) -> MeshData {
     seal(m, l)
 }
 
-// ---------- палка ----------
+// ---------- pole ----------
 fn pole(lod1: bool) -> MeshData {
     let mut k = Kit::new(lod1 as u8);
     let g = &mut k.g;
     let lo = 0.080 - POLE_LENGTH;
     let s = if lod1 { 6 } else { 14 };
     let p = Vec2::new;
-    // Рукоятка с упорами под пальцы: спереди волна, сечение чуть овальное.
+    // A grip with finger rests: a wave in front, the section slightly oval.
     let rubber = |q: Vec3| worn(if (q.y + 0.066).abs() < 0.0045 { GOLD } else { RUBBER }, q, 0.12);
-    // Нижний край сведён к древку, чтобы изнутри не было видно пустоты.
+    // The lower edge narrows to the shaft, so that no gap shows from inside.
     let grip = |a: f32, y: f32| {
         let body = mix(0.0140, 0.0162, smoothstep(-0.07, 0.05, y)) + 0.0062 * smoothstep(0.052, 0.070, y) + 0.0045 * smoothstep(-0.062, -0.074, y);
         let fingers = 0.0022 * (y * TAU / 0.024 + 1.0).cos() * smoothstep(-0.060, -0.050, y) * smoothstep(0.052, 0.042, y);
@@ -414,18 +417,19 @@ fn pole(lod1: bool) -> MeshData {
     };
     let (nu, nv) = if lod1 { (6, 5) } else { (14, 26) };
     g.grid(nu, nv, |u, t| grip(if u >= 1.0 { 0.0 } else { u * TAU }, mix(-0.082, 0.0801, t)), |_, _, q| rubber(q));
-    // Древко сужается к острию; цветные пояса те же, что на лыжах.
+    // The shaft tapers towards the tip; the colour bands are the same as on the skis.
     let ys: &[(f32, f32, Material)] = &[(-0.080, 0.0088, TEAL), (-0.200, 0.0086, TEAL), (-0.200, 0.0086, CREAM), (-0.212, 0.0086, CREAM), (-0.212, 0.0086, ORANGE), (-0.300, 0.0084, ORANGE), (-0.300, 0.0084, CREAM), (-0.312, 0.0084, CREAM), (-0.312, 0.0084, TEAL), (-0.800, 0.0070, TEAL), (-0.800, 0.0070, GOLD), (-0.830, 0.0068, GOLD), (-0.830, 0.0068, STEEL), (-1.020, 0.0060, STEEL)];
     for w in ys.windows(2).filter(|w| w[0].0 != w[1].0) {
         let from = g.m.vertices.len();
         g.lathe(&[p(w[1].1, w[1].0), p(w[0].1, w[0].0)], if lod1 { 5 } else { 10 }, w[0].2);
-        // Древко в цвет верха лыж, пояса на нём золотые и светлые у всех.
+        // The shaft matches the topsheet of the skis, and its bands are gold and light for
+        // everyone.
         if w[0].2 == TEAL {
             g.m.vertices[from..].iter_mut().for_each(|q| q.wind[1] = Dye::Sky as u8);
         }
     }
     g.both(|g| g.lathe(&[p(0.0, lo), p(0.0022, lo + 0.002), p(0.0040, lo + 0.022), p(0.0078, lo + 0.026), p(0.0085, lo + 0.050), p(0.0072, lo + 0.082)], s, STEEL));
-    // Кольцо: солнечный диск с лучами-спицами.
+    // The basket: a sun disc with rays for spokes.
     let y = lo + 0.052;
     let n = if lod1 { 8 } else { 24 };
     let ring = |r0: f32, r1: f32, h: f32| move |u: f32, t: f32| {
@@ -442,7 +446,7 @@ fn pole(lod1: bool) -> MeshData {
         let d = v(a.cos(), 0.0, a.sin());
         g.tube(&[d * 0.010 + Vec3::Y * y, d * 0.026 + Vec3::Y * (y + 0.004), d * 0.041 + Vec3::Y * (y + 0.0088)], &[0.0040, 0.0024, 0.0030], if lod1 { 3 } else { 5 }, GOLD);
     }
-    // Темляк: петля вокруг запястья, сзади-снаружи.
+    // The wrist strap: a loop around the wrist, at the back and outside.
     let path = |t: f32| {
         let a = t * TAU;
         v(0.010 * a.sin() + 0.022 * (1.0 - a.cos()) * 0.5, 0.058 - 0.066 * (1.0 - a.cos()) * 0.5 - 0.012 * a.sin(), -0.014 - 0.040 * (1.0 - a.cos()) * 0.5 - 0.034 * a.sin())
@@ -466,17 +470,17 @@ fn pole(lod1: bool) -> MeshData {
     seal(k.g.m, lod1)
 }
 
-// ---------- шлем ----------
-/// Азимут от лица: 0 вперёд, ±π назад.
+// ---------- helmet ----------
+/// Azimuth from the face: 0 is forward, ±π is back.
 fn around(p: Vec3) -> f32 {
     p.x.atan2(p.z)
 }
-/// Нижний край скорлупы: высоко над маской, вниз за висками.
+/// The lower edge of the shell: high above the goggles, down behind the temples.
 fn rim(p: Vec3) -> f32 {
     let a = around(p).abs();
     mix(mix(0.050, -0.030, smoothstep(0.92, 1.55, a)), -0.050, smoothstep(1.7, 2.6, a))
 }
-/// Поправка длины там, где край идёт круто: без неё поле врёт вдвое.
+/// A length correction where the edge runs steeply: without it the field is off by a factor of two.
 fn rim_k(p: Vec3) -> f32 {
     let t = ((around(p).abs() - 0.92) / 0.63).clamp(0.0, 1.0);
     1.0 / (1.0 + (6.0 * t * (1.0 - t) * 0.94).powi(2)).sqrt()
@@ -495,7 +499,7 @@ fn shell(p: Vec3) -> f32 {
     let o = outer(p);
     let r = rim(p);
     let mut d = o;
-    // Козырёк и поднятый гребень с двумя выштамповками по бокам.
+    // A visor and a raised crest with two embossed panels at the sides.
     let a = around(p).abs();
     d -= 0.008 * smoothstep(0.020, 0.0, (p.y - r - 0.006).abs()) * smoothstep(1.05, 0.75, a);
     if p.y > 0.0 {
@@ -506,7 +510,7 @@ fn shell(p: Vec3) -> f32 {
     d = smax(d, (r - p.y) * rim_k(p), 0.007);
     smax(d, -(o + 0.0135), 0.003)
 }
-/// Овчина: пышный край под скорлупой и наушники.
+/// Sheepskin: a fluffy edge under the shell, and earflaps.
 fn fleece(p: Vec3) -> f32 {
     let a = around(p).abs();
     let r = rim(p);
@@ -518,7 +522,7 @@ fn fleece(p: Vec3) -> f32 {
         return d;
     }
     let tuft = noise3(p * 95.0);
-    // Под ремешком и у щёк мех прижат.
+    // The fur is pressed down under the strap and by the cheeks.
     d - 0.0075 * (tuft - 0.45) - 0.004 * (noise3(p * 45.0) - 0.5)
 }
 fn goggles(p: Vec3) -> (f32, f32, f32) {
@@ -529,14 +533,14 @@ fn goggles(p: Vec3) -> (f32, f32, f32) {
     let y = q.y + 0.002;
     (rho, rrect(Vec2::new(ang * 0.112, y - notch * smoothstep(0.01, -0.03, y)), Vec2::new(0.099, 0.039), 0.029), y)
 }
-/// Ремень маски: спереди прячется в оправу, дальше идёт поверх скорлупы.
+/// The goggle strap: in front it hides in the frame, then runs over the shell.
 fn strap(u: f32, w: f32, off: f32) -> Vec3 {
     let a = u * TAU;
     let (s, c) = a.sin_cos();
     let back = smoothstep(0.62, 0.05, c);
     let y = 0.004 - 0.004 * back + w * mix(1.0, 1.12, back);
     let ring = v(s, 0.0, c);
-    // Луч из оси до скорлупы.
+    // A ray from the axis to the shell.
     let mut r = 0.150;
     for _ in 0..14 {
         r -= outer(ring * r + Vec3::Y * y) * 0.9;
@@ -545,7 +549,7 @@ fn strap(u: f32, w: f32, off: f32) -> Vec3 {
 }
 fn helmet(lod1: bool) -> MeshData {
     let l = lod1;
-    // Пояса вдоль гребня и солнце на лбу: тот же знак, что на лыжах.
+    // Stripes along the crest and a sun on the front: the same emblem as on the skis.
     let mid = |p: Vec3| p.x.abs() + 0.10 * p.z.max(0.0);
     let sun = |p: Vec3| Vec2::new(p.x, (p.y - 0.083) * 1.15).length();
     let rays = move |p: Vec3| {
@@ -585,7 +589,7 @@ fn helmet(lod1: bool) -> MeshData {
             .build(l)
             .0,
     );
-    // Оправа и зеркальная линза, как у сноубордиста, но с бирюзовой оправой.
+    // The frame and mirrored lens are like the snowboarder's, but the frame is turquoise.
     let frame = |p: Vec3| {
         let (rho, r, _) = goggles(p);
         let ring = smax((rho - 0.1135).abs() - 0.0155, (r + 0.0035).abs() - 0.0065, 0.005);
@@ -600,7 +604,7 @@ fn helmet(lod1: bool) -> MeshData {
     m.append(
         &Piece::sdf(lens, lo, hi, 0.0045, 440, false, l)
             .mat(|_, p, _| {
-                // Снизу малина, сверху золото: отражение заката.
+                // Raspberry below, gold above: a reflection of the sunset.
                 let mut m = Material::new(0.0, 0.0, 0.0, 0.10);
                 m.albedo = v(0.34, 0.055, 0.075).lerp(v(0.55, 0.23, 0.05), smoothstep(-0.032, 0.036, p.y + 0.12 * p.x));
                 m
@@ -612,7 +616,7 @@ fn helmet(lod1: bool) -> MeshData {
         let (s, c) = (u * TAU).sin_cos();
         strap(t * 0.9999, 0.0150 * c.signum() * c.abs().powf(0.4), 0.0021 * s)
     });
-    // Зигзаг по ремню: вязаный мотив вместо шапки.
+    // A zigzag along the strap: a knitted motif in place of the hat.
     let zig = |p: Vec3| {
         let a = (around(p) * 16.0 / PI).rem_euclid(1.0);
         p.y + 0.004 * smoothstep(0.62, 0.05, around(p).cos()) - 0.004 - ((a - 0.5).abs() * 4.0 - 1.0) * 0.0058
@@ -628,7 +632,7 @@ fn helmet(lod1: bool) -> MeshData {
             .build(l)
             .0,
     );
-    // Держатель ремня на затылке и подбородочный ремешок с пряжкой.
+    // The strap holder at the back of the head and the chin strap with its buckle.
     let mut k = Kit::new(l as u8);
     let b = strap(0.5, 0.0, 0.0);
     k.board(b + v(0.0, 0.001, -0.003), v(0.013, 0.024, 0.0035), RUBBER);

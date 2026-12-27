@@ -1,4 +1,5 @@
-//! Слова истории: цели, герои, время. Слова об уровнях лежат в таблице `core3d::level::LEVELS`. Рисования здесь нет.
+//! The words of the story: goals, heroes, time. The words about the levels are in the table `core3d::level::LEVELS`.
+//! There is no drawing here.
 use crate::hud::{Notice, Seg, fall_segments};
 use core3d::{
     both,
@@ -9,7 +10,8 @@ use core3d::{
 };
 use std::fmt::{self, Write};
 
-/// Короткая строка на стеке: меню и надписи в пути собирают текст, не трогая память. Лишнее отбрасывается.
+/// A short string on the stack: menus and on-the-way captions put text together without touching memory.
+/// The excess is dropped.
 #[derive(Clone, Copy, PartialEq)]
 pub struct Line {
     bytes: [u8; Self::CAP],
@@ -67,7 +69,7 @@ macro_rules! line {
     ($($t:tt)*) => { $crate::story::Line::new(format_args!($($t)*)) };
 }
 
-/// Форма слова при числе: 1 огонёк, 2 огонька, 5 огоньков.
+/// The form of a Russian word after a number: 1 огонёк, 2 огонька, 5 огоньков.
 pub fn plural(n: u32, [one, few, many]: [&'static str; 3]) -> &'static str {
     match (n % 10, n % 100) {
         (_, 11..=14) => many,
@@ -77,16 +79,16 @@ pub fn plural(n: u32, [one, few, many]: [&'static str; 3]) -> &'static str {
     }
 }
 
-/// Слово при числе на текущем языке: у русского три формы, у английского две.
+/// The word after a number in the current language: Russian has three forms, English two.
 fn count(n: u32, ru: [&'static str; 3], en: [&'static str; 2]) -> &'static str {
     match lang::now() {
         Lang::Ru => plural(n, ru),
         Lang::En => en[(n != 1) as usize],
     }
 }
-/// «огоньков» после «14 из 23».
+/// "lights" after "14 of 23".
 pub fn lights(n: u8) -> &'static str {
-    // После «из» падеж родительный: из 21 огонька, из 23 огоньков.
+    // After «из» Russian takes the genitive: из 21 огонька, из 23 огоньков.
     count(n as u32, ["огонька", "огоньков", "огоньков"], ["light", "lights"])
 }
 pub fn goal(g: Goal) -> Line {
@@ -104,7 +106,7 @@ pub fn goal(g: Goal) -> Line {
     }
 }
 
-/// Имя дня: «Сегодня», «Вчера», «24 декабря», а прошлогодний с годом.
+/// The name of a day: "Today", "Yesterday", "24 December", and with the year if it was another one.
 pub fn day(d: Day, today: Day) -> Line {
     match today.0 - d.0 {
         0 => return t("Сегодня", "Today").get().into(),
@@ -120,12 +122,12 @@ pub fn day(d: Day, today: Day) -> Line {
     let month = MONTHS[m as usize - 1];
     if y == today.date().0 { both!(line!, "{n} {month}", "{month} {n}") } else { both!(line!, "{n} {month} {y}", "{month} {n}, {y}") }
 }
-/// «Ледник, снег на закате».
+/// "The Glacier, snow at sunset".
 pub fn run(d: &Daily) -> Line {
     line!("{}, {}", d.level.title(), d.hour())
 }
 
-/// Как открыть наряд: одна короткая фраза и сколько уже набрано.
+/// How to unlock an outfit: one short phrase and how much has been reached.
 pub fn need(n: Need, have: usize) -> Line {
     let so_far = |s: Line| if have > 0 { both!(line!, "{s}, есть {have}", "{s}, {have} so far") } else { s };
     match n {
@@ -137,7 +139,8 @@ pub fn need(n: Need, have: usize) -> Line {
     }
 }
 
-/// Та же цель, когда она выполнена. Пусто у тех, что решаются на финише: в пути о них молчат.
+/// The same goal once it is completed. Empty for those decided at the finish: on the way they are
+/// not mentioned.
 pub fn goal_done(g: Goal) -> Option<Line> {
     Some(match g {
         Goal::Lights(n) => both!(line!, "{n} {}", "{n} {} gathered", count(n as u32, ["огонёк собран", "огонька собрано", "огоньков собрано"], ["light", "lights"])),
@@ -151,7 +154,7 @@ pub fn goal_done(g: Goal) -> Option<Line> {
     })
 }
 
-/// Сообщение одной строкой: для журналов проверки.
+/// A message as one line: for the logs of checks.
 pub fn brief(n: &Notice) -> Line {
     let keys = |s: &[Seg]| {
         let mut out = Line::default();
@@ -176,12 +179,12 @@ pub fn brief(n: &Notice) -> Line {
     }
 }
 
-/// Гирлянда на половине цели: «6 из 12».
+/// The fairy lights at half of the goal: "6 of 12".
 pub fn of(have: u8, of: u8) -> Line {
     both!(line!, "{have} из {of}", "{have} of {of}")
 }
 
-/// Время как на часах: 1:52.
+/// Time as on a clock: 1:52.
 pub fn clock(s: f32) -> Line {
     let n = s.max(0.0).round() as u32;
     line!("{}:{:02}", n / 60, n % 60)
@@ -198,7 +201,7 @@ pub fn hero(c: Character) -> Text {
 pub mod tests {
     use super::*;
     use core3d::{level::LevelId, ride::Mode};
-    /// Итог для проверки финиша.
+    /// A result for checking the finish.
     pub fn report() -> quest::Report {
         let mut goals = core3d::actors::List::default();
         LevelId::BearForest.info().goals.iter().enumerate().for_each(|(i, g)| goals.push(quest::Aim { goal: *g, have: 6.0, of: 9.0, done: i != 1 }));
@@ -213,6 +216,6 @@ pub mod tests {
         assert_eq!(&*clock(59.7), "1:00");
         assert_eq!(&*clock(8.2), "0:08");
         let long = Line::from("ё".repeat(500).as_str());
-        assert_eq!(long.chars().count(), 80, "длинное обрезается по букве");
+        assert_eq!(long.chars().count(), 80, "long text is cut at a letter");
     }
 }

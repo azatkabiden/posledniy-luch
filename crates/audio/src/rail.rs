@@ -1,21 +1,23 @@
-//! Перила: стальная труба, бокс, бревно, конёк крыши.
+//! Rails: a steel pipe, a box, a log, a roof ridge.
 //!
-//! Скользящий кант не звенит: слышны тёплый шорох и низкий гул полой трубы под ним. Моды широкие и сильно
-//! задемпфированы райдером, верх срезан, вход мягкий. Чем длиннее труба, тем ниже гул.
+//! A sliding edge does not ring: what you hear is a warm rustle and the low hum of the hollow pipe under
+//! it. The modes are wide and heavily damped by the rider, the top is cut, the entry is soft. The longer
+//! the pipe, the lower the hum.
 use crate::dsp::*;
 use crate::link::Controls;
 
 const STEEL: usize = 0;
 const EDGE: usize = 3;
 
-/// Голос одного вида (`RailKind` по порядку: сталь, бокс, бревно, конёк): полосы гула (Гц, добротность, сила), шорох (Гц, сила), крышка сверху, Гц.
+/// The voice of one kind (`RailKind` in order: steel, box, log, ridge): hum bands (Hz, Q, strength), rustle (Hz,
+/// strength), the lid on top, Hz.
 struct Tone {
     hum: [(f32, f32, f32); 3],
     hush: (f32, f32),
     lid: f32,
-    /// Метров между сварными швами, сучками, досками и сила толчка.
+    /// Metres between welds, knots or boards, and the strength of the push.
     seam: (f32, f32),
-    /// Шершавость 0..1.
+    /// Roughness 0..1.
     rough: f32,
     gain: f32,
 }
@@ -32,19 +34,19 @@ pub struct Rail {
     g: Glide,
     v: Glide,
     side: Glide,
-    /// Какой голос настроен сейчас.
+    /// Which voice is tuned now.
     kind: usize,
     len: f32,
     hum: [Svf; 3],
     hush: [Svf; 2],
     lid: [Svf; 2],
     low: Lp1,
-    /// Толчок на стыке: сглаженный, без удара.
+    /// A push at a joint: smoothed, without a hit.
     bump: f32,
     push: f32,
     shove: f32,
     rub: f32,
-    /// Ниже сотни герц только ветер и музыка.
+    /// Below a hundred hertz there is only the wind and the music.
     thin: [Lp1; 2],
     wander: [Drift; 2],
 }
@@ -74,7 +76,7 @@ impl Rail {
         if on {
             (self.kind, self.len) = ((kind as usize).min(EDGE), len.clamp(3.0, 40.0));
         }
-        // Труба вздрагивает под райдером: один глухой толчок гула.
+        // The pipe shudders under the rider: one dull push of the hum.
         self.shove += (0.5 + 0.5 * s) * if on { 1.0 } else { 0.45 };
     }
     pub fn run(&mut self, c: &Controls, out: [&mut Buf; 2], send: [&mut Buf; 2]) {
@@ -91,7 +93,8 @@ impl Rail {
         }
         let t = &TONES[self.kind];
         let w = [self.wander[0].next(), self.wander[1].next()];
-        // Длина сдвигает гул не больше чем на кварту, место на трубе чуть покачивает его.
+        // Length shifts the hum by no more than a fourth, and the place on the pipe sways it
+        // slightly.
         let size = (9.0 / self.len).powf(0.28).clamp(0.72, 1.30) * (1.0 + 0.05 * (c.rail_at - 0.5) + 0.02 * w[0]);
         for (f, h) in self.hum.iter_mut().zip(t.hum) {
             f.set(h.0 * size, h.1);
@@ -99,7 +102,7 @@ impl Rail {
         let hush = t.hush.0 * (0.85 + 0.30 * vn) * (1.0 + 0.08 * w[0]);
         self.hush[0].set(hush, 0.45);
         self.hush[1].set(hush * 1.12, 0.45);
-        // Поперёк доска шуршит чуть светлее, вдоль глуше.
+        // Sideways the board rustles slightly brighter, along the rail duller.
         let lid = t.lid * (0.80 + 0.22 * vn + 0.15 * side);
         self.lid[0].set(lid, 0.55);
         self.lid[1].set(lid, 0.55);
@@ -118,7 +121,8 @@ impl Rail {
             }
             self.push *= 0.9988;
             self.shove *= 0.99955;
-            // Огибающие толчков сглажены: доска переваливает через стык, а не бьётся о него.
+            // The envelopes of the pushes are smoothed: the board rolls over a joint instead of
+            // banging into it.
             self.rub += ((self.push + 0.9 * self.shove).min(2.0) - self.rub) * 0.006;
             let a = g.at(i) * grip * t.gain;
             let drive = p * (a * (0.62 + 0.75 * self.rub) + 0.55 * self.rub * self.shove.min(1.0));
@@ -136,7 +140,8 @@ impl Rail {
             sr[i] += y * 0.22;
         }
     }
-    /// Второй канал шороха: тот же шум, но сдвинутый по фазе, иначе перила висят в середине головы.
+    /// The second channel of the rustle: the same noise, but phase-shifted, otherwise the rail
+    /// hangs in the middle of the head.
     #[inline(always)]
     fn pink_side(&mut self, n: f32) -> f32 {
         let l = self.low.lp(self.rng.white() * 1.6 + n * 0.4);

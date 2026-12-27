@@ -1,5 +1,5 @@
-//! Рельеф горы истории. Одна непрерывная форма от острия вершины до площади, уровни вырезают из неё окна,
-//! поэтому конец одного уровня и начало следующего это один и тот же снег.
+//! Terrain of the story mountain. One continuous shape from the tip of the summit to the square, and the
+//! levels cut windows out of it, so the end of one level and the start of the next are the same snow.
 use super::plan::{LAST, SITES, END, GATE, LEN, Plan, STREET, TOP, start};
 use crate::curve::{Table, bell, mix, smax, smooth};
 use crate::layout::{House, LAMP_SIDE};
@@ -10,11 +10,12 @@ use std::f32::consts::PI;
 pub struct Slope {
     pub plan: Plan,
     pads: Vec<(House, f32)>,
-    /// Половина плоской спины у вершины.
+    /// Half of the flat spine near the summit.
     crest: Table,
 }
 
-/// Доли участков в точке Z; сумма единица, переходы растянуты вокруг границ.
+/// Shares of the sections at point Z; they sum to one, and the transitions are stretched around the
+/// borders.
 pub fn weights(z: f32) -> [f32; SITES.len()] {
     let edge = [(-260.0, 120.0), (-60.0, 320.0), (-150.0, 260.0), (-120.0, 260.0)];
     let mut w = [0.0; SITES.len()];
@@ -29,7 +30,8 @@ pub fn weights(z: f32) -> [f32; SITES.len()] {
     w
 }
 
-/// Перед концом кулуара трасса выходит на гребень: справа вместо стены овраг, который уносит лавину.
+/// Before the end of the couloir the course comes out onto a crest: instead of a wall on the right
+/// there is a ravine that carries the avalanche away.
 fn shelter(z: f32) -> f32 {
     smooth(start(3) - 330.0, start(3) - 190.0, z) * (1.0 - smooth(start(3) - 20.0, start(3) + 420.0, z))
 }
@@ -44,7 +46,7 @@ impl Slope {
         r
     }
 
-    /// Поперечный профиль крупной формы, `u` смещение от оси.
+    /// The cross profile of the broad shape, `u` is the offset from the axis.
     fn cross(&self, u: f32, z: f32) -> f32 {
         let a = u.abs();
         let w = weights(z);
@@ -53,7 +55,8 @@ impl Slope {
         let n2 = vn(vec2(bent, u.signum() * 50.0 + 400.0), 95.0, 12);
         let mut h = 0.0;
         if w[0] > 0.0 {
-            // У острия склоны падают на все стороны, ниже спина с чашами и скальным ребром по краям.
+            // At the tip the slopes fall away on all sides; below it is a spine with bowls and a
+            // rocky rib along the edges.
             let tip = 1.0 - smooth(TOP + 260.0, TOP + 900.0, z);
             let cone = -1.02 * smax(a - self.crest.at(z), 0.0, 10.0) + 0.42 * smax(a - 330.0, 0.0, 120.0);
             let lip = if u > 0.0 { 92.0 } else { 78.0 } + 24.0 * (n - 0.5);
@@ -66,7 +69,8 @@ impl Slope {
             h += wood * (13.0 * smooth(30.0, 220.0, a) + (42.0 + 24.0 * (n2 - 0.5)) * smooth(e, e + 140.0, a) - 0.50 * smax(a - 520.0, 0.0, 160.0));
         }
         if w[2] > 0.0 {
-            // Кулуар: дно, снежный вал, скальная стена. Перед убежищем правая стена обрывается в боковой овраг.
+            // The couloir: a floor, a bank of snow, a rock wall. Before the shelter the right wall breaks off
+            // into a side ravine.
             let e = a - self.plan.half(z, u.signum()) - 1.0;
             let bank = (4.5 + 11.0 * n) * smooth(0.0, 13.0 + 10.0 * n2, e);
             let wall = (54.0 + 30.0 * (n2 - 0.5)) * smooth(10.0, 92.0, e);
@@ -93,14 +97,16 @@ impl Slope {
         l.profile.at(ze) + self.cross(u, z)
     }
 
-    /// Тело горы за пределами сетки уровней: то же, но рёбра и ложбины раскачаны шумом, а внизу всё уходит в долину.
+    /// The body of the mountain beyond the levels' grid: the same, but the ribs and gullies are swayed by noise, and
+    /// at the bottom everything goes into the valley.
     pub fn body(&self, p: Vec2) -> f32 {
         let a = (p.x.abs() - 448.0).max(TOP - 160.0 - p.y).max(0.0);
         let far = smooth(200.0, 1800.0, a);
         let warp = vec2(vn(p, 1500.0, 171), vn(p, 1500.0, 172)) - 0.5;
-        // Отроги отходят назад стрелой: линия гребня не стоит поперёк хребта, а ниспадает от вершины.
+        // Spurs sweep back like an arrow: the crest line does not stand across the ridge but falls
+        // away from the summit.
         let q = p + warp * vec2(900.0, 1700.0) * far + vec2(0.0, 0.55 * a * far);
-        // Рёбра звездой от вершины и ёлочкой вниз по хребту.
+        // Ribs in a star from the summit and in a herringbone down the ridge.
         let rib = 1.0 - (2.0 * vn(vec2(q.y + 0.6 * q.x.abs(), q.x.signum() * 700.0 + 0.25 * q.x), 1050.0, 173) - 1.0).abs();
         self.macro_height(q) + far * (420.0 * (rib - 0.55) - 0.10 * a) - 900.0 * smooth(END + 300.0, END + 2200.0, p.y)
     }
@@ -116,14 +122,15 @@ impl Slope {
 
         let flat = plan.flat.at(z);
         let mut off = smooth(flat, flat + 21.0, a);
-        // Под перилами и на подъезде к ним снег ровный.
+        // Under rails and on the approach to them the snow is even.
         let mut aside = plan.rails.iter().filter(|r| z > r.z - 40.0 && z < r.z + r.len + 40.0).fold(1.0f32, |m, r| {
             let past = (r.z - 14.0 - z).max(z - r.z - r.len - 8.0).max(0.0);
             m.min(smooth(1.0, 9.0, vec2(0.45 * past, ((d - r.off).abs() - 2.0).max(0.0)).length()))
         });
         off *= aside;
         let run = smooth(TOP - 6.0, TOP + 12.0, z);
-        // У острия ложбина уже и чуть глубже: спина горы держит райдера, хотя склоны падают в двадцати метрах.
+        // At the tip the hollow is narrower and slightly deeper: the spine of the mountain holds the rider,
+        // although the slopes fall away twenty metres off.
         let tip = 1.0 - smooth(TOP + 60.0, TOP + 260.0, z);
         let mut trough = -run * (w[0] * mix(1.4 * bell(d / 27.0), 1.7 * bell(d / 11.0), tip) + 0.95 * w[1] * bell(d / 12.0) + 0.40 * w[3] * bell(d / 27.0));
         for t in &l.trails {
@@ -135,7 +142,7 @@ impl Slope {
             let calm = 1.0 - end * (1.0 - smooth(4.0, 20.0, q.abs()));
             (off, aside) = (off * calm, aside * calm);
             trough = trough.min(-0.95 * end * bell(q / 11.0));
-            // Между петлёй и трассой растёт лесной остров.
+            // A forest island grows between the loop and the course.
             let (rx, du) = (l.route.x.at(z), t.x.at(z) - l.route.x.at(z));
             if du.abs() > 12.0 {
                 let k = (x - rx) / du;
@@ -148,7 +155,7 @@ impl Slope {
         h += trough;
 
         if w[0] > 0.0 {
-            // Надувы: вытянутые по ветру дюны с острым гребнем.
+            // Drifts: dunes stretched along the wind with a sharp crest.
             let q = vec2(0.86 * x + 0.51 * z, -0.51 * x + 0.86 * z);
             let q = vn(vec2(q.x / 120.0, q.y / 46.0), 1.0, 41);
             let dune = 1.0 - smax((2.0 * q - 1.0).abs(), 0.0, 0.22);
@@ -157,13 +164,14 @@ impl Slope {
         }
         h += wood * off * (3.2 * (vn(p, 42.0, 51) - 0.5) + 0.85 * (vn(p, 13.0, 52) - 0.5) + 0.30 * (vn(p, 5.6, 53) - 0.5));
 
-        // Скалы: рёбра вокруг острия и по краям хребта, стены кулуара.
+        // Rocks: ribs around the tip and along the edges of the ridge, the walls of the couloir.
         let u = x - l.route.x.at(z);
         let cliff = w[0] * mix(smooth(262.0, 330.0, u.abs() + 26.0 * (vn(p, 55.0, 71) - 0.5)), smooth(8.0, 60.0, u.abs() - self.crest.at(z)), 1.0 - smooth(TOP + 260.0, TOP + 700.0, z));
         let walls = w[2] * smooth(14.0, 44.0, a - plan.half(z, d.signum())) * (1.0 - if d < 0.0 { 1.0 } else { 0.8 } * shelter(z));
         let rim = cliff.max(walls);
         if rim > 0.0 {
-            // Контрфорсы: рёбра идут поперёк хода вниз по стенке, между ними снежные кулуары.
+            // Buttresses: the ribs run across the ride down the wall, with snowy couloirs between
+            // them.
             let q = p + 26.0 * vec2(vn(p, 52.0, 76) - 0.5, vn(p, 52.0, 77) - 0.5) + 6.0 * vec2(vn(p, 17.0, 79) - 0.5, vn(p, 17.0, 80) - 0.5);
             let rib = 1.0 - (2.0 * vn(vec2(q.x / 78.0, q.y / 25.0), 1.0, 72) - 1.0).abs();
             let small = 1.0 - (2.0 * vn(vec2(q.x / 26.0, q.y / 11.0), 1.0, 73) - 1.0).abs();
@@ -171,7 +179,7 @@ impl Slope {
             h += rim * mass * (11.0 * rib * rib + 3.0 * small * rib - 4.5);
         }
         for i in &plan.islands {
-            // Скала делит кулуар на две полосы: крутой нос, длинный снежный хвост.
+            // A rock splits the couloir into two lanes: a steep nose, a long snowy tail.
             let t = (zc - i.z) * l2;
             let e = vec2((d - i.off) / i.r, if t < 0.0 { t / (0.45 * i.long) } else { t / i.long }).length();
             if e < 1.6 {
@@ -186,7 +194,7 @@ impl Slope {
         }
 
         if w[4] > 0.0 {
-            // Деревня: ровный вельвет, за столбами снежный борт, дальше дворы.
+            // The village: even corduroy, a snow bank behind the posts, yards beyond it.
             let lamps = smooth(STREET.lamps.0 - 40.0, STREET.lamps.0 + 10.0, z) * (1.0 - smooth(STREET.lamps.1 - 10.0, STREET.lamps.1 + 18.0, z));
             let e = a - (STREET.side - LAMP_SIDE);
             let bank = smooth(7.2, 13.4, e) * (0.95 + 0.6 * (vn(p, 14.0, 61) - 0.5));
@@ -209,7 +217,7 @@ impl Slope {
         h
     }
 
-    /// Привал между воротами: утоптанный снег вокруг границы уровней.
+    /// The resting place between the gates: trodden snow around the border of the levels.
     pub fn rest(&self, p: Vec2) -> f32 {
         let (d, zc, _) = self.plan.l.route.project(p.x, p.y);
         let near = (0..5).map(|k| (zc - start(k)).abs()).fold(f32::MAX, f32::min);

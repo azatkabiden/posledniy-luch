@@ -5,7 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [features]
-# Вывод через cpal и на Mac: для проверки того, что услышат на Windows и Linux.
+# Output through cpal on a Mac too: to check what Windows and Linux will hear.
 portable = ["dep:cpal"]
 
 [dependencies]

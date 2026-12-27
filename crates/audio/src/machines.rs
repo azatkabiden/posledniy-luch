@@ -1,4 +1,5 @@
-//! Люди и техника уровней: ратрак, сани, лесопилка, снеговая пушка, верёвочный мост. И ледяной ветер кулуара.
+//! People and machines of the levels: the snowcat, sleigh, sawmill, snow gun, rope bridge. And the icy wind
+//! of the couloir.
 use crate::dsp::*;
 use crate::link::*;
 use crate::spot::Spot;
@@ -7,7 +8,8 @@ use crate::village::Creak;
 const FIRST: usize = SAW;
 struct Diesel {
     rng: Rng,
-    /// Фаза по вспышкам и номер цилиндра: у каждого своя сила, отсюда неровный рокот.
+    /// Phase by firings and the cylinder number: each has its own strength, which gives the uneven
+    /// rumble.
     ph: f32,
     cyl: usize,
     pulse: f32,
@@ -23,7 +25,7 @@ struct Diesel {
 struct Saw {
     rng: Rng,
     wait: f32,
-    /// Резка доски: доля времени и длина.
+    /// Sawing a board: the share of time and the length.
     cut: (f32, f32),
     ph: [f32; 2],
     lp: Svf,
@@ -45,7 +47,8 @@ pub struct Machines {
     ice_d: [Drift; 4],
     ice_g: Glide,
 }
-/// Бубенцы разного литья: ноты пентатоники фа мажора, поэтому сани звучат в ладу с вальсом.
+/// Sleigh bells of different castings: notes of the F major pentatonic, so the sleigh is in tune
+/// with the waltz.
 const BELLS: [f32; 8] = [1046.5, 1174.7, 1318.5, 1568.0, 1760.0, 2093.0, 2349.3, 2637.0];
 
 impl Machines {
@@ -89,7 +92,8 @@ impl Machines {
             let d = &mut self.diesel;
             let rev = d.rev.to((c.groomer_speed / 5.0).min(1.0)).end();
             let fire = (44.0 + 26.0 * rev) * (1.0 + 0.03 * d.rpm.next());
-            // Писк заднего хода: мягкая до, полсекунды через полсекунды, пока машина ползёт.
+            // The reversing beep: a soft C, half a second on, half a second off, while the machine
+            // crawls.
             d.beep.0 = (d.beep.0 + DT / 0.94).fract();
             let beep = d.beep.2.to(if d.beep.0 < 0.46 && c.groomer_speed > 0.4 { 1.0 } else { 0.0 });
             let track = c.groomer_speed.max(0.0) / 0.17 / SR;
@@ -102,7 +106,7 @@ impl Machines {
                 }
                 d.pulse *= 0.9945;
                 let w = d.rng.white();
-                // Гусеницы: звено за звеном.
+                // The tracks: link by link.
                 d.clank_t += track;
                 if d.clank_t >= 1.0 {
                     d.clank_t -= 1.0;
@@ -115,7 +119,7 @@ impl Machines {
             }
         });
         at!(SLEIGH, 1.7, 0.5, {
-            // Рысь: сильная и слабая доля, на каждой встряхивается горсть бубенцов.
+            // A trot: a strong and a weak beat, each shaking a handful of bells.
             self.jog.0 += DT * (2.6 + 0.16 * c.sleigh_speed.min(10.0)) * if c.sleigh_speed > 0.3 { 1.0 } else { 0.12 };
             if self.jog.0 >= 1.0 {
                 self.jog.0 = self.jog.0.fract() + 0.05 * self.rng.white();
@@ -144,7 +148,7 @@ impl Machines {
             } else {
                 s.cut.0 = (s.cut.0 + DT / s.cut.1).min(1.0);
             }
-            // Пила воет на соль, а врезаясь в доску оседает на тон и густеет.
+            // The saw howls on G, and when it bites into a board it sags by a tone and thickens.
             let load = s.load.to(if s.cut.0 < 1.0 { 1.0 } else { 0.0 });
             let l = load.end();
             let hz = 196.0 * (1.0 - 0.11 * l);
@@ -169,7 +173,8 @@ impl Machines {
                 *o = self.snow[0].bp(p) * 0.8 + self.snow[1].bp(p) * 0.5;
             }
         });
-        // Кулуар: ветер поёт в ледяных рёбрах. Два узких голоса ползут независимо, под ними низкий стон.
+        // The couloir: the wind sings in the icy ribs. Two narrow voices creep independently, with a low
+        // moan below them.
         let gully = if c.level.info().gully { (1.0 - 0.8 * c.forest) * (0.35 + 0.65 * (c.air / 18.0).min(1.3)) } else { 0.0 };
         let g = self.ice_g.to(gully);
         if !g.silent() {

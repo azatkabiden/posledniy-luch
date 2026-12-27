@@ -1,4 +1,5 @@
-//! Все экраны поверх референсов в `shots/ui/`: `./x run -p ui --example screens [часть имени]`
+//! All screens over the references in `shots/ui/`: `./x run -p ui --example screens [part of a
+//! name]`
 use gpu::{Gpu, Texture, mtl::*};
 use core3d::{
     glam::vec2,
@@ -8,7 +9,7 @@ use core3d::{
 };
 use ui::*;
 
-/// Фон из `shots/`, а если его ещё не сняли, закатный градиент.
+/// A background from `shots/`, or a sunset gradient if it has not been shot yet.
 fn load(path: &str) -> (usize, usize, Vec<u8>) {
     let Ok(file) = std::fs::File::open(path) else {
         return (2, 64, (0..64u8).flat_map(|y| [[90 + y * 2, 60 + y, 130 - y, 255]; 2]).flatten().collect());
@@ -22,7 +23,7 @@ fn load(path: &str) -> (usize, usize, Vec<u8>) {
     b[..i.buffer_size()].chunks(n).for_each(|p| out.extend([p[0], p[1], p[2], 255]));
     (i.width as usize, i.height as usize, out)
 }
-/// Картинка, обрезанная и растянутая под размер кадра.
+/// A picture cropped and scaled to the frame size.
 fn cover((iw, ih, src): &(usize, usize, Vec<u8>), w: usize, h: usize) -> Vec<u8> {
     let k = (*iw as f32 / w as f32).min(*ih as f32 / h as f32);
     let (ox, oy) = ((*iw as f32 - w as f32 * k) * 0.5, (*ih as f32 - h as f32 * k) * 0.5);
@@ -74,7 +75,7 @@ fn main() {
             let px = render(&gpu, ui, &target, &bg);
             core3d::image::save_rgba8(format!("shots/ui/{name}-{tag}.png"), w as u32, h as u32, &px).unwrap();
             if name != "loading" {
-                println!("{name}-{tag}: худший контраст текста {:.2}", contrast(&gpu, ui, &target, &bg, &px));
+                println!("{name}-{tag}: worst text contrast {:.2}", contrast(&gpu, ui, &target, &bg, &px));
             }
         };
         ui.menu.progress = 0.55;
@@ -103,7 +104,7 @@ fn main() {
         ui.menu.settings.mode = Mode::Zen;
         ui.menu.open(Screen::Modes);
         shot("modes", 1, &mut ui);
-        // Карта на двенадцать уровней: склон истории длиннее нынешнего.
+        // A map with twelve levels: the story's slope is longer than the present one.
         let mut long = vec![Item::Level(LevelId::Free), Item::Level(LevelId::Free), Item::Modes, Item::Back];
         (0..10).for_each(|i| long.insert(i, Item::Level(STORY[i % STORY.len()])));
         let short = std::mem::replace(&mut ui.menu.map, long.leak());
@@ -157,7 +158,7 @@ fn main() {
     }
 }
 
-/// Наименьший контраст: сравнивает почти сплошные пиксели текста с тем, что лежит под ними.
+/// The lowest contrast: compares almost solid text pixels with what lies under them.
 fn contrast(gpu: &Gpu, ui: &mut Ui, target: &Texture, bg: &[u8], with: &[u8]) -> f32 {
     ui.paint.backing_only = true;
     ui.frame(0.0, vec2(target.width() as f32, target.height() as f32), if target.width() == 3024 { 2.0 } else { 1.0 });
@@ -167,6 +168,6 @@ fn contrast(gpu: &Gpu, ui: &mut Ui, target: &Texture, bg: &[u8], with: &[u8]) ->
         let l = |v: u8| (v as f32 / 255.0).powf(2.2);
         0.2126 * l(p[0]) + 0.7152 * l(p[1]) + 0.0722 * l(p[2])
     };
-    // Самые светлые кремовые и янтарные пиксели это сердцевина штрихов.
+    // The lightest cream and amber pixels are the core of the strokes.
     with.chunks(4).zip(back.chunks(4)).filter(|(a, _)| a[0] > 224 && a[1] > 200 && a[2] > 120).map(|(a, b)| (lum(a) + 0.05) / (lum(b) + 0.05)).filter(|c| *c > 1.02).fold(99.0, f32::min)
 }

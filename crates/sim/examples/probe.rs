@@ -1,4 +1,4 @@
-//! Телеметрия на синтетическом склоне: `probe [сценарий]`.
+//! Telemetry on a synthetic slope: `probe [scenario]`.
 #[path = "../tests/common/mod.rs"]
 mod common;
 use core3d::rig::Bone;

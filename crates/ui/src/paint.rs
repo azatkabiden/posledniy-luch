@@ -1,10 +1,10 @@
-//! Список рисования: фигуры и глифы складываются в один буфер и рисуются одним вызовом.
+//! The draw list: shapes and glyphs are put into one buffer and drawn in one call.
 use crate::text::{Style, Text};
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, vec2};
 use gpu::{Buffer, FRAMES_IN_FLIGHT, Gpu, NSString, RenderEncoder, RenderPso, mtl::*};
 
-/// Прямая альфа, гамма экрана.
+/// Straight alpha, screen gamma.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Color(pub [u8; 4]);
 impl Color {
@@ -63,20 +63,20 @@ const LINE: u32 = 4;
 const SIDE: u32 = 5;
 const MAX: usize = 4096;
 
-/// Тёплый тёмный индиго: к нему уходят подложки и затемнения.
+/// A warm dark indigo: backings and fades lean towards it.
 pub const NIGHT: Color = Color::rgb(24, 17, 34);
-/// Оттенок подложек и их предельная яркость (альфа, линейная).
-/// При 0.11 кремовый текст поверх любого снега даёт больше 5:1, приглушённый и янтарный больше 4.5:1.
+/// The tint of the backings and their maximum brightness (alpha, linear). At 0.11 cream text over any
+/// snow gives more than 5:1, muted and amber more than 4.5:1.
 const PLUM: Color = Color([74, 46, 76, 28]);
 const TINT: f32 = 0.42;
 
 pub struct Paint {
     pub text: Text,
     list: Vec<Inst>,
-    /// Общая непрозрачность и сдвиг текущей группы.
+    /// The overall opacity and the shift of the current group.
     pub alpha: f32,
     pub offset: Vec2,
-    /// Рисовать только подложки: так тест контраста видит фон, на котором лежит текст.
+    /// Draw only the backings: this way the contrast test sees the background the text lies on.
     pub backing_only: bool,
 }
 
@@ -112,21 +112,23 @@ impl Paint {
         let c = c.alpha(self.alpha);
         self.push(r.grow(blur), [radius + blur * 0.5, blur, blur, 0.0], c, c, BOX, 0.0);
     }
-    /// Мягкая подложка: внутри `r` яркость фона ограничена, за краем сходит на нет на расстоянии `soft`.
+    /// A soft backing: inside `r` the brightness of the background is limited, past the edge it fades
+    /// out over the distance `soft`.
     pub fn scrim(&mut self, r: Rect, radius: f32, soft: f32, strength: f32) {
         let k = strength * self.alpha;
         if k > 0.002 {
             self.push(r.grow(soft), [radius, soft, soft, k], PLUM, PLUM, SCRIM, TINT);
         }
     }
-    /// Такая же подложка своего цвета: край погони.
+    /// The same backing in its own colour: the edge of a chase.
     pub fn shade(&mut self, r: Rect, radius: f32, soft: f32, c: Color, strength: f32) {
         let k = strength * self.alpha;
         if k > 0.002 {
             self.push(r.grow(soft), [radius, soft, soft, k], c, c, SCRIM, TINT);
         }
     }
-    /// Полутень от левого края на всю высоту: плотная до `solid`, дальше сходит на нет за `soft`.
+    /// A penumbra from the left edge at full height: dense up to `solid`, then fading out over
+    /// `soft`.
     pub fn side_scrim(&mut self, size: Vec2, solid: f32, soft: f32, strength: f32) {
         let k = strength * self.alpha;
         if k > 0.002 {
@@ -149,7 +151,7 @@ impl Paint {
         let c = c.alpha(self.alpha);
         self.push(r, [a.x + o.x, a.y + o.y, b.x + o.x, b.y + o.y], c, c, LINE, width);
     }
-    /// Провисающий провод из коротких отрезков. Возвращает точку на нём по доле `t`.
+    /// A sagging wire of short segments. Returns the point on it at the share `t`.
     pub fn cord(&mut self, a: Vec2, b: Vec2, sag: f32, width: f32, c: Color) {
         let mut p = a;
         const N: usize = 24;
@@ -160,7 +162,7 @@ impl Paint {
         }
     }
 
-    /// Строка от точки на базовой линии. Возвращает ширину.
+    /// A string from a point on the baseline. Returns the width.
     pub fn text(&mut self, s: &str, at: Vec2, style: Style, c: Color) -> f32 {
         let c = c.alpha(self.alpha);
         let n = self.text.shape(s, style).glyphs.len();
@@ -175,11 +177,12 @@ impl Paint {
         }
         self.text.width(s, style)
     }
-    /// Строка с собственной тонкой тенью вместо подложки: те же буквы чернилами по двум кругам вокруг места.
-    /// Ни размытия, ни отдельного шейдера. `v` это единица надписей в пути. Возвращает ширину.
+    /// A string with a thin shadow of its own instead of a backing: the same letters in ink along two
+    /// circles around the place. No blur and no separate shader. `v` is the unit of on-the-way captions.
+    /// Returns the width.
     pub fn inked(&mut self, s: &str, at: Vec2, style: Style, c: Color, ink: Color, v: f32) -> f32 {
         let y = at.y + self.offset.y;
-        // Тень и есть подложка этой строки: замер контраста должен её видеть.
+        // The shadow is the backing of this string: the contrast measurement must see it.
         let backing = std::mem::take(&mut self.backing_only);
         for i in 0..self.text.shape(s, style).glyphs.len() {
             let g = self.text.shape(s, style).glyphs[i];
@@ -209,10 +212,11 @@ pub fn cord_at(a: Vec2, b: Vec2, sag: f32, t: f32) -> Vec2 {
     a.lerp(b, t) + vec2(0.0, 4.0 * sag * t * (1.0 - t))
 }
 
-/// Конвейер и буферы. Отдельно от списка, чтобы список собирался и проверялся сам по себе.
+/// The pipeline and the buffers. Separate from the list so that the list can be built and checked
+/// on its own.
 pub struct Pass {
-    /// Metal рисует всё одним вызовом: шейдер сам видит цвет под собой.
-    /// Остальные движки делят список на куски: фигуры, свечение, подложки.
+    /// Metal draws everything in one call: the shader itself sees the colour underneath. The other
+    /// engines split the list into pieces: shapes, glow, backings.
     pso: Vec<RenderPso>,
     buffers: [Buffer; FRAMES_IN_FLIGHT],
     index: usize,
@@ -268,7 +272,8 @@ impl Pass {
             _ => 0,
         };
         let mut first = 0;
-        // Подложки могут лежать друг на друге, поэтому каждая идёт отдельно и видит всё, что под ней.
+        // Backings may lie on top of each other, so each goes separately and sees everything below
+        // it.
         for run in paint.list.chunk_by(|a, b| part(a) == part(b) && part(a) != 2) {
             enc.setRenderPipelineState(&self.pso[part(&run[0])]);
             draw(first, run.len());

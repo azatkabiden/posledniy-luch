@@ -1,8 +1,9 @@
-//! Набор кирпичиков для разовых звуков: низкий удар, порыв шума, стук. Голоса берутся из готового запаса.
+//! A kit of building blocks for one-off sounds: a low thump, a puff of noise, a knock. Voices come from a
+//! ready pool.
 use crate::dsp::*;
 use crate::link::Source;
 
-/// Низкий удар: синус, который быстро съезжает вниз.
+/// A low thump: a sine that quickly slides down.
 #[derive(Clone, Copy, Default)]
 struct Thump {
     wait: u32,
@@ -16,7 +17,7 @@ struct Thump {
     pan: (f32, f32),
     send: f32,
 }
-/// Порыв шума с атакой, спадом и ползущей частотой.
+/// A puff of noise with an attack, a decay and a creeping frequency.
 #[derive(Clone, Copy, Default)]
 struct Puff {
     wait: u32,
@@ -27,10 +28,10 @@ struct Puff {
     amp: f32,
     rise: f32,
     fall: f32,
-    /// Атака 0→1, затем спад.
+    /// Attack 0→1, then decay.
     a: f32,
     d: f32,
-    /// Зернистость: 0 ровный шум, 1 крошка.
+    /// Graininess: 0 is steady noise, 1 is crumbs.
     grit: f32,
     g: f32,
     pan: (f32, f32),
@@ -46,24 +47,24 @@ struct Knock {
     send: f32,
     ui: bool,
     on: bool,
-    /// Мягкая подушечка: первые миллисекунды удара сглажены.
+    /// A soft pad: the first milliseconds of the impact are smoothed.
     att: f32,
 }
 
-/// Где и как далеко звучат следующие кирпичики.
+/// Where and how far away the next building blocks sound.
 #[derive(Clone, Copy)]
 pub struct Place {
     gain: f32,
     pan: f32,
-    /// Насколько широко расходятся части одного звука.
+    /// How widely the parts of one sound spread.
     spread: f32,
-    /// Воздух съедает верх, Гц.
+    /// Air eats the top, Hz.
     cut: f32,
     wet: f32,
     delay: f32,
 }
 impl Place {
-    /// Прямо у райдера.
+    /// Right at the rider.
     pub const HERE: Self = Self { gain: 1.0, pan: 0.0, spread: 1.0, cut: 40_000.0, wet: 1.0, delay: 0.0 };
     pub fn of(s: &Source) -> Self {
         Self {
@@ -71,12 +72,12 @@ impl Place {
             pan: s.pan * 0.85,
             spread: 1.0 / (1.0 + s.dist / 14.0),
             cut: 14_000.0 / (1.0 + s.dist / 70.0) * (1.0 - 0.45 * s.rear),
-            // Отражённый звук гаснет с расстоянием медленнее прямого.
+            // Reflected sound fades with distance more slowly than direct sound.
             wet: s.gain.max(1e-3).powf(-0.35).min(5.0),
             delay: 0.0,
         }
     }
-    /// Звук идёт до уха 340 м/с: близкое кажется тем же мигом, далёкое заметно отстаёт.
+    /// Sound reaches the ear at 340 m/s: what is near seems instant, what is far lags noticeably.
     pub fn late(self, dist: f32) -> Self {
         Self { delay: self.delay + dist / 340.0, ..self }
     }
@@ -109,21 +110,23 @@ impl Kit {
         let k = Knock { wait: 0, m: Modes::SILENT, amp: [0.0; 4], pan: (0.7, 0.7), send: 0.0, ui: false, on: false, att: 0.0 };
         Self { rng: Rng::new(seed), at: Place::HERE, thumps: vec![Thump::default(); thumps], puffs: vec![Puff::default(); puffs], knocks: vec![k; knocks] }
     }
-    /// Множитель около единицы: два одинаковых удара подряд выдают машину.
+    /// A multiplier around one: two equal hits in a row give the machine away.
     pub fn vary(&mut self, x: f32) -> f32 {
         1.0 + x * self.rng.white()
     }
     fn blocks(&self, t: f32) -> u32 {
         ((t + self.at.delay) / DT) as u32
     }
-    // Если все голоса заняты, новый звук пропускается: оборвать звучащий значит щёлкнуть.
+    // If all voices are busy, the new sound is skipped: cutting off one that is playing means a
+    // click.
     pub fn thump(&mut self, wait: f32, hi: f32, lo: f32, amp: f32, t60: f32) {
         let (wait, at) = (self.blocks(wait), self.at);
         let amp = amp * at.gain;
         if amp > 1e-4
             && let Some(t) = self.thumps.iter_mut().find(|t| t.env == 0.0)
         {
-            // Бас почти не показывает сторону. Множитель √2: удар по центру звучит в полную силу.
+            // Bass hardly shows its side. The √2 multiplier: a hit in the centre sounds at full
+            // strength.
             let (l, r) = pan(at.pan * 0.6);
             *t = Thump { wait, phase: 0.0, lo, span: hi - lo, fall: 1.0 - 1.0 / (0.030 * SR), env: amp, decay: (-6.908 / (t60 * SR)).exp(), att: 0.0, pan: (l * 1.414, r * 1.414), send: 0.12 * at.wet };
         }
@@ -154,7 +157,7 @@ impl Kit {
         }
     }
 
-    /// `ui` отдельной шиной: меню слышно и на паузе.
+    /// `ui` is a separate bus: the menu is heard even when paused.
     pub fn run(&mut self, out: [&mut Buf; 2], send: [&mut Buf; 2], ui: &mut Buf) {
         let [ol, or] = out;
         let [sl, sr] = send;
@@ -198,7 +201,7 @@ impl Kit {
                     b.d *= b.fall;
                 }
                 let w = self.rng.white();
-                // Крошка: редкие всплески, сглаженные до мягких комочков.
+                // Crumbs: rare spikes smoothed into soft lumps.
                 let hit = if self.rng.unit() < 0.012 { self.rng.unit() * 9.0 } else { 0.0 };
                 b.g += (hit - b.g) * if hit > b.g { 0.35 } else { 0.012 };
                 let env = b.a * b.a * (3.0 - 2.0 * b.a) * b.d * b.amp * (1.0 - b.grit + b.grit * b.g);

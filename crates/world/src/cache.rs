@@ -1,5 +1,5 @@
-//! Бинарный кеш мира. Ключ это версия формата плюс отпечаток исходников генератора,
-//! поэтому после правки рельефа старый файл сам становится недействительным.
+//! The binary world cache. The key is the format version plus a fingerprint of the generator's
+//! sources, so after a terrain edit the old file becomes invalid by itself.
 use core3d::grid::Grid;
 use core3d::scene::*;
 use glam::{Vec2, Vec3};
@@ -21,11 +21,11 @@ const SOURCES: &[&str] = &[
 fn hash(from: u64, sources: &[&str]) -> u64 {
     sources.iter().flat_map(|s| s.bytes()).fold(from, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
 }
-/// Отпечаток общего генератора.
+/// The fingerprint of the shared generator.
 pub fn stamp() -> u64 {
     hash(0xcbf2_9ce4_8422_2325 ^ VERSION, SOURCES)
 }
-/// Отпечаток уровня, у которого есть и свои исходники.
+/// The fingerprint of a level that has sources of its own.
 pub fn with(sources: &[&str]) -> u64 {
     hash(crate::compat::oldest(stamp()), sources)
 }
@@ -53,7 +53,8 @@ impl<W: Write> Out<W> {
     }
 }
 
-/// Читает прямо в итоговые массивы: лишняя копия файла стоила бы 60 МБ на пике запуска.
+/// Reads straight into the final arrays: an extra copy of the file would cost 60 MB at the launch
+/// peak.
 struct In<R: Read>(R);
 impl<R: Read> In<R> {
     fn u(&mut self) -> io::Result<u64> {
@@ -63,7 +64,7 @@ impl<R: Read> In<R> {
     }
     fn n(&mut self) -> io::Result<usize> {
         let n = self.u()?;
-        if n > 10_000_000 { Err(bad("неправдоподобная длина")) } else { Ok(n as usize) }
+        if n > 10_000_000 { Err(bad("implausible length")) } else { Ok(n as usize) }
     }
     fn fs<const N: usize>(&mut self) -> io::Result<[f32; N]> {
         let mut o = [0.0; N];
@@ -77,7 +78,7 @@ impl<R: Read> In<R> {
         Ok(Vec3::from_array(self.fs()?))
     }
     fn list<T>(&mut self, f: impl Fn(&mut Self) -> io::Result<T>) -> io::Result<Vec<T>> {
-        // Размер известен заранее: без запаса, который остался бы после роста вектора.
+        // The size is known in advance: no slack is left over, as it would be after a vector grows.
         let n = self.n()?;
         let mut v = Vec::with_capacity(n);
         for _ in 0..n {
@@ -89,7 +90,7 @@ impl<R: Read> In<R> {
         let h = self.fs::<4>()?;
         let (w, n) = (self.n()?, self.n()?);
         if w.saturating_mul(n) > 100_000_000 {
-            return Err(bad("неправдоподобная сетка"));
+            return Err(bad("implausible grid"));
         }
         Ok((Vec2::new(h[0], h[1]), h[2], w, n))
     }
@@ -109,13 +110,13 @@ const PROPS: [PropKind; 21] = {
     ]
 };
 
-/// Запечённый свет подвижных предметов уровня: направление на лампы и освещённость.
+/// Baked light of a level's moving props: direction to the lamps and illuminance.
 pub type Glow = [f32; 4];
 
 pub fn save(w: &World, path: &Path) -> io::Result<()> {
     write(path, stamp(), |o| world(o, w))
 }
-/// Мир уровня. Дальние горы у истории общие и лежат в своём файле.
+/// A level's world. The distant mountains are shared by the story and live in a file of their own.
 pub fn save_level(w: &World, glow: &[Glow], path: &Path, stamp: u64) -> io::Result<()> {
     write(path, stamp, |o| {
         world(o, w)?;
@@ -134,8 +135,8 @@ fn write(path: &Path, stamp: u64, body: impl FnOnce(&mut Out<BufWriter<File>>) -
     if let Some(d) = path.parent() {
         std::fs::create_dir_all(d)?;
     }
-    // Пишем рядом и переименовываем: прерванная запись не оставит битый кеш.
-    // Имя своё у каждой записи: один уровень могут одновременно строить загрузка и фоновый запас.
+    // Written alongside and renamed: an interrupted write leaves no broken cache. Every write has
+    // its own name, because loading and the background spare may build the same level at once.
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let tmp = path.with_extension(format!("tmp{}-{}", std::process::id(), NEXT.fetch_add(1, Relaxed)));
     sweep(path);
@@ -153,7 +154,8 @@ fn fill(tmp: &Path, stamp: u64, body: impl FnOnce(&mut Out<BufWriter<File>>) -> 
     o.u(MAGIC)?;
     o.0.flush()
 }
-/// Убрать недописанное прошлыми запусками. Свежее не трогать: его может писать другой запуск игры.
+/// Removes what earlier launches left unfinished. Recent files are left alone: another running copy
+/// of the game may be writing them.
 fn sweep(path: &Path) {
     let (Some(dir), Some(stem)) = (path.parent(), path.file_stem()) else { return };
     let old = |p: &PathBuf| {
@@ -228,19 +230,20 @@ fn read<T>(path: &Path, stamp: u64, body: impl FnOnce(&mut In<BufReader<File>>) 
     let mut i = read_head(path, stamp)?;
     let v = body(&mut i)?;
     if i.u()? != MAGIC {
-        return Err(bad("файл мира повреждён"));
+        return Err(bad("world file is damaged"));
     }
     Ok(v)
 }
 
-/// Подходит ли файл этой версии. Читается только заголовок: повреждённую середину найдёт сама загрузка.
+/// Whether the file is of this version. Only the header is read: loading itself will find a damaged
+/// middle.
 pub fn current(path: &Path, stamp: u64) -> bool {
     read_head(path, stamp).is_ok()
 }
 fn read_head(path: &Path, stamp: u64) -> io::Result<In<BufReader<File>>> {
     let mut i = In(BufReader::with_capacity(1 << 18, File::open(path)?));
     if i.u()? != MAGIC || !crate::compat::same(stamp, i.u()?) {
-        return Err(bad("другая версия мира"));
+        return Err(bad("different world version"));
     }
     Ok(i)
 }
@@ -271,7 +274,7 @@ fn parse<R: Read>(i: &mut In<R>) -> io::Result<World> {
     })?;
     let props = i.list(|i| {
         let v = i.fs::<10>()?;
-        let kind = *PROPS.get(v[0] as usize).ok_or(bad("неизвестный предмет"))?;
+        let kind = *PROPS.get(v[0] as usize).ok_or(bad("unknown prop"))?;
         Ok(PropInstance { kind, pos: Vec3::new(v[1], v[2], v[3]), yaw: v[4], scale: v[5], lamp_dir: Vec3::new(v[6], v[7], v[8]), lamp: v[9] })
     })?;
     let lamps = i.list(|i| Ok(Lamp { pos: i.v3()?, color: i.v3()?, intensity: i.f()?, on_at: i.f()? }))?;
@@ -285,12 +288,12 @@ fn parse<R: Read>(i: &mut In<R>) -> io::Result<World> {
             0 => Collider::Cylinder { base: p, radius: v[4], height: v[5] },
             1 => Collider::Box { center: p, half: Vec3::new(v[4], v[5], v[6]), yaw: v[7] },
             2 => Collider::Sphere { center: p, radius: v[4] },
-            _ => return Err(bad("неизвестный коллайдер")),
+            _ => return Err(bad("unknown collider")),
         })
     })?;
     let landmarks = i.list(|i| {
         let (pos, radius) = (i.v3()?, i.f()?);
-        Ok(Landmark { pos, radius, name: *crate::NAMES.get(i.u()? as usize).ok_or(bad("неизвестное место"))? })
+        Ok(Landmark { pos, radius, name: *crate::NAMES.get(i.u()? as usize).ok_or(bad("unknown place"))? })
     })?;
     let (spawn, spawn_yaw, finish) = (i.v3()?, i.f()?, i.v3()?);
     Ok(World {
@@ -302,15 +305,16 @@ fn parse<R: Read>(i: &mut In<R>) -> io::Result<World> {
 mod tests {
     use super::*;
 
-    /// Число для `compat::TWINS`.
+    /// The number for `compat::TWINS`.
     #[test]
     fn stamp_is_shown() {
-        println!("отпечаток {:#018x}", stamp());
+        println!("fingerprint {:#018x}", stamp());
     }
 
-    /// Построить всё заново и сверить с готовым кешем: так проверяют пару для `compat::TWINS`.
+    /// Builds everything again and compares it with the existing cache: this is how a pair for
+    /// `compat::TWINS` is checked.
     #[test]
-    #[ignore = "строит все миры, минуты"]
+    #[ignore = "builds every world, takes minutes"]
     fn twins() {
         let old = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../cache");
         let new = std::env::temp_dir().join("luch-test-twins");
@@ -320,9 +324,9 @@ mod tests {
         }
         for f in std::fs::read_dir(&new).unwrap().flatten() {
             let (a, b) = (std::fs::read(f.path()).unwrap(), std::fs::read(old.join(f.file_name())).unwrap());
-            // Отличаться может только сам отпечаток: восемь байт после метки.
-            assert!(a[..8] == b[..8] && a[16..] == b[16..], "{:?} построился другим", f.file_name());
-            println!("{:?}: тот же мир, прежний отпечаток {:#018x}", f.file_name(), u64::from_le_bytes(b[8..16].try_into().unwrap()));
+            // Only the fingerprint itself may differ: the eight bytes after the tag.
+            assert!(a[..8] == b[..8] && a[16..] == b[16..], "{:?} came out different", f.file_name());
+            println!("{:?}: same world, previous fingerprint {:#018x}", f.file_name(), u64::from_le_bytes(b[8..16].try_into().unwrap()));
         }
         let _ = std::fs::remove_dir_all(&new);
     }
@@ -345,7 +349,7 @@ mod tests {
         });
         assert!(current(&path, stamp()));
         assert!(load_far(&path, stamp()).unwrap().1.data == g.data);
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "ни старых, ни своих остатков");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no leftovers, old or our own");
         std::fs::write(&path, b"other version of the world").unwrap();
         assert!(!current(&path, stamp()));
         let _ = std::fs::remove_dir_all(&dir);

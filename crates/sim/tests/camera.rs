@@ -1,4 +1,4 @@
-//! Камера держит райдера в рамке, что бы ни делали мышью.
+//! The camera keeps the rider within bounds whatever is done with the mouse.
 mod common;
 use common::*;
 use core3d::frame::{Camera, FrameState};
@@ -19,11 +19,11 @@ impl Rng {
         self.f() * 2.0 - 1.0
     }
 }
-/// Центр райдера: между тазом и грудью.
+/// The rider's centre: between the pelvis and the chest.
 fn center(p: &RiderPose) -> Vec3 {
     p.pos(Bone::Pelvis).lerp(p.pos(Bone::Chest), 0.4)
 }
-/// Доли кадра от центра: x вправо, y вверх (±0.5 это края).
+/// Shares of the frame from the centre: x right, y up (±0.5 are the edges).
 fn on(c: &Camera, aspect: f32, p: Vec3) -> Vec2 {
     let r = c.dir.cross(c.up).normalize();
     let u = r.cross(c.dir);
@@ -31,10 +31,11 @@ fn on(c: &Camera, aspect: f32, p: Vec3) -> Vec2 {
     let k = 2.0 * q.dot(c.dir).max(1e-3) * (c.fov_y * 0.5).tan();
     Vec2::new(q.dot(r) / k / aspect, q.dot(u) / k)
 }
-/// Крайние точки, которые обязаны быть в кадре: макушка с помпоном и концы доски или лыж.
+/// The outermost points that must be in the frame: the top of the head with the pompom and the ends
+/// of the board or skis.
 fn ends(p: &RiderPose) -> [Vec3; 3] {
     if SKI {
-        // Носки разъезжаются, поэтому берём дальний от середины с каждого конца.
+        // The tips spread apart, so at each end the one farther from the middle is taken.
         let far = |a: Vec3, b: Vec3| if a.distance(center(p)) > b.distance(center(p)) { a } else { b };
         let at = |i: Bone, x: f32| p.bones[i as usize].transform_point3(Vec3::new(x, 0.0, 0.0));
         return [p.pos(Bone::Head) + Vec3::Y * 0.25, far(at(Bone::SkiL, -0.78), at(Bone::SkiR, -0.78)), far(at(Bone::SkiL, 0.78), at(Bone::SkiR, 0.78))];
@@ -42,7 +43,7 @@ fn ends(p: &RiderPose) -> [Vec3; 3] {
     let b = p.bones[Bone::Board as usize];
     [p.pos(Bone::Pom) + Vec3::Y * 0.05, b.transform_point3(Vec3::new(0.0, 0.0, 0.78)), b.transform_point3(Vec3::new(0.0, 0.0, -0.78))]
 }
-/// Насколько точка внутри ствола или дома.
+/// How far a point is inside a trunk or a house.
 fn inside(w: &World, p: Vec3) -> f32 {
     w.colliders.iter().fold(0.0f32, |m, c| match *c {
         Collider::Cylinder { base, radius, height } if p.y < base.y + height && p.y > base.y - 1.0 => m.max(radius - Vec2::new(p.x - base.x, p.z - base.z).length()),
@@ -56,7 +57,8 @@ fn inside(w: &World, p: Vec3) -> f32 {
 }
 
 const WIDE: f32 = 16.0 / 9.0;
-/// Узкое окно (1:1), наименьшее окно игры (4:3), обычный экран, сверхширокий.
+/// A narrow window (1:1), the smallest window of the game (4:3), an ordinary screen, an ultrawide
+/// one.
 const ASPECTS: [f32; 4] = [1.0, 4.0 / 3.0, WIDE, 21.0 / 9.0];
 
 struct Stat {
@@ -67,7 +69,7 @@ struct Stat {
     high: (f32, f32),
     margin: f32,
     rate: Vec<f32>,
-    /// Самый быстрый поворот на ходу, рад/с.
+    /// The fastest turn on the move, rad/s.
     ride: f32,
     accel: Vec<f32>,
     snow: f32,
@@ -79,7 +81,7 @@ impl Stat {
     fn new() -> Self {
         Self { frames: 0, out: [0; 4], cropped: 0, side: 0.0, high: (1.0, -1.0), margin: 1.0, rate: vec![], ride: 0.0, accel: vec![], snow: 9.0, wood: 0.0, dist: (99.0, 0.0), last: None }
     }
-    /// `side` допуск по ширине: 0.10 при обзоре, 0.08 без него.
+    /// `side` is the width tolerance: 0.10 when looking around, 0.08 without it.
     fn add(&mut self, w: &World, f: &FrameState, side: f32) {
         let c = &f.camera;
         let p = center(&f.pose);
@@ -118,7 +120,7 @@ impl Stat {
         };
         let pct = |n: u32| 100.0 * n as f32 / self.frames as f32;
         println!(
-            "{name}: вне рамки 1:1 {:.2}%, 4:3 {:.2}%, 16:9 {:.2}%, 21:9 {:.2}%; |x| до {:.1}%, y {:.1}..{:.1}%, до края {:.1}% (обрезан {:.2}%); поворот до {:.2} (99% {:.2}) рад/с, ускорение 99% {:.0}, макс {:.0} рад/с²; над снегом {:.2} м, в стволе {:.2} м, дистанция {:.1}..{:.1}",
+            "{name}: out of bounds 1:1 {:.2}%, 4:3 {:.2}%, 16:9 {:.2}%, 21:9 {:.2}%; |x| up to {:.1}%, y {:.1}..{:.1}%, to the edge {:.1}% (cropped {:.2}%); turn up to {:.2} (99% {:.2}) rad/s, acceleration 99% {:.0}, max {:.0} rad/s²; above the snow {:.2} m, in a trunk {:.2} m, distance {:.1}..{:.1}",
             pct(self.out[0]),
             pct(self.out[1]),
             pct(self.out[2]),
@@ -137,12 +139,13 @@ impl Stat {
             self.dist.0,
             self.dist.1
         );
-        // Носок доски у самого края: не чаще трёх кадров на десять тысяч. Застрявшего у деревьев камера облетает быстрее, чем едущего.
+        // The board's tip right at the edge: at most three frames in ten thousand. The camera flies around a rider
+        // stuck by the trees faster than around a moving one.
         self.out == [0; 4] && self.cropped * 10_000 <= self.frames * 3 && self.snow > 0.5 && self.wood <= 0.0 && self.ride < 6.0 && self.rate.last().unwrap() < &15.0
     }
 }
 
-/// Спуск автопилота с обзором `look(время, dt)`.
+/// A run of the autopilot with looking around `look(time, dt)`.
 fn descend(w: &World, time: f32, dt: f32, look: impl FnMut(f32) -> Vec2, side: f32) -> Stat {
     framed(w, Framing::default(), time, dt, look, side)
 }
@@ -175,18 +178,18 @@ fn rider_never_leaves_the_frame() {
     let mut ok = true;
     std::thread::scope(|s| {
         let mut jobs = vec![];
-        jobs.push(s.spawn(move || ("без обзора".into(), descend(w, 300.0, 1.0 / 60.0, |_| Vec2::ZERO, 0.08))));
+        jobs.push(s.spawn(move || ("no looking around".into(), descend(w, 300.0, 1.0 / 60.0, |_| Vec2::ZERO, 0.08))));
         for fps in [30.0, 60.0, 120.0] {
             let mut r = Rng(fps as u64 * 7 + 1);
-            jobs.push(s.spawn(move || (format!("тряска {fps:.0} к/с"), descend(w, 300.0, 1.0 / fps, |_| Vec2::new(r.s(), r.s()) * 0.6, 0.10))));
+            jobs.push(s.spawn(move || (format!("shaking {fps:.0} fps"), descend(w, 300.0, 1.0 / fps, |_| Vec2::new(r.s(), r.s()) * 0.6, 0.10))));
         }
-        // Мышь трясут рывками по секунде, с паузами.
+        // The mouse is shaken in one-second bursts with pauses.
         let mut r = Rng(99);
-        jobs.push(s.spawn(move || ("рывки".into(), descend(w, 300.0, 1.0 / 60.0, |t| if (t * 0.7).fract() < 0.5 { Vec2::new((t * 23.0).sin() * 0.3 + r.s() * 0.1, r.s() * 0.2) } else { Vec2::ZERO }, 0.10))));
-        jobs.push(s.spawn(move || ("облёт".into(), descend(w, 300.0, 1.0 / 60.0, |t| Vec2::new(0.9 * (t * 0.31).sin().signum(), 0.25 * (t * 0.5).sin()) / 60.0, 0.10))));
-        jobs.push(s.spawn(move || ("упор".into(), descend(w, 300.0, 1.0 / 60.0, |t| Vec2::new(if (t * 0.05).fract() < 0.5 { 0.2 } else { -0.2 }, if (t * 0.08).fract() < 0.5 { 0.1 } else { -0.1 }), 0.10))));
-        // Прыжки и падения: случайные клавиши и тряска.
-        for (name, shake) in [("клавиши", 0.0), ("клавиши и тряска", 0.6)] {
+        jobs.push(s.spawn(move || ("jerks".into(), descend(w, 300.0, 1.0 / 60.0, |t| if (t * 0.7).fract() < 0.5 { Vec2::new((t * 23.0).sin() * 0.3 + r.s() * 0.1, r.s() * 0.2) } else { Vec2::ZERO }, 0.10))));
+        jobs.push(s.spawn(move || ("fly-around".into(), descend(w, 300.0, 1.0 / 60.0, |t| Vec2::new(0.9 * (t * 0.31).sin().signum(), 0.25 * (t * 0.5).sin()) / 60.0, 0.10))));
+        jobs.push(s.spawn(move || ("at the limit".into(), descend(w, 300.0, 1.0 / 60.0, |t| Vec2::new(if (t * 0.05).fract() < 0.5 { 0.2 } else { -0.2 }, if (t * 0.08).fract() < 0.5 { 0.1 } else { -0.1 }), 0.10))));
+        // Jumps and falls: random keys and shaking.
+        for (name, shake) in [("keys", 0.0), ("keys and shaking", 0.6)] {
             jobs.push(s.spawn(move || {
                 let mut r = Rng(31);
                 let (mut sim, mut st, mut i, mut next, mut t) = (common::hero(w), Stat::new(), Input::default(), 0.0, 0.0);
@@ -211,10 +214,11 @@ fn rider_never_leaves_the_frame() {
             ok &= st.show(&name);
         }
     });
-    assert!(ok, "райдер вышел из рамки или камера в препятствии");
+    assert!(ok, "the rider left the bounds or the camera is inside an obstacle");
 }
 
-/// Настройки камеры меняют крупность, но не правило: райдер у центра, камера не в снегу и не в стволе.
+/// The camera settings change the framing but not the rule: the rider near the centre, the camera
+/// neither in the snow nor in a trunk.
 #[test]
 fn every_setting_keeps_the_rider_in_the_frame() {
     let w = &mountain();
@@ -224,7 +228,7 @@ fn every_setting_keeps_the_rider_in_the_frame() {
             s.spawn(move || {
                 let mut r = Rng(5);
                 let st = framed(w, Framing { distance, fov, still }, 200.0, 1.0 / 60.0, |t| if (t * 0.2).fract() < 0.5 { Vec2::new(r.s(), r.s()) * 0.6 } else { Vec2::ZERO }, 0.10);
-                (format!("расстояние {distance}, угол {fov}, спокойно {still}"), st)
+                (format!("distance {distance}, angle {fov}, still {still}"), st)
             })
         });
         for j in jobs {
@@ -232,10 +236,10 @@ fn every_setting_keeps_the_rider_in_the_frame() {
             ok &= st.show(&name);
         }
     });
-    assert!(ok, "при какой-то настройке райдер вышел из рамки или камера в препятствии");
+    assert!(ok, "with some setting the rider left the bounds or the camera is inside an obstacle");
 }
 
-/// Угол, на который камера повёрнута от хода райдера вокруг вертикали.
+/// The angle by which the camera is turned from the rider's heading around the vertical.
 fn yaw(c: &Camera) -> f32 {
     (-c.dir.x).atan2(c.dir.z)
 }
@@ -249,7 +253,7 @@ fn look_is_quick_and_comes_back_softly() {
         s.teleport(w, 0.05, 12.0);
         let mut f = s.update(w, &Input::default(), dt);
         let base = yaw(&f.camera);
-        // Спокойный поворот 1 рад/с в течение секунды.
+        // A calm turn of 1 rad/s for a second.
         let (mut t, mut lag, mut aim) = (0.0f32, 0.0f32, 0.0);
         while t < 1.0 {
             aim += dt;
@@ -259,7 +263,7 @@ fn look_is_quick_and_comes_back_softly() {
                 lag = lag.max(aim - (yaw(&f.camera) - base));
             }
         }
-        // Держит угол, потом сам уходит за спину.
+        // It holds the angle, then moves behind the back by itself.
         let (mut hold, mut back, mut top, mut last) = (0.0, 0.0, 0.0f32, yaw(&f.camera));
         let peak = last;
         for _ in 0..(4.0 * fps) as usize {
@@ -270,7 +274,7 @@ fn look_is_quick_and_comes_back_softly() {
             hold += if y - base > 0.9 * (peak - base) { dt } else { 0.0 };
             back += if y - base > 0.1 * (peak - base) { dt } else { 0.0 };
         }
-        println!("{fps:.0} к/с: отставание от руки {:.0} мс, держит {hold:.2} с, за спиной через {back:.2} с, возврат до {top:.2} рад/с", lag * 1000.0);
+        println!("{fps:.0} fps: lag behind the hand {:.0} ms, holds for {hold:.2} s, behind the back in {back:.2} s, return up to {top:.2} rad/s", lag * 1000.0);
         assert!(lag <= 0.062 && (0.6..1.3).contains(&hold) && (1.2..2.4).contains(&back) && top < 2.0);
     }
 }

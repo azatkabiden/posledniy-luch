@@ -1,6 +1,7 @@
-//! Райдер в bind-позе: формы и цвета из `rider()` референса, плюс детали для крупного плана.
-//! Система доски: нос +Z, грудь −X, верх доски y = 0. Каждая деталь это своё замкнутое тело,
-//! поэтому границы одежды чёткие, а веса костей считаются от формы, а не подбираются.
+//! The rider in the bind pose: shapes and colours from `rider()` in the reference, plus detail for
+//! close-ups. The board's frame: nose +Z, chest −X, top of the board at y = 0. Every part is a
+//! closed solid of its own, so the borders of clothing are crisp, and bone weights are computed
+//! from the shape rather than tuned by hand.
 use crate::{
     geo::{Geo, bake_ao, finish_with, hash1, lerp},
     piece::*,
@@ -17,7 +18,7 @@ use rayon::prelude::*;
 use std::f32::consts::{PI, TAU};
 
 type Built = (MeshData, Vec<SkinWeights>);
-/// Центр головы: от него считаются шапка, маска и лицо.
+/// The centre of the head: the hat, the goggles and the face are measured from it.
 const HD: Vec3 = v(0.0, 1.515, 0.0);
 
 const fn cloth(r: f32, g: f32, b: f32, rough: f32, sheen: f32) -> Material {
@@ -40,20 +41,20 @@ const PACK: Material = cloth(0.16, 0.19, 0.12, 0.8, 0.12);
 const STRAP: Material = cloth(0.40, 0.24, 0.11, 0.6, 0.05);
 const BRASS: Material = Material::new(0.42, 0.27, 0.10, 0.3);
 
-/// Потёртость и складки ткани: чуть темнее в долинах шума, светлее на гребнях.
+/// Wear and creases of fabric: slightly darker in the valleys of the noise, lighter on its crests.
 fn worn(mut m: Material, p: Vec3, amount: f32) -> Material {
     m.albedo *= 1.0 + amount * (0.65 * noise3(p * 23.0) + 0.35 * noise3(p * 90.0) - 0.5) * 2.0;
     m
 }
-/// Складки ткани из референса.
+/// Fabric folds from the reference.
 fn fold(q: Vec3) -> f32 {
     0.007 * (q.y * 46.0 + 4.0 * noise3(q * 7.0)).sin() + 0.015 * (noise3(q * v(9.0, 14.0, 9.0)) - 0.5)
 }
-/// Краска области по её номеру.
+/// The dye of a region by its number.
 fn dyed<const N: usize>(list: [Dye; N]) -> impl Fn(u32) -> Dye + Sync {
     move |r| list[r as usize]
 }
-/// Мягкая гармошка вокруг сустава: `s` расстояние вдоль конечности от сустава.
+/// Soft bunching around a joint: `s` is the distance along the limb from the joint.
 fn crumple(s: f32, q: Vec3, width: f32, amp: f32) -> f32 {
     let x = (s * 88.0 + 6.0 * noise3(q * 11.0)).sin();
     amp * (1.0 - x.abs().powf(0.7)) * (-(s / width) * (s / width)).exp()
@@ -61,7 +62,7 @@ fn crumple(s: f32, q: Vec3, width: f32, amp: f32) -> f32 {
 fn side(z: f32) -> f32 {
     if z < 0.0 { -1.0 } else { 1.0 }
 }
-/// Зеркалим спину на переднюю сторону: формы рук и ног симметричны по Z.
+/// Mirrors the back onto the front: the shapes of arms and legs are symmetric in Z.
 fn flip(q: Vec3) -> Vec3 {
     v(q.x, q.y, q.z.abs())
 }
@@ -69,12 +70,12 @@ fn joint(b: Bone) -> Vec3 {
     BIND[b as usize]
 }
 
-// ---------- веса ----------
+// ---------- weights ----------
 fn torso_w(p: Vec3) -> W {
     use Bone::*;
     W::one(Pelvis).mix(W::one(Spine), smoothstep(0.90, 1.05, p.y)).mix(W::one(Chest), smoothstep(1.05, 1.22, p.y)).mix(W::one(Neck), smoothstep(1.37, 1.46, p.y))
 }
-/// Положение вдоль цепочки: гладкий переход через плоскость-биссектрису сустава.
+/// Position along the chain: a smooth transition through the plane that bisects the joint.
 fn bend(p: Vec3, j: Vec3, a: Vec3, b: Vec3, r: f32) -> f32 {
     smoothstep(-r, r, (p - j).dot((a.normalize() + b.normalize()).normalize()))
 }
@@ -101,11 +102,11 @@ fn leg_w(p: Vec3) -> W {
     one(ThighB, ShinB, FootB).mix(one(ThighF, ShinF, FootF), share)
 }
 
-// ---------- формы тела ----------
+// ---------- body shapes ----------
 fn body(q: Vec3) -> f32 {
     let p = v((q.x - 0.04) / 0.90, q.y, q.z);
     let t = cap(p, v(0.0, 0.79, 0.0), v(-0.005, 1.20, 0.0), 0.168, 0.158);
-    // Подол шире бёдер: штаны не должны выглядывать сбоку.
+    // The hem is wider than the hips: the trousers must not peek out at the sides.
     let t = smin(t, cap(p, v(0.008, 0.800, -0.075), v(0.008, 0.800, 0.075), 0.158, 0.158), 0.10);
     smin(t, cap(p, v(0.0, 1.285, -0.15), v(0.0, 1.285, 0.15), 0.098, 0.098), 0.12) * 0.93
 }
@@ -118,12 +119,12 @@ fn jacket_smooth(p: Vec3) -> f32 {
     let q = flip(p);
     smin(body(q), arm(q), 0.055)
 }
-/// Высота кокетки: ровная линия по груди, перпендикуляр к рукаву на руках.
+/// Height of the yoke: a level line across the chest, perpendicular to the sleeve on the arms.
 fn yoke(p: Vec3) -> f32 {
     let z = p.z.abs();
     p.y - 1.21 - (z - 0.17).max(0.0) * 0.62
 }
-/// Вдоль предплечья, 0 у локтя, 1 у запястья.
+/// Along the forearm, 0 at the elbow, 1 at the wrist.
 fn fore_t(p: Vec3) -> f32 {
     let q = flip(p);
     let (e, h) = (joint(Bone::ForeArmF), joint(Bone::HandF));
@@ -134,10 +135,11 @@ fn pocket_line(p: Vec3) -> f32 {
 }
 const PATCH: Vec2 = Vec2::new(0.082, 1.115);
 fn hood(p: Vec3) -> f32 {
-    // Лежащий капюшон: валик ткани вокруг шеи сзади и мешок между лопаток с впадиной.
+    // The hood lying down: a roll of fabric around the back of the neck and a bag with a hollow
+    // between the shoulder blades.
     let q = p - v(0.035, 1.375, 0.0);
     let r = Vec2::new(q.x, q.z * 0.92).length();
-    // Спереди ворот низкий, его место занимает шарф.
+    // In front the collar is low: the scarf takes its place.
     let back = smoothstep(-0.05, 0.08, q.x);
     let roll = Vec2::new(r - mix(0.088, 0.096, back), (q.y - mix(-0.055, 0.006, back)) * 0.86).length() - mix(0.026, 0.031, back);
     let bag = ellipsoid(p - v(0.108, 1.328, 0.0), v(0.046, 0.080, 0.082));
@@ -154,18 +156,19 @@ fn jacket(p: Vec3) -> f32 {
     let on_arm = smoothstep(0.20, 0.26, q.z);
     let t = fore_t(p);
     let front = smoothstep(0.03, -0.03, p.x);
-    // Складки: крупные из референса, гармошка у локтя, поперечные морщины у плеча и подола.
+    // Folds: large ones from the reference, bunching at the elbow, cross creases at the shoulder
+    // and the hem.
     d += fold(p) * mix(0.9, 0.55, on_arm);
     if on_arm > 0.0 {
         d -= on_arm * crumple((q - e).dot((h - s).normalize()), p, 0.065, 0.009);
         d -= on_arm * crumple((q - h).dot((h - e).normalize()) + 0.055, p, 0.04, 0.006);
     }
     d -= (1.0 - on_arm) * crumple(p.y - 0.86, p, 0.055, 0.010);
-    // Светлая полоса чуть выпуклая, над ней шов.
+    // The light stripe is slightly raised, with a seam above it.
     let g = yoke(p);
     d -= 0.0025 * smoothstep(0.021, 0.017, g.abs());
     d += 0.0025 * smoothstep(0.004, 0.0, (g.abs() - 0.0215).abs());
-    // Планка молнии и карманы.
+    // The zip placket and the pockets.
     d -= 0.0045 * front * (1.0 - on_arm) * smoothstep(0.020, 0.015, p.z.abs());
     d += 0.0030 * front * (1.0 - on_arm) * smoothstep(0.0045, 0.0015, p.z.abs());
     let pk = pocket_line(p);
@@ -176,12 +179,12 @@ fn jacket(p: Vec3) -> f32 {
         d -= 0.004 * smoothstep(0.002, -0.003, c);
         d += 0.0025 * smoothstep(0.003, 0.0, (p.y - PATCH.y - 0.014).abs()) * smoothstep(0.002, -0.002, c);
     }
-    // Манжета: утянута, с хлястиком.
+    // The cuff: drawn in, with a tab.
     if t > 0.5 {
         d += 0.004 * smoothstep(0.012, 0.0, (t - 0.72).abs());
         d -= 0.003 * smoothstep(0.735, 0.76, t);
     }
-    // Подол: резинка и отворот.
+    // The hem: elastic and a turn-up.
     let hem = hem_y(p);
     d += (1.0 - on_arm) * 0.0045 * smoothstep(0.014, 0.0, (p.y - hem - 0.045).abs());
     d = smax(d, hem - p.y, 0.012);
@@ -191,7 +194,7 @@ fn jacket(p: Vec3) -> f32 {
     }
     smin(d, hood(p) + fold(p) * 0.35, 0.028)
 }
-/// Нижний край куртки: сзади длиннее, спереди подрезан, чтобы не мешать бёдрам.
+/// The lower edge of the jacket: longer at the back, cut away in front to stay clear of the hips.
 fn hem_y(p: Vec3) -> f32 {
     mix(0.738, 0.785, smoothstep(0.12, -0.10, p.x))
 }
@@ -205,12 +208,14 @@ fn jacket_w(p: Vec3) -> W {
     if p.y > 1.3 {
         w = W::one(Chest).mix(W::one(Neck), 0.45 * smoothstep(1.36, 1.44, p.y));
     }
-    // Подол на своих костях: сзади его отдувает, спереди половины ложатся на бёдра в приседе.
+    // The hem has bones of its own: the wind lifts it at the back, and in front the halves settle
+    // on the thighs in a crouch.
     let front = smoothstep(0.10, -0.02, p.x);
     let lap = W::one(HemB).mix(W::one(HemF), smoothstep(-0.06, 0.06, p.z));
     w = w.mix(lap, smoothstep(0.965, 0.87, p.y) * front).mix(W::one(BackHem), 0.75 * smoothstep(0.96, 0.82, p.y) * (1.0 - front) * smoothstep(0.05, 0.12, p.x));
     w = w.mix(W::one(HoodTip), 0.6 * hood_w(p));
-    // Плечо: сначала ключица, затем сама рука там, где поверхность ближе к рукаву, чем к груди.
+    // The shoulder: first the collarbone, then the arm itself where the surface is closer to the
+    // sleeve than to the chest.
     let sh = 0.75 * smoothstep(0.05, 0.16, q.z) * smoothstep(1.12, 1.27, p.y) * (1.0 - hood_w(p));
     w = w.mix(W::one(if p.z >= 0.0 { ShoulderF } else { ShoulderB }), sh);
     let j = joint(UpperArmF);
@@ -219,10 +224,10 @@ fn jacket_w(p: Vec3) -> W {
     w.mix(arm_w(p, w), own * smoothstep(-0.07, 0.085, along))
 }
 
-/// Штаны лыжника шире внизу: они надеты поверх голенища жёсткого ботинка.
+/// The skier's trousers are wider at the bottom: they go over the shaft of a rigid boot.
 fn over_boot(p: Vec3) -> f32 {
     let q = flip(p) - joint(Bone::SkiL);
-    // Ось голенища в тех же координатах, что у самого ботинка: вперёд это −X.
+    // The axis of the shaft in the same coordinates as the boot itself: forward is −X.
     let axis = Vec2::new(-mix(-0.050, 0.030, (q.y - 0.10) / 0.28), 0.0);
     let r = Vec2::new(q.x, q.z).distance(axis);
     smax(r - mix(0.101, 0.094, smoothstep(0.20, 0.42, q.y)), (q.y - 0.44).max(0.10 - q.y), 0.03)
@@ -231,7 +236,7 @@ fn pants_ski(p: Vec3) -> f32 {
     let mut d = smin(pants(p), over_boot(p) + fold(p) * 0.8, 0.03);
     d -= crumple(p.y - 0.225, p, 0.05, 0.008);
     d = smax(d, 0.158 - p.y, 0.010);
-    // Внутри пусто: там ботинок.
+    // Empty inside: that is where the boot is.
     if p.y < 0.40 {
         d = smax(d, -smax(over_boot(p) + fold(p).max(0.0) * 0.8 + 0.0095, p.y - 0.345, 0.01), 0.004);
     }
@@ -243,12 +248,12 @@ fn pants_smooth(p: Vec3) -> f32 {
     let (h, k, f) = (joint(Bone::ThighF), joint(Bone::ShinF), joint(Bone::FootF));
     let a = v(f.x - 0.012, 0.175, f.z - 0.004);
     let leg = smin(cap(q, h + v(0.0, 0.0, -0.012), k, 0.120, 0.090), cap(q, k, a, 0.090, 0.086), 0.05);
-    // Под курткой штаны уже: в приседе бедро не должно выпирать сквозь неё.
+    // The trousers are narrower under the jacket: in a crouch the thigh must not poke through it.
     smin(leg, cap(p, v(0.05, 0.86, -0.06), v(0.05, 0.86, 0.06), 0.128, 0.128), 0.06) + 0.034 * smoothstep(0.69, 0.84, p.y)
 }
 const THIGH_POCKET: Vec3 = v(-0.005, 0.655, 0.262);
 fn thigh_pocket(p: Vec3) -> f32 {
-    // Накладной карман на внешней стороне бедра: координаты вдоль бедра и поперёк.
+    // The patch pocket on the outside of the thigh: coordinates along the thigh and across it.
     let q = flip(p) - THIGH_POCKET;
     if q.z < -0.06 {
         return 1.0;
@@ -265,7 +270,7 @@ fn pants(p: Vec3) -> f32 {
     let (h, k, f) = (joint(Bone::ThighF), joint(Bone::ShinF), joint(Bone::FootF));
     d += fold(p) * 1.05;
     let s = (q - k).dot((f - h).normalize());
-    // Под коленом складки глубже, спереди наколенник гладкий.
+    // The folds are deeper behind the knee, and the knee pad in front is smooth.
     let back = smoothstep(-0.10, 0.02, p.x);
     d -= crumple(s, p, 0.075, mix(0.004, 0.012, back));
     d -= crumple(p.y - 0.235, p, 0.05, 0.010);
@@ -276,7 +281,7 @@ fn pants(p: Vec3) -> f32 {
     if pk < 0.0 {
         d += 0.004 * smoothstep(0.004, 0.0, ((q - THIGH_POCKET).dot((k - h).normalize()) + 0.034).abs());
     }
-    // Боковой шов.
+    // The side seam.
     d += 0.0025 * smoothstep(0.004, 0.0, (q.x - mix(0.05, -0.02, smoothstep(0.8, 0.45, q.y))).abs()) * smoothstep(0.12, 0.16, q.z);
     d = smax(d, 0.150 - p.y, 0.012);
     if p.y < 0.34 {
@@ -285,8 +290,8 @@ fn pants(p: Vec3) -> f32 {
     d
 }
 
-// ---------- обувь и крепления ----------
-/// Локальная точка у ботинка: z от центра крепления.
+// ---------- boots and bindings ----------
+/// A local point near a boot: z from the centre of the binding.
 fn foot(p: Vec3) -> Vec3 {
     v(p.x, p.y, p.z.abs() - 0.27)
 }
@@ -296,7 +301,7 @@ fn boot_smooth(s: Vec3) -> f32 {
     smax(b, 0.022 - s.y, 0.012)
 }
 fn laces(s: Vec3) -> f32 {
-    // Шнуровка по подъёму: `u` вдоль голенища, крестики по обе стороны от середины.
+    // Lacing over the instep: `u` runs along the shaft, crosses on both sides of the middle.
     let u = (s - v(-0.085, 0.10, 0.0)).dot(v(0.45, 0.89, 0.0));
     if s.x > 0.0 || !(0.005..0.185).contains(&u) {
         return 1.0;
@@ -311,17 +316,17 @@ fn boot(p: Vec3) -> f32 {
     if d > 0.05 {
         return d;
     }
-    d -= 0.005 * smoothstep(0.046, 0.041, s.y); // рант подошвы
+    d -= 0.005 * smoothstep(0.046, 0.041, s.y); // the welt of the sole
     d += 0.004 * smoothstep(0.0035, 0.0, (s.y - 0.0475).abs());
     if s.y < 0.036 {
         d += 0.005 * smoothstep(0.55, 0.8, ((s.x * 230.0).sin() * 0.5 + 0.5) * smoothstep(0.02, 0.03, s.z.abs()));
     }
-    d += 0.002 * smoothstep(0.003, 0.0, (s.x + 0.092 + 2.0 * s.z * s.z).abs()) * smoothstep(0.05, 0.06, s.y); // мысок
+    d += 0.002 * smoothstep(0.003, 0.0, (s.x + 0.092 + 2.0 * s.z * s.z).abs()) * smoothstep(0.05, 0.06, s.y); // toe cap
     d += 0.002 * smoothstep(0.003, 0.0, (s.y - 0.215 - 0.4 * s.x).abs());
-    d -= 0.004 * smoothstep(0.034, 0.028, s.z.abs()) * smoothstep(-0.0, -0.03, s.x) * smoothstep(0.10, 0.12, s.y); // язык
+    d -= 0.004 * smoothstep(0.034, 0.028, s.z.abs()) * smoothstep(-0.0, -0.03, s.x) * smoothstep(0.10, 0.12, s.y); // tongue
     d - 0.0045 * smoothstep(0.0045, 0.001, laces(s))
 }
-/// Крепление: база с пяточной дугой, хайбэк, два стрепа лентами по ботинку, защёлки.
+/// The binding: a base with a heel cup, a highback, two ribbon straps over the boot, buckles.
 fn bindings(l: bool) -> Vec<Built> {
     let base = |p: Vec3| {
         let s = foot(p);
@@ -341,7 +346,7 @@ fn bindings(l: bool) -> Vec<Built> {
         let boot = move |p: Vec3| boot_smooth(p - c);
         let (f, sh) = if s > 0.0 { (Bone::FootF, Bone::ShinF) } else { (Bone::FootB, Bone::ShinB) };
         let strap_w = move |p: Vec3| W::one(Bone::Board).mix(W::one(f), smoothstep(0.03, 0.08, p.y));
-        // Хайбэк: оболочка за голенью, углы сверху скруглены.
+        // The highback: a shell behind the shin, its top corners rounded.
         let back = move |u: f32, t: f32| {
             let a = (u * 2.0 - 1.0) * (1.25 - 0.35 * t * t);
             let y = 0.040 + t * (0.262 - 0.075 * (u * 2.0 - 1.0).abs().powf(2.6));
@@ -364,7 +369,7 @@ fn bindings(l: bool) -> Vec<Built> {
                 .skin(move |p| W::one(Bone::Board).mix(W::one(f), smoothstep(0.02, 0.07, p.y)).mix(W::one(sh), 0.6 * smoothstep(0.17, 0.30, p.y)))
                 .build(l),
         );
-        // Стрепы идут с внутренней стороны базы через подъём на внешнюю.
+        // The straps go from the inner side of the base over the instep to the outer side.
         let mut g = Geo::default();
         for (top, low, w) in [(v(-0.066, 0.172, 0.0), v(0.050, 0.050, 0.075), 0.0205), (v(-0.140, 0.082, 0.0), v(-0.072, 0.036, 0.066), 0.0150)] {
             let mid = top.lerp(low, 0.45);
@@ -378,7 +383,7 @@ fn bindings(l: bool) -> Vec<Built> {
                 continue;
             }
             out.push(Piece::raw(ribbon(&boot, &guide[2..5], 10, 0.0115, &move |_| w * 0.62, 0.0035), Normal::Crease(0.45)).mat(|_, p, _| worn(Material::new(0.55, 0.18, 0.05, 0.6), p, 0.12)).skin(strap_w).build(l));
-            // Защёлка-трещотка снаружи, у носа и хвоста.
+            // The ratchet buckle is on the outside, towards the nose and the tail.
             let mut p = c + mid + v(0.0, 0.0, low.z * s);
             for _ in 0..12 {
                 p -= crate::mesher::gradient(&boot, p, 0.004) * (boot(p) - 0.014) * 0.8;
@@ -403,7 +408,7 @@ fn foot_w(p: Vec3) -> W {
     W::one(f).mix(W::one(s), 0.75 * smoothstep(0.17, 0.30, p.y))
 }
 
-// ---------- перчатки ----------
+// ---------- gloves ----------
 struct Hand {
     o: Vec3,
     t: Vec3,
@@ -446,7 +451,7 @@ fn glove(h: &Hand, p: Vec3) -> f32 {
     smin(d, gauntlet(l), 0.012)
 }
 
-/// Перчатка, сжатая в кулак вокруг рукоятки палки. Рукоятка идёт вдоль большого пальца.
+/// A glove closed in a fist around a pole grip. The grip runs along the thumb.
 const GRIP: Vec2 = Vec2::new(0.066, 0.040);
 fn fist(h: &Hand, p: Vec3) -> f32 {
     let q = flip(p);
@@ -455,25 +460,25 @@ fn fist(h: &Hand, p: Vec3) -> f32 {
     if l.length() > 0.32 {
         return l.length() - 0.2;
     }
-    // Поперёк рукоятки: угол вокруг неё, 0 к костяшкам.
+    // Across the grip: the angle around it, 0 towards the knuckles.
     let at = |a: f32, r: f32, y: f32| v(GRIP.x + r * a.cos(), y, GRIP.y + r * a.sin());
     let mut d = rbox(l - v(0.036, 0.0, -0.002), v(0.046, 0.043, 0.0225), 0.020);
     for i in 0..4 {
         let y = (i as f32 - 1.5) * 0.0212;
         let r = 0.0325 - 0.0010 * (i as f32 - 1.6).abs();
-        // Три фаланги: от костяшек вокруг рукоятки обратно к ладони.
+        // Three phalanges: from the knuckles around the grip back to the palm.
         let k = [at(-0.95, r + 0.004, y), at(-0.05, r + 0.004, y), at(1.15, r + 0.001, y), at(2.45, r - 0.002, y)];
         let f = cap(l, k[0], k[1], 0.0150, 0.0142).min(cap(l, k[1], k[2], 0.0142, 0.0134)).min(cap(l, k[2], k[3], 0.0134, 0.0122));
         d = smin(d, f, 0.006);
         d += 0.0015 * smoothstep(0.005, 0.0, (l - k[1]).length() - 0.012) * smoothstep(0.02, 0.0, f.abs());
     }
-    // Большой палец перекрывает указательный сверху.
+    // The thumb covers the index finger from above.
     let th = cap(l, v(0.016, 0.034, 0.010), at(2.35, 0.030, 0.050), 0.0190, 0.0165).min(cap(l, at(2.35, 0.030, 0.050), at(0.95, 0.031, 0.046), 0.0165, 0.0140));
     d = smin(d, th, 0.010);
     d += 0.0035 * (noise3(p * 55.0) - 0.5);
     smin(d, gauntlet(l), 0.012)
 }
-/// Крага поверх рукава, с ремешком на запястье.
+/// A gauntlet over the sleeve, with a strap at the wrist.
 fn gauntlet(l: Vec3) -> f32 {
     let w = -l.x;
     let cuff = Vec2::new(l.y, l.z).length() - mix(0.047, 0.068, smoothstep(0.0, 0.065, w));
@@ -481,13 +486,13 @@ fn gauntlet(l: Vec3) -> f32 {
     smax(cuff, -smax(Vec2::new(l.y, l.z).length() - mix(0.040, 0.061, smoothstep(0.0, 0.065, w)), 0.050 - w, 0.004), 0.004)
 }
 
-// ---------- голова ----------
+// ---------- head ----------
 fn head(p: Vec3) -> f32 {
     let q = p - HD;
     let mut d = (q * v(1.0, 0.9, 1.04)).length() - 0.098;
-    d = smin(d, ellipsoid(q - v(-0.040, -0.070, 0.0), v(0.050, 0.038, 0.046)), 0.04); // подбородок
-    d = smin(d, ellipsoid(flip(q) - v(-0.070, -0.040, 0.040), v(0.030, 0.026, 0.028)), 0.025); // щёки
-    d = smin(d, cap(q, v(-0.090, 0.022, 0.0), v(-0.112, -0.020, 0.0), 0.008, 0.0135), 0.016); // нос
+    d = smin(d, ellipsoid(q - v(-0.040, -0.070, 0.0), v(0.050, 0.038, 0.046)), 0.04); // chin
+    d = smin(d, ellipsoid(flip(q) - v(-0.070, -0.040, 0.040), v(0.030, 0.026, 0.028)), 0.025); // cheeks
+    d = smin(d, cap(q, v(-0.090, 0.022, 0.0), v(-0.112, -0.020, 0.0), 0.008, 0.0135), 0.016); // nose
     let m = Vec2::new(q.z, q.y + 0.066 - 6.0 * q.z * q.z);
     if q.x < 0.0 {
         d += 0.005 * smoothstep(0.0045, 0.0, m.y.abs()) * smoothstep(0.026, 0.018, m.x.abs());
@@ -504,14 +509,14 @@ fn hair(p: Vec3) -> f32 {
     smax(smax(smax(d, -hole, 0.004), (low - q.y).max(q.y - 0.04), 0.012), -0.018 - q.x + 0.4 * (q.y + 0.05).max(0.0) - 0.02, 0.012)
 }
 
-/// Шапка в своей системе: ось слегка завалена назад. (угол, s вдоль профиля) -> точка.
+/// The hat in its own frame: the axis leans back slightly. (angle, s along the profile) -> point.
 const RIBS: f32 = 26.0;
 const ROWS: usize = 34;
 fn hat_frame() -> Affine3A {
     Affine3A::from_rotation_translation(Quat::from_rotation_z(-0.27), HD + v(0.0, 0.005, 0.0))
 }
 fn hat_point(u: f32, s: f32) -> Vec3 {
-    // Профиль: внутренний край, отворот, перегиб, купол до макушки.
+    // The profile: the inner edge, the turn-up, the fold, the dome up to the crown.
     const P: [(f32, f32, f32); 17] = [
         (0.000, 0.098, 0.030), (0.05, 0.106, 0.004), (0.09, 0.115, -0.004), (0.13, 0.1215, 0.003), (0.20, 0.1245, 0.020), (0.27, 0.1245, 0.040), (0.31, 0.121, 0.050), (0.34, 0.1145, 0.052),
         (0.37, 0.1165, 0.058), (0.45, 0.1185, 0.078), (0.55, 0.114, 0.101), (0.65, 0.103, 0.122), (0.74, 0.087, 0.139), (0.82, 0.067, 0.151), (0.90, 0.043, 0.159), (0.96, 0.020, 0.163), (1.0, 0.0, 0.164)];
@@ -522,7 +527,7 @@ fn hat_point(u: f32, s: f32) -> Vec3 {
     let rib = (a * RIBS).cos();
     let out = smoothstep(0.08, 0.16, s) * smoothstep(1.02, 0.80, s);
     let row = (s * ROWS as f32).round();
-    // Петли: соседние ряды сдвинуты, получается коса.
+    // Stitches: neighbouring rows are offset, which makes a plait.
     let stitch = if s > 0.35 { 0.0020 * (row * PI + (a * RIBS * 0.5).sin() * 1.2).cos() } else { 0.0 };
     let amp = if s < 0.35 { 0.0046 } else { 0.0036 };
     let r = r + out * (amp * rib + stitch) * (r / 0.11).min(1.0);
@@ -539,14 +544,14 @@ fn goggle_shape(p: Vec3) -> (f32, f32, f32) {
 fn strap_point(u: f32, w: f32, off: f32) -> Vec3 {
     let a = u * TAU;
     let (s, c) = a.sin_cos();
-    // Спереди ремень уходит внутрь оправы, сзади идёт поверх отворота шапки.
+    // In front the strap goes inside the frame, at the back it runs over the turn-up of the hat.
     let back = smoothstep(-0.55, 0.15, c);
     let r = mix(0.108, 0.1315, back) + 0.002 * back;
     HD + v(c * (r + off) + 0.002, -0.004 + 0.012 * back + w, -s * (r + off))
 }
 
 const POM: Vec3 = v(0.036, HD.y + 0.182, 0.0);
-/// Помпон: пучки пряжи по спирали Фибоначчи, каждый со своей длиной.
+/// The pompom: tufts of yarn along a Fibonacci spiral, each of its own length.
 fn pom(p: Vec3) -> f32 {
     let q = p - POM;
     let (r, d) = (q.length(), q.normalize_or(Vec3::Y));
@@ -565,7 +570,7 @@ fn pom(p: Vec3) -> f32 {
     r - 0.043 - 0.010 * gap - 0.003 * hash1(id as f32 + 0.5) * gap - 0.005 * (noise3(p * 170.0) - 0.5)
 }
 
-// ---------- шарф ----------
+// ---------- scarf ----------
 fn scarf_ring(p: Vec3) -> f32 {
     let q = p - v(0.018, 1.408, 0.0);
     let r = Vec2::new(q.x, q.z);
@@ -574,23 +579,24 @@ fn scarf_ring(p: Vec3) -> f32 {
         let y = q.y - y0 - 0.010 * (a + ph).sin();
         let c = Vec2::new(r.length() - rr, y * 0.78);
         let psi = c.y.atan2(c.x);
-        // Рубчик вязки вдоль шарфа и мятые складки.
+        // Knitted ribbing along the scarf and crumpled folds.
         c.length() - t - 0.0022 * (psi * 10.0 + 1.5 * (a * 3.0).sin()).sin() - 0.008 * (noise3(v(a * 2.2, psi * 1.1, ph)) - 0.5)
     };
     let d = smin(wrap(-0.020, 0.097, 0.037, 0.4), wrap(0.030, 0.087, 0.031, 2.6), 0.010);
     let k = p - KNOT;
     smin(d, ellipsoid(k, v(0.036, 0.040, 0.034)) - 0.002 * (k.y * 420.0 + k.x * 160.0).sin(), 0.014)
 }
-/// Узел сбоку на шее, над задним плечом: оттуда хвостам не мешает рюкзак.
+/// The knot at the side of the neck, above the rear shoulder: from there the backpack is not in the
+/// way of the tails.
 const KNOT: Vec3 = v(-0.036, 1.398, -0.100);
-/// Свисающий конец шарфа: лента вдоль цепочки костей.
+/// A hanging end of the scarf: a ribbon along a chain of bones.
 #[derive(Clone, Copy)]
 struct Tail {
     first: usize,
     bones: usize,
-    /// Длина ленты в звеньях, без бахромы.
+    /// Length of the ribbon in links, without the fringe.
     len: f32,
-    /// Ось ширины в bind-позе и полуширина у узла и у конца.
+    /// The width axis in the bind pose and the half width at the knot and at the end.
     wide: Vec3,
     half: (f32, f32),
 }
@@ -608,7 +614,7 @@ impl Tail {
     fn out(&self) -> Vec3 {
         self.wide.cross(self.step()).normalize()
     }
-    /// Точка ленты: сечение плоское, со скруглёнными краями и рубчиком вязки.
+    /// A point of the ribbon: a flat section with rounded edges and knitted ribbing.
     fn point(&self, u: f32, t: f32) -> Vec3 {
         let s = t * self.len;
         let half = mix(self.half.0, self.half.1, smoothstep(0.0, 0.7, t)) * smoothstep(-0.25, 0.10, t);
@@ -618,7 +624,7 @@ impl Tail {
         let sway = 0.0025 * (w * 2.6 + s * 1.1).sin();
         self.joint(0) + self.step() * s + self.wide * (w * half - 0.003 * (s * 2.1).cos()) + self.out() * (th + sway)
     }
-    /// Расстояние от узла в звеньях.
+    /// Distance from the knot in links.
     fn s(&self, p: Vec3) -> f32 {
         let d = self.step();
         ((p - self.joint(0)).dot(d) / d.length_squared()).clamp(0.0, self.bones as f32 + 0.5)
@@ -633,7 +639,7 @@ impl Tail {
         let s = self.s(p);
         if s < 0.7 { 0.4 } else { (s * 0.62 + 0.5).rem_euclid(1.0) - 0.5 }
     }
-    /// Бахрома на конце.
+    /// The fringe at the end.
     fn fringe(&self, g: &mut Geo) {
         let n = if self.bones > 6 { 13 } else { 11 };
         let d = self.step().normalize();
@@ -650,28 +656,28 @@ impl Tail {
     }
 }
 
-// ---------- рюкзак ----------
+// ---------- backpack ----------
 const PK: Vec3 = v(0.236, 1.150, 0.0);
 fn sag(p: Vec3) -> f32 {
     0.009 * (noise3(p * v(9.0, 17.0, 9.0)) - 0.5) + 0.0020 * (p.y * 70.0 + 6.0 * noise3(p * 9.0)).sin()
 }
-/// Выпуклый кожаный ремень поверх ткани.
+/// A raised leather strap over the fabric.
 fn belt(p: Vec3) -> f32 {
     0.0045 * smoothstep(0.0015, -0.0015, strap_v(p))
 }
 fn pack(p: Vec3) -> f32 {
     let q = p - PK;
     let d = rbox(v(q.x, q.y, q.z * (1.0 + 0.10 * q.y)), v(0.082, 0.195, 0.140), 0.055) + sag(p);
-    // Фляга чуть вминает бок.
+    // The flask presses the side in slightly.
     let d = if p.z > 0.0 { smax(d, 0.031 - flask_axis(p, -0.030), 0.008) } else { d };
-    // Кант по бокам, полотно для подвески снаряжения сзади.
+    // Piping along the sides, webbing for hanging gear at the back.
     d - 0.003 * smoothstep(0.004, 0.0, (q.x - 0.030 + 0.1 * q.y).abs()) * smoothstep(0.115, 0.13, q.z.abs())
 }
 fn pack_lid(p: Vec3) -> f32 {
     let q = p - PK - v(0.013, 0.143, 0.0);
     let d = rbox(q, v(0.092, 0.054, 0.152), 0.040) + sag(p) * 0.8;
     let edge = -0.040 - 0.020 * (q.x / 0.09) - q.y;
-    // Край клапана с окантовкой и нависанием над передней стенкой.
+    // The edge of the flap with its trim and its overhang above the front wall.
     let d = d - 0.003 * smoothstep(0.012, 0.009, -edge) - 0.004 * smoothstep(-0.01, -0.04, q.y) - belt(p);
     smax(d, edge, 0.008)
 }
@@ -680,15 +686,15 @@ fn pack_pocket(p: Vec3) -> f32 {
     let zip = (q.y - 0.055 + 0.25 * (q.x - 0.04)).abs();
     rbox(q, v(0.044, 0.094, 0.102), 0.030) + sag(p) * 0.8 + 0.004 * smoothstep(0.004, 0.0, zip) - if q.y > 0.02 { belt(p) } else { 0.0 }
 }
-/// Дно фляги в боковом кармане.
+/// The bottom of the flask in the side pocket.
 const FLASK: Vec3 = v(PK.x + 0.012, PK.y - 0.158, 0.151);
 const FLASK_R: f32 = 0.0275;
-/// Расстояние до оси фляги: от дна и до `top` над серединой рюкзака.
+/// Distance to the axis of the flask: from its bottom up to `top` above the middle of the backpack.
 fn flask_axis(p: Vec3, top: f32) -> f32 {
     let q = p - FLASK;
     v(q.x, q.y - q.y.clamp(0.0, PK.y + top - FLASK.y), q.z).length()
 }
-/// Открытый карман под флягу: стенка обнимает её кругом, сверху резинка.
+/// The open pocket for the flask: its wall wraps all the way round, with elastic on top.
 fn flask_cup(p: Vec3) -> f32 {
     let q = p - v(FLASK.x, PK.y - 0.110, 0.141);
     let top = q.y - 0.046;
@@ -696,19 +702,19 @@ fn flask_cup(p: Vec3) -> f32 {
     let hole = if p.y < FLASK.y - 0.002 { -1.0 } else { FLASK_R + 0.002 - Vec2::new(p.x - FLASK.x, p.z - FLASK.z).length() };
     smax(smax(d, top, 0.006), hole, 0.004)
 }
-/// Глухой карман с другого бока.
+/// A closed pocket on the other side.
 fn pack_side(p: Vec3) -> f32 {
     let q = v(p.x, p.y, -p.z) - PK - v(0.004, -0.112, 0.128);
     let d = rbox(q, v(0.054, 0.066, 0.032), 0.022) + sag(p) * 0.8;
-    // Резинка по верху кармана.
+    // Elastic along the top of the pocket.
     d - 0.003 * smoothstep(0.010, 0.007, (q.y - 0.052).abs())
 }
 fn strap_v(p: Vec3) -> f32 {
     (p.z.abs() - 0.062).abs() - 0.0125
 }
-/// Лямки, стропы и нагрудный ремень: ленты, прижатые к куртке, с пряжками.
+/// Shoulder straps, webbing and the chest strap: ribbons pressed to the jacket, with buckles.
 fn straps(l: bool) -> Vec<Built> {
-    // Лямки лежат поверх куртки и капюшона.
+    // The shoulder straps lie over the jacket and the hood.
     let base = |p: Vec3| smin(jacket_smooth(p), hood(p), 0.028) + fold(p) * 0.35;
     let skin = |p: Vec3| jacket_w(p).mix(W::one(Bone::Pack), 0.6 * smoothstep(0.08, 0.17, p.x));
     let mut out = Vec::new();
@@ -750,7 +756,7 @@ fn straps(l: bool) -> Vec<Built> {
     }
     let w: Vec<SkinWeights> = g.m.vertices.iter().map(|q| skin(q.pos.into()).pack()).collect();
     out.push((g.m, w));
-    // Свободные концы строп под регуляторами.
+    // Loose ends of the webbing below the adjusters.
     for (bone, s) in [(Bone::StropF, 1.0f32), (Bone::StropB, -1.0)] {
         let n = strop_out(s);
         let wide = n.cross(Vec3::Y).normalize();
@@ -762,16 +768,16 @@ fn straps(l: bool) -> Vec<Built> {
     }
     out
 }
-/// Куда смотрит грудь там, где висит стропа.
+/// Which way the chest faces where the webbing hangs.
 fn strop_out(s: f32) -> Vec3 {
     v(-0.72, 0.0, 0.69 * s)
 }
 const ROLL: Vec3 = v(0.266, 1.394, 0.0);
-/// Скатка: труба с перетяжками, торцы закручены спиралью.
+/// The bedroll: a tube with lashings, its ends rolled in a spiral.
 fn roll_point(u: f32, t: f32) -> Vec3 {
     let a = u * TAU;
     let k = (t * 2.0 - 1.0).clamp(-1.0, 1.0);
-    // Крайние 12 % параметра уходят с кромки к центру торца.
+    // The outermost 12% of the parameter go from the rim to the centre of the end.
     let e = ((k.abs() - 0.80) / 0.20).max(0.0);
     let z = k.signum() * (k.abs() / 0.80).min(1.0) * 0.170;
     let tie = smoothstep(0.034, 0.010, (z.abs() - 0.092).abs());
@@ -782,7 +788,7 @@ fn roll_point(u: f32, t: f32) -> Vec3 {
     ROLL + v(r * a.cos(), r * a.sin(), z + k.signum() * bulge)
 }
 
-// ---------- доска ----------
+// ---------- board ----------
 fn rocker(z: f32) -> f32 {
     0.51 * (z.abs() - 0.56).max(0.0).powf(1.6)
 }
@@ -797,7 +803,7 @@ fn board_point(u: f32, t: f32) -> Vec3 {
     let k = t * 2.0 - 1.0;
     let z = -BOARD_LENGTH * 0.5 * (0.28 * k + 0.72 * (k * PI * 0.5).sin());
     let hw = half_width(z);
-    // Сечение: верх, скруглённая боковина, стальной кант, скользяк.
+    // The section: topsheet, rounded sidewall, steel edge, base.
     let q: [(f32, f32, f32); 13] = [(1.0, -0.0025, -0.001), (0.96, 0.0, 0.0), (0.5, 0.0, 0.0006), (0.0, 0.0, 0.001), (-0.5, 0.0, 0.0006), (-0.96, 0.0, 0.0), (-1.0, -0.0025, -0.001),
         (-1.0, -0.0118, 0.0), (-1.0, -THICK, 0.0), (-0.5, -THICK, 0.0), (0.5, -THICK, 0.0), (1.0, -THICK, 0.0), (1.0, -0.0118, 0.0)];
     let (x, y, o) = q[((u * 13.0).round() as usize) % 13];
@@ -805,7 +811,7 @@ fn board_point(u: f32, t: f32) -> Vec3 {
     let x = if y == 0.0 && x.abs() > 0.9 { x.signum() * (hw - inset).max(0.0) } else { x * hw };
     v(x, y + o + rocker(z), z)
 }
-/// Гора из ломаной: у доски «вверх» это к носу.
+/// A mountain from a polyline: on the board "up" is towards the nose.
 fn ridge(x: f32, k: f32, ph: f32) -> f32 {
     let t = |f: f32| ((x * f + ph).rem_euclid(1.0) - 0.5).abs() * 2.0;
     0.74 * t(k) + 0.26 * t(k * 2.7)
@@ -814,7 +820,8 @@ const SUN: Vec2 = Vec2::new(0.020, 0.545);
 fn sun(p: Vec3) -> f32 {
     Vec2::new(p.x, p.z).distance(SUN)
 }
-/// Границы рисунка верха: солнце за хребтом, снежные вершины, волны из референса, полоса у хвоста.
+/// Borders of the topsheet design: a sun behind a ridge, snowy peaks, waves from the reference, a
+/// stripe at the tail.
 fn top_art() -> [fn(Vec3) -> f32; 9] {
     [
         |p| sun(p) - 0.055,
@@ -828,7 +835,7 @@ fn top_art() -> [fn(Vec3) -> f32; 9] {
         |p| p.z + 0.605 + 0.35 * p.x + 0.010,
     ]
 }
-/// Буквы «ЛУЧ» на скользяке: читаются снизу от хвоста к носу.
+/// The letters «ЛУЧ» on the base: read from below, from tail to nose.
 fn letters(p: Vec3) -> f32 {
     let (x, y) = (p.z, -p.x);
     let g = |ox: f32, s: &[[f32; 4]]| s.iter().map(|l| seg2(Vec2::new(x - ox, y), Vec2::new(l[0], l[1]), Vec2::new(l[2], l[3]))).fold(1e9f32, f32::min);
@@ -843,7 +850,7 @@ fn base_rays(p: Vec3) -> f32 {
     if q.length() < 0.10 { 0.10 - q.length() } else { (q.x.atan2(q.y) * 11.0).cos() * 0.05 - 0.004 }
 }
 
-/// Краски рисунка: номера областей у доски и у лыж одни и те же.
+/// The dyes of the design: region numbers are the same for the board and the skis.
 pub(crate) fn art_dye(region: u32) -> Dye {
     match region {
         0 => Dye::Sun,
@@ -918,7 +925,7 @@ fn board(lod1: bool) -> Built {
             m
         })
         .dye(art_dye);
-    // Разрезы идут сквозь обе стороны; лишние швы уходят при упрощении.
+    // The cuts go through both sides; the extra seams disappear in simplification.
     for f in top_art() {
         b = b.cut(f);
     }
@@ -926,14 +933,14 @@ fn board(lod1: bool) -> Built {
     b.build(lod1)
 }
 
-/// Жёсткие мелочи из простых тел: фонарик, помпон, бахрома, фляга, бегунки молний.
+/// Rigid small things from simple solids: lantern, pompom, fringe, flask, zip pulls.
 fn trinkets(lod1: bool) -> Vec<Built> {
     let rigid = |g: Geo, b: Bone| {
         let n = g.m.vertices.len();
         (g.m, vec![W::one(b).pack(); n])
     };
     let mut out = Vec::new();
-    // Фонарик под рюкзаком, как в референсе: латунь и тёплое стекло.
+    // The lantern below the backpack, as in the reference: brass and warm glass.
     let l = joint(Bone::Lantern) - v(0.0, 0.115, 0.0);
     let mut g = Geo::default();
     g.at(Affine3A::from_translation(l));
@@ -965,7 +972,7 @@ fn trinkets(lod1: bool) -> Vec<Built> {
     if lod1 {
         return out;
     }
-    // Бахрома шарфа.
+    // The fringe of the scarf.
     let (mut mesh, mut w) = (MeshData::default(), vec![]);
     for t in TAILS {
         let mut g = Geo::default();
@@ -974,7 +981,7 @@ fn trinkets(lod1: bool) -> Vec<Built> {
         mesh.append(&g.m);
     }
     out.push((mesh, w));
-    // Фляга в боковом кармане и карабин.
+    // The flask in the side pocket and a carabiner.
     let mut g = Geo::default();
     g.at(Affine3A::from_translation(FLASK));
     let steel = Material::new(0.70, 0.62, 0.48, 0.35);
@@ -985,7 +992,7 @@ fn trinkets(lod1: bool) -> Vec<Built> {
     let ring: Vec<Vec3> = (0..=14).map(|i| { let a = i as f32 / 14.0 * TAU; c + v(a.cos() * 0.013, a.sin() * 0.026, 0.0) }).collect();
     g.tube(&ring, &[0.0035], 6, Material::new(0.55, 0.36, 0.12, 0.3));
     out.push(rigid(g, Bone::Pack));
-    // Бегунки: на груди и на карманах.
+    // Zip pulls: on the chest and on the pockets.
     let mut g = Geo::default();
     let hit = |y: f32, z: f32| { let mut x = -0.35; for _ in 0..40 { x += jacket(v(x, y, z)) * 0.8 } v(x - 0.004, y, z) };
     for (y, z) in [(1.325, 0.0), (0.978, 0.0745), (0.978, -0.0745)] {
@@ -998,13 +1005,13 @@ fn trinkets(lod1: bool) -> Vec<Built> {
     out
 }
 
-/// Куртка лыжника сине-зелёная, под цвет ботинок и лыж: героев видно издалека.
+/// The skier's jacket is teal, to match the boots and skis: the riders can be told apart from afar.
 fn dye(m: Material, ski: bool) -> Material {
     let c = m.albedo;
-    // Только оранжевое полотно: кокетка, полоса и молнии остаются как были.
+    // Only the orange fabric: the yoke, the stripe and the zips stay as they were.
     if ski && c.y < 0.32 * c.x && c.x > 0.2 { Material { albedo: v(0.075, 0.235, 0.275) * (c.x / 0.60), ..m } } else { m }
 }
-/// Снаряжение лыжника, поставленное в bind-позу: каждая вещь на своих костях.
+/// The skier's gear placed in the bind pose: each item on its own bones.
 fn gear(l: bool) -> Vec<(Layer, Built)> {
     use crate::ski::{SkiPart::*, ski_flex, ski_gear};
     let turn = Quat::from_rotation_y(-PI * 0.5);
@@ -1019,12 +1026,13 @@ fn gear(l: bool) -> Vec<(Layer, Built)> {
     for (i, (mid, tip, tail)) in SKIS.into_iter().enumerate() {
         let at = Affine3A::from_rotation_translation(turn, joint(mid));
         out.push(one(Layer::Board, [SkiL, SkiR][i], at, &ski_flex(mid as u8, tip as u8, tail as u8)));
-        // Манжета ботинка качается вокруг лодыжки вместе с голенью, скорлупа стоит на лыже.
+        // The boot cuff pivots about the ankle together with the shin, while the shell stands on
+        // the ski.
         let shin = [Bone::ShinF, Bone::ShinB][i];
         out.push(one(Layer::Boots, [BootL, BootR][i], at, &move |p| W::one(mid).mix(W::one(shin), cuff_share(p.y)).pack()));
         let s = [1.0f32, -1.0][i];
         let m = |a: Vec3| a * v(1.0, 1.0, s);
-        // Рукоятка вдоль большого пальца, выемки под пальцы смотрят наружу из ладони.
+        // The grip runs along the thumb, and its finger notches face out of the palm.
         let (y, z) = (m(-POLE_DOWN).normalize(), m(hf.palm));
         let z = (z - y * z.dot(y)).normalize();
         let pole = [Bone::PoleL, Bone::PoleR][i];
@@ -1035,7 +1043,8 @@ fn gear(l: bool) -> Vec<(Layer, Built)> {
     out.push(one(Layer::Head, Helmet, at, &|_| W::one(Bone::Head).pack()));
     out
 }
-/// Доля голени в весе по высоте над лыжей: одна и та же у ботинка и у штанины, поэтому они не расходятся.
+/// The shin's share of the weight by height above the ski: the same for the boot and the trouser leg, so
+/// they do not come apart.
 fn cuff_share(y: f32) -> f32 {
     smoothstep(0.10, 0.215, y)
 }
@@ -1043,7 +1052,8 @@ fn leg_ski_w(p: Vec3) -> W {
     use Bone::*;
     let y = p.y - joint(SkiL).y;
     let (f, s) = if p.z >= 0.0 { (SkiL, ShinF) } else { (SkiR, ShinB) };
-    // Ниже края голенища только ботинок, выше обычная нога без доли стопы.
+    // Below the top of the shaft there is only the boot, above it an ordinary leg without the
+    // foot's share.
     let own = W::one(f).mix(W::one(s), cuff_share(y));
     own.mix(leg_w(p), smoothstep(0.34, 0.44, y))
 }
@@ -1075,7 +1085,7 @@ fn parts(lod1: bool, who: Character) -> Vec<(Layer, Built)> {
                     })
                     .mat(move |r, p, n| {
                         let mut m = worn(dye([JACKET, YOKE, BAND, JACKET_DARK, Material::new(0.09, 0.05, 0.04, 0.4)][r as usize], ski), p, if r == 2 { 0.05 } else { 0.10 });
-                        // Внутренность капюшона темнее: туда не попадает свет.
+                        // The inside of the hood is darker: no light gets there.
                         if p.y > 1.37 && p.x > 0.03 && n.y > 0.2 {
                             m.albedo = m.albedo.lerp(dye(JACKET_DARK, ski).albedo, smoothstep(0.02, -0.015, ellipsoid(p - v(0.085, 1.425, 0.0), v(0.085, 0.045, 0.07))));
                         }
@@ -1098,7 +1108,7 @@ fn parts(lod1: bool, who: Character) -> Vec<(Layer, Built)> {
                         if r == 1 {
                             m.albedo *= 1.18;
                         }
-                        // Наколенник и низ штанин из более плотной ткани.
+                        // The knee pad and the bottoms of the legs are of thicker fabric.
                         m.albedo *= 1.0 + 0.35 * smoothstep(0.010, -0.004, ellipsoid(q - v(-0.075, 0.0, 0.0), v(0.05, 0.085, 0.066))) - 0.25 * smoothstep(0.23, 0.19, p.y);
                         worn(m, p, 0.12)
                     })
@@ -1182,7 +1192,7 @@ fn parts(lod1: bool, who: Character) -> Vec<(Layer, Built)> {
                         let q = p - HD;
                         let mut m = Material::new(0.62, 0.36, 0.25, 0.55);
                         m.sss = 0.25;
-                        // Румянец на носу и щеках, губы чуть темнее.
+                        // A blush on the nose and cheeks, the lips slightly darker.
                         let red = smoothstep(0.045, 0.0, (q - v(-0.118, -0.018, 0.0)).length()) * 0.7 + smoothstep(0.045, 0.01, (flip(q) - v(-0.085, -0.036, 0.048)).length()) * 0.55;
                         m.albedo = m.albedo.lerp(v(0.62, 0.20, 0.14), red.min(0.8));
                         let lip = smoothstep(0.010, 0.004, (q.y + 0.068 - 6.0 * q.z * q.z).abs()) * smoothstep(0.026, 0.016, q.z.abs()) * smoothstep(-0.05, -0.07, q.x);
@@ -1204,7 +1214,7 @@ fn parts(lod1: bool, who: Character) -> Vec<(Layer, Built)> {
                 Piece::sdf(frame, HD + v(-0.16, -0.06, -0.14), HD + v(0.02, 0.06, 0.14), 0.0038, 1500, true, l).mat(|_, p, _| worn(Material::new(0.075, 0.062, 0.058, 0.42), p, 0.05)).skin(head_w).build(l),
                 Piece::sdf(lens, HD + v(-0.16, -0.06, -0.14), HD + v(0.02, 0.06, 0.14), 0.0045, 420, false, l)
                     .mat(|_, p, _| {
-                        // Зеркальный градиент: снизу малиновый, сверху золотой.
+                        // A mirror gradient: raspberry at the bottom, gold at the top.
                         let t = smoothstep(-0.032, 0.036, p.y - HD.y + 0.12 * p.z);
                         let mut m = Material::new(0.0, 0.0, 0.0, 0.10);
                         m.albedo = v(0.34, 0.055, 0.075).lerp(v(0.50, 0.20, 0.045), t);
@@ -1214,7 +1224,7 @@ fn parts(lod1: bool, who: Character) -> Vec<(Layer, Built)> {
                     .build(l),
             ];
             if ski {
-                // Маска, шапка и помпон остаются дома: вместо них шлем.
+                // The goggles, hat and pompom stay at home: a helmet takes their place.
                 out.truncate(2);
                 return out;
             }
@@ -1269,7 +1279,7 @@ fn parts(lod1: bool, who: Character) -> Vec<(Layer, Built)> {
         (Layer::Scarf, Box::new(move || {
 let ring_w = |p: Vec3| W::one(Bone::Chest).mix(W::one(Bone::Neck), smoothstep(1.35, 1.40, p.y).max(smoothstep(0.06, 0.03, p.distance(KNOT)))).mix(W::one(Bone::Head), 0.35 * smoothstep(1.42, 1.47, p.y));
             let knit = |r: u32, p: Vec3| worn([SCARF, SCARF_LIGHT][r as usize], p, 0.14);
-            // Полоса там, где |t| < 0.11; t пробегает [-0.5, 0.5) вдоль шарфа.
+            // A stripe where |t| < 0.11; t runs over [-0.5, 0.5) along the scarf.
             let stripe = |p: Vec3| {
                 let q = p - v(0.018, 0.0, 0.0);
                 if p.distance(KNOT) < 0.045 { 0.4 } else { (q.z.atan2(q.x) * 1.4324 + (p.y - 1.41) * 2.0).rem_euclid(1.0) - 0.5 }
@@ -1280,7 +1290,7 @@ let ring_w = |p: Vec3| W::one(Bone::Chest).mix(W::one(Bone::Neck), smoothstep(1.
             for t in TAILS {
                 let n = t.bones as f32 / 9.0;
                 let (nu, nw) = if l { (8, (16.0 * n) as usize) } else { (24, (46.0 * n) as usize) };
-                // Сечение обходится так, чтобы лицевая сторона смотрела наружу.
+                // The section is wound so that the front faces outwards.
                 let ribbon = Piece::raw(sleeve(nu, nw, move |u, x| t.point(1.0 - u, x)), Normal::Crease(-1.0)).target(if l { 0 } else { (2300.0 * n) as usize });
                 out.push(ribbon.skin(move |p| t.w(p)).mat(move |r, p, _| knit(r, p)).dye(dyed([Dye::Scarf, Dye::ScarfStripe])).band(move |p| t.stripe(p), 0.14).region(move |c| (t.stripe(c).abs() < 0.14) as u32).build(l));
             }
@@ -1349,7 +1359,7 @@ let ring_w = |p: Vec3| W::one(Bone::Chest).mix(W::one(Bone::Neck), smoothstep(1.
         })),
     ];
     let done: Vec<Vec<Built>> = jobs.par_iter().map(|j| j.1()).collect();
-    // Мелочи: фонарик, бахрома шарфа, фляга на рюкзаке, бегунки молний.
+    // Small things: the lantern, the scarf's fringe, the flask on the backpack, zip pulls.
     let small = [Layer::Lantern, Layer::Scarf, Layer::Pack, Layer::Jacket];
     let mut out: Vec<_> = jobs.iter().zip(done).flat_map(|(j, l)| l.into_iter().enumerate().map(|(i, b)| (if j.0 == Layer::Trinket { small[i] } else { j.0 }, b))).collect();
     if ski {
@@ -1357,7 +1367,7 @@ let ring_w = |p: Vec3| W::one(Bone::Chest).mix(W::one(Bone::Neck), smoothstep(1.
     }
     out
 }
-/// Слой одежды: по нему проверяется, что вещи не проходят друг сквозь друга.
+/// A layer of clothing: used to check that items do not pass through each other.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Layer {
     Board,
@@ -1373,22 +1383,24 @@ pub enum Layer {
     Trinket,
     Pole,
 }
-/// Райдер по отдельным замкнутым деталям.
+/// The rider as separate closed parts.
 pub fn rider_parts() -> Vec<(Layer, SkinnedMesh)> {
     split(Character::Snowboarder)
 }
-/// То же для лыжника; лыжи лежат в слое `Board`, шлем в `Head`.
+/// The same for the skier; the skis are in the `Board` layer, the helmet in `Head`.
 pub fn skier_parts() -> Vec<(Layer, SkinnedMesh)> {
     split(Character::Skier)
 }
 fn split(who: Character) -> Vec<(Layer, SkinnedMesh)> {
     parts(false, who).into_iter().map(|(l, (mesh, skin))| (l, SkinnedMesh { mesh, skin })).collect()
 }
-/// Свобода ткани для рендера: r размах дрожи вдоль нормали (255 это 2.5 см), b фаза.
-/// Краска в g остаётся. Размах меньше зазора до соседнего слоя, у жёстких вещей и под лямками ноль.
+/// The freedom of fabric for the renderer: r is the amplitude of the flutter along the normal (255
+/// is 2.5 cm), b the phase. The dye in g stays. The amplitude is less than the gap to the next
+/// layer; for rigid things and under the straps it is zero.
 fn loose(layer: Layer, q: &Vertex, w: &SkinWeights) -> [u8; 4] {
     let (p, n) = (Vec3::from(q.pos), v(q.normal[0] as f32, q.normal[1] as f32, q.normal[2] as f32) / 127.0);
-    // У тонкой ткани лицо и изнанка обязаны ходить вместе: нормали у них встречные, значит и фаза встречная.
+    // The front and back of thin fabric have to move together: their normals are opposite, so the phase is
+    // opposite too.
     let (mm, back) = match layer {
         Layer::Jacket => {
             let f = flip(p);
@@ -1421,19 +1433,19 @@ fn build(lod1: bool, who: Character) -> SkinnedMesh {
     finish_with(&mut out.mesh, &mut out.skin);
     out
 }
-/// Полный райдер с доской и снаряжением.
+/// The full rider with board and gear.
 pub fn rider() -> SkinnedMesh {
     build(false, Character::Snowboarder)
 }
-/// Упрощённый райдер для карт теней и дальних планов.
+/// A simplified rider for shadow maps and distant views.
 pub fn rider_lod1() -> SkinnedMesh {
     build(true, Character::Snowboarder)
 }
-/// Лыжник с двумя лыжами, палками и шлемом на том же скелете.
+/// A skier with two skis, poles and a helmet on the same skeleton.
 pub fn skier() -> SkinnedMesh {
     build(false, Character::Skier)
 }
-/// Упрощённый лыжник для карт теней.
+/// A simplified skier for shadow maps.
 pub fn skier_lod1() -> SkinnedMesh {
     build(true, Character::Skier)
 }
