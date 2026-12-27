@@ -5,7 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [features]
-# Второй движок вывода и на Mac с Apple Silicon: так картинка сверяется с Metal на одной машине.
+# The second output engine on a Mac with Apple Silicon too: this way the picture is compared with Metal on one machine.
 portable = ["dep:wgpu", "dep:naga", "dep:pollster"]
 
 [dependencies]
