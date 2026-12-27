@@ -124,8 +124,10 @@ pub struct Music {
     beat: f32,
     len: f32,
     show: bool,
-    /// Полёт: музыка задерживает дыхание.
+    /// Долгий полёт: музыка уходит вглубь и глохнет, остаётся ветер.
     hold: Glide,
+    /// Открытое тихое место: музыка чуть отступает перед ветром и скольжением.
+    open: Glide,
     riff: (u32, f32),
     /// Аккорд, который звучит сейчас.
     pub now: Chord,
@@ -135,6 +137,11 @@ pub struct Music {
     /// Журнал для офлайн-проверки; в игре он пуст и память не трогает.
     pub log: Vec<Played>,
 }
+
+/// С какой секунды полёта музыка начинает уходить и когда уходит совсем. Прыжки на уровнях длятся до двух секунд.
+const LONG: (f32, f32) = (0.85, 1.25);
+/// Срез фильтра в самой глубине, Гц: остаются бас и гул аккорда.
+const DEEP: f32 = 520.0;
 
 impl Music {
     pub fn new(seed: u32) -> Self {
@@ -178,7 +185,8 @@ impl Music {
             beat: 0.8,
             len: 3.2,
             show: false,
-            hold: Glide::new(0.0, 0.20, 0.05),
+            hold: Glide::new(0.0, 0.26, 0.34),
+            open: Glide::new(0.0, 2.6, 2.0),
             riff: (0, 9.0),
             now,
             tonic: false,
@@ -340,6 +348,18 @@ impl Music {
         }
     }
 
+    /// Насколько вокруг пусто и тихо, 0..1: на вершине целиком, на открытых склонах ниже наполовину.
+    /// В лесу, у деревни, на лесопилке, в погоне и на финише музыка играет полно.
+    fn quiet(&self, c: &Controls) -> f32 {
+        let place = match self.theme {
+            RIDGE => 1.0,
+            GLADE | DUSK => 0.5,
+            _ => 0.0,
+        };
+        let alone = (1.0 - step(0.05, 0.40, c.forest)) * (1.0 - step(0.0, 0.5, c.village));
+        if self.scene == Scene::Calm { place * alone } else { 0.0 }
+    }
+
     pub fn run(&mut self, c: &Controls, paused: bool, out: [&mut Buf; 2]) {
         self.tod = c.tod;
         self.speed += (c.speed - self.speed) * pole(1.5, DT);
@@ -388,6 +408,15 @@ impl Music {
             sl[i] += b * 0.18;
             sr[i] += a * 0.18;
         }
+        // Короткий прыжок музыку не трогает, долгий уносит её вглубь: сама она стихает раньше своего зала.
+        let air = c.flight > LONG.0 && c.height > 0.5 && !c.grind;
+        let hold = self.hold.to(if air { step(LONG.0, LONG.1, c.flight) } else { 0.0 });
+        for i in 0..BLOCK {
+            let near = 1.0 - 0.55 * hold.at(i);
+            l[i] *= near;
+            r[i] *= near;
+        }
+        let hold = hold.end();
         self.hall.set(2.7, 2300.0);
         self.hall.run([&sl, &sr], [&mut l, &mut r], Ramp::line(0.62, 0.62));
 
@@ -399,13 +428,10 @@ impl Music {
         self.wow_at = at;
 
         let chase = matches!(self.scene, Scene::Hunt | Scene::Slide);
-        // Полёт: барабаны уходят под фильтр и зависают, касание снега возвращает их за сотую долю такта.
-        let air = c.flight > 0.24 && c.height > 0.5 && !c.grind;
-        let hold = self.hold.to(if air { step(0.24, 0.6, c.flight) } else { 0.0 }).end();
         // Погоня открывает фильтр вместе с угрозой. Пауза и падение в снег накрывают музыку, как подушкой.
         let open = if chase { 1500.0 * 6.0f32.powf(self.heat) } else { 9500.0 };
         let cut = self.muffle.to(if paused { 1100.0 } else if c.tumble > 0.5 { 900.0 } else { open }).end();
-        let cut = cut * (1100.0 / cut.max(1100.0)).powf(hold);
+        let cut = cut * (DEEP / cut.max(DEEP)).powf(hold);
         for f in &mut self.lp {
             f.set(cut, 0.6);
         }
@@ -413,10 +439,11 @@ impl Music {
         for f in &mut self.drum_lp {
             f.set(dull, 0.62);
         }
-        let skins = self.skins.to(1.0 - 0.45 * hold);
+        let skins = self.skins.to(1.0 - 0.6 * hold);
         // У костра, когда ехать уже некуда, музыка отступает и даёт послушать вечер.
         let hearth = 1.0 - 0.16 * step(0.60, 0.70, self.tod) * (1.0 - step(0.3, 4.0, self.speed));
-        let level = self.level.to(if paused { 0.50 } else { hearth * self.trim() * (1.0 - 0.12 * hold) });
+        let open = self.open.to(self.quiet(c)).end();
+        let level = self.level.to((1.0 - 0.30 * open) * if paused { 0.50 } else { hearth * self.trim() * (1.0 - 0.25 * hold) });
         let [ol, or] = out;
         for i in 0..BLOCK {
             let w = self.rng.white();

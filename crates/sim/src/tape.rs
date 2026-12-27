@@ -46,7 +46,7 @@ core3d::moment! {
         finishing: bool,
         finish_left: bool,
         rested: bool,
-    } but { solid, sight, live, rails, mode, spare, conditions, }
+    } but { solid, sight, live, rails, mode, spare, conditions, framing, }
 }
 
 impl Sim {

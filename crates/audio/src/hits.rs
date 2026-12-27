@@ -6,14 +6,32 @@ use crate::music::score::Chord;
 
 pub struct Hits {
     kit: Kit,
-    /// Огоньки подряд звучат всё выше.
+    /// Цепочка огоньков поёт фразу: сколько нот уже спето и сколько секунд прошло с последнего огонька.
     streak: (u32, f32),
+    /// Последняя нота фразы и секунды до неё (меньше нуля, если уже прозвучала).
+    sung: (u8, f32),
     since: f32,
+}
+
+/// Огоньки ближе этого, с, поют одну фразу.
+const CHAIN: f32 = 3.5;
+/// Фраза огоньков: мотив игры («ля-до-СОЛЬ, фа-ми-до») и ответ, который приходит домой. Ноты подстраиваются под аккорд.
+const PHRASE: [u8; 16] = [69, 72, 79, 77, 76, 72, 74, 79, 81, 79, 77, 74, 76, 72, 67, 69];
+
+/// Нота `k` фразы над аккордом `ch`: ближайшая к задуманной, которая идёт в ту же сторону от `prev`. Опорные ноты
+/// берутся из аккорда, проходящие из его лада; две одинаковые подряд невозможны.
+fn sing(k: usize, prev: u8, ch: Chord) -> u8 {
+    let want = PHRASE[k % PHRASE.len()] as i32;
+    let up = k == 0 || want > PHRASE[(k - 1) % PHRASE.len()] as i32;
+    let chord = ch.v.iter().fold(1u16 << (ch.bass % 12), |m, n| m | 1 << (n % 12));
+    let mask = if k % 2 == 0 { chord } else { ch.scale };
+    let fits = |n: i32| mask >> (n % 12) & 1 == 1 && (k == 0 || if up { n > prev as i32 } else { n < prev as i32 });
+    (0..14).flat_map(|d| [want + d, want - d]).find(|n| (60..=86).contains(n) && fits(*n)).unwrap_or(want) as u8
 }
 
 impl Hits {
     pub fn new() -> Self {
-        Self { kit: Kit::new(81, 8, 20, 16), streak: (0, 9.0), since: 9.0 }
+        Self { kit: Kit::new(81, 8, 20, 16), streak: (0, 9.0), sung: (0, -9.0), since: 9.0 }
     }
     /// Деревянная пластинка маримбы: меню говорит в той же тональности, что и музыка.
     fn bar(&mut self, wait: f32, midi: f32, amp: f32, t60: f32) {
@@ -118,18 +136,22 @@ impl Hits {
     }
 
     /// Награды и вехи: несколько нот текущего аккорда. Идут через шину эффектов, поэтому слышны и без музыки.
-    /// `wait` до ближайшей доли такта.
-    pub fn chime(&mut self, cue: Cue, ch: Chord, wait: f32) {
+    /// `wait` и `sixteenth`: секунды до ближайшей восьмой и шестнадцатой.
+    pub fn chime(&mut self, cue: Cue, ch: Chord, wait: f32, sixteenth: f32) {
         let up = |k: usize| ch.v[k % 4] as f32 + 12.0 * (k / 4) as f32;
         match cue {
             Cue::Light => {
                 if self.streak.1 < 0.09 {
                     return;
                 }
-                self.streak = (if self.streak.1 < 3.5 { (self.streak.0 + 1).min(7) } else { 0 }, 0.0);
-                let n = up(self.streak.0 as usize) + 12.0;
-                self.glass(0.0, n, 0.075, 0.9, 0.0);
-                self.glass(0.07, n + 12.0, 0.022, 0.6, 0.2);
+                let next = if self.streak.1 < CHAIN { self.streak.0 + 1 } else { 0 };
+                let n = sing(next as usize, if next == 0 { 0 } else { self.sung.0 }, ch);
+                // Огонёк отвечает сразу; ближняя шестнадцатая притягивает его, и фраза ложится в бит.
+                let t = if sixteenth < 0.10 { sixteenth } else { 0.0 };
+                let t = t.max(self.sung.1 + 0.11);
+                (self.streak, self.sung) = ((next, 0.0), (n, t));
+                self.glass(t, n as f32, 0.075, 0.9, 0.0);
+                self.glass(t + 0.07, n as f32 + 12.0, 0.022, 0.6, 0.2);
             }
             _ if self.since < 0.09 => {}
             Cue::Checkpoint => {
@@ -168,7 +190,32 @@ impl Hits {
             self.kit.puff(P { wait: 0.0, hz, slide: 0.6, q: 0.6, amp: 0.30 * s, rise: 0.02, fall: 0.35, grit: 0.45, pan: at });
         }
         self.streak.1 += DT;
+        self.sung.1 -= DT;
         self.since += DT;
         self.kit.run(out, send, ui);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::music::score::THEMES;
+
+    /// Над любой сменой аккордов цепочка поёт в ладу, без повторов подряд и без резкого верха.
+    #[test]
+    fn lights_sing_a_phrase() {
+        for section in THEMES.iter().flat_map(|t| &t.sections) {
+            for first in 0..section.chords.len() {
+                for pace in 1..6 {
+                    let mut prev = 0;
+                    for k in 0..40 {
+                        let ch = section.chords[(first + k / pace) % section.chords.len()];
+                        let n = sing(k, prev, ch);
+                        assert!(n != prev && (60..=86).contains(&n) && ch.scale >> (n % 12) & 1 == 1, "{k}: {prev} -> {n}, {ch:?}");
+                        prev = n;
+                    }
+                }
+            }
+        }
     }
 }

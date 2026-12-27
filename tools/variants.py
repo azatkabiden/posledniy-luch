@@ -31,7 +31,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         shot = os.path.join(tmp, "a.png")
         runs = [["--bench", "2", "--level", l, "--quality", q] for l in ("summit", "glacier", "bear-forest", "avalanche", "sawmill", "village", "free") for q in ("quiet", "balanced", "beautiful")]
-        runs += [["--shot", shot, "--ui", u] for u in ("title", "hero", "levels", "ride", "pause", "settings", "controls", "photo", "finish")]
+        runs += [["--shot", shot, "--ui", u] for u in ("title", "hero", "levels", "ride", "pause", "settings", "camera", "controls", "photo", "finish")]
         for q in ("quiet", "balanced", "beautiful"):
             runs += [["--shot", shot, "--level", l, "--at", at, "--rider", r, "--quality", q] for l, at in (("glacier", "0.55"), ("bear-forest", "35s"), ("avalanche", "60s"), ("sawmill", "0.5"), ("village", "0.9")) for r in ("board", "ski")]
         def run(job):

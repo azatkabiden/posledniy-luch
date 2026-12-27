@@ -173,6 +173,7 @@ fn screen(s: &str) -> Result<ui::Screen, String> {
         "ride" => Ride,
         "pause" => Pause,
         "settings" => Settings,
+        "camera" => Camera,
         "controls" => Controls,
         "photo" => Photo,
         "finish" => Finish,

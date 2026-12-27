@@ -159,10 +159,10 @@ impl Layout {
         let lamps = self.lamps;
 
         // Высоты в единицах: заголовок, зазор под ним, строка.
-        let wide = matches!(screen, Screen::Settings);
+        let wide = matches!(screen, Screen::Settings | Screen::Camera);
         let (cap, gap, mut step) = match screen {
             Screen::Title | Screen::Loading => (66.0, 104.0, 44.0),
-            Screen::Settings => (34.0, 54.0, 42.0),
+            Screen::Settings | Screen::Camera => (34.0, 54.0, 42.0),
             Screen::Hero => (34.0, 104.0, 46.0),
             Screen::Modes => (34.0, 104.0, 54.0),
             Screen::Levels => (34.0, 66.0, HILL_STEP),
@@ -345,6 +345,7 @@ pub fn heading(m: &Menu, s: Screen) -> &'static str {
         Screen::Title | Screen::Loading => GAME,
         Screen::Pause => t("Передышка", "Taking a breather"),
         Screen::Settings => t("Настройки", "Settings"),
+        Screen::Camera => t("Камера", "Camera"),
         Screen::Controls => t("Управление", "Controls"),
         Screen::Finish => m.playing.info().finish,
         Screen::Ride | Screen::Photo | Screen::Rest => same(""),
@@ -391,7 +392,7 @@ mod tests {
     use quest::journal::ENTRIES;
     const SIZES: [(f32, f32, f32); 6] = [(1280.0, 800.0, 1.0), (3024.0, 1964.0, 2.0), (1920.0, 1080.0, 1.0), (640.0, 480.0, 1.0), (700.0, 1200.0, 1.0), (5120.0, 1440.0, 1.0)];
 
-    const ALL: [Screen; 9] = [Screen::Title, Screen::Hero, Screen::Levels, Screen::Modes, Screen::Journal, Screen::Pause, Screen::Settings, Screen::Controls, Screen::Finish];
+    const ALL: [Screen; 10] = [Screen::Title, Screen::Hero, Screen::Levels, Screen::Modes, Screen::Journal, Screen::Pause, Screen::Settings, Screen::Camera, Screen::Controls, Screen::Finish];
     fn width(t: &str, st: Style) -> f32 {
         t.chars().count() as f32 * st.px * 0.53
     }
