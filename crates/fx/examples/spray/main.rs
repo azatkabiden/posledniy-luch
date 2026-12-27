@@ -1,5 +1,5 @@
-//! Полигон эффектов: снежный склон, капсула-райдер и сценарии катания.
-//! `./x run --profile fast -p fx --example spray -- [сценарий ...] [--strip] [--bench]`
+//! A test range for the effects: a snowy slope, a capsule rider and riding scripts. `./x run --profile fast
+//! -p fx --example spray -- [script ...] [--strip] [--bench]`
 mod events;
 mod ride;
 mod scene;
@@ -24,10 +24,10 @@ fn main() {
     let mut stage = Stage::new(&gpu, &world, SIZE);
     let t1 = std::time::Instant::now();
     let mut fx = Fx::new(&gpu, &world);
-    println!("Fx::new {:.0} мс", t1.elapsed().as_secs_f64() * 1e3);
+    println!("Fx::new {:.0} ms", t1.elapsed().as_secs_f64() * 1e3);
     fx.quality = quality;
     fx.level(&events::level(&world));
-    // В игре рельеф отдаёт рендер.
+    // In the game the renderer provides the terrain.
     let hz = &world.sun_horizon;
     let half: Vec<u8> = hz.data.iter().flat_map(|v| core3d::mesh::f16(*v).to_le_bytes()).collect();
     let horizon = gpu.texture_from(MTLPixelFormat::R16Float, hz.w, hz.h, 2, &half, false);
@@ -43,7 +43,7 @@ fn main() {
             cb.commit();
             cb.waitUntilCompleted();
             let px = gpu.read_rgba8(&out);
-            // Слева цвет света, справа плотность.
+            // Colour of the light on the left, density on the right.
             let n = out.width();
             let mut img = vec![255u8; n * 2 * n * 4];
             for y in 0..n {
@@ -89,7 +89,8 @@ fn main() {
             let shot = shots.iter().position(|q| (q - t).abs() < dt * 0.5);
             let in_strip = strip && shots.first().is_some_and(|q| t >= *q && t < q + 8.0 / 30.0 && ((t - q) * 30.0).fract() < dt * 30.0 - 1e-3);
             if flag("--bench") {
-                // Видеокарту делят другие программы: один и тот же кадр рисуем несколько раз и берём лучший.
+                // Other programs share the graphics card: we draw the same frame several times and take the
+                // best.
                 let (mut without, mut with) = (f64::MAX, f64::MAX);
                 for _ in 0..6 {
                     without = without.min(stage.render(&gpu, &s, &fb, &mut fx.over(&world), false));
@@ -117,7 +118,7 @@ fn main() {
             };
             let mut draw: Vec<f64> = g_with.iter().zip(&g_without).map(|(a, b)| a - b).collect();
             let (c, d, p) = (stat(&mut g_compute), stat(&mut draw), stat(&mut cpu));
-            println!("{name:8} compute {:.3}/{:.3}  draw {:.3}/{:.3}  сумма {:.3}/{:.3} мс | CPU {:.3}/{:.3} мс  {:?}", c.0, c.1, d.0, d.1, c.0 + d.0, c.1 + d.1, p.0, p.1, fx.stats());
+            println!("{name:8} compute {:.3}/{:.3}  draw {:.3}/{:.3}  sum {:.3}/{:.3} ms | CPU {:.3}/{:.3} ms  {:?}", c.0, c.1, d.0, d.1, c.0 + d.0, c.1 + d.1, p.0, p.1, fx.stats());
         }
     }
 }

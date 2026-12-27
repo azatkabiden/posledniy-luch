@@ -1,4 +1,4 @@
-//! След доски: мазки канта в две тороидальные карты.
+//! The track of the board: strokes of the edge into two toroidal maps.
 use bytemuck::{Pod, Zeroable};
 use core3d::{
     atmosphere::smooth,
@@ -9,14 +9,14 @@ use core3d::{
 use glam::{IVec2, Vec2, Vec3, Vec4, Vec4Swizzles};
 use gpu::{Gpu, TRAIL_EXTENT, TRAIL_SIZE, Texture, mtl::*};
 
-/// Прямоугольник в мировых клетках карты.
+/// A rectangle in the world cells of the map.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {
     pub org: IVec2,
     pub size: IVec2,
 }
 
-/// Окно тороидальной карты, едущее за райдером.
+/// A window of a toroidal map that moves with the rider.
 pub struct Window {
     pub n: i32,
     pub texel: f32,
@@ -29,7 +29,7 @@ impl Window {
     pub fn invalidate(&mut self) {
         self.center = None;
     }
-    /// Подвинуть окно к точке и вернуть клетки, которые вошли в него и хранят чужой старый след.
+    /// Moves the window to a point and returns the cells that have come into it and hold someone's old trail.
     pub fn advance(&mut self, p: Vec2) -> [Option<Rect>; 2] {
         let c = (p / self.texel).floor().as_ivec2();
         let (n, half) = (self.n, self.n / 2);
@@ -53,7 +53,7 @@ impl Window {
     }
 }
 
-/// Раскладка = `Stroke` в trail.metal.
+/// The layout = `Stroke` in trail.metal.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Debug)]
 pub struct Stroke {
@@ -86,7 +86,7 @@ fn mix(a: f32, b: f32, k: f32) -> f32 {
     a + (b - a) * k
 }
 
-/// Насколько снег похож на глубокую целину: 0 вельвет .. 1 пухляк.
+/// How much the snow is like deep untouched snow: 0 corduroy .. 1 powder.
 pub fn softness(powder: f32, groomed: f32) -> f32 {
     smooth((powder - 0.04) / 0.30) * (1.0 - groomed)
 }
@@ -94,7 +94,7 @@ pub fn softness(powder: f32, groomed: f32) -> f32 {
 const DRAGGED: [(Bone, f32); 6] = [(Bone::Pelvis, 0.17), (Bone::Head, 0.13), (Bone::HandF, 0.05), (Bone::HandB, 0.05), (Bone::BoardNose, 0.07), (Bone::BoardTail, 0.07)];
 pub const MAX_STROKES: usize = 32;
 
-/// Мазки одного кадра. Лишние отбрасываются.
+/// The strokes of one frame. Extra ones are dropped.
 pub struct Strokes {
     list: [Stroke; MAX_STROKES],
     n: usize,
@@ -117,14 +117,15 @@ impl Strokes {
     }
 }
 
-/// Помнит прошлый кадр и превращает контакт в мазки.
+/// Remembers the previous frame and turns the contact into strokes.
 #[derive(Default)]
 pub struct Pen {
     foot: [Option<(Vec4, Vec4)>; 2],
     body: [Option<Vec2>; DRAGGED.len()],
 }
 impl Pen {
-    /// Дальше этого доска за кадр не уезжает: значит, райдера переставили и соединять точки нельзя.
+    /// The board does not go farther than this in a frame: so the rider was moved, and the points must not be
+    /// joined.
     const JUMP: f32 = 7.0;
 
     pub fn strokes(&mut self, s: &FrameState, second: Option<&BoardContact>, height: &Grid<f32>, out: &mut Strokes) {
@@ -134,7 +135,8 @@ impl Pen {
                 self.edge(s, &s.contact, 0, (board.w_axis.truncate(), board.z_axis.truncate().normalize_or(Vec3::Z)), 1.0, out);
                 self.foot[1] = None;
             }
-            // Лыжи: середина подошвы берётся из самого контакта, полоса втрое уже.
+            // Skis: the middle of the base is taken from the contact itself, and the strip is three times
+            // narrower.
             Some(right) => {
                 for (i, c) in [&s.contact, right].into_iter().enumerate() {
                     self.edge(s, c, i, ((c.tail + c.nose) * 0.5, (c.nose - c.tail).normalize_or(Vec3::Z)), 0.36, out);
@@ -143,7 +145,7 @@ impl Pen {
         }
         self.drag(s, height, out);
     }
-    /// Колея одной доски или лыжи; `slim` её ширина относительно доски.
+    /// The track of one board or ski; `slim` is its width relative to the board.
     fn edge(&mut self, s: &FrameState, c: &BoardContact, i: usize, (mid, fwd): (Vec3, Vec3), slim: f32, out: &mut Strokes) {
         let pw = softness(c.powder, c.groomed);
         if c.grounded && !s.tumbling {
@@ -151,7 +153,7 @@ impl Pen {
             let skid = smooth((c.skid.abs() - 0.5) / 3.5);
             let heel = Vec3::Y.cross(c.nose - c.tail).normalize_or_zero();
             let outward = heel * (c.edge * 12.0 + -c.skid * 0.3 * (1.0 - tilt)).clamp(-1.0, 1.0);
-            // Плоская доска оставляет ленту на всю ширину, закантованная врезается одним краем.
+            // A flat board leaves a ribbon of its full width, an edged one cuts in with one side.
             let hw = mix(0.135, mix(0.095, 0.085, pw), tilt) * slim;
             let k = tilt;
             let foot = |edge: Vec3, side: f32| (mid + fwd * side).lerp(edge + outward * hw * 0.7, k);
@@ -191,7 +193,7 @@ impl Pen {
             self.foot[i] = None;
         }
     }
-    /// Борозды от тела, которое кувыркается по снегу.
+    /// Furrows from a body tumbling over the snow.
     fn drag(&mut self, s: &FrameState, height: &Grid<f32>, out: &mut Strokes) {
         let pw = softness(s.contact.powder, s.contact.groomed);
         for (i, (bone, r)) in DRAGGED.iter().enumerate() {
@@ -215,7 +217,7 @@ impl Pen {
     }
 }
 
-/// Раскладка = `TrailWindow` в trail.metal.
+/// The layout = `TrailWindow` in trail.metal.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct WindowU {
@@ -273,7 +275,8 @@ impl Trail {
                 let b = (hi / w.texel).ceil().as_ivec2().min(all.org + all.size);
                 if (b - a).min_element() > 0 {
                     crate::bytes(e, 3, k);
-                    // Мазок читает то, что уже лежит под ним. Metal умеет это сам, остальным нужен снимок участка.
+                    // A stroke reads what already lies under it. Metal can do that by itself, the others need
+                    // a snapshot of the area.
                     #[cfg(not(metal))]
                     e.snapshot(map, a.into(), (b - a).into(), w.n);
                     Self::fill(e, w, &Rect { org: a, size: b - a });
@@ -281,7 +284,7 @@ impl Trail {
             }
         }
     }
-    /// Стереть след в круге: перемотка снимает с него то, чего ещё не было.
+    /// Erases the trail in a circle: the rewind takes off it what had not happened yet.
     pub fn wipe(&mut self, p: &Pipes, e: &gpu::ComputeEncoder, at: Vec3, r: f32) {
         for (map, w) in self.maps.iter().zip(&self.windows) {
             let all = w.rect();
@@ -306,7 +309,7 @@ mod tests {
 
     #[test]
     fn torus_never_shows_stale_cells() {
-        // Модель: в каждой ячейке тора записано, какую мировую клетку она хранит.
+        // The model: every cell of the torus records which world cell it holds.
         let n = 32;
         let mut w = Window { n, texel: 0.5, center: None };
         let mut store = vec![IVec2::MAX; (n * n) as usize];
@@ -326,13 +329,13 @@ mod tests {
             for j in 0..n {
                 for i in 0..n {
                     let c = v.org + IVec2::new(i, j);
-                    assert_eq!(store[at(c)], c, "клетка {c} хранит чужой след");
+                    assert_eq!(store[at(c)], c, "cell {c} holds someone else's trail");
                 }
             }
         }
     }
 
-    /// Прямой проезд со скоростью `v` и углом доски `yaw`; возвращает ближнюю карту.
+    /// A straight pass at the speed `v` with the board at the angle `yaw`; returns the near map.
     fn ride(v: f32, yaw: f32, dt: f32, distance: f32) -> (Vec<u8>, f32) {
         use core3d::{frame::*, rig::RiderPose};
         use glam::{Mat4, Quat};
@@ -392,16 +395,17 @@ mod tests {
             let (map, z) = ride(v, yaw, dt, 60.0);
             let mut min = 255;
             for k in 0..400 {
-                // Дно колеи ищем поперёк: край неровный, но сама она рваться не должна.
+                // The bottom of the track is looked for across it: its edge is uneven, but the track itself
+                // must not break.
                 let at = z - 0.5 - k as f32 * 0.04;
                 let deepest = (-12..=12).map(|i| texel(&map, -700.3 + i as f32 * 0.04, at)[0]).max().unwrap();
                 min = min.min(deepest);
             }
-            assert!(min > 40, "разрыв при v = {v}, dt = {dt}: глубина {min}");
-            // Впереди райдера снег нетронут: тор прокрутился и строки очищены.
+            assert!(min > 40, "a gap at v = {v}, dt = {dt}: depth {min}");
+            // The snow ahead of the rider is untouched: the torus has scrolled and its rows are cleared.
             for k in 0..400 {
                 let at = z + 2.0 + k as f32 * 0.04;
-                assert_eq!(texel(&map, -700.3, at)[3], 0, "старый след впереди");
+                assert_eq!(texel(&map, -700.3, at)[3], 0, "an old trail ahead");
             }
         }
     }

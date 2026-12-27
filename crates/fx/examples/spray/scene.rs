@@ -1,4 +1,4 @@
-//! Упрощённая сцена с теми же вложениями, что у настоящего рендера.
+//! A simplified scene with the same attachments as the real renderer.
 use core3d::{
     frame::FrameState,
     glam::{UVec2, Vec2, Vec3, Vec4},
@@ -70,7 +70,7 @@ struct Geo2 { float4 color [[color(0)]]; float4 motion [[color(1)]]; float ld [[
 struct T { float4 pos [[position]]; float3 w; };
 struct Cap { float4 a, b, c; };
 constexpr sampler wrap(filter::linear, address::repeat);
-inline float hgt(texture2d<float> h, float2 p, float4 o) { // B-сплайн
+inline float hgt(texture2d<float> h, float2 p, float4 o) { // B-spline
     float2 q = (p - o.xy) / o.z; int2 i = int2(floor(q)); float2 t = q - floor(q), s = 1. - t;
     float2 w[4] = { s * s * s / 6., (3. * t * t * t - 6. * t * t + 4.) / 6., (3. * s * s * s - 6. * s * s + 4.) / 6., t * t * t / 6. }; float r = 0.;
     int2 hi = int2(h.get_width(), h.get_height()) - 1;
@@ -129,7 +129,7 @@ pub struct Stage {
     pub height: Texture,
     org: Vec4,
     trees: Vec<[Vec4; 3]>,
-    /// Капсулы событий этого кадра.
+    /// The capsules of this frame's events.
     pub extra: Vec<[Vec4; 3]>,
     psos: [RenderPso; 3],
     post: RenderPso,
@@ -228,7 +228,7 @@ impl Stage {
         (v, n)
     }
 
-    /// Возвращает время GPU в мс.
+    /// Returns the GPU time in ms.
     pub fn render(&self, gpu: &Gpu, s: &FrameState, fb: &Buffer, fx: &mut dyn SceneEffects, with_fx: bool) -> f64 {
         let (caps, n) = self.capsules(s);
         let caps_buf = gpu.buffer(&caps);
@@ -276,7 +276,7 @@ impl Stage {
         finish_ms(&cb)
     }
 
-    /// Блум, экспозиция, тонмаппинг.
+    /// Bloom, exposure, tone mapping.
     pub fn finish(&self, gpu: &Gpu, fb: &Buffer) -> Vec<u8> {
         let cb = gpu.queue.commandBuffer().unwrap();
         let b = cb.blitCommandEncoder().unwrap();
@@ -300,7 +300,7 @@ impl Stage {
     }
 }
 
-/// Отправить, дождаться и вернуть время видеокарты в миллисекундах.
+/// Commit, wait and return the graphics card time in milliseconds.
 pub fn finish_ms(cb: &gpu::CommandBuffer) -> f64 {
     let (tx, rx) = std::sync::mpsc::channel();
     gpu::on_done(cb, move |ms| {

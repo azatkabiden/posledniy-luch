@@ -1,5 +1,6 @@
-//! События уровней: лавина, сосны, медведь, перила, брёвна, маяки, залпы, скорость.
-//! Здесь только решения процессора: что, откуда и сколько. Частицы и клубы живут на GPU (events.metal, particles.metal).
+//! Level events: avalanche, pines, bear, rails, logs, beacons, salvos, speed. Here are only the decisions of
+//! the processor: what, from where and how much. The particles and puffs live on the GPU (events.metal,
+//! particles.metal).
 use crate::{
     spray::{BARK, BREATH, Bursts, CHIP, EVENT, Emitter, ICE, NEEDLE, SPARK, TREE, line, mix},
     trail::{Stroke, Strokes, pair},
@@ -16,18 +17,18 @@ use core3d::{
 };
 use glam::{Quat, Vec2, Vec3, Vec4};
 
-/// Скольжение по перилам в этом кадре.
+/// The slide along a rail in this frame.
 #[derive(Clone, Copy, Debug)]
 pub struct Grind {
     pub kind: RailKind,
-    /// Точка касания под доской.
+    /// The point of contact under the board.
     pub pos: Vec3,
-    /// Направление скольжения, единичное.
+    /// The direction of the slide, unit length.
     pub tangent: Vec3,
     pub speed: f32,
 }
 
-/// Раскладка = `AvU` в events.metal.
+/// The layout = `AvU` in events.metal.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Default)]
 pub struct AvalancheU {
@@ -41,7 +42,7 @@ pub struct AvalancheU {
     pub slab: Vec4,
     pub rock: Vec4,
 }
-/// Раскладка = `Shell` в events.metal.
+/// The layout = `Shell` in events.metal.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Default)]
 pub struct Shell {
@@ -51,7 +52,7 @@ pub struct Shell {
     pub b: Vec4,
     pub k: Vec4,
 }
-/// Раскладка = `RushU` в events.metal.
+/// The layout = `RushU` in events.metal.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Default)]
 pub struct RushU {
@@ -62,29 +63,30 @@ pub struct RushU {
 pub const MAX_SHELLS: usize = 12;
 pub const PUFFS: u32 = 600;
 pub const CLODS: u32 = 340;
-/// Сколько метров проходит фронт, пока клуб живёт.
+/// How many metres the front covers while a puff lives.
 const PUFF_LIFE: f32 = 47.0;
-/// Оседание облака после конца лавины, с.
+/// How long the cloud settles after the avalanche ends, s.
 const SETTLE: f32 = 4.5;
 const SHOT_EVERY: f32 = 0.46;
 const FAR: f32 = 110.0;
-/// Трещина шире будущего вала: пласт лопается по всему борту.
+/// The crack is wider than the coming front: the slab breaks along the whole wall.
 const SLAB_WIDE: f32 = 1.7;
 
-/// Облако лавины: помнит последнее положение, чтобы осесть, а не исчезнуть.
+/// The cloud of the avalanche: it remembers the last position so as to settle, not vanish.
 struct Cloud {
     last: Avalanche,
     travel: f32,
     time: f32,
-    /// 1 идёт, к 0 оседает.
+    /// 1 moving, settling towards 0.
     alive: f32,
     veil: f32,
     covered: f32,
-    /// Пройдено с появления: хвост облака не длиннее. Сход за спиной сразу в полный рост.
+    /// Covered since it appeared: the tail of the cloud is no longer than that. A slide behind the back is at
+    /// full height at once.
     ran: f32,
-    /// Где лопнул пласт, куда он пошёл, полуширина трещины.
+    /// Where the slab cracked, where it went, half width of the crack.
     crack: Option<(Vec3, Vec3, f32)>,
-    /// Насколько вал сейчас обгоняет краями, 0..1.
+    /// How far the edges of the front are ahead now, 0..1.
     arms: f32,
 }
 
@@ -95,21 +97,21 @@ pub struct Events {
     moving: Vec<MovingProp>,
     picked: Option<Vec3>,
     fireworks: Option<(Vec3, f32)>,
-    /// Описание пришло в этом кадре: разовые события ещё не отыграны.
+    /// The description came in this frame: one-off events have not been played yet.
     fresh: bool,
     pub grind: Option<Grind>,
     grinding: bool,
     guns: Vec<(Vec3, Vec3)>,
     pub beacons: Vec<Vec4>,
-    /// Маяки, до которых райдер уже доехал, и сколько секунд назад вспыхнул последний.
+    /// The beacons the rider has already reached and how many seconds ago the last one flared up.
     lit: u32,
     flare: (usize, f32),
     cloud: Option<Cloud>,
     roar: f32,
     breath: f32,
-    /// Вспышки подобранных огоньков: место и возраст.
+    /// Flashes of the lights picked up: place and age.
     pub glows: [Option<(Vec3, f32)>; 4],
-    /// Место залпов, время, до какого момента ещё пускают ракеты.
+    /// The place of the salvos, the time, and until when rockets are still launched.
     show: Option<(Vec3, f32, f32)>,
     pub shells: Vec<Shell>,
     eye: Option<Vec3>,
@@ -118,15 +120,17 @@ pub struct Events {
     pub rush: RushU,
     frame: u32,
     rng: Rng,
-    /// Начало и шаг карты скал.
+    /// Origin and step of the rock map.
     rock: (Vec2, f32),
 }
 
-/// Линия отрыва: `x` поперёк склона, прогиб дугой концами вниз. Та же дуга в `over_fs`.
+/// The fracture line: `x` across the slope, bent into an arc with its ends downhill. The same arc is in
+/// `over_fs`.
 fn arc(x: f32, half: f32) -> f32 {
     x * x / (half * 2.6)
 }
-/// Ближайшее место выше `front`, где отрыв ложится на снег, а не на скалу; за гребень не уходим.
+/// The nearest place above `front` where the fracture lies on snow and not on rock; it does not go over the
+/// crest.
 fn crown(rock: &Grid<Surface>, height: &Grid<f32>, front: Vec3, dir: Vec3, half: f32) -> Vec3 {
     let side = Vec3::new(dir.z, 0.0, -dir.x);
     let bare = |p: Vec3| {
@@ -151,15 +155,15 @@ fn crown(rock: &Grid<Surface>, height: &Grid<f32>, front: Vec3, dir: Vec3, half:
     }
     best.1
 }
-/// Сколько длится вспышка маяка, с.
+/// How long the flare of a beacon lasts, s.
 const FLARE: f32 = 1.6;
-/// Дальнему событию хватает малой доли частиц: они там мельче пикселя.
+/// A distant event gets by with a small share of the particles: there they are smaller than a pixel.
 fn lod(p: Vec3, eye: Vec3) -> f32 {
     let d = p.distance(eye);
     if d > FAR { 0.0 } else { (26.0 / d.max(1.0)).min(1.0) }
 }
 
-/// Разлёт: общий набросок излучателя. `size` радиусы, `life` секунды.
+/// A scatter: a shared sketch of an emitter. `size` are radii, `life` seconds.
 struct Puff {
     out: Vec3,
     throw: f32,
@@ -221,7 +225,8 @@ impl Events {
             rng: Rng(0xe7e7),
         }
     }
-    /// Ход камеры, струи и вспышки прошлого участка: соседнему миру они такие же свои.
+    /// The camera's motion, streaks and flashes of the previous section: they belong to the neighbouring
+    /// world just as well.
     pub fn carry_on(&mut self, from: &Events) {
         (self.eye, self.fly, self.path, self.rush, self.frame, self.breath) = (from.eye, from.fly, from.path, from.rush, from.frame, from.breath);
         (self.glows, self.grind, self.grinding) = (from.glows, from.grind, from.grinding);
@@ -229,7 +234,7 @@ impl Events {
     }
     pub fn level(&mut self, l: &LevelData) {
         self.beacons = l.stage.iter().filter(|s| s.kind == StageProp::Beacon).map(|s| (s.pos + Vec3::Y * 0.92 * s.scale).extend(0.52 * s.scale)).collect();
-        // Дуло пушки: труба поднята на 28 градусов и смотрит в -Z модели.
+        // The muzzle of the gun: the barrel is raised by 28 degrees and points along -Z of the model.
         self.guns = l.stage.iter().filter(|s| s.kind == StageProp::Snowgun).map(|s| {
             let dir = Quat::from_rotation_y(s.yaw) * Vec3::new(0.0, 0.47, -0.88);
             (s.pos + (Vec3::Y * 1.92 + dir * 0.65) * s.scale, dir)
@@ -254,7 +259,8 @@ impl Events {
         self.fresh = true;
     }
 
-    /// Кадр перемотки: новых частиц нет, вспышки гаснут, ракеты летят вспять, облако лавины идёт за валом назад.
+    /// A frame of the rewind: no new particles, the flashes fade, the rockets fly backwards, the avalanche
+    /// cloud follows the front back.
     pub fn unwind(&mut self, dt: f32, back: f32) {
         for g in &mut self.glows {
             *g = g.map(|(p, t)| (p, t + dt * 2.0)).filter(|g| g.1 < 0.9);
@@ -282,13 +288,13 @@ impl Events {
         }
         self.fresh = false;
     }
-    /// Перемотка кончилась там, где лавины ещё нет: её облаку здесь делать нечего.
+    /// The rewind ended where there is no avalanche yet: its cloud has no business here.
     pub fn settle(&mut self) {
         if self.avalanche.is_none() {
             self.cloud = None;
         }
     }
-    /// Под кем перемотка стирает следы: место и радиус.
+    /// Whose tracks the rewind erases: place and radius.
     pub fn prints(&self) -> impl Iterator<Item = (Vec3, f32)> {
         self.bear.iter().map(|b| (b.pos, 1.5)).chain(self.moving.iter().map(|m| (m.transform.w_axis.truncate(), if m.prop == StageProp::Groomer { 4.5 } else { 2.2 })))
     }
@@ -312,7 +318,7 @@ impl Events {
         self.fresh = false;
     }
 
-    // ---- скорость ----
+    // ---- speed ----
     fn speed(&mut self, s: &FrameState, dt: f32) {
         let eye = s.camera.eye;
         let was = self.eye.replace(eye);
@@ -320,7 +326,7 @@ impl Events {
             Some(e) if dt > 0.0 && !s.camera.cut && e.distance(eye) < 6.0 => (eye - e) / dt,
             _ => self.fly,
         };
-        // Камера дрожит, струи не должны: направление сглажено.
+        // The camera shakes, the streaks must not: the direction is smoothed.
         self.fly = self.fly.lerp(v, 1.0 - (-dt * 7.0).exp());
         let speed = self.fly.length();
         self.path += speed * dt;
@@ -330,7 +336,7 @@ impl Events {
         self.rush = RushU { v: ahead.extend(speed), k: Vec4::new(self.path, k, 0.0, 0.0) };
     }
 
-    // ---- перила ----
+    // ---- rails ----
     fn slide(&mut self, s: &FrameState, dt: f32, out: &mut Bursts) {
         let Some(g) = self.grind else {
             self.grinding = false;
@@ -338,7 +344,7 @@ impl Events {
         };
         let first = !std::mem::replace(&mut self.grinding, true);
         let hard = smooth((g.speed - 1.5) / 9.0);
-        // Удар о перила: разовая горсть, дальше ровный поток.
+        // The impact on the rail: a single handful, then an even stream.
         let n = dt * hard + if first { 0.10 } else { 0.0 };
         let side = g.tangent.cross(Vec3::Y).normalize_or(Vec3::X);
         let (a, b) = (g.pos - g.tangent * (g.speed * dt), g.pos);
@@ -350,7 +356,7 @@ impl Events {
             RailKind::Edge => (0.0, 0.45),
         };
         if steel > 0.0 {
-            // Искры срываются назад и вниз от канта, ледяная крошка веером в стороны.
+            // Sparks fly back and down off the edge, ice crumbs fan out to the sides.
             let e = Puff { out: -g.tangent, throw: 1.6 + 0.12 * g.speed, base: v * 0.62, wild: 0.9, lift: (-0.5, 0.75), size: (0.0022, 0.0050), life: (0.18, 0.60), mass: 1.0, kind: SPARK, ..CRUMBS };
             out.push(false, n * 420.0 * steel, e.at(a, b, 0.03, self.rng.next_u32()));
         }
@@ -369,7 +375,7 @@ impl Events {
         }
     }
 
-    // ---- лавина ----
+    // ---- avalanche ----
     fn slope(&mut self, s: &FrameState, height: &Grid<f32>, rock: &Grid<Surface>, dt: f32, out: &mut Bursts) {
         match (self.avalanche, &mut self.cloud) {
             (Some(a), Some(c)) => {
@@ -378,7 +384,7 @@ impl Events {
                 (c.last, c.alive) = (a, 1.0);
             }
             (Some(a), none) => {
-                // Пласт лопается впереди, на борту; за спиной облако появляется уже с хвостом.
+                // The slab cracks ahead, on the wall; behind the back the cloud appears with a tail already.
                 let ahead = (a.front - s.camera.eye).dot(s.camera.dir) > 20.0;
                 let crack = (ahead && a.speed < 3.0).then(|| {
                     let (dir, half) = (Vec3::new(a.dir.x, 0.0, a.dir.z).normalize_or(Vec3::Z), a.half_width * SLAB_WIDE);
@@ -387,7 +393,7 @@ impl Events {
                 *none = Some(Cloud { last: a, travel: 400.0, time: 0.0, alive: 1.0, veil: 0.0, covered: 0.0, ran: if crack.is_some() { 0.0 } else { 60.0 }, crack, arms: 0.0 });
             }
             (None, Some(c)) => {
-                // Фронт встал: клубы ещё катятся по инерции, потом тают.
+                // The front has stopped: the puffs still roll on by inertia, then melt away.
                 let v = c.last.speed * (-2.2 * dt).exp();
                 c.last.front += c.last.dir * v * dt;
                 c.last.speed = v;
@@ -408,7 +414,8 @@ impl Events {
         let arms = smooth((27.0 - a.gap) / 11.0) * smooth(a.height / 8.0) * smooth(c.ran / 40.0);
         c.arms += (arms - c.arms) * (1.0 - (-dt * 2.2).exp());
         if let Some((p, dir, half)) = c.crack.filter(|_| c.ran < 30.0) {
-            // Сначала видна сама трещина: у отрыва лишь тонкая пыль, валом она встаёт у нижнего края, когда пласт пополз.
+            // The crack itself is seen first: there is only fine dust at the fracture, and it rises into a
+            // front at the lower edge once the slab has started creeping.
             let side = Vec3::new(dir.z, 0.0, -dir.x);
             let on = |u: f32, v: f32| {
                 let q = p + side * u + dir * v;
@@ -426,7 +433,8 @@ impl Events {
                 let (a, b) = (edge(i as f32, 0.0), edge(i as f32 + 1.0, 0.0));
                 let e = Puff { throw: 1.2, base: dir * 0.8, size: (0.2, 0.5), life: (0.5, 1.2), mass: 0.22, grow: 0.8, wild: 0.4, lift: (0.1, 1.0), out: dir, ..SNOW };
                 out.push(true, dt * 16.0 * hiss, e.at(a, b, 0.3, self.rng.next_u32()));
-                // Осыпи бегут вниз из-под шва раньше самого пласта: по ним видно, что склон пошёл.
+                // Sluffs run down from under the seam before the slab itself: they show that the slope has
+                // started to go.
                 let slide = smooth((c.time - 0.25) / 0.4) * (1.0 - smooth((c.ran - 4.0) / 8.0));
                 let (a, b) = (edge(i as f32, 9.0), edge(i as f32 + 1.0, 24.0));
                 let e = Puff { out: dir, throw: 5.0, base: dir * 5.0 - Vec3::Y * 3.0, wild: 0.8, lift: (0.0, 0.4), size: (0.7, 1.9), life: (1.0, 2.2), mass: 0.62, grow: 1.5, ..SNOW };
@@ -434,7 +442,7 @@ impl Events {
             }
         }
         if c.arms > 0.03 && s.camera.eye.is_finite() {
-            // Позёмка и комья по бокам катятся по снегу быстрее райдера.
+            // Drifting snow and clods at the sides roll over the snow faster than the rider.
             let eye = s.camera.eye;
             let fwd = Vec3::new(a.dir.x, 0.0, a.dir.z).normalize_or(Vec3::Z);
             let side = Vec3::new(fwd.z, 0.0, -fwd.x);
@@ -451,11 +459,11 @@ impl Events {
                 out.push(false, dt * 260.0 * c.arms, e.at(p, q, 0.6, self.rng.next_u32()));
             }
         }
-        // Накрыло: белым за треть секунды, рассеивается медленнее.
+        // Buried: white within a third of a second, clearing more slowly.
         let over = a.gap < 0.9 && a.height > 1.0;
         c.covered = if over { (c.covered + dt / 0.35).min(1.0) } else { (c.covered - dt / 1.4).max(0.0) };
         if near > 0.02 {
-            // Языки пыли обгоняют райдера по бокам и сквозь кадр.
+            // Tongues of dust overtake the rider at the sides and through the frame.
             let eye = s.camera.eye;
             let side = Vec3::new(a.dir.z, 0.0, -a.dir.x);
             for sign in [-1.0f32, 1.0] {
@@ -468,7 +476,8 @@ impl Events {
             }
         }
     }
-    /// Что рисовать от лавины: `None`, если она вся за спиной и пелены нет. Второе: виден ли сам вал.
+    /// What to draw of the avalanche: `None` if it is all behind the back and there is no veil. The second:
+    /// whether the front itself is visible.
     pub fn avalanche(&self, s: &FrameState, fwd: Vec3) -> Option<(AvalancheU, bool)> {
         let c = self.cloud.as_ref()?;
         let a = &c.last;
@@ -479,7 +488,7 @@ impl Events {
             let p = a.front + side * a.half_width * (k(0) * 2.0 - 1.0) + a.dir * mix(-34.0, 24.0 + 24.0 * c.arms, k(1)) + Vec3::Y * mix(-12.0, a.height * 1.3 + 8.0, k(2));
             (p - eye).dot(fwd) > 1.0
         });
-        // Облако поднимается, только когда пласт поехал: иначе оно закрыло бы трещину.
+        // The cloud rises only once the slab has started moving: otherwise it would cover the crack.
         let risen = if c.crack.is_some() { smooth((c.ran - 1.5) / 10.0) } else { 1.0 };
         let dense = smooth(a.height / 3.0) * smooth(c.alive * 1.15) * risen;
         let births = PUFFS as f32 * c.travel / PUFF_LIFE + c.time * 9.0;
@@ -498,7 +507,7 @@ impl Events {
         (seen || u.view.y > 0.004).then_some((u, seen && (dense > 0.01 || u.crack.w > 0.01)))
     }
 
-    // ---- сосны ----
+    // ---- pines ----
     fn pines(&mut self, s: &FrameState, dt: f32, out: &mut Bursts, pen: &mut Strokes) {
         let (eye, fresh) = (s.camera.eye, self.fresh);
         for i in 0..self.trees.len() {
@@ -515,7 +524,8 @@ impl Events {
             let side = Vec3::new(to.z, 0.0, -to.x);
             let reach = tall * 0.13;
             if t.crack && fresh {
-                // Ствол лопнул: щепки от комля, снег разом сходит с кроны.
+                // The trunk has snapped: splinters from the butt, and the snow comes off the crown all at
+                // once.
                 let p = base + Vec3::Y * 0.55;
                 let chip = Puff { ring: true, throw: 4.2, wild: 1.0, lift: (0.1, 1.2), size: (0.007, 0.030), life: (1.2, 2.4), kind: CHIP, ..CRUMBS };
                 out.push(false, 130.0 * near, chip.at(p, p, 0.12, self.rng.next_u32()));
@@ -539,11 +549,12 @@ impl Events {
                     out.push(false, 420.0 * hit * k, n.at(along(0.3), along(0.95), reach, self.rng.next_u32()));
                     out.push(false, 70.0 * hit * k, Puff { kind: BARK, size: (0.006, 0.022), ..n }.at(along(0.15), along(0.9), reach, self.rng.next_u32()));
                 }
-                // Верхушка хлещет сильнее всего.
+                // The top lashes the hardest.
                 let tip = Puff { ring: true, throw: 5.0 * hit, size: (0.2, 0.5), life: (1.0, 2.6), mass: 0.6, grow: 1.0, ..SNOW };
                 out.push(true, 60.0 * hit * k, tip.at(t.at, t.at, 0.5, self.rng.next_u32()));
             }
-            // Лежит: вмятина вдоль ствола. Карта едет за райдером и забывает, поэтому мазок повторяется.
+            // It is down: a dent along the trunk. The map moves with the rider and forgets, so the stroke is
+            // repeated.
             let down = t.spin.abs() < 0.05 && axis.y / tall < 0.6;
             if down && (self.frame as usize + i) % 8 == 0 || t.impact > 0.5 && fresh {
                 let mid = along(0.5);
@@ -560,7 +571,7 @@ impl Events {
             }
         }
     }
-    /// Снег с кроны: `n` клубов вдоль ствола.
+    /// Snow from the crown: `n` puffs along the trunk.
     fn shed(&mut self, t: &FallingTree, mass: f32, n: f32, out: &mut Bursts) {
         let (base, axis) = (t.transform.w_axis.truncate(), t.transform.y_axis.truncate());
         let r = axis.length() * 0.13;
@@ -574,7 +585,7 @@ impl Events {
         out.push(false, n * 1.2, n1.at(base + axis * 0.3, base + axis * 0.95, r, self.rng.next_u32()));
     }
 
-    // ---- медведь ----
+    // ---- bear ----
     fn beast(&mut self, s: &FrameState, height: &Grid<f32>, dt: f32, out: &mut Bursts, pen: &mut Strokes) {
         let Some(b) = self.bear else {
             self.roar = 0.0;
@@ -594,7 +605,7 @@ impl Events {
             let p = b.bones[paw as usize].w_axis.truncate();
             let p = Vec3::new(p.x, height.bspline(Vec2::new(p.x, p.z)).0 + 0.05, p.z);
             let rear = i > 1;
-            // Лапа загребает: снег летит назад и вверх, вокруг короткая корона.
+            // The paw scoops: snow flies back and up, with a short crown around it.
             let e = Puff { out: -ahead, throw: (1.4 + 3.4 * pace) * if rear { 1.25 } else { 1.0 }, base: b.vel * 0.34, wild: 0.7, lift: (0.35, 1.25), size: (0.07, 0.20), life: (0.6, 1.7), mass: 0.58, grow: 0.62, ..SNOW };
             out.push(true, 30.0 * pace * near, e.at(p, p, 0.16, self.rng.next_u32()));
             let g = Puff { throw: e.throw * 1.45, size: (0.0012, 0.017), out: -ahead, base: b.vel * 0.38, lift: (0.4, 1.3), wild: 0.9, ..CRUMBS };
@@ -621,7 +632,7 @@ impl Events {
         }
     }
 
-    // ---- брёвна, ратрак, сани ----
+    // ---- logs, snowcat, sleigh ----
     fn carts(&mut self, s: &FrameState, height: &Grid<f32>, dt: f32, out: &mut Bursts, pen: &mut Strokes) {
         for i in 0..self.moving.len() {
             let m = self.moving[i];
@@ -677,8 +688,8 @@ impl Events {
         }
     }
 
-    // ---- огоньки, маяки, пушки ----
-    /// Маяк встречает райдера: огонь вскидывается и опадает. Это вместо слов «контрольная точка».
+    // ---- lights, beacons, snow guns ----
+    /// A beacon greets the rider: the flame leaps up and sinks. This stands in for the word "checkpoint".
     fn welcome(&mut self, s: &FrameState, dt: f32, out: &mut Bursts) {
         self.flare.1 = (self.flare.1 + dt).min(FLARE);
         let (from, way) = (s.pose.pos(core3d::rig::Bone::Pelvis), s.velocity.with_y(0.0));
@@ -687,7 +698,7 @@ impl Events {
             let at = b.truncate();
             let d = (at - from).with_y(0.0);
             let along = d.dot(dir);
-            // За секунду до самого маяка: он ещё в кадре и уже близко.
+            // A second before the beacon itself: it is still in the frame and already close.
             if self.lit >> i & 1 == 1 || !(-4.0..speed.max(6.0)).contains(&along) || d.length_squared() - along * along > 30.0 * 30.0 {
                 continue;
             }
@@ -699,7 +710,7 @@ impl Events {
             out.push(false, 140.0, e.at(at, at, 0.18, self.rng.next_u32()));
         }
     }
-    /// Маяк с поправкой на вспышку: `w` это размер огня.
+    /// A beacon corrected for its flare: `w` is the size of the flame.
     pub fn fire(&self, i: usize) -> Vec4 {
         let (b, (n, t)) = (self.beacons[i], self.flare);
         let k = if n == i { smooth(t / 0.18) * (1.0 - smooth((t - 0.35) / (FLARE - 0.35))) } else { 0.0 };
@@ -735,11 +746,11 @@ impl Events {
         }
     }
 
-    // ---- залпы ----
+    // ---- salvos ----
     fn salvo(&mut self, dt: f32) {
         match (self.fireworks, self.fresh) {
             (Some((at, t)), true) => self.show = Some((at, t, t)),
-            // Новых ракет нет, но уже пущенные догорают.
+            // There are no new rockets, but those already launched burn out.
             _ => {
                 if let Some((_, t, _)) = &mut self.show {
                     *t += dt;
@@ -778,7 +789,7 @@ impl Events {
             });
         }
     }
-    /// Свет залпа на снегу: цвет с яркостью (1 = один близкий разрыв в пике).
+    /// The light of a salvo on the snow: colour with brightness (1 = one close burst at its peak).
     pub fn flash(&self) -> Vec3 {
         self.shells.iter().map(|s| {
             let t = s.pos.w - s.from.w;
@@ -804,7 +815,7 @@ mod tests {
             peak = peak.max(e.shells.len());
             assert!(e.flash().is_finite());
         }
-        assert!((4..=MAX_SHELLS).contains(&peak), "в воздухе {peak}");
+        assert!((4..=MAX_SHELLS).contains(&peak), "in the air {peak}");
         e.set(&Actors::default());
         for _ in 0..(5.2 / dt) as u32 {
             e.salvo(dt);
@@ -814,7 +825,7 @@ mod tests {
 
     #[test]
     fn one_shot_events_fire_once_per_description() {
-        // Рендер может посчитать два кадра по одному описанию: искры подбора не должны удвоиться.
+        // The renderer may compute two frames from one description: the pick-up sparks must not double.
         let mut e = Events::new(Vec2::ZERO, 1.0);
         e.set(&Actors { light_picked: Some(Vec3::ONE), ..Default::default() });
         let mut b = Bursts::new();

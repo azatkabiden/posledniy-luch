@@ -1,4 +1,4 @@
-//! Откуда и как летит снег: из контакта доски получаются излучатели для GPU.
+//! Where the snow flies from and how: the contact of the board becomes emitters for the GPU.
 use crate::trail::softness;
 use bytemuck::{Pod, Zeroable};
 use core3d::{
@@ -11,7 +11,7 @@ use core3d::{
 };
 use glam::{Vec2, Vec3, Vec4};
 
-/// Раскладка = `Emitter` в particles.metal.
+/// The layout = `Emitter` in particles.metal.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Debug)]
 pub struct Emitter {
@@ -30,7 +30,7 @@ pub struct Emitter {
     pub kind: u32,
 }
 
-/// Роли частиц (`Emitter::kind`), совпадают с particles.metal. 0 обычный снег доски.
+/// Roles of the particles (`Emitter::kind`), they match particles.metal. 0 is ordinary snow from the board.
 pub const BREATH: u32 = 1;
 pub const TREE: u32 = 2;
 pub const EVENT: u32 = 3;
@@ -40,7 +40,7 @@ pub const SPARK: u32 = 6;
 pub const ICE: u32 = 7;
 pub const BARK: u32 = 8;
 
-/// Заявка на рождение частиц: сколько (дробно) и в какой пул.
+/// A request for births of particles: how many (fractional) and into which pool.
 #[derive(Clone, Copy)]
 pub struct Burst {
     pub e: Emitter,
@@ -72,7 +72,7 @@ pub fn line(a: (Vec3, Vec3), b: (Vec3, Vec3), bias: f32, jitter: f32) -> Emitter
     Emitter { a0: a.0.extend(bias), b0: a.1.extend(jitter), a1: b.0.extend(0.0), b1: b.1.extend(0.0), ..Zeroable::zeroed() }
 }
 
-/// Осыпающаяся ветка.
+/// A branch shedding its snow.
 #[derive(Clone, Copy)]
 struct Fall {
     a: Vec3,
@@ -82,10 +82,10 @@ struct Fall {
 }
 
 pub struct Spray {
-    /// Канты прошлого кадра: доска или левая и правая лыжи.
+    /// The edges in the previous frame: a board, or the left and right skis.
     prev: [Option<(Vec3, Vec3)>; 2],
     trees: Vec<TreeInstance>,
-    /// Начало каждой полосы по z в `trees`.
+    /// Where each row in z begins in `trees`.
     rows: Vec<u32>,
     row_z: f32,
     falls: [Option<Fall>; 3],
@@ -105,7 +105,7 @@ impl Spray {
         let rows = (0..=n).map(|i| trees.partition_point(|t| t.pos.z < row_z + i as f32 * ROW) as u32).collect();
         Self { prev: [None; 2], trees, rows, row_z, falls: [None; 3], next_fall: 1.0, rng: Rng(0x51_0e), breath: 0.0 }
     }
-    /// Веер из-под канта и осыпающиеся ветки продолжаются с того же места.
+    /// The fan from under the edge and the shedding branches continue from the same place.
     pub fn carry_on(&mut self, from: &Spray) {
         (self.prev, self.falls, self.next_fall, self.breath) = (from.prev, from.falls, from.next_fall, from.breath);
         self.rng = Rng(from.rng.0);
@@ -120,7 +120,7 @@ impl Spray {
         if dt <= 0.0 {
             return;
         }
-        // Лыжа уже доски и несёт половину веса: каждый веер вдвое жиже.
+        // A ski is narrower than a board and carries half of the weight: each fan is half as dense.
         let share = if second.is_some() { 0.58 } else { 1.0 };
         self.board(s, &s.contact, 0, share, height, dt, out);
         match second {
@@ -155,10 +155,11 @@ impl Spray {
         let seed = (s.time * 1000.0) as u32 ^ (i as u32 * 0x9e5);
         let wide = if share < 1.0 { 0.4 } else { 1.0 };
 
-        // Сколько снега срезано (условные м/с потока): скид скребёт, карвинг режет, целина раздвигается.
+        // How much snow is cut (notional m/s of flow): a skid scrapes, carving cuts, deep snow is pushed
+        // apart.
         let cut = share * (skid * (0.35 + 0.65 * load) + speed * bite * mix(0.12, 0.26, pw)) * mix(0.55, 1.0, pw);
         let plough = share * speed * deep * 0.24;
-        // Скорость выброса: снег отлетает от канта почти с той же скоростью, с какой кант его толкает.
+        // The speed of the throw: the snow leaves the edge at almost the speed the edge pushes it with.
         let throw = (0.62 * skid + 0.19 * speed * bite.min(1.6) + 0.05 * speed * deep).min(6.0) + 0.25;
         let low = (6f32 + 10.0 * pw).to_radians();
         let high = (38f32 + 7.0 * smooth(skid / 8.0) + 10.0 * pw).to_radians();
@@ -166,7 +167,7 @@ impl Spray {
 
         if cut > 0.15 {
             let work = smooth(cut / 1.2);
-            // Пыль: облако. Доля скорости райдера, которую снег уносит с собой, растёт со скидом.
+            // Dust: a cloud. The share of the rider's speed the snow carries away grows with the skid.
             let mut e = line(was, now, mix(1.9, 1.1, smooth(skid / 6.0)), 0.06 + 0.06 * pw);
             e.base = (v * 0.42).extend(0.30 + 0.05 * throw);
             e.out = outward.extend(throw * mix(1.0, 0.78, smooth(skid / 9.0)));
@@ -175,7 +176,7 @@ impl Spray {
             e.life = Vec4::new(mix(0.55, 0.6, pw), mix(1.5, 1.9, pw), mix(0.46, 0.62, pw) * work, mix(0.34, 0.42, pw));
             e.seed = seed;
             out.push(true, dt * (cut * mix(190.0, 100.0, pw)).min(mix(600.0, 600.0, pw)), e);
-            // Крупинки: летят дальше и острее.
+            // Grains: they fly farther and sharper.
             e.base = (v * 0.50).extend(0.25 + 0.09 * throw);
             e.out.w = throw * 1.25;
             e.angle = Vec4::new(low * 0.6, high * 1.05, 0.0008, mix(0.0055, 0.0075, pw));
@@ -184,7 +185,7 @@ impl Spray {
             out.push(false, dt * (cut * mix(700.0, 2300.0, pw)).min(mix(5000.0, 16000.0, pw)), e);
         }
         if plough > 0.1 {
-            // Целина расступается: шлейф за хвостом и две низкие волны из-под носа.
+            // Deep snow parts: a plume behind the tail and two low waves from under the nose.
             let tail = |p: (Vec3, Vec3)| (p.0 - heel * 0.13 * wide, p.0 + heel * 0.13 * wide);
             let mut e = line(tail(was), tail(now), 1.0, 0.07);
             e.base = (v * 0.50).extend(0.55);
@@ -230,7 +231,7 @@ impl Spray {
         }
     }
 
-    /// Кувырок: каждая часть тела, которая бьётся о снег, вздымает своё облачко.
+    /// A tumble: every part of the body that hits the snow raises a puff of its own.
     fn fallen(&mut self, s: &FrameState, height: &Grid<f32>, dt: f32, out: &mut Bursts) {
         let speed = s.velocity.length();
         if !s.tumbling || speed < 0.8 {
@@ -263,7 +264,7 @@ impl Spray {
         let i = ((z - self.row_z) / ROW).clamp(0.0, (self.rows.len() - 1) as f32) as usize;
         self.rows[i] as usize
     }
-    /// Снег сходит с веток то тут, то там; проезд вплотную стряхивает его наверняка.
+    /// Snow comes off the branches here and there; riding right past is sure to shake it off.
     fn shed(&mut self, s: &FrameState, dt: f32, out: &mut Bursts) {
         if self.trees.is_empty() {
             return;
@@ -330,7 +331,7 @@ impl Spray {
         }
     }
 
-    /// Пар изо рта вечером на малом ходу: на скорости его всё равно сразу сносит.
+    /// Breath steaming in the evening at low speed: at high speed it is blown away at once anyway.
     fn breathe(&mut self, s: &FrameState, dt: f32, out: &mut Bursts) {
         let speed = s.velocity.length();
         let cold = smooth((s.tod - 0.45) / 0.3) * (1.0 - smooth((speed - 4.0) / 5.0));
@@ -340,7 +341,7 @@ impl Spray {
             return;
         }
         let head = s.pose.bones[Bone::Head as usize];
-        // Голова в bind-позе смотрит в сторону носков (-X).
+        // In the bind pose the head looks towards the toes (-X).
         let face = head.transform_vector3(Vec3::NEG_X).normalize_or(Vec3::Z);
         let p = head.transform_point3(Vec3::new(-0.13, 0.04, 0.0));
         let mut e = line((p, p), (p, p), 1.0, 0.012);
