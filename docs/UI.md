@@ -2,8 +2,6 @@
 
 This is the brief for everything the player reads: menu, ride, finish. It is written so that the in-ride texts can be redrawn without guessing. Look and mood come from [DESIGN.md](DESIGN.md); colours, fonts and shapes come from `crates/ui`.
 
-![Six moments of a ride](images/ui/ride.jpg)
-
 The pictures are mock-ups over real frames of the game. They were drawn with a port of `paint.rs` and `ui.metal`, so everything in them is within reach of the current renderer. Letters are Source Serif 4 and Inter from `crates/ui/fonts`; on a Mac the system faces are used and widths differ a little, so always measure.
 
 ## What works in the menu, and what fails in the ride
@@ -27,23 +25,25 @@ The ride breaks each of these rules:
 | "Checkpoint" in 30u serif for 2.8 s | The largest text of the ride for the least important news |
 | Chase glow at the bottom edge | Orange light added to bright snow is almost invisible |
 
-## The direction: shadow on the snow
+## The direction: a quiet line on the snow
 
-![Three directions](images/ui/directions.jpg)
+![Now, first version, new](images/ui/comparison.jpg)
 
-From top to bottom: **shadow and garland**, a scrap of a **paper map**, a **knitted ribbon**.
+The same frames with the current texts, with the first version of this brief, and with this one. In the second row the new version shows nothing: a camp needs no words, and the flip was already taught by a key hint.
 
-The first one is chosen. The paper is charming but it is a card again: too bright at dusk and pale on sunlit snow. The ribbon is readable but takes a strip of the frame for good and looks like a frame around the game. The shadow uses what is already in every picture: violet shadows on snow and warm bulbs. It has no outline to notice, and it is the menu's own idea carried into the ride. **Paper and knitting are not to be mixed in.**
+The first version put texts on a violet band across the frame. It read well and took a quarter of the picture. **It is withdrawn**: no band, no spot of shade, no corner. The player looks at the snow ahead, so a text has to be small, rare and slow, and most news is better told by the world itself.
 
 Five rules follow:
 
-1. No text or bulb sits above 0.80 of the frame height. Only the soft end of a shade goes higher, and it is gone by 0.61. The top of the frame is always empty.
-2. No plates, capsules, outlines, blur, badges or icons. Only the key caps from the Controls screen keep an outline.
-3. Two places only: **the corner** (what you have) and **the trail** (what you do now). One element in each.
-4. If nothing changed, nothing is shown. An ordinary minute of riding has an empty screen.
-5. No points, multipliers, exclamation effects or shaking. Success means that one more bulb is lit.
+1. **One line, one place.** Centred at the bottom edge, never two at once. The rest of the frame is always empty.
+2. **No backing of any kind.** Letters carry their own thin shadow.
+3. **What is seen in the world is not repeated in words.** Details wait for the finish and the journal.
+4. **Texts wait for a calm moment**, and if it does not come they are dropped. Only danger does not wait.
+5. **A known level is almost silent.** Under 5% of the ride has a text on it.
 
-## Units
+No points, multipliers, exclamation effects or shaking.
+
+## Units and look
 
 `v` is the ride unit in pixels; `scale` is the display density.
 
@@ -52,110 +52,142 @@ v = scale * max(0.82, min(width_pt / 1280, height_pt / 800)) * text
 text = 1.0, or 1.35 with "Large text"
 ```
 
-At 16:9 and 16:10, `800v` or slightly more is the height of the frame, so `1v = 0.125% H`. Unlike the menu's `unit`, there is no upper limit of 1.5: on a big monitor at density 1 the text would become too small for a glance. The menu keeps its own `unit`.
+At 16:9 and 16:10, `1v` is about 0.125% of the height. Unlike the menu's `unit`, there is no upper limit of 1.5.
 
-| Name | Face | Size | Share of H | At 720 / 1080 | Used for |
-| --- | --- | --- | --- | --- | --- |
-| `said` | Serif | 27v | 3.4% | 24 / 36 px | place, trick, find |
-| `line` | Text | 19v | 2.4% | 17 / 26 px | everything else |
-| `count` | Strong | 19v | 2.4% | 17 / 26 px | the number that changes |
-| `key` | Strong | 15v | 1.9% | 14 / 20 px | inside key caps |
-
-Colours are the existing ones: `CREAM` (255,243,226) text, `MUTED` (238,223,208) secondary, `AMBER` (255,216,146) what has just lit up, `BULB`, `DARK_BULB`, `GLOW`, `WIRE`. One new colour: `SHADE` = (70,60,126), the violet of real shadows in the frame.
-
-### Anchors
-
-| Anchor | Position |
-| --- | --- |
-| Bottom baseline | `H - 50v` (0.94 H) |
-| Corner bulb | `x = max(menu_axis, W/2 - 0.8H)`, `menu_axis = (clamp(0.085 * W/v, 36, 150) + 6) * v` |
-| Corner text | corner bulb + 24v |
-| Trail | centred on `W/2` |
-
-At 16:9 and 16:10 the corner is on the same vertical as the bulbs of the menu, so pause and finish seem to grow out of it. On wide screens it moves towards the rider, so the eye does not travel.
-
-### Shade
-
-This is the existing `SCRIM` shape with another colour and tint. `scrim` needs these two as parameters (both are already fields of the instance); **the shader does not change**.
-
-| | Rect (x, y, w, h) | Radius | Soft | Strength |
+| Name | Face | Size | At 720 / 1080 | Used for |
 | --- | --- | --- | --- | --- |
-| Corner | from `-700v` to `right - 10v`, from `top + 4v` to `H + 700v` | 150v | 240v | 0.96 |
-| Trail | from `-900v` to `W + 900v`, from `top + 6v` to `H + 500v` | 10v | 150v | 0.96 |
+| `line` | Strong | 16v, at least 15 px | 15 / 22 px | hints, advice, goals, garland number |
+| `warn` | Strong | 18v | 16 / 24 px | danger |
+| `said` | Serif | 22v | 20 / 30 px | names: trick, place, find |
+| `key` | Strong | 12.5v | 11 / 17 px | inside key caps |
 
-`right` is the right end of the corner text; `top` is the baseline minus 24v (26v for hints and serif lines). In other words, the solid part of the corner shade ends 10v before the text does, and its soft edge covers the rest.
+- **Position:** centred on `W/2`, baseline `H - 34v`. Parts are 7v apart.
+- **Colour:** all letters are `CREAM` (255,243,226). Only the bulb is warm. Amber letters with a dark edge look like old film subtitles.
+- **Letter shadow:** the same glyphs in `INK` (40,30,74) under the text: 8 copies on a circle of 2.7v with alpha 0.18 and 8 on a circle of 1.1v with alpha 0.42. No blur and no new shader.
+- **Bulb:** radius 3v, `BULB`, glow 15v at 0.6. Under it three `INK` dots, 3.6v, 2.2v and 1v wider, alpha 0.12, 0.18, 0.30.
+- **Garland:** 9v per bulb, up to 12, sag 3.5v. Lit bulbs 2.8v, dark ones 2.1v, cord 1.2v with `INK` cords of 4v (0.16) and 2.2v (0.30) under it.
+- **Key cap:** 21v high, radius 5v, the dark fill of the Controls screen. A gamepad button is the same cap with its letter; a stick is `L` or `R` in a ring of 21v.
 
-- Colour `SHADE`, brightness limit 28/255 as in `PLUM`.
-- Tint 0.62 in daylight, 0.30 at dusk: `mix(0.62, 0.30, smooth((tod - 0.45) / 0.25))`. Strength is never lowered: spray lit by a lantern is bright at dusk too.
-- **One shade for the texts.** The trail band already covers the corner. When both places are busy draw only the band; corner strength is `0.96 * corner_alpha * (1 - trail_alpha)`. The chase may add its own shade, so two is the limit.
-- Draw the shade first, then glows, then text.
+### Measured
 
-The limit guarantees contrast without knowing what is underneath. Over pure white, the worst case: cream 5.7:1, muted 4.8:1, amber 4.6:1. Measured in the mock-ups on sunlit snow, against the sun, in spray and at dusk: 4.9:1 at the lowest.
+Share of a 1920x1080 frame whose brightness changes by 8 of 255 or more:
 
-## Every notice
+| | Now | First version | New | Limit |
+| --- | --- | --- | --- | --- |
+| Row 1 of the picture | 5.7% | 24.5% | 0.14% | 5% |
+| Row 2 | 6.8% | 23.1% | 0% | 5% |
+| Row 3 | 1.8% | 6.4% | 0.25% | 5% |
+| Widest line, 32 characters | | | 0.32% | 5% |
+| Its text box | | | 0.52% (0.89% with large text) | 1.5% |
+
+Contrast of cream against the brightest 5% of the pixels touching the letters: sunlit snow 7:1 to 9:1 at 1080 and 5:1 or more at 720, pure white about 5:1, dusk 13:1. Below 15 px the shadow eats thin strokes, so this is the smallest size.
+
+## Every message
 
 ![Notices on sunlit snow and at dusk](images/ui/notices.jpg)
 
-Each one on sunlit snow (left) and at dusk (right).
+| Message | Decision | What the player gets |
+| --- | --- | --- |
+| **Danger** | Keep | `Logs! Keep to the right`. On a level already finished, one word: `Logs!` |
+| **Light picked up** | Without words | The light flies into the lantern, see below |
+| **Half of the lights goal** | Keep, once | Garland and `6 of 12` |
+| **Goal done** (lights, rails, air) | Keep, once each | Bulb and `12 lights gathered` |
+| Goals known only at the end (no falls, time, lead) | Remove | Finish |
+| **Rail metres, seconds of air** | Remove | The goal line when it is done, the number at the finish |
+| **Trick** | Only a kind that is new for the journal | Its name, once ever. A grab or a plain 180 never |
+| **Combo** | Only from three linked tricks | On landing: a bulb for each trick and the name of the last one. Not on finished levels |
+| **Checkpoint** | Without words | The beacon flares up, the sound stays |
+| **Pace against the record** | Remove | Finish |
+| **Place name** | First visit only | Name in `said`. Then only in the journal |
+| **Journal find** | First time only | Its name |
+| **Key lesson** | First ride only | Turn, jump, flip, grab on level 1, balance on level 4. The rest is in Controls |
+| **Level advice** | First ride only | One short line |
+| **Mood phrases, "it fell behind", "it caught up"** | Remove | The world and the music say it |
+| **Fall** | First two falls of a session, or after 3 s on the snow | Key and `hold to rewind` |
+| **Rewind** | Keep while held | Garland of 8 bulbs going out from the right |
+| **Ghost nearby** | Remove | The ghost is in the world |
+| **Photo saved** | Only in photo mode | As now |
 
-Times are appear / hold / leave, in seconds. All of them only fade, except where "motion" says otherwise.
+### A light goes into the lantern
 
-### Corner
+The rider already carries a lantern, so the count lives there:
 
-| Notice | What is drawn | Time | Motion |
-| --- | --- | --- | --- |
-| **Light picked up**, goal in progress | Cord with as many bulbs as the goal needs (up to 12), then `7` amber and `of 12` cream | 0.15 / 2.2 / 0.5 | The new bulb swells from 3.4v to 4.6v and gives a 34v glow, back in 0.5 s |
-| Light, goal done or no such goal | One bulb and `14 of 23` | same | same |
-| **Rail metres** | Cord of 10 bulbs, each a tenth of the goal, `84` and `of 120 m`. Shown after 5 m on a rail | 0.25 / while on the rail + 1.6 / 0.5 | Bulbs fill smoothly; the number changes at most 5 times a second |
-| **Seconds of air** | Cord with one bulb per second (up to 12), `6.4` and `of 9 s` | after landing, 0.15 / 2.0 / 0.5 | Bulbs fill in 0.4 s |
-| **Goal done** | Bulb, amber text in the past tense: `12 lights gathered` | 0.2 / 2.6 / 0.6 | The full garland glows for 0.3 s, then turns into this line |
-| **Place name** | Bulb, `said`, cream | 0.5 / 2.4 / 0.8 | none |
-| **Checkpoint** | Bulb in a ring (radius 9v, 1.4v), `Camp` | 0.2 / 1.4 / 0.5 | none |
-| **Record pace** | On the camp line, 14v further: amber `1.4 s ahead`, or muted `0.8 s behind`. Never red. Only if there is a best ride | with the camp, hold 2.0 | none |
-| **Ghost nearby** | Nothing on the screen: the ghost itself is in the world. Its name and time are never shown over it | | |
-| **Journal find** | Bulb, `said` with the name, 14v, muted `in the journal` | 0.3 / 2.6 / 0.6 | none |
+1. The picked light flies to the lantern in 0.35 s along a low arc (up to 40v), with a short fading trail.
+2. The lantern warms up on arrival and calms down in about 1 s. This is the one answer to every light, and it is where the player already looks.
+3. Its steady glow grows with the share of lights gathered, from 0.7 to 1.3 of today's. The exact number is on the pause screen and at the finish.
 
-Garland: the cord goes from corner bulb `- 4v` at `baseline - 10v`; width `max(96, 13n)v`, sag 5v, line 1.5v in `WIRE` mixed 25% to `MUTED`. Bulbs have radius 3.4v and hang 2.4v below the cord. The number begins 16v after the cord, the rest 6v after the number. A single corner bulb has radius 4.6v and is centred 0.27 of the letter size above the baseline.
+Only half and the whole goal are shown as a line. The first light needs no garland, because the flight explains itself, and "one left" is not shown because it would send the player looking around at speed.
 
-Fractional goals fill the last bulb partly (`lit` from 0 to 1), as loading does today. With several goals only the one that has just changed is shown. Total width stays under 0.22 W at 16:9.
+### Times
 
-### Trail
+Appear / hold / leave, in seconds. Everything only fades, with a smooth curve; nothing moves, grows or blinks.
 
-| Notice | What is drawn | Time | Motion |
-| --- | --- | --- | --- |
-| **Key hint** | Key caps and words, `line`, gaps 10v | 0.35 / until done, 1.6 to 7 / 0.35 | none |
-| **Gamepad hint** | Face buttons: the same dark fill in a 28v circle. Sticks: an empty 28v ring with `L` or `R` and two small chevrons for the direction. Shoulders are key caps `LB`, `RB` | same | none |
-| **Level phrase** | One line, cream, up to 36 characters | 0.3 / 1.0 + 0.05 per character / 0.5 | none |
-| **Trick** | `said`, on landing: `Backflip + 360`; the last part amber, the others muted | 0.16 / 1.6 / 0.5 | none |
-| **Combo** | The latest trick as above; 13v below the baseline a cord with one bulb per trick, 18v apart, sag 4v, radius 2.8v, up to 8. No multiplier, no sum | while the combo is alive + 1.6 / 0.6 | A new bulb lights in 0.15 s. Landed clean: all glow once. Fell: the garland goes out in 0.4 s |
-| **Fall** | Key and `hold to rewind`, 0.6 s after the fall | 0.3 / while down, up to 5 / 0.3 | none |
-| **Rewind** | Cord with 8 bulbs, 22v apart, sag 8v, radius 3.8v, at `H - 50v`. They go out from the right as the stored time runs out. No words, no tape noise | 0.12 / while held / 0.4 | Bulbs only; the world does the rest |
-| **Photo saved** and errors | One line, cream | 0.2 / 2.2 / 0.6 | none |
+| Message | Time |
+| --- | --- |
+| Danger | 0.25 / 1.65 / 0.5; one word 0.25 / 0.85 / 0.5 |
+| Goal done | 0.4 / 1.7 / 0.5 |
+| Half, trick, combo | 0.4 / 1.1 to 1.3 / 0.5 |
+| Place, find | 0.4 / 1.5 / 0.5 |
+| Advice | 0.4 / 0.3 + 0.045 per character / 0.5 |
+| Key lesson | 0.4 / until done, 1.5 to 2.5 / 0.5 |
+| Fall, rewind | 0.3 / while it lasts, up to 5 for the fall / 0.3 |
 
-A trick wider than 420v shows its last two parts; the garland still counts all of them. The rewind key is chosen by its own task; `R` in the pictures is a stand-in.
+## When a text may appear
 
-### The chase
+![Six moments](images/ui/ride.jpg)
 
-The shadow of what is behind falls over your heels. It is not a gauge and has no words after the first phrase. `k` is today's `threat` value from 0 to 1.
+**Danger** appears at once and replaces what is on screen. The event has to come early enough to act: the logs in level 4 are called about 3 s ahead. Rewind also appears at once, because the player holds the key.
 
-- **Bear.** Shade centred on `W * (0.5 + 0.42 * side)`, width 0.22 W, top at `0.955 H`, radius 60v, soft `(0.14 + 0.16k) H`, tint 0.70, strength `min(1, 1.25k)`. On top of it at the bottom edge: `GLOW`, radius `(110 + 110k)v`, alpha `k`; `BULB`, radius `(50 + 50k)v`, alpha `0.75k`. Both breathe by 20% as today.
-- **Avalanche.** The same shade over the full width, top at `0.91 H`, soft `(0.10 + 0.10k) H`, and nine pale glows (196,190,255) along the bottom edge, radius 0.10 W, alpha `0.42k`. A phrase in the trail still gets its usual band: at a small `k` the avalanche alone is too light for text.
+**Everything else** waits until all of this is true:
 
-Shade is seen on sunlit snow, light is seen at dusk; together they work in any level. This does darken the lowest part of the frame a little, which the old version avoided on purpose, and it is worth it: the old glow could not be seen on the snow where the bear actually runs.
+- the board is on snow: not in the air, not on a rail, not fallen, at least 0.5 s after landing;
+- no jump, rail or obstacle within the next 2.6 s of the way;
+- `threat` is below 0.35, and at least 4 s have passed since a chase began;
+- more than 2 s after the start, more than 6 s before the finish;
+- at least 4 s since the last text (6 s on a finished level);
+- no more than 8 s of text in the last 40 s (4 s on a finished level).
 
-## Who gives way
+If the rider takes off while a text is shown, it leaves in 0.3 s. It does not come back.
 
-At most two elements at a time: corner and trail. The chase counts as one of them. While it shows (`k > 0.15`), there is room for one text: the trail if it is busy, otherwise a light or a goal in the corner. Places, camps and finds stay silent.
+**Order:** danger, rewind, fall, goal done, key lesson, trick, find or advice, half, place.
 
-**Trail**, highest first: rewind, fall, level phrase about danger, key hint, trick or combo, other level phrase, photo.
-**Corner**, highest first: goal done, rail metres, light, seconds of air, find, camp, place.
+**How long a message waits:** trick, combo and advice 4-5 s, place 5 s, half 6 s, find 8 s; goals and lessons until a calm moment. A dropped message is not lost: goals, tricks, finds and places are at the finish and in the journal.
 
-- A higher one replaces a lower one after a 0.2 s fade. Equal ones follow each other; a new light only updates the garland already on screen.
-- A replaced goal, find or first key hint returns later. A trick, place, camp or counter does not. Nothing waits longer than 6 s, except goals and finds.
-- In the air only the chase and counters are visible; new hints and phrases wait for the landing. Danger phrases do not wait.
-- After a phrase the trail rests for at least 0.8 s, except for tricks and rewind.
-- If less than 32v is left between the two places, the corner first drops the words and keeps the garland and number; if that is not enough, it waits.
-- Pause freezes the clocks, as now. Restart and rewind clear both places.
+Pause freezes the clocks. Restart and rewind clear the queue.
+
+### How much of the ride it takes
+
+Share of the ride with any text on screen. Limits: 25% on a first ride, 15% on a finished level.
+
+| Level | Ride | Now | First version | **New, first ride** | **New, finished level** |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 126 s | 59% | 65% | **16.2%**, 7 messages | **3.8%**, 2 |
+| 2 | 139 s | 59% | 57% | **8.8%**, 5 | **4.2%**, 3 |
+| 3 | 128 s | 56% | 53% | **7.8%**, 4 | **4.5%**, 3 |
+| 4 | 138 s | 57% | 51% | **16.3%**, 9 | **4.6%**, 3 |
+| 5 | 140 s | 54% | 47% | **10.3%**, 6 | **3.4%**, 2 |
+
+The first three number columns are for a first ride. Today two or more texts are on screen together for 13-23% of it; in the new version never.
+
+This is a simulation of the rules above over logged autopilot rides (60 records a second) with the real events, places and lights of each level. Assumptions:
+
+- the pace and the line are the autopilot's; a person will differ;
+- the look ahead checks jumps only, not rails and obstacles, so the real queue will drop a little more;
+- every light passed is taken. Without this the measured share of the current game is 51, 45, 37, 33 and 33%;
+- goals are reached: rails at 70% of the ride, air after two thirds of the flights;
+- one find at 45% and one combo at 62% of a first ride;
+- lessons last 3 to 3.4 s, as for a slow reader;
+- the autopilot hardly uses rails, so "now" and "first version" are lower than for a person;
+- the chase edge, falls and rewinds are not counted.
+
+## The chase
+
+The sign lives on the very edge of the frame. It is not a gauge and has no words after the warning. `k` is today's `threat`, eased over at least 0.6 s.
+
+- **Bear.** Shade `(70,60,126)` centred on `W * (0.5 + 0.40 * side)`, width 0.13 W, top at `H + 2v`, soft `0.03 H * (1 + 0.4k)`, strength `0.85k`. At dusk strength `0.4k` and five `GLOW` lights of 30v along it, alpha up to `0.8k`. Visible area 0.4% by day, 0.1% at dusk.
+- **Avalanche.** The same shade over the full width, top at `H - 2v`, soft `0.03 H * (0.7 + 0.5k)`, strength `0.8k`, with nine pale glows (196,190,255), radius 0.075 W, alpha `0.3k`, centres at `H + 14v`. Visible area 1.9%, nothing above 0.964 H.
+
+It does not breathe. It is meant to be felt rather than looked at: the bear, the snow cloud, the camera and the sound carry the chase.
 
 ## Screens around the ride
 
@@ -163,12 +195,17 @@ At most two elements at a time: corner and trail. The chase counts as one of the
 
 They all keep the menu's column, side shade, 46u serif heading and bulbs. Sizes here are in the menu's `unit` (`u`). Names and frames in the pictures are examples.
 
-- **Finish.** Under the heading hangs a garland of all lights of the level, 400u wide, sag 13u; the gathered ones are lit from left to right in 0.6 s. Then `14 of 23 lights`, the goals with their bulbs, the time (amber if it is a record), and finds of this ride in one line. Rows are 32u apart, the menu follows after 54u. No totals, grades or stars. If there is no room (below 700u), the line of finds goes first.
+- **Finish.** Under the heading hangs a garland of all lights of the level, 400u wide, sag 13u; the gathered ones are lit from left to right in 0.6 s. Then `14 of 23 lights`, the goals with their bulbs, the time (amber if it is a record), and finds of this ride in one line. What the ride no longer says is told here: rail metres and seconds of air stand in the row of their goal (`84 of 120 m`), the pace is one line, `1.4 s faster than your best`, new tricks and places join the line of finds. Rows are 32u apart, the menu follows after 54u. No totals, grades or stars. If there is no room (below 700u), the line of finds goes first.
 - **Map, up to 12 levels.** Modes stand in one row under the heading; the garland hangs under the chosen one, as under the hero's name. Left and right change the mode, up and down the level. Levels are 41u apart, letters 21u. The hour of the day moves from the list to the details on the right. Passed: lit bulb. Open: dim bulb, ring when chosen. Closed: small dark dot, 72% text. The slope grows with the list. With less than 700u of height the list shows 7 rows around the focus and the cord runs on beyond the edges.
 - **Modes without levels** (long descent, ride of the day) use the same place: a single lamp on the slope and their details. The days are a row of bulbs, one a day.
 - **Journal.** Places, Tricks, Encounters in the same row of tabs. Found things are lit rows, 38u apart, with details on the right (name in 30u serif, where, one sentence). Everything not found is one row: dark bulbs and `four more out there`. No question marks, no percentages, no thumbnails.
 - **Outfits** are on the hero screen, because the hero is standing there wearing them. A row for each thing; a set is a disc of radius 8u, a `gradient` from the main colour at the top to the second one at the bottom (the picture shows a hard split, which the renderer cannot do); the chosen one has a ring of 12u. Closed ones are small dark dots, and the condition is shown in place of the name when focused.
-- **Settings** get "Large text" and "Language". `MAX_ROWS` grows with the lists; from 12 rows the step is 38u instead of 42u.
+- **Pause** shows the lights and goals of this ride under the heading, for those who want the count.
+- **Settings** get "Large text", "Language" and "Captions": `All`, `Important`, `None`.
+  - *All* is the default. It is already quiet, and the lines of a first ride are useful exactly once; after that the game goes silent by itself, without a trip to Settings.
+  - *Important* keeps danger, key lessons, goals done, fall and rewind. A first ride then has 4-15% with a text, a finished level 2-5%.
+  - *None* removes every line and garland, danger included. The lantern, the beacons and the chase edge stay, because they are light, and so does the sound.
+- `MAX_ROWS` of the settings grows with the lists; from 12 rows the step is 38u instead of 42u.
 
 ## Sizes, languages, comfort
 
@@ -176,60 +213,64 @@ They all keep the menu's column, side shade, 46u serif heading and bulbs. Sizes 
 
 Top: 1280×720, the same with large text. Bottom: 16:10 and 21:9 in English.
 
-- **Large text** multiplies `v` by 1.35. In the top right picture the corner has dropped its words to keep the distance.
-- **Reduced motion:** no swelling, no breathing, no gradual filling, no bulbs lighting one by one. Bulbs change at once; everything only fades in and out within 0.2 s. The chase holds an even light. During rewind the bulbs still go out: this is information.
-- Text never carries meaning by colour alone: pace has a word, bulbs have a number next to them.
+- **Large text** multiplies `v` by 1.35. The longest line is then 0.6% of the frame.
+- **Reduced motion:** the light does not fly, it goes out and the lantern warms up. Rewind bulbs still go out one by one: this is information. Texts only fade in any case.
+- Text never carries meaning by colour alone.
 - Russian is usually 10-25% longer. Test both languages with the longest strings, not with the average ones.
 - Decimal separator follows the language: `6,4 с` and `6.4 s`.
 
 ### Words
 
-Short, calm, on one line. Up to 36 characters in a phrase, up to 24 in the corner. No long dashes.
+Short, calm, on one line. Up to 34 characters, and better under 25. No long dashes.
 
 | Where | Russian | English |
 | --- | --- | --- |
-| Checkpoint | Привал | Camp |
-| Pace | быстрее на 1,4 с / медленнее на 0,8 с | 1.4 s ahead / 0.8 s behind |
-| Counters | из 12, из 120 м, из 9 с | of 12, of 120 m, of 9 s |
-| Goals done | 12 огоньков собрано / 120 м по перилам / 9 секунд в полёте / Без падений | 12 lights gathered / 120 m on rails / 9 seconds in the air / Not a single fall |
-| Find | в журнале | in the journal |
+| Pace, at the finish | на 1,4 с быстрее лучшего / на 0,8 с медленнее лучшего | 1.4 s faster than your best / 0.8 s slower than your best |
+| Half of the lights | 6 из 12 | 6 of 12 |
+| Captions | Надписи: все / важные / нет | Captions: All / Important / None |
+| Goals done | 12 огоньков собрано / 120 м по перилам / 9 секунд в полёте | 12 lights gathered / 120 m on rails / 9 seconds in the air |
 | Jump | удержать и отпустить | hold and release |
-| Rail | баланс, спрыгнуть | balance, hop off |
+| Turn | поворот | turn |
+| Flip, grab | в полёте: сальто / в полёте: грэб | in the air: flip / in the air: grab |
+| Rail | на перилах: баланс | on rails: balance |
 | Fall | удержать: отмотать | hold to rewind |
 
-Current level phrases that are too long to read on the move:
+Level phrases. The short form is for danger on a finished level; advice is not shown there at all.
 
 | Now | Russian | English |
 | --- | --- | --- |
-| Наклоняйся влево и вправо, доска сама пойдёт в дугу | Наклонись, и доска пойдёт в дугу | Lean, and the board will turn |
-| Зажми прыжок перед кромкой и отпусти на самом краю | Прыжок: отпусти на самом краю | Let go of the jump at the edge |
-| В воздухе держи грэб: чем дольше, тем красивее | Держи грэб, пока летишь | Hold the grab while you fly |
-| Впереди карниз. Держись прямо, внизу мягко | Карниз. Прямо, внизу мягко | A ledge. Straight on, soft below |
-| Главный трамплин. Отпусти прыжок и сразу жми назад: это сальто | Большой прыжок. Назад: сальто | The big jump. Back for a flip |
-| Просека узкая. Чем раньше начнёшь дугу, тем легче | Просека узкая, поворачивай раньше | Narrow here, turn early |
-| Медведь! Не тормози, он не любит быстрых | Медведь! Не тормози | A bear! Do not slow down |
-| Сосны падают. Уходи туда, где просвет | Сосны падают! Ищи просвет | Falling pines! Find the gap |
+| Медведь! Не тормози, он не любит быстрых | Медведь! Не тормози / Медведь! | A bear! Do not slow down / A bear! |
+| Сосны падают. Уходи туда, где просвет | Сосны падают! Ищи просвет / Сосны падают! | Falling pines! Find the gap / Falling pines! |
+| Лавина! Вниз, и не оглядывайся | Лавина! Только вниз / Лавина! | Avalanche! Straight down / Avalanche! |
+| Трещина впереди: прыгай с края | Трещина: прыгай с края / Трещина! | Crevasse: jump at the edge / Crevasse! |
+| Брёвна! Держись правее | Брёвна! Держись правее / Брёвна! | Logs! Keep to the right / Logs! |
+| Впереди карниз. Держись прямо, внизу мягко | Карниз. Внизу мягко | A ledge. Soft below |
 | По бревну можно проскользить: заезжай с сугроба | На бревно можно с сугроба | The drift leads onto the log |
-| Лавина! Вниз, и не оглядывайся | Лавина! Только вниз | Avalanche! Straight down |
+| Левее скалы круче и быстрее | Левее круче и быстрее | Left is steeper and faster |
 | Лесопилка. Заезжай на перила с сугроба и держи баланс | На перила можно с сугроба | The drift leads onto the rail |
 | С перил на перила: прыгай у самого конца | С перил на перила: прыжок в конце | Rail to rail: jump at the end |
 | Сугроб слева ведёт прямо на конёк крыши | Сугроб слева ведёт на крышу | The left drift leads to the roof |
 | Слева верёвочный мост. Справа спокойнее | Слева мост, справа спокойнее | Bridge on the left, calm right |
-| Огни деревни. Последний спуск на сегодня | Последний спуск на сегодня | The last ride of the day |
+
+Removed because a key lesson says the same: "Наклоняйся влево и вправо", "Зажми прыжок перед кромкой", "В воздухе держи грэб", "Главный трамплин". Removed because the picture says it: "Просека узкая", "Отстал", "Тихо", "Гребень", "Ворота цеха открыты", "Огни деревни", "Перила вдоль улицы ждут".
 
 ## Notes for the build
 
-- Everything is `scrim`, `glow`, `dot`, `cord`, `line`, `border`, `rect` and `text`. The busiest moment, a 12 bulb garland, a combo and one shade, is under 200 instances of the 4096 available.
-- **Changing numbers must not go through `shape` as whole strings.** Every new string allocates in the line cache (`metres`: 120 new strings per rail). Draw digits one by one from ten prepared strings, each centred in the width of `0`, and take `of`, unit and goal value from strings prepared at the start of the level. Tricks are assembled the same way from prepared parts.
-- `warm` has to cover the new styles: `said`, `line`, `count` and `key` in both languages, digits, and ready lines for places, goals and phrases of the level.
-- The shade is a full screen-width fill of about 28% of the pixels at most (16% for the corner). On the portable renderer each scrim is a separate draw that reads the frame, one more reason to keep them few. Measure with `--bench` before and after, with a trail notice held on screen.
-- `tod` for the tint has to reach `draw::hud`; it does not today.
+- The line is `text`, `dot`, `glow`, `cord`, `rect` and `border`; `scrim` is left only for the chase edge. Letter shadows cost 16 extra instances per glyph: about 600 for the longest line, of the 4096 available, on a very small area. Check with `--bench` with the longest line held on screen.
+- **No running counters are left**, so nothing needs to be shaped during a ride. `warm` prepares at the start of the level: danger, advice, lessons, goals, places, finds, trick names, `6 of 12`. A combined trick that is new is shaped once, on landing, as now.
+- The queue is a fixed array of 8 entries with a kind, a time and a prepared line. No allocation per frame.
+- "Next 2.6 s" needs a look ahead: speed times 2.6 s against the jumps, rails and obstacles of the level, sorted by distance. A fixed cursor is enough.
+- The lantern is work in `crates/gfx/src/actors.rs`: picked lights now rise by 1.2 m and fade, they have to go to the lantern instead; its brightness gets a pulse and a base from the share gathered. The brightness must not change what the snow around shows at dusk too much: check that gathered lights do not wash out the shadows.
+- `tod` has to reach `draw::hud` for the chase edge at dusk; it does not today.
+- "Finished level", seen places, tricks and finds come from the save file.
 - Remove the place board, `plate`, the capsule in `line`, the lights counter in the top right and the text "Контрольная точка".
 
 ### Done when
 
-- [ ] `--film --ui ride` on every level: no text or bulb above 0.80 H, no more than two elements, nothing over the rider or the way ahead
-- [ ] each notice looked at on sunlit snow, against the sun, in spray and at dusk, at full size and at a quarter of it
-- [ ] the contrast test (`backing_only`) covers the new shade: at least 4.5:1 for cream, muted and amber
-- [ ] both languages, keyboard and gamepad, 1280×720, 16:10, 21:9, large text, reduced motion
-- [ ] no allocations per frame on a rail with a running counter
+- [ ] `--film --ui ride` on every level: one line at most, nothing above 0.91 H, never in the air or on a rail except danger
+- [ ] measured by pixels: a text changes less than 1% of the frame, the chase edge less than 2.5%
+- [ ] a log of a real ride on each level: 25% or less with a text on a first ride, 15% or less on a finished one
+- [ ] each message looked at on sunlit snow, against the sun, in spray and at dusk, at full size and at a quarter of it, contrast at least 4.5:1
+- [ ] all three values of Captions; with `None` a level can still be finished without surprises
+- [ ] both languages, keyboard and gamepad, 1280x720, 16:10, 21:9, large text, reduced motion
+- [ ] no allocations per frame during a ride
