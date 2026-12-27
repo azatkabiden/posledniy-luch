@@ -4,6 +4,7 @@
 //! [`Ui::draw`] рисует его в последнем проходе кадра (BGRA8, без глубины).
 #![cfg_attr(not(metal), allow(unused_unsafe))]
 pub mod draw;
+pub mod ending;
 pub mod hud;
 pub mod layout;
 pub mod menu;
@@ -196,6 +197,10 @@ impl Ui {
             draw::wait(paint, size, scale, name.get(), k, core3d::atmosphere::smooth((self.waited - 0.45) / 0.4));
         }
         draw::veil(paint, size, paint::Color::rgb(255, 246, 232), self.flash * self.flash * 0.7);
+        if now == Screen::Journal {
+            // Прокрутка продолжается с того места, которое видно.
+            self.menu.top = self.layout.first;
+        }
     }
 
     /// Последнее, что рисуется в кадре. Размер вложения должен совпадать с `size` из `frame`.

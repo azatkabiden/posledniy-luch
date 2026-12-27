@@ -76,6 +76,11 @@ fn count(n: u32, ru: [&'static str; 3], en: [&'static str; 2]) -> &'static str {
         Lang::En => en[(n != 1) as usize],
     }
 }
+/// «огоньков» после «14 из 23».
+pub fn lights(n: u8) -> &'static str {
+    // После «из» падеж родительный: из 21 огонька, из 23 огоньков.
+    count(n as u32, ["огонька", "огоньков", "огоньков"], ["light", "lights"])
+}
 pub fn goal(g: Goal) -> Line {
     match g {
         Goal::Lights(n) => both!(line!, "Собрать {n} {}", "Gather {n} {}", count(n as u32, ["огонёк", "огонька", "огоньков"], ["light", "lights"])),
@@ -83,6 +88,8 @@ pub fn goal(g: Goal) -> Line {
         Goal::Grind(m) => both!(line!, "Проскользить по перилам {m:.0} м", "Slide {m:.0} m on rails"),
         Goal::Flips(1) => both!(line!, "Сделать сальто или бочку", "Land a flip or a barrel roll"),
         Goal::Flips(n) => both!(line!, "Сделать {n} сальто или {}", "Land {n} flips or {}", count(n as u32, ["бочку", "бочки", "бочек"], ["barrel roll", "barrel rolls"])),
+        Goal::Spins(1) => both!(line!, "Прокрутить полный оборот", "Land a full 360"),
+        Goal::Spins(n) => both!(line!, "Прокрутить {n} полных {}", "Land {n} full {}", count(n as u32, ["оборот", "оборота", "оборотов"], ["turn", "turns"])),
         Goal::Air(s) => both!(line!, "Провести в полёте {s:.0} {}", "Spend {s:.0} {} in the air", count(s as u32, ["секунду", "секунды", "секунд"], ["second", "seconds"])),
         Goal::Time(s) => both!(line!, "Спуститься быстрее {}", "Get down in under {}", clock(s)),
         Goal::Lead(m) => both!(line!, "Держать погоню дальше {m:.0} м", "Stay {m:.0} m ahead of the chase"),
@@ -109,8 +116,8 @@ pub mod tests {
     /// Итог для проверки финиша.
     pub fn report() -> quest::Report {
         let mut goals = core3d::actors::List::default();
-        LevelId::BearForest.info().goals.iter().enumerate().for_each(|(i, g)| goals.push((*g, i != 1)));
-        quest::Report { level: LevelId::BearForest, character: Character::Skier, mode: Mode::Usual, time: 112.0, lights: 14, lights_total: 23, goals, falls: 1, returns: 0, best_time: Some(112.0) }
+        LevelId::BearForest.info().goals.iter().enumerate().for_each(|(i, g)| goals.push(quest::Aim { goal: *g, have: 6.0, of: 9.0, done: i != 1 }));
+        quest::Report { level: LevelId::BearForest, character: Character::Skier, mode: Mode::Usual, time: 112.0, lights: 14, lights_total: 23, goals, falls: 1, returns: 0, air: 1.4, rail: 0.0, combo: 2, best_time: Some(112.0), pace: Some(-1.4), fresh: Default::default() }
     }
     #[test]
     fn words() {

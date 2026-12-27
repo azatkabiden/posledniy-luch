@@ -129,14 +129,26 @@ pub fn shot(gpu: &Gpu, args: &Args, out: &Path, at: At, screen: Option<Screen>) 
 /// Экран меню над настоящей игрой: тем же кодом, что в окне.
 #[allow(clippy::too_many_arguments)]
 fn shot_ui(gpu: &Gpu, args: &Args, out: &Path, at: At, screen: Screen, mut game: Game, settings: Settings, t: &Texture) {
-    if !matches!(screen, Screen::Title | Screen::Loading | Screen::Hero | Screen::Levels | Screen::Modes) {
+    if !matches!(screen, Screen::Title | Screen::Loading | Screen::Hero | Screen::Levels | Screen::Modes | Screen::Journal) {
         let when = find(&mut game, if screen == Screen::Finish { At::Progress(1.0) } else { at });
         skip_to(&mut game, when);
         if screen == Screen::Finish {
             (0..600).for_each(|_| game.wait(DT));
         }
     }
+    let report = game.report();
     let mut s = session(gpu, args, settings, if screen == Screen::Loading { None } else { Some(game) });
+    // Журналу и финишу для снимка нужны находки: каждая третья запись ещё впереди.
+    for (i, e) in quest::journal::ENTRIES.iter().enumerate().filter(|(i, _)| i % 3 != 2) {
+        s.ui.menu.story.find(e.key);
+        if i % 9 == 0 {
+            s.ui.menu.finds.push(e);
+        }
+    }
+    s.ui.menu.report = report.map(|mut r| {
+        let record = s.ui.menu.story.record(&mut r);
+        (r, record)
+    });
     if screen != Screen::Loading {
         s.stage(screen);
     }

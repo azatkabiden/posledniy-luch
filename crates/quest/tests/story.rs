@@ -306,7 +306,7 @@ fn lights_goals_and_report() {
     let l = forest();
     let (mut q, mut d) = (Quest::new(&l, Character::Skier), Doll::new(&l, 0.0));
     let dt = 1.0 / 60.0;
-    let (mut picked, mut done, mut report) = (0, vec![], None);
+    let (mut picked, mut done, mut report, mut steps) = (0, vec![], None, vec![]);
     for i in 0..60 * 80 {
         d.ride(&l, 13.0, dt);
         let f = d.frame(&l, dt);
@@ -316,6 +316,7 @@ fn lights_goals_and_report() {
         while let Some(o) = q.take_order() {
             match o {
                 Order::GoalDone(g) => done.push(g),
+                Order::GoalHalf(a) | Order::GoalLast(a) => steps.push((a.goal, a.have)),
                 Order::Finished(r) => report = Some(r),
                 Order::ReturnTo(..) => panic!("не должны были догнать"),
                 _ => {}
@@ -327,7 +328,8 @@ fn lights_goals_and_report() {
     assert_eq!(q.actors().lights_taken.count_ones(), picked);
     assert!(r.lights >= 12, "{}", r.lights);
     assert_eq!(done.len(), 5, "{done:?}");
-    assert!(r.goals.iter().all(|g| g.1));
+    assert_eq!(steps, [(Goal::Flips(2), 1.0), (Goal::Lights(12), 6.0), (Goal::Lights(12), 11.0)], "половина и последний шаг по разу");
+    assert!(r.goals.iter().all(|g| g.done));
     assert!((55.0..80.0).contains(&r.time));
     let mut p = quest::Progress::default();
     assert!(!p.is_open(LevelId::Avalanche));
@@ -416,6 +418,9 @@ fn zen_has_no_chase_no_goals_and_no_words() {
     });
     // Ратрак и огоньки остаются: они никого не торопят.
     assert!(groomer && picked > 10, "{groomer} {picked}");
+    // Журнал помнит встречи и здесь, а слов нет.
+    assert!(o.iter().any(|(_, o)| matches!(o, Order::Met(e) if e.key == "meet-groomer")));
+    let o: Vec<_> = o.into_iter().filter(|(_, o)| !matches!(o, Order::Met(_))).collect();
     let [(_, Order::Finished(r))] = o[..] else { panic!("{o:?}") };
     assert!(r.mode == Mode::Zen && r.goals.is_empty());
 

@@ -1,34 +1,13 @@
-//! Названия мест. В кеше мира лежит только номер, поэтому слова можно менять, не пересобирая гору:
-//! этот файл не входит в отпечаток генератора. Номера не переставлять, новые места дописывать в конец.
-use core3d::lang::{GAME, Text, t};
+//! Названия мест по номеру. Сами слова живут в `core3d::places`, рядом с тем, что о местах пишет журнал.
+//! Этот файл не входит в отпечаток генератора: правка слов не пересобирает гору.
+use core3d::{lang::Text, places::PLACES};
 
-pub const NAMES: [Text; 27] = [
-    GAME,
-    t("Закатный карниз", "Sunset Cornice"),
-    t("Тёплая чаша", "The Warm Bowl"),
-    t("Опушка", "Forest Edge"),
-    t("Тихая просека", "The Quiet Glade"),
-    t("Ледяной жёлоб", "The Ice Chute"),
-    t("Горбатый мостик", "Humpback Bridge"),
-    t("Фонарная улица", "Lantern Street"),
-    t("Часовня на пригорке", "Chapel on the Hill"),
-    t("Площадь у костра", "Bonfire Square"),
-    // Дальше места истории.
-    t("Остриё", "The Needle"),
-    t("Широкая спина", "The Broad Back"),
-    t("Снежный карниз", "Snow Cornice"),
-    t("Большой прыжок", "The Big Jump"),
-    t("Верхняя опушка", "Upper Forest Edge"),
-    t("Берлога", "The Den"),
-    t("Левая петля", "The Left Loop"),
-    t("Правая петля", "The Right Loop"),
-    t("Скальные ворота", "The Rock Gate"),
-    t("Чёрный зуб", "The Black Tooth"),
-    t("Синяя трещина", "The Blue Crevasse"),
-    t("Гребень-убежище", "Shelter Ridge"),
-    t("Верхний двор", "The Upper Yard"),
-    t("Цеха", "The Mill Halls"),
-    t("Верёвочный мост", "The Rope Bridge"),
-    t("Раскат", "The Log Run"),
-    t("Перила вдоль улицы", "The Street Rails"),
-];
+pub const NAMES: [Text; PLACES.len()] = {
+    let mut out = [PLACES[0].name; PLACES.len()];
+    let mut i = 0;
+    while i < out.len() {
+        out[i] = PLACES[i].name;
+        i += 1;
+    }
+    out
+};

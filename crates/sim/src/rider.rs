@@ -195,6 +195,14 @@ impl Rider {
     pub fn grab_weight(&self) -> f32 {
         self.grab.x
     }
+    pub fn grab_kind(&self) -> crate::Grab {
+        match self.grab_kind {
+            Grab::Indy => crate::Grab::Indy,
+            Grab::Melon => crate::Grab::Melon,
+            Grab::Nose => crate::Grab::Nose,
+            Grab::Tail => crate::Grab::Tail,
+        }
+    }
 
     /// Следующий грэб без наклона будет другим из пары indy / melon.
     pub fn next_grab(&mut self) {

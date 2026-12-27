@@ -222,6 +222,13 @@ impl Skier {
     pub fn grab_weight(&self) -> f32 {
         self.grab.x
     }
+    pub fn grab_kind(&self) -> crate::Grab {
+        match self.grab_kind {
+            Grab::Safety => crate::Grab::Safety,
+            Grab::Nose => crate::Grab::Nose,
+            Grab::Tail => crate::Grab::Tail,
+        }
+    }
     pub fn next_grab(&mut self) {
         self.grab_count += 1;
     }

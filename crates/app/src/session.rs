@@ -4,6 +4,7 @@ use crate::{
     director::{self, Director, Glance, Shot, Swap, Veil},
     game::{Game, Progress},
     input::{Drive, Held, Pad, key},
+    notice::{self, Notice},
     paths::Paths,
     stats::Part,
 };
@@ -11,18 +12,18 @@ use core3d::{
     both,
     frame::{Camera, FrameState},
     glam::{Vec2, vec2},
-    lang::{Text, t, tr},
+    lang::{Text, t},
     level::LevelId,
     ride::{Conditions, Ride},
     rig::Bone,
 };
 use gpu::{CommandBuffer, Gpu, Texture, mtl::*};
-use quest::{Caught, Order};
+use quest::{Caught, Entry, Order};
 use std::{
     sync::{Arc, mpsc::Receiver},
     time::Instant,
 };
-use ui::{Action, Hint, Item, Nav, Pointer, RideInfo, Screen, Settings, Threat, Ui, story};
+use ui::{Action, Hint, Item, Nav, Pointer, RideInfo, Screen, Settings, Threat, Ui};
 
 /// С какой частотой нужны кадры прямо сейчас.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -68,6 +69,8 @@ pub struct Session {
     glance: Glance,
     /// В прошлом кадре шла перемотка.
     unwound: bool,
+    /// Журнал пополнился, а на диске этого ещё нет.
+    unsaved: bool,
     /// Лавина шла и в прошлом кадре.
     chased: bool,
     /// Что сказать, когда после погони снова посветлеет.
@@ -117,6 +120,7 @@ impl Session {
             finished: None,
             glance: Glance::default(),
             unwound: false,
+            unsaved: false,
             chased: false,
             comfort: None,
             wish: None,
@@ -258,6 +262,16 @@ impl Session {
         self.paths.save_settings(&self.ui.menu.settings);
     }
 
+    /// Находки ложатся на диск, когда спуск не идёт: запись посреди езды дёрнула бы кадр.
+    fn save_finds(&mut self) {
+        if std::mem::take(&mut self.unsaved) {
+            self.save_story();
+        }
+    }
+    /// Игра закрывается.
+    pub fn close(&mut self) {
+        self.save_finds();
+    }
     fn save_story(&self) {
         if let Err(e) = self.ui.menu.story.save(&self.paths.progress()) {
             both!(eprintln!, "прогресс не сохранился: {e}", "progress was not saved: {e}");
@@ -382,6 +396,7 @@ impl Session {
     fn begin(&mut self, soft: bool) {
         self.ui.hud.restart();
         self.ui.menu.report = None;
+        self.ui.menu.finds.clear();
         (self.arrived, self.finished, self.comfort, self.chased) = (0.0, None, None, false);
         self.glance.stop();
         self.director.cut_to(Shot::Ride, soft);
@@ -392,6 +407,7 @@ impl Session {
     /// Подмена в полной темноте.
     fn swap(&mut self, s: Swap) {
         self.agree();
+        self.save_finds();
         let Some(g) = &mut self.game else { return };
         self.cut = true;
         self.glance.stop();
@@ -436,28 +452,52 @@ impl Session {
         // Доля готовности неизвестна: гирлянда загорается быстро и дальше всё медленнее.
         self.ui.wait = self.game.as_ref().and_then(Game::coming).map(|(id, secs)| (id.title(), 1.0 - (-secs / 2.2).exp()));
     }
+    /// Сказать игроку, если в этом режиме вообще говорят.
+    fn tell(&mut self, n: Notice) {
+        if self.game.as_ref().is_some_and(|g| g.ride_info().mode.info().words) {
+            notice::show(&mut self.ui.hud, n);
+        }
+    }
+    /// Записать в журнал. Новое называют и помнят до финиша.
+    fn find(&mut self, e: &'static Entry) {
+        if self.ui.menu.story.find(e.key) {
+            self.unsaved = true;
+            self.ui.menu.finds.push(e);
+            self.tell(Notice::Found(e));
+        }
+    }
     /// Просьбы уровня и новости о трюках.
     fn listen(&mut self) {
         let Some(g) = &mut self.game else { return };
-        let hud = &mut self.ui.hud;
-        let words = g.ride_info().mode.info().words;
-        if let Some(t) = g.take_trick().filter(|_| words) {
-            hud.news(t, false);
+        let light = g.actors().light_picked.is_some().then(|| g.lights());
+        let back = g.rewinding().then(|| g.stock());
+        if let Some(t) = g.take_trick() {
+            self.tell(Notice::from(&t));
+            t.kinds.iter().for_each(|e| self.find(e));
         }
-        if words && g.actors().light_picked.is_some() {
-            hud.light(g.lights());
+        if let Some(k) = back {
+            self.tell(Notice::Rewind(k));
+        } else if let Some(n) = light {
+            self.tell(Notice::Light(n));
         }
-        while let Some(o) = g.take_order() {
+        while let Some(g) = &mut self.game
+            && let Some(o) = g.take_order()
+        {
+            let words = g.ride_info().mode.info().words;
             match o {
-                Order::Hint(t) => hud.tell(t),
+                Order::Hint(t) => self.tell(Notice::Say(t)),
                 Order::CheckpointReached(_) => {
                     g.cue(audio::Cue::Checkpoint);
-                    hud.news(tr("Контрольная точка", "Checkpoint").into(), false);
+                    self.tell(Notice::Checkpoint);
                 }
                 Order::GoalDone(goal) => {
                     g.cue(audio::Cue::Goal);
-                    hud.news(story::goal(goal), true);
+                    self.tell(Notice::GoalDone(goal));
                 }
+                Order::GoalHalf(a) => self.tell(Notice::GoalHalf(a)),
+                Order::GoalLast(a) => self.tell(Notice::GoalLast(a)),
+                Order::Fell => self.tell(Notice::Fell),
+                Order::Met(e) => self.find(e),
                 Order::ReturnTo(c, why) => {
                     if matches!(why, Caught::Bear | Caught::Avalanche) {
                         g.cue(audio::Cue::Caught);
@@ -472,14 +512,17 @@ impl Session {
                     self.veil.start(Swap::Return(c.progress));
                 }
                 Order::Finished(mut r) => {
-                    g.cue(audio::Cue::Finish);
+                    // Вольная гора финиша не объявляет: едут, пока не остановятся.
+                    let course = r.level.info().course;
+                    if course {
+                        g.cue(audio::Cue::Finish);
+                    }
                     let menu = &mut self.ui.menu;
                     let record = menu.story.record(&mut r);
                     (menu.report, menu.asked) = (Some((r, record)), None);
-                    self.finished = Some(0.0);
-                    if let Err(e) = menu.story.save(&self.paths.progress()) {
-                        both!(eprintln!, "прогресс не сохранился: {e}", "progress was not saved: {e}");
-                    }
+                    self.finished = course.then_some(0.0);
+                    self.unsaved = false;
+                    self.save_story();
                 }
             }
         }
@@ -488,7 +531,7 @@ impl Session {
     /// Сразу открыть экран для снимка: без переходов и ввода.
     pub fn stage(&mut self, s: Screen) {
         let shot = match s {
-            Screen::Title | Screen::Levels | Screen::Modes => Shot::Top,
+            Screen::Title | Screen::Levels | Screen::Modes | Screen::Journal => Shot::Top,
             Screen::Hero => Shot::Hero,
             Screen::Finish => Shot::Fire,
             _ => Shot::Ride,
@@ -526,6 +569,17 @@ impl Session {
             self.dirty = true;
         }
         let screen = self.ui.menu.screen();
+        if screen != Screen::Ride {
+            self.save_finds();
+        }
+        if screen == Screen::Pause {
+            self.ui.menu.ride = self.game.as_ref().and_then(Game::report);
+        }
+        if screen == Screen::Rest
+            && let Some(e) = quest::journal::entry("meet-campfire")
+        {
+            self.find(e);
+        }
         let live = screen.is_live() || swap.is_some();
         let moving = live || matches!(screen, Screen::Photo | Screen::Loading) || self.veil.busy() || self.ui.animating() || self.turning();
         if !moving && !self.dirty {
@@ -585,7 +639,7 @@ impl Session {
     /// Меню: камера следует за экраном, а уровень, на котором задержался выбор, читается заранее.
     fn browse(&mut self, screen: Screen, dt: f32) {
         let shot = match screen {
-            Screen::Title | Screen::Levels | Screen::Modes => Shot::Top,
+            Screen::Title | Screen::Levels | Screen::Modes | Screen::Journal => Shot::Top,
             Screen::Hero => Shot::Hero,
             _ => self.director.shot(),
         };
@@ -650,8 +704,9 @@ impl Session {
             threat: if slide.level > bear.level { slide } else { bear },
             pad: drive.pad,
         };
-        if std::mem::take(&mut self.unwound) {
-            self.finished = g.over().then_some(0.0);
+        let resumed = std::mem::take(&mut self.unwound);
+        if resumed {
+            self.finished = (g.over() && g.ride_info().level.info().course).then_some(0.0);
             if !g.over() {
                 self.ui.menu.report = None;
             }
@@ -664,6 +719,9 @@ impl Session {
         }
         self.arrived = if parked { self.arrived + dt } else { 0.0 };
         self.finished = self.finished.map(|t| t + dt);
+        if resumed && words {
+            notice::show(&mut self.ui.hud, Notice::Resumed);
+        }
         // Дать остановиться и посмотреть вокруг, прежде чем что-то предлагать.
         if self.arrived > 1.4 || self.finished.is_some_and(|t| t > 6.0) {
             menu.open(Screen::Finish);
@@ -726,7 +784,7 @@ impl Session {
 
 /// Широкие списки: райдер отходит из-под них вправо.
 fn menu_over(s: Screen) -> bool {
-    matches!(s, Screen::Pause | Screen::Settings | Screen::Controls | Screen::Levels | Screen::Modes)
+    matches!(s, Screen::Pause | Screen::Settings | Screen::Controls | Screen::Levels | Screen::Modes | Screen::Journal)
 }
 
 /// Пока мира нет, интерфейс рисуется сам, поверх пустого кадра.
@@ -833,6 +891,12 @@ mod tests {
         assert_eq!(s.ui.veil, 0.0);
 
         descend(&mut s);
+        let (r, record) = s.ui.menu.report.expect("итог вольной горы");
+        println!("свободный: {:.0} с, полёт {:.1} с, перила {:.0} м, подряд {}", r.time, r.air, r.rail, r.combo);
+        assert!(record && r.time > 100.0 && s.ui.menu.finds.len() >= 4, "{r:?}");
+        let saved = quest::Progress::load(&s.paths.progress());
+        assert_eq!(saved.record_of(LevelId::Free, Character::Snowboarder).air, (r.air * 100.0).round() / 100.0);
+        assert!(["place-top", "place-bonfire-square"].iter().all(|k| saved.has_found(k)) && !saved.best(LevelId::Free).done);
         run(&mut s, 4.0);
         // «Ещё раз» сразу едет, а пауза ведёт в главное меню.
         press(&mut s, key::ENTER);
@@ -899,9 +963,14 @@ mod tests {
             }
         }
         assert!(returned >= STORY.len() as u16);
-        // Второй запуск: герой помнится, продолжение на последнем открытом уровне.
+        // Второй запуск: герой помнится, продолжение там, где остались цели, а журнал помнит всех, кто встретился.
         let saved = quest::Progress::load(&Paths::at(root.clone()).progress());
-        assert_eq!((saved.character, saved.current()), (Character::Skier, LevelId::Village));
+        assert_eq!(saved.character, Character::Skier);
+        assert!(saved.current().info().goals.len() as u32 > saved.best(saved.current()).goals.count_ones());
+        println!("журнал: {:?}, дальше {:?}", saved.found().collect::<Vec<_>>(), saved.current());
+        for k in ["meet-bear", "meet-pine", "meet-avalanche", "meet-logs", "meet-groomer", "meet-sleigh", "meet-fireworks", "place-needle", "place-street-rails"] {
+            assert!(saved.has_found(k), "{k}");
+        }
         let _ = std::fs::remove_dir_all(root);
     }
 

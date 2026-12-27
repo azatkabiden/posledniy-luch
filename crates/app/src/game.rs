@@ -1,7 +1,7 @@
 //! Мир, физика, рендер, эффекты и звук вместе. Остальное приложение видит только это.
 use crate::{
     input::Drive,
-    moves::{self, Moves},
+    moves::{self, Moves, Trick},
     rewind::{Parts, Rewind, Turn},
     stats::{Cost, Part},
     system,
@@ -18,7 +18,7 @@ use core3d::{
 use fx::Fx;
 use gfx::{Assets, LevelBuilder, LevelScene, RenderConfig, Renderer, RendererAssets, StoryAssets};
 use gpu::{CommandBuffer, Gpu, SceneEffects, Texture};
-use quest::{Boom, Order, Quest};
+use quest::{Boom, Order, Quest, Report};
 use sim::{Autopilot, Input, Sim};
 use std::{
     path::{Path, PathBuf},
@@ -28,7 +28,7 @@ use std::{
     },
     time::Instant,
 };
-use ui::{Action, Item, Quality, Settings, Ui, story::Line};
+use ui::{Action, Item, Quality, Settings, Ui};
 
 /// Ход загрузки. Крейты о своём ходе не сообщают, поэтому внутри этапа полоса ползёт по времени, замедляясь.
 pub struct Progress(Mutex<(f32, f32, Instant)>);
@@ -121,8 +121,8 @@ pub struct Game {
     held: bool,
     /// Первый кадр после перемотки: звук не должен принять перестановку за рывок.
     resumed: bool,
-    /// Название трюка, если он только что закончился.
-    trick: Option<Line>,
+    /// Трюк, который только что закончился.
+    trick: Option<Trick>,
     /// Время кадра по частям; забирает и обнуляет тот, кто рисует.
     pub cost: Cost,
 }
@@ -341,6 +341,10 @@ impl Game {
     pub fn lights(&self) -> u8 {
         self.stage.as_ref().map_or(0, |s| s.quest.tally().lights)
     }
+    /// Огоньки, цели и время спуска на эту минуту.
+    pub fn report(&self) -> Option<Report> {
+        self.stage.as_ref().map(|s| s.quest.report(&s.level))
+    }
     pub fn progress(&self) -> f32 {
         self.stage.as_ref().map_or(0.0, |s| s.sim.progress(&s.level.world))
     }
@@ -362,7 +366,7 @@ impl Game {
     pub fn take_order(&mut self) -> Option<Order> {
         self.stage.as_mut()?.quest.take_order()
     }
-    pub fn take_trick(&mut self) -> Option<Line> {
+    pub fn take_trick(&mut self) -> Option<Trick> {
         self.trick.take()
     }
 

@@ -14,6 +14,7 @@ mod host;
 mod icon;
 mod input;
 mod moves;
+mod notice;
 #[cfg(metal)]
 mod pad;
 #[cfg(not(metal))]

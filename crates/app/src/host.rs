@@ -603,6 +603,7 @@ impl Host {
     }
 
     fn finish(&mut self) {
+        self.session.close();
         self.close_link();
         self.capture_mouse(false);
         // Дождаться GPU, иначе он дочитывает уже освобождённые буферы.

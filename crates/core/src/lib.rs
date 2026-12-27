@@ -10,6 +10,7 @@ pub mod level;
 pub mod levels;
 pub mod mesh;
 pub mod noise;
+pub mod places;
 pub mod ride;
 pub mod rig;
 pub mod scene;

@@ -1,6 +1,7 @@
 //! Экраны игры и навигация по ним. Чистая логика: ни рисования, ни системы.
 //! `Menu::screen` это единственный источник правды о том, в каком состоянии игра.
 use crate::{
+    ending::Finds,
     layout::Layout,
     settings::{Quality, Rate, Settings},
 };
@@ -8,7 +9,7 @@ use core3d::lang::{Lang, Text, same, t};
 use core3d::level::{Character, LEVELS, LevelId, STORY};
 use core3d::ride::{MODES, Mode};
 use glam::Vec2;
-use quest::{Progress, Report};
+use quest::{Page, Progress, Report, journal::ENTRIES};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Screen {
@@ -20,6 +21,8 @@ pub enum Screen {
     Levels,
     /// «Как едем?»: список режимов.
     Modes,
+    /// Журнал: места, трюки и встречи тремя вкладками.
+    Journal,
     Ride,
     Pause,
     Settings,
@@ -36,6 +39,9 @@ pub enum Item {
     Begin,
     Continue,
     Levels,
+    Journal,
+    /// Запись журнала, номер в `ENTRIES`.
+    Entry(u8),
     Hero,
     Who,
     Go,
@@ -83,6 +89,8 @@ impl Item {
             Item::Begin => t("Начать спуск", "Start the run"),
             Item::Continue => t("Продолжить", "Continue"),
             Item::Levels => t("Карта горы", "Mountain map"),
+            Item::Journal => t("Журнал", "Journal"),
+            Item::Entry(i) => ENTRIES[i as usize].name,
             Item::Hero => t("Кто едет", "Who’s riding"),
             Item::Go => t("Дальше", "Next"),
             Item::Settings => t("Настройки", "Settings"),
@@ -128,7 +136,7 @@ impl Screen {
     pub fn items(self, begun: bool, next: bool) -> &'static [Item] {
         use Item::*;
         match self {
-            Screen::Title if begun => &[Continue, Levels, Hero, Settings, Quit],
+            Screen::Title if begun => &[Continue, Levels, Journal, Hero, Settings, Quit],
             Screen::Title => &[Begin, Settings, Quit],
             Screen::Hero => &[Who, Go, Back],
             Screen::Levels => &MAP,
@@ -139,12 +147,13 @@ impl Screen {
             Screen::Finish if next => &[Next, Again, Home, Settings],
             // Внизу, в деревне, есть костёр.
             Screen::Finish => &[Again, Rest, Home, Settings],
-            Screen::Loading | Screen::Ride | Screen::Photo | Screen::Rest => &[],
+            // Записи журнала знает только `Menu`.
+            Screen::Loading | Screen::Ride | Screen::Photo | Screen::Rest | Screen::Journal => &[],
         }
     }
     /// Мир живёт под этим экраном (иначе он замер и кадры почти не рисуются).
     pub fn is_live(self) -> bool {
-        matches!(self, Screen::Title | Screen::Hero | Screen::Levels | Screen::Modes | Screen::Ride | Screen::Finish | Screen::Rest)
+        matches!(self, Screen::Title | Screen::Hero | Screen::Levels | Screen::Modes | Screen::Journal | Screen::Ride | Screen::Finish | Screen::Rest)
     }
 }
 
@@ -190,6 +199,8 @@ pub enum Action {
 
 /// Самый длинный список: карта горы с двенадцатью уровнями, выбором режима и выходом.
 pub const MAX_ROWS: usize = 14;
+/// Журнал длиннее: он прокручивается.
+const MAX_LIST: usize = 40;
 
 /// Пункты карты. Уровни истории идут первыми: на склоне стоит фонарь каждого из них.
 const MAP: [Item; LEVELS.len() + 2] = {
@@ -235,6 +246,14 @@ pub struct Menu {
     pub playing: LevelId,
     /// Итог последнего спуска и новый ли это рекорд.
     pub report: Option<(Report, bool)>,
+    /// Что нового записал в журнал последний спуск.
+    pub finds: Finds,
+    /// Спуск, который ждёт на паузе.
+    pub ride: Option<Report>,
+    /// Открытая страница журнала, её строки и верхняя видимая.
+    page: Page,
+    entries: Vec<Item>,
+    pub top: usize,
     /// Пункты карты горы; проверки подставляют карту длиннее.
     #[doc(hidden)]
     pub map: &'static [Item],
@@ -244,7 +263,7 @@ pub struct Menu {
     age: f32,
     focus: usize,
     /// Подсветка строк: плавно догоняет фокус.
-    lit: [f32; MAX_ROWS],
+    lit: [f32; MAX_LIST],
     /// Куда вернуться из настроек и из режима фото.
     origin: Screen,
     photo_origin: Screen,
@@ -264,12 +283,17 @@ impl Menu {
             asked: None,
             playing: LevelId::Summit,
             report: None,
+            finds: Finds::default(),
+            ride: None,
+            page: Page::default(),
+            entries: Vec::with_capacity(MAX_LIST),
+            top: 0,
             map: &MAP,
             screen: Screen::Loading,
             prev: Screen::Loading,
             age: 10.0,
             focus: 0,
-            lit: [0.0; MAX_ROWS],
+            lit: [0.0; MAX_LIST],
             origin: Screen::Title,
             photo_origin: Screen::Pause,
             first: false,
@@ -288,14 +312,38 @@ impl Menu {
     pub fn focus(&self) -> usize {
         self.focus
     }
-    pub fn items(&self) -> &'static [Item] {
+    pub fn items(&self) -> &[Item] {
         self.items_of(self.screen)
     }
-    pub fn items_of(&self, s: Screen) -> &'static [Item] {
-        if s == Screen::Levels {
-            return self.map;
+    pub fn items_of(&self, s: Screen) -> &[Item] {
+        match s {
+            Screen::Levels => return self.map,
+            Screen::Journal => return &self.entries,
+            _ => {}
         }
         s.items(self.begun, self.playing.next().is_some())
+    }
+    pub fn page(&self) -> Page {
+        self.page
+    }
+    /// Открыть страницу журнала. Фокус встаёт на первую запись.
+    pub fn turn_to(&mut self, page: Page) -> Option<Action> {
+        let same = page == self.page && self.screen == Screen::Journal;
+        self.page = page;
+        self.entries.clear();
+        let found = ENTRIES.iter().enumerate().filter(|(_, e)| e.page == page && self.story.has_found(e.key));
+        self.entries.extend(found.map(|(i, _)| Item::Entry(i as u8)));
+        self.entries.push(Item::Back);
+        (self.focus, self.top) = (0, 0);
+        self.light();
+        (!same).then_some(Action::Moved)
+    }
+    /// Подсветка сразу на фокусе.
+    fn light(&mut self) {
+        self.lit = [0.0; MAX_LIST];
+        if let Some(l) = self.lit.get_mut(self.focus) {
+            *l = 1.0;
+        }
     }
     pub fn focused(&self) -> Option<Item> {
         self.items().get(self.focus).copied()
@@ -317,7 +365,7 @@ impl Menu {
     pub fn wanted(&self) -> Option<LevelId> {
         match (self.screen, self.focused()) {
             (Screen::Levels, Some(Item::Level(id))) => Some(id).filter(|id| self.story.is_open(*id)),
-            (Screen::Title | Screen::Hero | Screen::Levels | Screen::Modes, _) => Some(self.target()),
+            (Screen::Title | Screen::Hero | Screen::Levels | Screen::Modes | Screen::Journal, _) => Some(self.target()),
             (Screen::Finish, _) => self.playing.next(),
             _ => None,
         }
@@ -336,7 +384,7 @@ impl Menu {
     pub fn update(&mut self, dt: f32) {
         self.age += dt;
         let k = if self.reduce_motion { 1.0 } else { 1.0 - (-dt / 0.045).exp() };
-        for i in 0..MAX_ROWS {
+        for i in 0..MAX_LIST {
             self.lit[i] += (self.glow(i) - self.lit[i]) * k;
         }
     }
@@ -353,11 +401,16 @@ impl Menu {
             self.photo_origin = from;
         }
         (self.prev, self.screen, self.age, self.dragging) = (from, to, 0.0, false);
+        if to == Screen::Journal {
+            self.turn_to(self.page);
+            return;
+        }
         // Возврат на прежний экран возвращает и фокус на пункт, из которого ушли.
         let came_from = match from {
             Screen::Settings => Item::Settings,
             Screen::Hero if to == Screen::Title => Item::Hero,
             Screen::Levels if to == Screen::Title => Item::Levels,
+            Screen::Journal => Item::Journal,
             Screen::Modes => Item::Modes,
             _ if to == Screen::Modes => Item::Mode(self.settings.mode),
             _ if to == Screen::Levels => Item::Level(self.target()),
@@ -367,10 +420,7 @@ impl Menu {
             _ => Item::Back,
         };
         self.focus = self.items().iter().position(|i| *i == came_from && *i != Item::Back).unwrap_or(0);
-        self.lit = [0.0; MAX_ROWS];
-        if let Some(l) = self.lit.get_mut(self.focus) {
-            *l = 1.0;
-        }
+        self.light();
     }
 
     pub fn nav(&mut self, n: Nav) -> Option<Action> {
@@ -394,21 +444,26 @@ impl Menu {
             }
             _ => {}
         }
-        let items = self.items();
+        let (items, now) = (self.items().len(), self.focused()?);
         match n {
             // «Кто едет?»: влево и вправо выбирают героя, на какой бы строке ни стоял фокус.
             Nav::Left | Nav::Right if self.screen == Screen::Hero => self.adjust(Item::Who, if n == Nav::Left { -1 } else { 1 }),
-            Nav::Up => self.move_to((self.focus + items.len() - 1) % items.len()),
-            Nav::Down => self.move_to((self.focus + 1) % items.len()),
-            Nav::Left => self.adjust(items[self.focus], -1),
-            Nav::Right => self.adjust(items[self.focus], 1),
-            Nav::Accept => self.accept(items[self.focus]),
+            // Журнал листают так же, с любой записи.
+            Nav::Left | Nav::Right if self.screen == Screen::Journal => {
+                let i = Page::ALL.iter().position(|p| *p == self.page).unwrap_or(0) as i32 + if n == Nav::Left { -1 } else { 1 };
+                Page::ALL.get(usize::try_from(i).ok()?).and_then(|p| self.turn_to(*p))
+            }
+            Nav::Up => self.move_to((self.focus + items - 1) % items),
+            Nav::Down => self.move_to((self.focus + 1) % items),
+            Nav::Left => self.adjust(now, -1),
+            Nav::Right => self.adjust(now, 1),
+            Nav::Accept => self.accept(now),
             Nav::Back => match self.screen {
                 Screen::Pause => {
                     self.open(Screen::Ride);
                     Some(Action::Resume)
                 }
-                Screen::Settings | Screen::Controls | Screen::Hero | Screen::Levels | Screen::Modes => self.accept(Item::Back),
+                Screen::Settings | Screen::Controls | Screen::Hero | Screen::Levels | Screen::Modes | Screen::Journal => self.accept(Item::Back),
                 // На старте и у костра назад идти некуда: случайный Esc не должен закрывать игру.
                 _ => None,
             },
@@ -435,6 +490,9 @@ impl Menu {
             }
             Item::Levels => (Screen::Levels, Action::Opened),
             Item::Modes => (Screen::Modes, Action::Opened),
+            Item::Journal => (Screen::Journal, Action::Opened),
+            // Запись уже показана рядом.
+            Item::Entry(_) => return None,
             Item::Mode(m) => {
                 self.settings.mode = m;
                 (Screen::Levels, Action::Changed(item))
@@ -454,7 +512,7 @@ impl Menu {
             Item::Quit => return Some(Action::Quit),
             Item::Back if self.screen == Screen::Controls => (Screen::Settings, Action::Opened),
             Item::Back if self.screen == Screen::Modes => (Screen::Levels, Action::Opened),
-            Item::Back if matches!(self.screen, Screen::Hero | Screen::Levels) => (Screen::Title, Action::Opened),
+            Item::Back if matches!(self.screen, Screen::Hero | Screen::Levels | Screen::Journal) => (Screen::Title, Action::Opened),
             Item::Back => (self.origin, Action::Opened),
             // Ввод на переключателе листает варианты по кругу, на громкости ничего не делает.
             _ => {
@@ -531,23 +589,26 @@ impl Menu {
         self.dragging &= what == Pointer::Drag;
         if self.dragging {
             let item = self.focused()?;
-            return self.change(item, layout.rows[self.focus].level_at(p.x));
+            let row = layout.rows.iter().find(|r| r.index == self.focus)?;
+            return self.change(item, row.level_at(p.x));
         }
         // Раскладка могла остаться от прошлого экрана: в кадре перехода мышь не слушаем.
         if layout.screen != self.screen {
             return None;
         }
-        let Some(i) = layout.rows.iter().position(|r| r.hit.contains(p)) else {
+        if let Some(i) = layout.tabs.iter().position(|r| r.contains(p)) {
+            return (what == Pointer::Down).then(|| self.turn_to(Page::ALL[i])).flatten();
+        }
+        let Some(row) = layout.rows.iter().find(|r| r.hit.contains(p)) else {
             return match (self.screen, what) {
                 (Screen::Rest, Pointer::Down) => self.nav(Nav::Back),
                 _ => None,
             };
         };
         if what != Pointer::Down {
-            return self.move_to(i);
+            return self.move_to(row.index);
         }
-        self.focus = i;
-        let row = &layout.rows[i];
+        self.focus = row.index;
         match row.item.kind() {
             Kind::Button => self.accept(row.item),
             Kind::Choice(_) => {
@@ -677,6 +738,7 @@ mod tests {
         m.nav(Back);
         assert_eq!(m.focused(), Some(Item::Levels), "фокус вернулся на пункт, из которого ушли");
         m.nav(Down);
+        m.nav(Down);
         m.nav(Accept);
         assert_eq!(m.nav(Accept), Some(Action::Chosen));
         assert_eq!((m.screen(), m.focused()), (Screen::Title, Some(Item::Hero)), "смена героя возвращает в меню");
@@ -797,12 +859,41 @@ mod tests {
     }
 
     #[test]
+    fn journal_turns_pages_and_scrolls() {
+        let mut m = at(Screen::Title);
+        m.open(Screen::Journal);
+        assert_eq!(m.items(), [Item::Back], "пустая страница");
+        m.nav(Back);
+        assert_eq!((m.screen(), m.focused()), (Screen::Title, Some(Item::Journal)));
+        ENTRIES.iter().for_each(|e| _ = m.story.find(e.key));
+        m.nav(Accept);
+        let places = ENTRIES.iter().filter(|e| e.page == Page::Places).count();
+        assert_eq!((m.items().len(), m.nav(Accept)), (places + 1, None), "запись только читают");
+        // Фокус всегда на экране, а рядом с ним видна и следующая запись.
+        for i in 1..=places {
+            let l = laid(&m);
+            m.top = l.first;
+            let k = l.rows.iter().position(|r| r.index == i - 1).expect("фокус виден");
+            assert!(k + 1 < l.rows.len() && l.rows[k + 1].index == i, "{i}");
+            assert!(l.rows.iter().all(|r| r.hit.bottom() <= 800.0) && l.rows.last().unwrap().item == Item::Back);
+            m.nav(Down);
+        }
+        assert_eq!((m.focused(), m.nav(Left)), (Some(Item::Back), None), "левее страниц нет");
+        assert_eq!((m.nav(Right), m.page(), m.focus()), (Some(Action::Moved), Page::Tricks, 0));
+        let l = laid(&m);
+        assert_eq!((m.pointer(&l, mid(l.tabs[2]), Pointer::Down), m.page()), (Some(Action::Moved), Page::Encounters));
+        let l = laid(&m);
+        m.pointer(&l, mid(l.rows[3].hit), Pointer::Move);
+        assert_eq!((m.focus(), m.nav(Back), m.screen()), (3, Some(Action::Opened), Screen::Title));
+    }
+
+    #[test]
     fn mouse() {
         let mut m = at(Screen::Title);
         let l = laid(&m);
-        assert_eq!(m.pointer(&l, mid(l.rows[3].hit), Pointer::Move), Some(Action::Moved));
-        assert_eq!(m.focus(), 3);
-        m.pointer(&l, mid(l.rows[3].hit), Pointer::Down);
+        assert_eq!(m.pointer(&l, mid(l.rows[4].hit), Pointer::Move), Some(Action::Moved));
+        assert_eq!(m.focus(), 4);
+        m.pointer(&l, mid(l.rows[4].hit), Pointer::Down);
         assert_eq!(m.screen(), Screen::Settings);
         assert_eq!(m.pointer(&l, mid(l.rows[2].hit), Pointer::Down), None, "старая раскладка не нажимается");
         let l = laid(&m);

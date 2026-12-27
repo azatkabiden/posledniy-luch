@@ -2,8 +2,10 @@
 //!
 //! Строка начинается с ключа, дальше слова и пары `имя=значение`. Всё, чего эта сборка не знает (уровень из новой
 //! версии, новое поле, новая строка), переживает чтение и запись нетронутым.
-use crate::Report;
+use crate::journal::{ENTRIES, Entry, Page};
+use crate::{Fresh, Report};
 use core3d::level::{Character, LEVELS, LevelId, STORY};
+use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -23,6 +25,10 @@ pub struct Best {
 pub struct Record {
     pub time: Option<f32>,
     pub lights: u8,
+    /// Самый долгий полёт, с, самое длинное скольжение, м, и больше всего трюков подряд.
+    pub air: f32,
+    pub rail: f32,
+    pub combo: u8,
 }
 
 const HEROES: usize = Character::ALL.len();
@@ -33,7 +39,7 @@ pub struct Progress {
     best: [Best; LEVELS.len()],
     records: [[Record; HEROES]; LEVELS.len()],
     /// Журнал находок: имена найденного по порядку.
-    found: Vec<String>,
+    found: Vec<Cow<'static, str>>,
     /// Выбранный наряд каждого героя.
     outfits: [Option<String>; HEROES],
     /// Незнакомые пары в строках уровней и рекордов: хвост пишется обратно как был.
@@ -69,11 +75,14 @@ impl Progress {
         self.records[id.row()][hero(who)]
     }
     /// Записать находку в журнал. `key` из строчной латиницы, цифр и дефисов; true, если её ещё не было.
-    pub fn find(&mut self, key: &str) -> bool {
+    pub fn find(&mut self, key: &'static str) -> bool {
         debug_assert!(is_key(key), "имя находки: {key}");
-        let new = is_key(key) && !self.has_found(key);
+        self.note(Cow::Borrowed(key))
+    }
+    fn note(&mut self, key: Cow<'static, str>) -> bool {
+        let new = is_key(&key) && !self.has_found(&key);
         if new {
-            self.found.push(key.into());
+            self.found.push(key);
         }
         new
     }
@@ -81,7 +90,15 @@ impl Progress {
         self.found.iter().any(|k| k == key)
     }
     pub fn found(&self) -> impl Iterator<Item = &str> {
-        self.found.iter().map(String::as_str)
+        self.found.iter().map(|k| &**k)
+    }
+    /// Найденное на странице журнала, в порядке страницы.
+    pub fn page(&self, page: Page) -> impl Iterator<Item = &'static Entry> {
+        ENTRIES.iter().filter(move |e| e.page == page && self.has_found(e.key))
+    }
+    /// Сколько на странице ещё не встретилось.
+    pub fn unseen(&self, page: Page) -> usize {
+        ENTRIES.iter().filter(|e| e.page == page && !self.has_found(e.key)).count()
     }
     /// Имя выбранного наряда; пусто, пока герой в своём обычном.
     pub fn outfit(&self, who: Character) -> Option<&str> {
@@ -99,37 +116,51 @@ impl Progress {
         let later = STORY.iter().skip_while(|l| **l != id).any(|l| done(*l));
         id.opener().is_none_or(done) || done(id) || later
     }
-    /// Самый дальний открытый уровень истории: с него предлагаем продолжить.
+    /// С чего предложить продолжить. Пока история идёт, это самый дальний открытый уровень. Потом тот, где до всех
+    /// целей ближе всего, за ним тот, где журнал ещё не полон, а когда найдено всё, вся гора одним спуском.
     pub fn current(&self) -> LevelId {
-        STORY.iter().rev().copied().find(|l| self.is_open(*l)).unwrap_or_default()
-    }
-    /// Записать прохождение. Заполняет `report.best_time`, возвращает true при новом рекорде времени.
-    /// Спуск без счёта (дзен) только открывает дорогу дальше.
-    pub fn record(&mut self, report: &mut Report) -> bool {
-        if !report.level.info().course {
-            return false;
+        if !STORY.iter().all(|l| self.best(*l).done) {
+            return STORY.iter().rev().copied().find(|l| self.is_open(*l)).unwrap_or_default();
         }
-        let row = report.level.row();
+        let left = |l: LevelId| (0..l.info().goals.len()).filter(|i| self.best(l).goals >> i & 1 == 0).count();
+        let goals = STORY.iter().copied().filter(|l| left(*l) > 0).min_by_key(|l| left(*l));
+        let unseen = |l: &LevelId| ENTRIES.iter().any(|e| e.level() == Some(*l) && !self.has_found(e.key));
+        goals.or_else(|| STORY.iter().copied().find(unseen)).unwrap_or(LevelId::Free)
+    }
+    /// Время, с которым сравнивают спуск этого героя: его лучшее, а пока он здесь не ездил, лучшее общее.
+    pub fn rival(&self, id: LevelId, who: Character) -> Option<f32> {
+        self.record_of(id, who).time.or(self.best(id).time)
+    }
+    /// Записать прохождение. Дополняет `report` сравнением с прежним, возвращает true при новом рекорде времени.
+    /// Спуск без счёта (дзен) только открывает дорогу дальше. У вольной горы прохождения нет, есть лишь рекорды.
+    pub fn record(&mut self, report: &mut Report) -> bool {
+        let (row, course) = (report.level.row(), report.level.info().course);
+        let rival = self.rival(report.level, report.character);
         let b = &mut self.best[row];
-        b.done = true;
+        b.done |= course;
         if !report.mode.info().goals {
             return false;
         }
         let better = |old: Option<f32>| report.time.is_finite() && old.is_none_or(|t| report.time < t);
-        let record = better(b.time);
-        if record {
-            b.time = Some(report.time);
-        }
-        b.lights = b.lights.max(report.lights);
-        for (k, (_, ok)) in report.goals.iter().enumerate() {
-            b.goals |= (*ok as u8) << k;
+        let record = better(rival);
+        if course {
+            if better(b.time) {
+                b.time = Some(report.time);
+            }
+            b.lights = b.lights.max(report.lights);
+            for (k, a) in report.goals.iter().enumerate() {
+                b.goals |= (a.done as u8) << k;
+            }
         }
         let own = &mut self.records[row][hero(report.character)];
         if better(own.time) {
             own.time = Some(report.time);
         }
         own.lights = own.lights.max(report.lights);
-        report.best_time = b.time;
+        report.fresh = Fresh { time: record, air: report.air > own.air, rail: report.rail > own.rail, combo: report.combo > own.combo };
+        (own.air, own.rail, own.combo) = (own.air.max(report.air), own.rail.max(report.rail), own.combo.max(report.combo));
+        report.best_time = if record { Some(report.time) } else { rival };
+        report.pace = rival.map(|t| report.time - t);
         record
     }
 
@@ -140,7 +171,14 @@ impl Progress {
         }
         for ((l, own), tails) in LEVELS.iter().zip(&self.records).zip(&self.record_tails) {
             for ((who, r), tail) in Character::ALL.iter().zip(own).zip(tails).filter(|((_, r), tail)| **r != Record::default() || !tail.is_empty()) {
-                let _ = writeln!(s, "record {} {} time={:.3} lights={}{tail}", l.key, who.key(), r.time.unwrap_or(0.0), r.lights);
+                let _ = write!(s, "record {} {} time={:.3} lights={}", l.key, who.key(), r.time.unwrap_or(0.0), r.lights);
+                for (k, v) in [("air", r.air), ("rail", r.rail)].iter().filter(|p| p.1 > 0.0) {
+                    let _ = write!(s, " {k}={v:.2}");
+                }
+                if r.combo > 0 {
+                    let _ = write!(s, " combo={}", r.combo);
+                }
+                let _ = writeln!(s, "{tail}");
             }
         }
         for k in &self.found {
@@ -178,7 +216,7 @@ impl Progress {
             (MAGIC, _) => self.newer = words.first().and_then(|v| v.parse().ok()).filter(|v| *v > VERSION),
             ("character", [w, ..]) => self.character = Character::from_key(w).unwrap_or_default(),
             ("find", [k]) if is_key(k) => {
-                self.find(k);
+                self.note(Cow::Owned((*k).into()));
             }
             ("outfit", [w, k]) if is_key(k) && who(w).is_some() => self.outfits[who(w).unwrap_or(0)] = Some((*k).into()),
             ("record", [l, w, pairs @ ..]) => {
@@ -189,6 +227,9 @@ impl Progress {
                     match p.split_once('=') {
                         Some(("time", v)) => r.time = seconds(v),
                         Some(("lights", v)) => r.lights = v.parse().unwrap_or(0),
+                        Some(("air", v)) => r.air = seconds(v).unwrap_or(0.0),
+                        Some(("rail", v)) => r.rail = seconds(v).unwrap_or(0.0),
+                        Some(("combo", v)) => r.combo = v.parse().unwrap_or(0),
                         _ => _ = write!(tail, " {p}"),
                     }
                 }
@@ -214,7 +255,10 @@ impl Progress {
     }
     /// Нет файла или он испорчен: начинаем с чистого листа, игра не падает.
     pub fn load(path: &Path) -> Self {
-        std::fs::read(path).map(|b| Self::parse(&String::from_utf8_lossy(&b))).unwrap_or_default()
+        let mut out = std::fs::read(path).map(|b| Self::parse(&String::from_utf8_lossy(&b))).unwrap_or_default();
+        // Находки случаются на ходу: место под все выделено сразу.
+        out.found.reserve(ENTRIES.len());
+        out
     }
     /// Пишем рядом и переименовываем: обрыв питания посреди записи не портит старый файл.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {

@@ -1,0 +1,50 @@
+//! Названия мест горы и то, что о них сказано в журнале.
+//!
+//! В кеше мира лежит только номер места, поэтому слова можно менять, не пересобирая гору. Номера не переставлять,
+//! новые места дописывать в конец. `key` стоит в сохранениях и после выпуска не меняется.
+use crate::{
+    lang::{GAME, Text, t},
+    level::LevelId::{self, *},
+};
+
+#[derive(Clone, Copy, Debug)]
+pub struct Place {
+    pub key: &'static str,
+    pub name: Text,
+    pub level: LevelId,
+    pub about: Text,
+}
+const fn p(key: &'static str, name: Text, level: LevelId, about: Text) -> Place {
+    Place { key, name, level, about }
+}
+
+pub const PLACES: [Place; 27] = [
+    p("place-top", GAME, Free, t("Самый верх. Вся гора внизу", "The very top. The whole mountain below")),
+    p("place-sunset-cornice", t("Закатный карниз", "Sunset Cornice"), Free, t("Снег держит последнее солнце", "The snow holds the last of the sun")),
+    p("place-warm-bowl", t("Тёплая чаша", "The Warm Bowl"), Free, t("Круглая, тихая, вся в золоте", "Round, quiet and full of gold")),
+    p("place-forest-edge", t("Опушка", "Forest Edge"), Free, t("Первые сосны после открытого склона", "The first pines after the open slope")),
+    p("place-quiet-glade", t("Тихая просека", "The Quiet Glade"), Free, t("Слышно только снег под ногами", "Only the snow underfoot to hear")),
+    p("place-ice-chute", t("Ледяной жёлоб", "The Ice Chute"), Free, t("Узко, и ручей подо льдом", "Narrow, with a stream under the ice")),
+    p("place-humpback-bridge", t("Горбатый мостик", "Humpback Bridge"), Free, t("Через ручей одним прыжком", "Over the stream in one hop")),
+    p("place-lantern-street", t("Фонарная улица", "Lantern Street"), Village, t("Фонари зажигаются один за другим", "The lamps come on one by one")),
+    p("place-chapel", t("Часовня на пригорке", "Chapel on the Hill"), Village, t("Свет в окне горит весь вечер", "A light in the window all evening")),
+    p("place-bonfire-square", t("Площадь у костра", "Bonfire Square"), Village, t("Здесь кончается спуск и ждёт огонь", "The run ends here, by the fire")),
+    // Дальше места истории.
+    p("place-needle", t("Остриё", "The Needle"), Summit, t("Выше уже только небо", "Nothing higher but the sky")),
+    p("place-broad-back", t("Широкая спина", "The Broad Back"), Summit, t("Места хватит на любую дугу", "Room for any turn you like")),
+    p("place-snow-cornice", t("Снежный карниз", "Snow Cornice"), Summit, t("Край, за которым мягко", "An edge with a soft landing")),
+    p("place-big-jump", t("Большой прыжок", "The Big Jump"), Summit, t("Разгон, край и тишина", "A run-up, an edge and silence")),
+    p("place-upper-edge", t("Верхняя опушка", "Upper Forest Edge"), BearForest, t("Здесь гора становится лесом", "Here the mountain turns to forest")),
+    p("place-den", t("Берлога", "The Den"), BearForest, t("Хозяин спит чутко", "Its owner is a light sleeper")),
+    p("place-left-loop", t("Левая петля", "The Left Loop"), BearForest, t("Тропа в обход, между сосен", "A side trail through the pines")),
+    p("place-right-loop", t("Правая петля", "The Right Loop"), BearForest, t("Тропа для тех, кто не спешит", "A trail for those in no hurry")),
+    p("place-rock-gate", t("Скальные ворота", "The Rock Gate"), Avalanche, t("Две скалы, а дальше только вниз", "Two rocks, then only down")),
+    p("place-black-tooth", t("Чёрный зуб", "The Black Tooth"), Avalanche, t("Скала, на которой снег не держится", "A rock that no snow clings to")),
+    p("place-blue-crevasse", t("Синяя трещина", "The Blue Crevasse"), Avalanche, t("Глубоко и сине. Лучше перелететь", "Deep and blue. Better to fly over")),
+    p("place-shelter-ridge", t("Гребень-убежище", "Shelter Ridge"), Avalanche, t("Сюда лавина не достаёт", "The avalanche does not reach here")),
+    p("place-upper-yard", t("Верхний двор", "The Upper Yard"), Sawmill, t("Штабеля и первые фонари", "Log stacks and the first lamps")),
+    p("place-mill-halls", t("Цеха", "The Mill Halls"), Sawmill, t("Пилы давно молчат, ворота открыты", "The saws are silent, the gates open")),
+    p("place-rope-bridge", t("Верёвочный мост", "The Rope Bridge"), Sawmill, t("Качается, но держит", "It sways, but it holds")),
+    p("place-log-run", t("Раскат", "The Log Run"), Sawmill, t("Брёвнам здесь не лежится", "The logs here cannot lie still")),
+    p("place-street-rails", t("Перила вдоль улицы", "The Street Rails"), Village, t("Вниз, не касаясь ступеней", "Down without touching a step")),
+];

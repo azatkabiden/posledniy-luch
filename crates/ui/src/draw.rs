@@ -1,5 +1,6 @@
 //! Рисование экранов. Мотив один: гирлянда. Она показывает загрузку, фокус и громкость.
 use crate::{
+    ending,
     hud::{Hud, Seg},
     layout::{self, CONTROL_STEP, Cap, CONTROLS, DETAIL_STEP, HILL, Layout, Styles},
     line,
@@ -8,12 +9,12 @@ use crate::{
     story,
 };
 use core3d::{
-    actors::List,
     both,
     lang::{GAME, tr},
     level::{Character, Goal},
 };
 use glam::{Vec2, vec2};
+use quest::{Page, journal::ENTRIES};
 
 const CREAM: Color = Color::rgb(255, 243, 226);
 const MUTED: Color = Color::rgb(238, 223, 208);
@@ -96,7 +97,8 @@ pub fn menu(p: &mut Paint, l: &Layout, m: &Menu, current: bool) {
             card(p, l, m, st);
         }
         Screen::Modes => modes(p, l, m, st),
-        Screen::Finish => result(p, l, m, st),
+        Screen::Finish | Screen::Pause => result(p, l, m, st, current),
+        Screen::Journal => journal(p, l, m, st),
         _ => {}
     }
     for (i, r) in l.rows.iter().enumerate() {
@@ -104,16 +106,20 @@ pub fn menu(p: &mut Paint, l: &Layout, m: &Menu, current: bool) {
         if i < l.lamps || r.item == Item::Who {
             continue;
         }
-        let lit = if current { m.lit(i) } else { (l.rows.len() == 1) as u8 as f32 };
-        let color = MUTED.mix(AMBER, lit);
-        bulb(p, r.bulb, (3.2 + 1.6 * lit) * u, lit);
+        let lit = if current { m.lit(r.index) } else { (l.rows.len() == 1) as u8 as f32 };
+        let entry = matches!(r.item, Item::Entry(_));
+        // Журнал продолжается за краем: крайняя видимая строка бледнее.
+        let edge = entry && (r.index == l.first && l.first > 0 || i + 2 == l.rows.len() && r.index + 1 < l.total);
+        let color = MUTED.mix(AMBER, lit).alpha(if edge { 0.4 } else { 1.0 });
+        // Найденное горит и без фокуса.
+        bulb(p, r.bulb, (3.2 + 1.6 * lit) * u, if entry { if edge { 0.3 } else { 0.7 + 0.3 * lit } } else { lit });
         let style = match r.item {
             Item::Begin | Item::Continue => st.prompt(),
             _ if l.screen == Screen::Settings => st.row(),
             _ => st.item(),
         };
         let shut = matches!(r.item, Item::Level(id) if !m.story.is_open(id));
-        let w = p.text(r.item.label(), r.label, style, color.alpha(if shut { SHUT } else { 1.0 }));
+        let w = p.text(r.item.label(), r.label, style, if shut { color.alpha(SHUT) } else { color });
         let note = match r.item {
             Item::Continue => Some(m.target().title()),
             Item::Modes => Some(m.settings.mode.info().title),
@@ -313,7 +319,7 @@ fn card(p: &mut Paint, l: &Layout, m: &Menu, st: Styles) {
         goal(p, down(1.0), st, *g, best.goals >> i & 1 == 1);
     }
     down(0.3);
-    if let Some(t) = best.time {
+    if let Some(t) = m.story.rival(id, m.story.character) {
         p.text(&both!(line!, "Лучшее время {}", "Best time {}", story::clock(t)), down(1.0), st.note(), MUTED);
     }
     if best.done {
@@ -321,25 +327,62 @@ fn card(p: &mut Paint, l: &Layout, m: &Menu, st: Styles) {
     }
 }
 
-/// Итог уровня: цели, время, огоньки.
-fn result(p: &mut Paint, l: &Layout, m: &Menu, st: Styles) {
-    let Some((r, record)) = m.report.as_ref().filter(|(r, _)| r.mode.info().goals) else { return };
+/// Спуск словами: гирлянда всех огоньков уровня, что собрано, цели, время, находки.
+fn result(p: &mut Paint, l: &Layout, m: &Menu, st: Styles, current: bool) {
     let u = st.u;
-    let goals: &List<(Goal, bool), { quest::MAX_GOALS }> = &r.goals;
-    let mut at = vec2(l.details.x, l.details.y + DETAIL_STEP * 0.6 * u);
-    for (g, done) in goals.iter() {
-        goal(p, at, st, *g, *done);
-        at.y += DETAIL_STEP * u;
+    let (garland, rows) = layout::told(m, l.screen, l.roomy);
+    let mut at = vec2(l.details.x, l.details.y);
+    if let Some((r, _)) = m.report.as_ref().filter(|_| garland) {
+        let (a, b, sag) = (at, at + vec2(ending::GARLAND.0.min(l.details.w / u), 0.0) * u, ending::GARLAND.1 * u);
+        p.cord(a, b, sag, 1.5 * u, WIRE);
+        // Собранные загораются по очереди слева направо.
+        let run = if m.reduce_motion || !current { 1.0 } else { (m.age() - 0.2) / 0.6 };
+        let n = r.lights_total as f32;
+        for i in 0..r.lights_total {
+            let lit = if i < r.lights { (run * r.lights as f32 - i as f32).clamp(0.0, 1.0) } else { 0.0 };
+            bulb(p, cord_at(a, b, sag, (i as f32 + 0.5) / n) + vec2(0.0, 2.8 * u), 3.0 * u, lit);
+        }
+        at.y += ending::GARLAND_ROOM * u;
     }
-    at.y += DETAIL_STEP * 0.3 * u;
-    let time = match r.best_time {
-        _ if *record => both!(line!, "Время {}, это лучший спуск", "Time {}, your best run", story::clock(r.time)),
-        Some(b) => both!(line!, "Время {}, лучшее {}", "Time {}, best {}", story::clock(r.time), story::clock(b)),
-        None => both!(line!, "Время {}", "Time {}", story::clock(r.time)),
-    };
-    p.text(&time, at, st.note(), if *record { AMBER } else { MUTED });
-    at.y += DETAIL_STEP * u;
-    p.text(&both!(line!, "Огоньков {} из {}", "Lights: {} of {}", r.lights, r.lights_total), at, st.note(), MUTED);
+    at.y += st.note().px * 0.9;
+    for r in rows.iter() {
+        at.y += if r.gap { ending::GAP * u } else { 0.0 };
+        let color = if r.best { AMBER } else if r.bulb == Some(false) { MUTED } else { CREAM };
+        let mut x = at.x;
+        if let Some(done) = r.bulb {
+            bulb(p, vec2(x + 6.0 * u, at.y - st.note().px * 0.3), 4.0 * u, done as u8 as f32);
+            x += 22.0 * u;
+        }
+        x += p.text(&r.text, vec2(x, at.y), st.note(), color) + 14.0 * u;
+        p.text(&r.tail, vec2(x, at.y), st.note(), MUTED);
+        at.y += ending::ROW * u;
+    }
+}
+
+/// Журнал: вкладки, строка о ненайденном и рассказ о записи в фокусе.
+fn journal(p: &mut Paint, l: &Layout, m: &Menu, st: Styles) {
+    let u = st.u;
+    for (tab, page) in l.tabs.iter().zip(Page::ALL) {
+        let (on, at) = (page == m.page(), vec2(tab.x + 12.0 * u, tab.y + 26.0 * u));
+        let w = p.text(page.title().get(), at, st.item(), if on { AMBER } else { MUTED });
+        if on {
+            chosen(p, at, w, u);
+        }
+    }
+    let unseen = m.story.unseen(m.page());
+    if unseen > 0 {
+        let dots = unseen.min(layout::MORE_DOTS);
+        for i in 0..dots {
+            p.dot(l.more + vec2(4.0 * u + i as f32 * layout::DOTS * u, -st.note().px * 0.3), 3.2 * u, DARK_BULB);
+        }
+        p.text(&ending::unseen(unseen, m.page()), l.more + vec2(dots as f32 * layout::DOTS + 6.0, 0.0) * u, st.note(), MUTED);
+    }
+    if let Some(Item::Entry(i)) = m.focused().filter(|_| m.screen() == Screen::Journal) {
+        let (e, at) = (&ENTRIES[i as usize], vec2(l.details.x, l.details.y));
+        p.text(e.name.get(), at, st.place(), CREAM);
+        p.text(e.place().get(), at + vec2(0.0, 34.0) * u, st.note(), MUTED);
+        p.text(e.about.get(), at + vec2(0.0, 34.0 + DETAIL_STEP) * u, st.note(), CREAM);
+    }
 }
 
 /// Уровень грузится дольше, чем длится затемнение: в темноте его имя и гирлянда.

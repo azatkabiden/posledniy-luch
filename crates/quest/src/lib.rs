@@ -9,6 +9,7 @@ mod chase;
 #[doc(hidden)]
 pub mod gait;
 mod ground;
+pub mod journal;
 mod lane;
 mod math;
 mod moving;
@@ -18,6 +19,7 @@ mod tape;
 mod view;
 
 pub use progress::{Best, Progress, Record};
+pub use journal::{Entry, Page};
 pub use tape::Moment;
 pub use view::Boom;
 
@@ -64,6 +66,8 @@ pub struct RideFacts {
     pub air: f32,
     /// Упал и ещё не вернулся на доску (`Sim::down`).
     pub down: bool,
+    /// Сколько трюков подряд связал приземлением этого кадра.
+    pub combo: u8,
     /// Доля маршрута 0..1 (`Sim::progress`).
     pub progress: f32,
 }
@@ -85,7 +89,37 @@ pub enum Order {
     Finished(Report),
     Hint(Text),
     CheckpointReached(u8),
+    /// Половина длинной цели, один раз за спуск.
+    GoalHalf(Aim),
+    /// Остался последний шаг: один огонёк, один трюк, десятая часть метров или секунд.
+    GoalLast(Aim),
     GoalDone(Goal),
+    /// Упал.
+    Fell,
+    /// Место или встреча из журнала. Приходит раз за спуск, была ли она раньше, знает `Progress`.
+    Met(&'static Entry),
+}
+
+/// Ход одной цели: набрано `have` из `of`. У времени и погони это нынешнее значение и предел.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Aim {
+    pub goal: Goal,
+    pub have: f32,
+    pub of: f32,
+    pub done: bool,
+}
+impl Aim {
+    /// Копится по дороге. Остальное решается только на финише.
+    pub fn grows(&self) -> bool {
+        !matches!(self.goal, Goal::Clean | Goal::Time(_) | Goal::Lead(_))
+    }
+    /// (половина, последний шаг).
+    fn marks(&self) -> (bool, bool) {
+        let counted = matches!(self.goal, Goal::Lights(_) | Goal::Flips(_) | Goal::Spins(_));
+        let last = if counted { self.of >= 2.0 && self.have >= self.of - 1.0 } else { self.have >= self.of * 0.9 };
+        // Половина от двух это уже последний шаг.
+        (self.of >= 4.0 && self.have * 2.0 >= self.of, last)
+    }
 }
 
 pub const MAX_GOALS: usize = 8;
@@ -97,12 +131,27 @@ pub struct Report {
     pub time: f32,
     pub lights: u8,
     pub lights_total: u8,
-    pub goals: List<(Goal, bool), MAX_GOALS>,
+    pub goals: List<Aim, MAX_GOALS>,
     pub falls: u16,
     /// Сколько раз возвращали к контрольной точке.
     pub returns: u16,
-    /// Лучшее время уровня с учётом этого спуска: заполняет `Progress::record`.
+    /// Самый долгий полёт, с, самое длинное скольжение, м, и больше всего трюков подряд.
+    pub air: f32,
+    pub rail: f32,
+    pub combo: u8,
+    /// Лучшее время с учётом этого спуска. Это и два поля ниже заполняет `Progress::record`.
     pub best_time: Option<f32>,
+    /// Насколько этот спуск дольше прежнего лучшего, с; меньше нуля, если быстрее.
+    pub pace: Option<f32>,
+    pub fresh: Fresh,
+}
+/// Что в этом спуске лучше прежнего.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Fresh {
+    pub time: bool,
+    pub air: bool,
+    pub rail: bool,
+    pub combo: bool,
 }
 
 /// Сколько набрано по целям за спуск.
@@ -117,6 +166,11 @@ pub struct Tally {
     pub returns: u16,
     /// Самая близкая дистанция погони, м; `None`, пока никто не гнался.
     pub lead: Option<f32>,
+    /// Самый долгий чистый полёт, с, самое длинное скольжение, м, и нынешнее скольжение.
+    pub longest_air: f32,
+    pub longest_rail: f32,
+    pub slide: f32,
+    pub combo: u8,
 }
 
 /// Положение райдера в начале и в конце кадра: шаги внутри кадра идут по отрезку между ними.
@@ -205,6 +259,9 @@ pub struct Quest {
     air: f32,
     was_down: bool,
     done: u8,
+    /// О каких половинах (младший байт) и последних шагах целей уже сказано.
+    told: u16,
+    watch: journal::Watch,
     /// Тряска: толчки, которые затухают, и сглаженный итог.
     jolt: f32,
     rumble: f32,
@@ -268,6 +325,8 @@ impl Quest {
             air: 0.0,
             was_down: false,
             done: 0,
+            told: 0,
+            watch: Default::default(),
             jolt: 0.0,
             rumble: 0.0,
         };
@@ -349,6 +408,11 @@ impl Quest {
         }
         self.was = now;
         self.publish(level, self.rest / STEP);
+        if self.moving && self.returning.is_none() {
+            let chased = (self.bear.as_ref().is_some_and(|b| b.hunting()), self.slide.as_ref().is_some_and(|a| a.hunting()));
+            let Self { watch, orders, actors, .. } = self;
+            watch.look(level, actors, now.pos, chased, |e| orders.push(Order::Met(e)));
+        }
         &self.actors
     }
 
@@ -410,15 +474,28 @@ impl Quest {
         t.spins = t.spins.saturating_add(facts.spins as u16);
         if facts.grind.is_finite() {
             t.grind += facts.grind.clamp(0.0, 10.0);
+            t.slide += facts.grind.clamp(0.0, 10.0);
         }
+        // Скольжение и полёт засчитываются лучшими, только если не кончились падением.
+        if !(facts.grind > 0.0) {
+            if !facts.down {
+                t.longest_rail = t.longest_rail.max(t.slide);
+            }
+            t.slide = 0.0;
+        }
+        t.combo = t.combo.max(facts.combo);
         let air = if facts.air.is_finite() { facts.air.max(0.0) } else { 0.0 };
         if air > REAL_AIR {
             // Полёт засчитывается целиком, как только перестал быть кочкой.
             t.air += if self.air > REAL_AIR && air >= self.air { air - self.air } else { air };
         }
+        if air < self.air && self.air > REAL_AIR && !facts.down {
+            t.longest_air = t.longest_air.max(self.air);
+        }
         self.air = air;
         if facts.down && !self.was_down {
             t.falls += 1;
+            self.orders.push(Order::Fell);
         }
         self.was_down = facts.down;
     }
@@ -640,16 +717,47 @@ impl Quest {
         }
     }
 
-    fn state(&self, goal: Goal) -> bool {
+    fn aim(&self, goal: Goal, done: bool) -> Aim {
         let t = &self.tally;
-        match goal {
-            Goal::Lights(n) => t.lights >= n,
-            Goal::Clean => t.falls == 0 && t.returns == 0,
-            Goal::Grind(m) => t.grind >= m,
-            Goal::Flips(n) => t.flips >= n as u16,
-            Goal::Air(s) => t.air >= s,
-            Goal::Time(s) => self.time <= s,
-            Goal::Lead(m) => t.lead.is_none_or(|v| v >= m),
+        let (have, of) = match goal {
+            Goal::Lights(n) => (t.lights as f32, n as f32),
+            Goal::Clean => ((t.falls == 0 && t.returns == 0) as u8 as f32, 1.0),
+            Goal::Grind(m) => (t.grind, m),
+            Goal::Flips(n) => (t.flips as f32, n as f32),
+            Goal::Spins(n) => (t.spins as f32, n as f32),
+            Goal::Air(s) => (t.air, s),
+            Goal::Time(s) => (self.time, s),
+            Goal::Lead(m) => (t.lead.unwrap_or(m), m),
+        };
+        Aim { goal, have, of, done }
+    }
+    /// Цели уровня и сколько по ним набрано; пусто, если в этом режиме целей нет.
+    pub fn aims(&self, level: &Level) -> List<Aim, MAX_GOALS> {
+        let mut out = List::default();
+        let asked = if self.rules.goals { &level.data.goals[..] } else { &[] };
+        for (i, g) in asked.iter().take(MAX_GOALS).enumerate() {
+            out.push(self.aim(*g, self.done >> i & 1 == 1));
+        }
+        out
+    }
+    /// Итог спуска на эту минуту.
+    pub fn report(&self, level: &Level) -> Report {
+        Report {
+            level: level.data.id,
+            character: self.character,
+            mode: self.rules.mode,
+            time: self.time,
+            lights: self.tally.lights,
+            lights_total: self.lights_total,
+            goals: self.aims(level),
+            falls: self.tally.falls,
+            returns: self.tally.returns,
+            air: self.tally.longest_air,
+            rail: self.tally.longest_rail,
+            combo: self.tally.combo,
+            best_time: None,
+            pace: None,
+            fresh: Fresh::default(),
         }
     }
     /// Накопительные цели засчитываем сразу, остальные только на финише.
@@ -658,15 +766,29 @@ impl Quest {
             return;
         }
         for (i, g) in level.data.goals.iter().take(MAX_GOALS).enumerate() {
-            let late = matches!(g, Goal::Clean | Goal::Time(_) | Goal::Lead(_));
-            if self.done >> i & 1 == 0 && (end || !late) && self.state(*g) {
+            if self.done >> i & 1 == 1 {
+                continue;
+            }
+            let aim = self.aim(*g, false);
+            let reached = if matches!(g, Goal::Time(_)) { aim.have <= aim.of } else { aim.have >= aim.of };
+            if reached && (end || aim.grows()) {
                 self.done |= 1 << i;
                 self.orders.push(Order::GoalDone(*g));
+            } else if aim.grows() && !end {
+                let (half, last) = aim.marks();
+                let new = ((half as u16) << i | (last as u16) << (i + 8)) & !self.told;
+                self.told |= new;
+                // Пришли сразу к последнему шагу: о половине говорить поздно.
+                if new >> 8 != 0 {
+                    self.orders.push(Order::GoalLast(aim));
+                } else if new != 0 {
+                    self.orders.push(Order::GoalHalf(aim));
+                }
             }
         }
     }
     fn at_finish(&self, level: &Level, prey: &Prey) -> bool {
-        level.data.id.info().course && self.moving && (prey.s > self.route.length() - 10.0 || xz(prey.pos - level.world.finish).length() < 14.0)
+        self.moving && (prey.s > self.route.length() - 10.0 || xz(prey.pos - level.world.finish).length() < 14.0)
     }
     fn finish(&mut self, level: &Level) {
         self.finished = true;
@@ -677,23 +799,7 @@ impl Quest {
         if level.data.id.info().fireworks && self.show.is_none() {
             self.show = Some((level.world.finish, 0.0));
         }
-        let mut goals = List::default();
-        let asked = if self.rules.goals { &level.data.goals[..] } else { &[] };
-        for (i, g) in asked.iter().take(MAX_GOALS).enumerate() {
-            goals.push((*g, self.done >> i & 1 == 1));
-        }
-        self.orders.push(Order::Finished(Report {
-            level: level.data.id,
-            character: self.character,
-            mode: self.rules.mode,
-            time: self.time,
-            lights: self.tally.lights,
-            lights_total: self.lights_total,
-            goals,
-            falls: self.tally.falls,
-            returns: self.tally.returns,
-            best_time: None,
-        }));
+        self.orders.push(Order::Finished(self.report(level)));
     }
 
     fn publish(&mut self, level: &Level, t: f32) {

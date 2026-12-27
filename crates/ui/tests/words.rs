@@ -6,6 +6,7 @@ use core3d::{
     level::{Character, LEVELS, LevelId},
     ride::MODES,
 };
+use quest::{Page, journal::ENTRIES};
 use std::path::{Path, PathBuf};
 use ui::{
     Item, Menu, Screen, Settings,
@@ -199,9 +200,12 @@ const SIZES: [(f32, f32, f32); 7] = [(1280.0, 800.0, 1.0), (3024.0, 1964.0, 2.0)
 fn menu(id: LevelId) -> Menu {
     let mut m = Menu::new(Settings::default());
     let mut goals = core3d::actors::List::default();
-    id.info().goals.iter().for_each(|g| goals.push((*g, true)));
-    let r = quest::Report { level: id, character: Character::Skier, mode: Default::default(), time: 754.0, lights: 24, lights_total: 24, goals, falls: 1, returns: 0, best_time: Some(599.0) };
-    (m.begun, m.playing, m.report) = (true, id, Some((r, false)));
+    id.info().goals.iter().for_each(|g| goals.push(quest::Aim { goal: *g, have: 105.0, of: 120.0, done: false }));
+    let r = quest::Report { level: id, character: Character::Skier, mode: Default::default(), time: 754.0, lights: 24, lights_total: 24, goals, falls: 1, returns: 0, air: 2.4, rail: 88.0, combo: 7, best_time: Some(599.0), pace: Some(-12.4), fresh: Default::default() };
+    (m.begun, m.playing, m.report, m.ride) = (true, id, Some((r, false)), Some(r));
+    ENTRIES.iter().filter(|e| e.level() != Some(LevelId::Avalanche)).for_each(|e| _ = m.story.find(e.key));
+    // Самые длинные имена: им тоже должно хватить места.
+    ENTRIES.iter().filter(|e| e.name.ru.chars().count() > 17).for_each(|e| m.finds.push(e));
     m
 }
 
@@ -212,12 +216,13 @@ fn both_languages_fit_every_screen() {
         lang::set(l);
         let mut seen: Vec<String> = vec![];
         for id in LEVELS.iter().map(|l| l.id) {
-            let m = menu(id);
+            let mut m = menu(id);
             for t in [id.title(), id.info().hour, id.info().intro, id.info().finish] {
                 seen.push(t.get().into());
             }
             seen.extend(id.info().goals.iter().map(|g| story::goal(*g).to_string()));
-            for s in [Screen::Title, Screen::Hero, Screen::Levels, Screen::Modes, Screen::Pause, Screen::Settings, Screen::Controls, Screen::Finish] {
+            for s in [Screen::Title, Screen::Hero, Screen::Levels, Screen::Modes, Screen::Journal, Screen::Pause, Screen::Settings, Screen::Controls, Screen::Finish] {
+                m.open(s);
                 seen.push(layout::heading(&m, s).into());
                 for (w, h, k) in SIZES {
                     let mut lay = Layout::default();
@@ -235,8 +240,30 @@ fn both_languages_fit_every_screen() {
                             detail(id.info().intro.get(), w - lay.details.x);
                             id.info().goals.iter().for_each(|g| detail(&story::goal(*g), lay.details.w - 22.0 * lay.u));
                         }
-                        Screen::Finish => {
-                            id.info().goals.iter().for_each(|g| detail(&story::goal(*g), lay.details.w - 22.0 * lay.u));
+                        Screen::Finish | Screen::Pause => {
+                            let rows = layout::told(&m, s, lay.roomy).1;
+                            assert!(!rows.is_empty() && (s == Screen::Pause || lay.details.bottom() < lay.rows[0].hit.y + 1.0));
+                            for r in rows.iter() {
+                                let mark = if r.bulb.is_some() { 22.0 } else { 0.0 } + if r.tail.is_empty() { 0.0 } else { 14.0 };
+                                detail(&format!("{}{}", r.text, r.tail), w - lay.details.x - mark * lay.u);
+                                seen.push(format!("{} {}", r.text, r.tail));
+                            }
+                        }
+                        Screen::Journal => {
+                            for p in Page::ALL {
+                                m.turn_to(p);
+                                lay.build(&m, s, vec2(w, h), k, &mut width);
+                                assert!(lay.column.bottom() <= h && lay.tabs[2].right() <= w, "{at} {p:?}");
+                                assert!(lay.rows.len() >= 4 && (m.story.unseen(p) == 0 || lay.more.y < lay.rows.last().unwrap().hit.y + 1.0), "{at} {p:?}");
+                                for e in ENTRIES.iter().filter(|e| e.page == p) {
+                                    assert!(lay.details.x + width(e.name.get(), st.place()) * 0.92 <= w, "{at}: {}", e.name);
+                                    [e.place(), e.about].iter().for_each(|t| detail(t.get(), w - lay.details.x));
+                                    seen.extend([e.name, e.place(), e.about].map(|t| t.get().to_string()));
+                                }
+                                seen.push(p.title().get().into());
+                                (1..30).for_each(|n| seen.push(ui::ending::unseen(n, p).to_string()));
+                            }
+                            m.turn_to(Page::Places);
                         }
                         Screen::Modes => MODES.iter().for_each(|m| detail(m.about.get(), w - lay.heading.x)),
                         Screen::Controls => {

@@ -75,7 +75,7 @@ pub const HELP: Text = t(
   --tod 0..1                            застывшее время суток: 0 закат, 1 вечер
 Для всех трёх: --size 1920x1080, --quality quiet|balanced|beautiful.
 Для --shot ещё: --scale 2,
-  --ui title|hero|levels|modes|ride|pause|settings|controls|photo|finish.
+  --ui title|hero|levels|modes|journal|ride|pause|settings|controls|photo|finish.
 --film с --ui ride снимает игру целиком: с надписями, погоней и взглядом камеры.
   --script \"2:+tab 5:-tab\"             нажатия по секундам от первого кадра; tab это перемотка
 ",
@@ -104,7 +104,7 @@ The run (for playing and for checks):
   --tod 0..1                            time of day held still: 0 sunset, 1 evening
 For all three: --size 1920x1080, --quality quiet|balanced|beautiful.
 For --shot also: --scale 2,
-  --ui title|hero|levels|modes|ride|pause|settings|controls|photo|finish.
+  --ui title|hero|levels|modes|journal|ride|pause|settings|controls|photo|finish.
 --film with --ui ride records the whole game: words, chase and camera glances.
   --script \"2:+tab 5:-tab\"             key presses, seconds from the first frame; tab rewinds
 ",
@@ -137,6 +137,7 @@ fn screen(s: &str) -> Result<ui::Screen, String> {
         "hero" => Hero,
         "levels" => Levels,
         "modes" => Modes,
+        "journal" => Journal,
         "ride" => Ride,
         "pause" => Pause,
         "settings" => Settings,
