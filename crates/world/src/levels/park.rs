@@ -257,7 +257,8 @@ impl Mountain for Park {
         // light.
         for (from, to) in [(40.0, 170.0), (630.0, 770.0), (1220.0, 1360.0), (1750.0, 1950.0)] {
             for side in [1.0f32, -1.0] {
-                let wide = if from < 100.0 { 13.0 } else { 19.0 };
+                // Clear of the outer lines: both the jumps and the way past the rails lead straight into a clearing.
+                let wide = if from < 100.0 { 13.0 } else { 24.5 };
                 let mut last: Option<Vec3> = None;
                 let n = ((to - from) / LAMP_STEP) as i32;
                 for k in 0..=n {

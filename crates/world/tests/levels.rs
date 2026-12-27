@@ -313,6 +313,11 @@ fn every_line_of_the_park_is_rideable() {
             let q = xz(*p) + n * side * k * k * (3.0 - 2.0 * k);
             Vec3::new(q.x, axis.height(q.x, q.y), q.y)
         }).collect();
+        // No lamp stands in the way of a line, in the clearings too. The start is narrow, its lamps are crossed.
+        for p in w.route.iter().filter(|p| (190.0..1740.0).contains(&(p.z - w.spawn.z))) {
+            let post = w.colliders.iter().filter(|c| matches!(c, Collider::Cylinder { height, .. } if *height == 3.2)).map(|c| gap(c, xz(*p))).fold(f32::MAX, f32::min);
+            assert!(post > 1.7, "{name}: {post:.2} m to a post at {:.0} m", p.z - w.spawn.z);
+        }
         for who in [Character::Snowboarder, Character::Skier] {
             for cruise in [8.0, 12.0, 15.5] {
                 let mut s = sim::Sim::with(&w, who);
