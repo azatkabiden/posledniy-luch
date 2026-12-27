@@ -8,8 +8,8 @@ use world::{generate_level, level_jumps, level_trails};
 
 fn levels() -> &'static [Level] {
     static L: OnceLock<Vec<Level>> = OnceLock::new();
-    // Все трассы: и история, и те, что стоят рядом с ней.
-    L.get_or_init(|| LEVELS.iter().filter(|l| l.course).map(|l| generate_level(l.id)).collect())
+    // Все трассы: и история, и те, что стоят рядом с ней. У долгого спуска своего мира нет, он едет по чужим.
+    L.get_or_init(|| LEVELS.iter().filter(|l| l.course && !l.id.is_trip()).map(|l| generate_level(l.id)).collect())
 }
 /// Уровни со своей горой: по высоте и свету они в истории на месте, но встык с соседями не стоят.
 const APART: [LevelId; 4] = [LevelId::Glacier, LevelId::Pass, LevelId::Park, LevelId::Torchlight];
