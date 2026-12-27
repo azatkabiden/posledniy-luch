@@ -5,7 +5,7 @@ use crate::link::*;
 use core3d::actors::Actors;
 use core3d::frame::FrameState;
 use core3d::level::{LevelData, LevelId, StageProp};
-use core3d::ride::Ride;
+use core3d::ride::{Ride, Weather};
 use core3d::rig::Bone;
 use core3d::scene::{Collider, PropKind, World};
 use glam::{Vec2, Vec3};
@@ -217,7 +217,11 @@ impl Tracker {
         // Наклон камеры = наклон головы: на него поворачивается и кант, и ветер в ушах.
         let roll = ok(right.y, -1.0, 1.0);
         c.lean = ok(-roll * 2.5, -1.0, 1.0);
-        let flow = fs.wind - fs.velocity;
+        // Метель гудит отдельно и низко, поэтому её ветер не разгоняет свист встречного потока.
+        let storm = self.ride.conditions.amount(Weather::Storm);
+        c.storm = if storm > 0.0 { storm * (0.35 + 0.65 * core3d::atmosphere::gust(fs.time, false)) } else { 0.0 };
+        let wind = if storm > 0.0 { fs.wind.clamp_length_max(5.0) } else { fs.wind };
+        let flow = wind - fs.velocity;
         c.air = ok(flow.length(), 0.0, 60.0);
         let from = -flow.normalize_or(Vec3::ZERO);
         // В тихом воздухе у ветра нет стороны, иначе на стоянке он висел бы в одном ухе.

@@ -133,17 +133,17 @@ struct Tree {
     pad: f32,
 }
 impl Tree {
-    fn select(&self, out: &mut Vec<Vec4>, fr: &Frustum, eye: Vec2, focus: Vec2, eye_h: f32, range: f32) {
+    fn select(&self, out: &mut Vec<Vec4>, fr: &Frustum, eye: Vec2, focus: Vec2, eye_h: f32, range: f32, reach: f32) {
         let root = self.cell * PATCH as f32 * (1u32 << (self.levels - 1)) as f32;
         let size = self.hi - self.origin;
         for j in 0..(size.y / root).ceil() as i32 {
             for i in 0..(size.x / root).ceil() as i32 {
-                self.visit(out, fr, eye, focus, eye_h, range, self.origin + vec2(i as f32, j as f32) * root, self.levels - 1);
+                self.visit(out, fr, eye, focus, eye_h, range, reach, self.origin + vec2(i as f32, j as f32) * root, self.levels - 1);
             }
         }
     }
     #[allow(clippy::too_many_arguments)]
-    fn visit(&self, out: &mut Vec<Vec4>, fr: &Frustum, eye: Vec2, focus: Vec2, eye_h: f32, range: f32, p: Vec2, l: u32) {
+    fn visit(&self, out: &mut Vec<Vec4>, fr: &Frustum, eye: Vec2, focus: Vec2, eye_h: f32, range: f32, reach: f32, p: Vec2, l: u32) {
         let size = self.cell * (PATCH << l) as f32;
         let (a, b) = (p.max(self.lo), (p + size).min(self.hi));
         if a.x >= b.x || a.y >= b.y {
@@ -160,10 +160,14 @@ impl Tree {
         }
         // Та же мера расстояния, что в terrain_vs.
         let near = |c: Vec2| (c - c.clamp(p, p + size)).length();
+        // За пределом видимости тумана рисовать нечего.
+        if near(eye) > reach {
+            return;
+        }
         let d = near(eye).hypot(eye_h).min(near(focus) + 2.5);
         if l > 0 && d < range * (1u32 << (l - 1)) as f32 {
             for (i, j) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
-                self.visit(out, fr, eye, focus, eye_h, range, p + vec2(i, j) * size * 0.5, l - 1);
+                self.visit(out, fr, eye, focus, eye_h, range, reach, p + vec2(i, j) * size * 0.5, l - 1);
             }
         } else {
             out.push(Vec4::new(p.x, p.y, size / PATCH as f32, l as f32));
@@ -330,12 +334,14 @@ impl Terrain {
     }
 
     /// Собрать видимые узлы: сначала near, потом far.
-    pub fn select(&mut self, fr: &Frustum, eye: Vec3, focus: Vec3, eye_h: f32, near_range: f32, far_range: f32) {
+    /// Дальше `reach` метров ничего не видно.
+    #[allow(clippy::too_many_arguments)]
+    pub fn select(&mut self, fr: &Frustum, eye: Vec3, focus: Vec3, eye_h: f32, near_range: f32, far_range: f32, reach: f32) {
         let (e, f) = (vec2(eye.x, eye.z), vec2(focus.x, focus.z));
         self.nodes.clear();
-        self.near.select(&mut self.nodes, fr, e, f, eye_h, near_range);
+        self.near.select(&mut self.nodes, fr, e, f, eye_h, near_range, reach);
         self.near_count = self.nodes.len();
-        self.far.select(&mut self.nodes, fr, e, f, eye_h, far_range);
+        self.far.select(&mut self.nodes, fr, e, f, eye_h, far_range, reach);
     }
 }
 

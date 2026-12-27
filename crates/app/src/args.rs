@@ -82,9 +82,9 @@ pub const HELP: Text = t(
   --level 3, --level sawmill            номер в истории или имя; вся гора зовётся free
   --rider board|ski                     сноубордист или лыжник
   --mode usual|zen                      как обычно или без погони, целей и надписей
-  --weather clear|snow|fog|storm        погода; сила после двоеточия: snow:0.5
+  --weather clear|snow|clouds|fog|storm погода; сила после двоеточия: snow:0.5
   --aurora 0..1                         полярное сияние
-  --tod 0..1                            застывшее время суток: 0 закат, 1 вечер
+  --tod 0..1.5                          застывшее время суток: 0 закат, 1 вечер, 1.5 ночь
 Для всех трёх: --size 1920x1080, --quality quiet|balanced|beautiful.
 Для --shot ещё: --scale 2,
   --ui title|hero|levels|modes|journal|ride|pause|settings|controls|photo|finish.
@@ -115,9 +115,9 @@ The run (for playing and for checks):
   --level 3, --level sawmill            number in the story or a name; the whole mountain is free
   --rider board|ski                     snowboarder or skier
   --mode usual|zen                      as usual, or no chase, goals or words
-  --weather clear|snow|fog|storm        weather, with its strength after a colon: snow:0.5
+  --weather clear|snow|clouds|fog|storm weather, with its strength after a colon: snow:0.5
   --aurora 0..1                         northern lights
-  --tod 0..1                            time of day held still: 0 sunset, 1 evening
+  --tod 0..1.5                          time of day held still: 0 sunset, 1 evening, 1.5 night
 For all three: --size 1920x1080, --quality quiet|balanced|beautiful.
 For --shot also: --scale 2,
   --ui title|hero|levels|modes|journal|ride|pause|settings|controls|photo|finish.
@@ -270,7 +270,7 @@ impl Args {
                         both!(format!, "нет режима «{m}»: {names}", "there is no mode {m:?}: {names}")
                     })?);
                 }
-                "--tod" => a.conditions.tod = Some(number(&v()?)?.clamp(0.0, 1.0)),
+                "--tod" => a.conditions.tod = Some(number(&v()?)?.clamp(0.0, ride::NIGHT)),
                 "--windowed" => a.windowed = Some(size(&v()?)?),
                 "--mute" => a.mute = true,
                 "--auto" => a.auto = true,

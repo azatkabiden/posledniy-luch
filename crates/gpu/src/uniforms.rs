@@ -89,6 +89,10 @@ pub struct Frame {
     pub splits: Vec4,
     /// Ближайшие к камере лампы (первая всегда фонарик на рюкзаке).
     pub near_lamps: [GpuLamp; NEAR_LAMPS],
+    /// x добавка к плотности дымки, y сила метели, z порыв, w полярное сияние.
+    pub air: Vec4,
+    /// Луч фонаря ночью: откуда и сила (0 = не горит); куда и косинус края.
+    pub beam: [Vec4; 2],
 }
 
 /// Обратная бесконечная перспектива (правая система, Metal: z 0..1).
@@ -103,7 +107,10 @@ impl Frame {
     /// Заполнить всё, кроме каскадов теней (их ставит gfx).
     /// `jitter` в пикселях рендера, `prev` это `view_proj_nj` прошлого кадра.
     pub fn new(s: &FrameState, size: Vec2, jitter: Vec2, index: u32, prev: Option<Mat4>, lamps: &[Lamp]) -> Self {
-        let a = Atmosphere::at(s.tod);
+        Self::lit(s, &Atmosphere::at(s.tod), size, jitter, index, prev, lamps)
+    }
+    /// То же с готовым небом: погода меняет его, не трогая остального.
+    pub fn lit(s: &FrameState, a: &Atmosphere, size: Vec2, jitter: Vec2, index: u32, prev: Option<Mat4>, lamps: &[Lamp]) -> Self {
         let c = &s.camera;
         let aspect = size.x / size.y;
         let view = c.view();
@@ -163,6 +170,8 @@ impl Frame {
             shadow: [Mat4::IDENTITY; CASCADES],
             splits: Vec4::ZERO,
             near_lamps,
+            air: Vec4::ZERO,
+            beam: [Vec4::ZERO; 2],
         }
     }
 }

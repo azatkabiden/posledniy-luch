@@ -125,8 +125,13 @@ inline float3 lamp_light(Surf m, float3 n, float3 dir, float3 e) {
     float nl = dot(n, dir); nl = mix(max(nl, 0.), max((nl + .35) / 1.35, 0.), m.sss);
     return m.albedo * e * (nl / 3.14159265) + m.sheen * e * nl * .05;
 }
+// Луч скользит по снегу почти вдоль: смягчённый косинус оставляет дорогу видной, а бугры рельефными.
+inline float beam_nl(float3 n, float3 d) { return max((dot(n, d) + .34) / 1.34, 0.); }
 // Волна включения: лампы загораются по очереди.
 inline float lamp_wave(constant Frame &f, float on_at) { return smoothstep(0., .02, f.misc.x - on_at); }
+
+// Огни, которые зажигает сияние: on_at меньше -9 это расстояние, с которого они просыпаются, со знаком минус.
+inline float aurora_wave(constant Frame &f, float on_at, float dist) { return smoothstep(-on_at, -on_at - 14., dist) * smoothstep(.05, .30, f.air.w); }
 
 // Синий шум со сдвигом на золотое сечение каждый кадр: остаток после временного сглаживания не складывается в узор.
 inline float blue(texture2d<float> bn, float2 px, float frame) { return fract(bn.read(uint2(px) & 63u).r + fmod(frame, 128.) * .61803399); }

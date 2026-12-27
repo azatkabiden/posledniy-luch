@@ -9,7 +9,7 @@ use crate::{
 };
 use core3d::{
     actors::Actors,
-    atmosphere::smooth,
+    atmosphere::{gale, smooth},
     frame::FrameState,
     level::{LEVELS, Level, LevelId},
     ride::Ride,
@@ -116,6 +116,8 @@ pub struct Game {
     coming: Option<(LevelId, Receiver<Arrival>, Instant)>,
     state: FrameState,
     calm: Actors,
+    /// Игрок просил меньше движения: порывы метели не ходят.
+    still: bool,
     /// Оттолкнуться после старта: сам райдер на вершине стоит.
     push: f32,
     paused: bool,
@@ -239,6 +241,7 @@ impl Game {
             coming: None,
             state,
             calm: Actors::default(),
+            still: false,
             push: 0.0,
             paused: false,
             frozen: false,
@@ -401,6 +404,8 @@ impl Game {
             self.renderer.set_config(RenderConfig { speed_blur: blur, ..now });
         }
         self.renderer.set_still(reduce_motion);
+        self.still = reduce_motion;
+        self.renderer.calm = reduce_motion;
         self.quality(s.quality, blur);
         if let Some(a) = &mut self.audio {
             let v = |n: u8| n as f32 / 10.0;
@@ -412,6 +417,7 @@ impl Game {
         if let Some(s) = &mut self.stage {
             s.fx.quality = if q == Quality::Quiet { 0.5 } else { 1.0 };
             s.fx.speed_lines = blur;
+            s.fx.calm = self.still;
         }
     }
     /// Сколько GPU можно тратить на кадр, мс: под это рендер подстраивает разрешение. 0 оставляет его постоянным.
@@ -489,6 +495,7 @@ impl Game {
         });
         let progress = st.sim.progress(world);
         s.tod = self.ride.tod(s.tod, progress);
+        s.wind += s.wind.with_y(0.0).normalize_or(glam::Vec3::X) * gale(&self.ride.conditions, s.time, self.still);
         let grind = moves::grind(&st.sim);
         let (facts, trick) = st.moves.update(&st.sim, grind.as_ref(), progress, dt);
         self.cost.time(Part::Quest, || st.quest.update(&st.level, &s, &facts, dt));

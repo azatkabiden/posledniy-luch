@@ -127,6 +127,15 @@ fn basis(n: Vec3) -> [f32; 9] {
     [1.0, n.y, n.z, n.x, n.x * n.y, n.y * n.z, 3.0 * n.z * n.z - 1.0, n.x * n.z, n.x * n.x - n.y * n.y]
 }
 
+/// Дальний свет с одной стороны (луна, сияние) в тех же гармониках: теней нет, зато и видеокарте он ничего не стоит.
+/// `c`: сколько света отдаёт белая поверхность, повёрнутая прямо к нему.
+pub fn add_light(sh: &mut [Vec4; 9], d: Vec3, c: Vec3) {
+    const K: [f32; 9] = [0.25, 0.5, 0.5, 0.5, 0.9375, 0.9375, 0.078_125, 0.9375, 0.234_375];
+    for ((s, b), k) in sh.iter_mut().zip(basis(d)).zip(K) {
+        *s += (c * (b * k)).extend(0.0);
+    }
+}
+
 /// Послесвечение на вершинах: тёплый свет, который гаснет заметно позже, чем в долине.
 pub fn alpenglow(tod: f32) -> Vec3 {
     let k = sstep(0.42, 0.60, tod) * (1.0 - sstep(0.70, 0.90, tod));
@@ -144,6 +153,14 @@ mod tests {
         let sh = sky_sh(&Atmosphere::at(0.0), 0.0);
         let up: f32 = basis(Vec3::Y).iter().zip(&sh).map(|(b, c)| b * c.z).sum();
         assert!(up > 0.2 && up < 1.2, "синий свет сверху {up}");
+    }
+    #[test]
+    fn far_light_is_a_cosine() {
+        let d = Vec3::new(-0.4, 0.5, 0.7).normalize();
+        let mut sh = [Vec4::ZERO; 9];
+        add_light(&mut sh, d, Vec3::ONE);
+        let at = |n: Vec3| basis(n).iter().zip(&sh).map(|(b, c)| b * c.x).sum::<f32>();
+        assert!((at(d) - 1.0).abs() < 0.08 && at(-d).abs() < 0.08, "{} {}", at(d), at(-d));
     }
 }
 

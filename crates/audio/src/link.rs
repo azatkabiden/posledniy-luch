@@ -196,6 +196,8 @@ pub struct Controls {
     /// Скорость воздуха относительно головы, м/с, и откуда он дует: доля в правое ухо -1..1.
     pub air: f32,
     pub air_side: f32,
+    /// Метель вместе с порывом, 0..1.
+    pub storm: f32,
     /// Высота над снегом, м.
     pub height: f32,
     pub forest: f32,
@@ -241,7 +243,7 @@ impl Default for Controls {
     fn default() -> Self {
         Self {
             tod: 0.0, speed: 0.0, ground: 1.0, edge: 0.0, lean: 0.0, skid: 0.0, depth: 0.1, load: 1.0, groomed: 0.0, powder: 0.6, ice: 0.0, tumble: 0.0,
-            air: 0.0, air_side: 0.0, height: 0.0, forest: 0.0, near_l: 0.0, near_r: 0.0, body: 0.0, village: 0.0, src: [Source::default(); SOURCES],
+            air: 0.0, air_side: 0.0, storm: 0.0, height: 0.0, forest: 0.0, near_l: 0.0, near_r: 0.0, body: 0.0, village: 0.0, src: [Source::default(); SOURCES],
             level: LevelId::Free, ski: false, flight: 0.0, bear: false, bear_threat: 0.0, bear_speed: 0.0, slide: 0.0, slide_threat: 0.0, slide_speed: 0.0, tip: [0.0; 2], lean_over: [0.0; 2],
             logs: 0.0, log_speed: 0.0, groomer_speed: 0.0, sleigh_speed: 0.0, grind: false, rail: 0, rail_speed: 0.0, rail_len: 8.0, rail_at: 0.0, rail_side: 0.0, show: false,
         }

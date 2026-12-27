@@ -41,7 +41,7 @@ struct Spec {
     lib: usize,
     vs: &'static str,
     fs: Option<&'static str>,
-    consts: [bool; 6],
+    consts: [bool; 7],
     pass: Pass,
 }
 
@@ -101,26 +101,28 @@ pub fn render(gpu: &Gpu, libs: &Libraries, lib: usize, vs: &str, fs: Option<&str
     gpu.render_pipeline(&d)
 }
 
-/// Варианты по освещению: солнце, солнце с лампами, только лампы.
-pub const LIGHTS: [(bool, bool); 3] = [(true, false), (true, true), (false, true)];
+/// Варианты по освещению: солнце, солнце с лампами, только лампы, лампы и луч фонаря райдера.
+pub const LIGHTS: [(bool, bool, bool); 4] = [(true, false, false), (true, true, false), (false, true, false), (false, true, true)];
 
 pub struct Pipelines {
     /// [мир со льдом][свет]
-    pub near: [[RenderPso; 3]; 2],
+    pub near: [[RenderPso; 4]; 2],
     pub far: [RenderPso; 2],
     /// [карточки хвои][переход][свет]
-    pub mesh: [[[RenderPso; 3]; 2]; 2],
-    pub rider: [RenderPso; 3],
+    pub mesh: [[[RenderPso; 4]; 2]; 2],
+    pub rider: [RenderPso; 4],
     /// [карточки][свет]
-    pub bear: [[RenderPso; 3]; 2],
-    pub actor: [[RenderPso; 3]; 2],
-    pub rail: [RenderPso; 3],
-    pub impostor: [[RenderPso; 3]; 2],
+    pub bear: [[RenderPso; 4]; 2],
+    pub actor: [[RenderPso; 4]; 2],
+    pub rail: [RenderPso; 4],
+    pub impostor: [[RenderPso; 4]; 2],
     pub fartree: [RenderPso; 2],
     pub bulb: RenderPso,
-    pub sky: [RenderPso; 2],
+    /// Последнее: ночное, с луной и сиянием.
+    pub sky: [RenderPso; 3],
     pub fog: [RenderPso; 2],
-    pub halo: RenderPso,
+    /// [туман или сияние]
+    pub halo: [RenderPso; 2],
     pub cable: RenderPso,
     pub spark: RenderPso,
     pub shadow: RenderPso,
@@ -159,13 +161,13 @@ impl Pipelines {
     pub fn new(gpu: &Gpu, libs: &Libraries) -> Self {
         let mut s: Vec<Spec> = vec![];
         let mut add = |lib, vs, fs, consts: &[bool], pass| {
-            let mut c = [false; 6];
+            let mut c = [false; 7];
             c[..consts.len()].copy_from_slice(consts);
             s.push(Spec { lib, vs, fs, consts: c, pass });
         };
         for ice in [false, true] {
-            for (sun, lamps) in LIGHTS {
-                add(TERRAIN, "terrain_vs", Some("terrain_fs"), &[false, lamps, sun, ice], Pass::Main);
+            for (sun, lamps, beam) in LIGHTS {
+                add(TERRAIN, "terrain_vs", Some("terrain_fs"), &[false, lamps, sun, beam, ice], Pass::Main);
             }
         }
         for sun in [true, false] {
@@ -173,41 +175,43 @@ impl Pipelines {
         }
         for alpha in [false, true] {
             for dither in [false, true] {
-                for (sun, lamps) in LIGHTS {
-                    add(MESH, "mesh_vs", Some("mesh_fs"), &[alpha, dither, lamps, sun, false], Pass::Main);
+                for (sun, lamps, beam) in LIGHTS {
+                    add(MESH, "mesh_vs", Some("mesh_fs"), &[alpha, dither, lamps, sun, false, false, beam], Pass::Main);
                 }
             }
         }
-        for (sun, lamps) in LIGHTS {
-            add(MESH, "rider_vs", Some("mesh_fs"), &[false, false, lamps, sun, true], Pass::Main);
+        for (sun, lamps, beam) in LIGHTS {
+            add(MESH, "rider_vs", Some("mesh_fs"), &[false, false, lamps, sun, true, false, beam], Pass::Main);
         }
         for (vs, skin) in [("bear_vs", true), ("actor_vs", false)] {
             for alpha in [false, true] {
-                for (sun, lamps) in LIGHTS {
+                for (sun, lamps, beam) in LIGHTS {
                     // Упавшая сосна у камеры тает так же, как стоящая.
-                    add(MESH, vs, Some("mesh_fs"), &[alpha, !skin, lamps, sun, skin, true], Pass::Main);
+                    add(MESH, vs, Some("mesh_fs"), &[alpha, !skin, lamps, sun, skin, true, beam], Pass::Main);
                 }
             }
         }
-        for (sun, lamps) in LIGHTS {
-            add(MESH, "rail_vs", Some("mesh_fs"), &[false, false, lamps, sun, false, false], Pass::Main);
+        for (sun, lamps, beam) in LIGHTS {
+            add(MESH, "rail_vs", Some("mesh_fs"), &[false, false, lamps, sun, false, false, beam], Pass::Main);
         }
         for dither in [false, true] {
-            for (sun, lamps) in LIGHTS {
-                add(MESH, "impostor_vs", Some("impostor_fs"), &[false, dither, lamps, sun, false], Pass::Main);
+            for (sun, lamps, beam) in LIGHTS {
+                add(MESH, "impostor_vs", Some("impostor_fs"), &[false, dither, lamps, sun, false, false, beam], Pass::Main);
             }
         }
         for sun in [true, false] {
             add(MESH, "fartree_vs", Some("impostor_fs"), &[false, false, false, sun, false], Pass::Main);
         }
         add(MESH, "bulb_vs", Some("bulb_fs"), &[false; 5], Pass::Main);
-        for vol in [false, true] {
-            add(SKY, "full_vs", Some("sky_fs"), &[vol], Pass::Main);
+        for (vol, night) in [(false, false), (true, false), (false, true)] {
+            add(SKY, "full_vs", Some("sky_fs"), &[vol, night], Pass::Main);
         }
         for vol in [false, true] {
             add(SKY, "full_vs", Some("fog_fs"), &[vol], Pass::Fog);
         }
-        add(SKY, "halo_vs", Some("halo_fs"), &[false], Pass::Blend { add: true, motion: false });
+        for weather in [false, true] {
+            add(SKY, "halo_vs", Some("halo_fs"), &[false, weather], Pass::Blend { add: true, motion: false });
+        }
         add(SKY, "cable_vs", Some("cable_fs"), &[false], Pass::Blend { add: false, motion: true });
         add(SKY, "spark_vs", Some("spark_fs"), &[false], Pass::Blend { add: true, motion: false });
         add(MESH, "mesh_shadow_vs", None, &[false; 5], Pass::Shadow);
@@ -238,19 +242,19 @@ impl Pipelines {
         let mut n = || r.next().unwrap();
         let mut c = || k.next().unwrap();
         Self {
-            near: [[n(), n(), n()], [n(), n(), n()]],
+            near: [[n(), n(), n(), n()], [n(), n(), n(), n()]],
             far: [n(), n()],
-            mesh: [[[n(), n(), n()], [n(), n(), n()]], [[n(), n(), n()], [n(), n(), n()]]],
-            rider: [n(), n(), n()],
-            bear: [[n(), n(), n()], [n(), n(), n()]],
-            actor: [[n(), n(), n()], [n(), n(), n()]],
-            rail: [n(), n(), n()],
-            impostor: [[n(), n(), n()], [n(), n(), n()]],
+            mesh: [[[n(), n(), n(), n()], [n(), n(), n(), n()]], [[n(), n(), n(), n()], [n(), n(), n(), n()]]],
+            rider: [n(), n(), n(), n()],
+            bear: [[n(), n(), n(), n()], [n(), n(), n(), n()]],
+            actor: [[n(), n(), n(), n()], [n(), n(), n(), n()]],
+            rail: [n(), n(), n(), n()],
+            impostor: [[n(), n(), n(), n()], [n(), n(), n(), n()]],
             fartree: [n(), n()],
             bulb: n(),
-            sky: [n(), n()],
+            sky: [n(), n(), n()],
             fog: [n(), n()],
-            halo: n(),
+            halo: [n(), n()],
             cable: n(),
             spark: n(),
             shadow: n(),

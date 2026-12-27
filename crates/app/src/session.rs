@@ -14,7 +14,7 @@ use core3d::{
     glam::{Vec2, vec2},
     lang::t,
     level::{EventKind, Goal, LevelId},
-    ride::{Conditions, Ride},
+    ride::{Conditions, NIGHT, Ride, Weather},
     rig::Bone,
 };
 use gpu::{CommandBuffer, Gpu, Texture, mtl::*};
@@ -92,6 +92,8 @@ pub struct Session {
     pub auto: bool,
     /// Погода, сияние и время суток спуска.
     pub conditions: Conditions,
+    /// Ночью над этим спуском сияние. Случается редко, поэтому решается заново в каждой темноте между спусками.
+    aurora: bool,
 }
 /// Снимок, который ждёт GPU: когда командный буфер завершится, его можно записать.
 pub struct Photo {
@@ -137,6 +139,7 @@ impl Session {
             shutter: None,
             auto: false,
             conditions: Conditions::default(),
+            aurora: false,
         }
     }
 
@@ -260,7 +263,27 @@ impl Session {
 
     /// Спуск, каким его сейчас выбрал игрок. Уровень игра знает сама.
     fn choice(&self) -> Ride {
-        Ride { hero: self.ui.menu.story.character, mode: self.ui.menu.settings.mode, conditions: self.conditions, ..Ride::default() }
+        Ride { hero: self.ui.menu.story.character, mode: self.ui.menu.settings.mode, conditions: self.sky(), ..Ride::default() }
+    }
+    /// Время, погода и сияние: названное при запуске важнее выбранного в меню.
+    fn sky(&self) -> Conditions {
+        let (asked, menu) = (self.conditions, &self.ui.menu);
+        let mut c = asked;
+        if menu.settings.night && menu.night_open() {
+            c.tod = asked.tod.or(Some(NIGHT));
+        }
+        if asked.weather == Weather::Clear {
+            (c.weather, c.power) = (menu.settings.weather, menu.settings.weather.usual());
+        }
+        if self.aurora && c.is_night() {
+            c.aurora = asked.aurora.max(1.0);
+        }
+        c
+    }
+    /// Одна ночь из четырёх.
+    fn draw_lots(&mut self) {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u32 ^ d.as_secs() as u32);
+        self.aurora = core3d::noise::hash2i((now & 0xffff) as i32, (now >> 16) as i32, 7) < 0.25;
     }
     fn enter_photo(&mut self) {
         self.ui.menu.open(Screen::Photo);
@@ -346,7 +369,10 @@ impl Session {
             }
             Action::Changed(item) => {
                 self.save();
-                if matches!(item, Item::Mode(_)) {
+                if item == Item::Hour {
+                    self.draw_lots();
+                }
+                if matches!(item, Item::Mode(_) | Item::Hour | Item::Sky) {
                     self.agree();
                 }
                 match item {
@@ -380,6 +406,8 @@ impl Session {
         self.game = Some(g);
         self.loading = None;
         self.settle();
+        self.draw_lots();
+        self.agree();
         self.ui.menu.open(Screen::Title);
     }
 
@@ -423,6 +451,9 @@ impl Session {
     }
     /// Подмена в полной темноте.
     fn swap(&mut self, s: Swap) {
+        if matches!(s, Swap::Restart | Swap::Home | Swap::Load(_)) {
+            self.draw_lots();
+        }
         self.agree();
         self.save_finds();
         let Some(g) = &mut self.game else { return };

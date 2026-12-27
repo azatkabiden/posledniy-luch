@@ -12,7 +12,7 @@ use core3d::{
     mesh::{MeshData, Vertex},
     scene::*,
 };
-use glam::{Mat4, Vec3, Vec4, vec2, vec4};
+use glam::{Mat4, Vec2, Vec3, Vec4, vec2, vec4};
 use gpu::{mtl::*, *};
 use std::sync::Arc;
 
@@ -61,6 +61,10 @@ pub struct LevelScene {
     pub(crate) inst: Buffer,
     pub(crate) bulbs: (Buffer, Vec<GpuPoint>),
     pub(crate) halos: (Buffer, Vec<GpuPoint>),
+    /// Сколько первых лампочек и ореолов горят сами; остальные зажигает только сияние.
+    pub(crate) plain: [usize; 2],
+    /// Верх и толщина слоя облаков для погоды «море облаков», м.
+    pub(crate) bank: Vec2,
     pub(crate) cables: (Buffer, Vec<GpuCable>),
     pub(crate) lamps: Vec<Lamp>,
     /// Прореженная высота склона: нужна только для высоты глаза над снегом.
@@ -110,7 +114,11 @@ impl LevelBuilder {
         let (scatter, place) = Scatter::new(&kit.groups, raw);
         let loose = fallers.into_iter().map(|(n, group, snow, height)| Loose { item: place[n as usize], group, snow, height }).collect();
 
-        let (cables, bulbs, halos) = (scatter::cables(world), scatter::bulbs(world), scatter::halos(world));
+        let (cables, mut bulbs, mut halos) = (scatter::cables(world), scatter::bulbs(world), scatter::halos(world));
+        let plain = [bulbs.len(), halos.len()];
+        let [mut more, mut glow] = scatter::festive(world);
+        bulbs.append(&mut more);
+        halos.append(&mut glow);
         let mut base: Scene = bytemuck::Zeroable::zeroed();
         (base.near_grid, base.near_size) = grid_u(&world.near);
         (base.far_grid, base.far_size) = grid_u(&world.far);
@@ -133,6 +141,8 @@ impl LevelBuilder {
             tree_h,
             inst: gpu.buffer(&scatter.inst),
             scatter,
+            plain,
+            bank: bank(world, data.id),
             bulbs: (gpu.buffer(&bulbs), bulbs),
             halos: (gpu.buffer(&halos), halos),
             cables: (gpu.buffer(&cables), cables),
@@ -147,6 +157,21 @@ impl LevelBuilder {
         lap("готово");
         out
     }
+}
+
+/// Слой облаков поперёк спуска: верх и толщина, м. Место выбрано так, чтобы выныривать над огнями, а рельеф не трогать.
+/// Толщина считается по склону: где бы слой ни лежал, внутри едут одни и те же полторы сотни метров, секунд шесть.
+fn bank(w: &World, id: LevelId) -> Vec2 {
+    let at = match id {
+        LevelId::Free => 0.635,
+        LevelId::Village => 0.08,
+        LevelId::Summit => 0.60,
+        _ => 0.42,
+    };
+    let from = (w.route.len() as f32 * at) as usize;
+    let Some(top) = w.route.get(from) else { return Vec2::ZERO };
+    let low = w.route[from..].iter().find(|p| p.z - top.z > 105.0).map_or(top.y - 30.0, |p| p.y);
+    vec2(top.y + 2.0, (top.y - low).clamp(12.0, 42.0))
 }
 
 /// Море облаков в долине: x высота верха, y есть ли оно, z размах волн, w толщина мягкого края у гор.

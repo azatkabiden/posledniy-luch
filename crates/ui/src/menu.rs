@@ -7,7 +7,7 @@ use crate::{
 };
 use core3d::lang::{Lang, Text, same, t};
 use core3d::level::{Character, LEVELS, LevelId, STORY};
-use core3d::ride::{MODES, Mode};
+use core3d::ride::{MODES, Mode, Weather};
 use glam::Vec2;
 use quest::{Page, Progress, Report, journal::ENTRIES};
 
@@ -48,6 +48,9 @@ pub enum Item {
     Level(LevelId),
     Modes,
     Mode(Mode),
+    /// Час спуска: свой у каждого уровня или глубокая ночь.
+    Hour,
+    Sky,
     Settings,
     Quit,
     Resume,
@@ -90,6 +93,8 @@ impl Item {
             Item::Level(id) => id.title(),
             Item::Mode(m) => m.info().title,
             Item::Modes => t("Как едем", "How we ride"),
+            Item::Hour => t("Время", "Time"),
+            Item::Sky => t("Погода", "Weather"),
             Item::Begin => t("Начать спуск", "Start the run"),
             Item::Continue => t("Продолжить", "Continue"),
             Item::Levels => t("Карта горы", "Mountain map"),
@@ -130,6 +135,9 @@ impl Item {
             Item::Rate => Kind::Choice(const { &[t("Авто", "Auto"), same("60"), same("120")] }),
             Item::Who => Kind::Choice(const { &[t("Сноубордист", "Snowboarder"), t("Лыжник", "Skier")] }),
             Item::Captions => Kind::Choice(const { &[t("Все", "All"), t("Важные", "Important"), t("Нет", "None")] }),
+            Item::Hour => Kind::Choice(const { &[t("Обычное", "Usual"), t("Ночь", "Night")] }),
+            // Порядок как в `Weather::ALL`.
+            Item::Sky => Kind::Choice(const { &[t("Ясно", "Clear"), t("Снег", "Snow"), t("Облака", "Clouds"), t("Туман", "Fog"), t("Метель", "Storm")] }),
             Item::Fullscreen | Item::Invert | Item::Shake | Item::Large | Item::Still => Kind::Choice(const { &[t("Нет", "Off"), t("Да", "On")] }),
             // Язык называет себя сам: так его найдёт и тот, кто не читает на текущем.
             Item::Language => Kind::Choice(const { &[same("Русский"), same("English")] }),
@@ -228,13 +236,14 @@ const MAP: [Item; LEVELS.len() + 2] = {
     out[n] = Item::Modes;
     out
 };
-const WAYS: [Item; MODES.len() + 1] = {
-    let mut out = [Item::Back; MODES.len() + 1];
+const WAYS: [Item; MODES.len() + 3] = {
+    let mut out = [Item::Back; MODES.len() + 3];
     let mut i = 0;
     while i < MODES.len() {
         out[i] = Item::Mode(MODES[i].mode);
         i += 1;
     }
+    (out[i], out[i + 1]) = (Item::Hour, Item::Sky);
     out
 };
 const _: () = assert!(MAP.len() <= MAX_ROWS && WAYS.len() <= MAX_ROWS, "меню длиннее, чем умеет экран");
@@ -368,6 +377,10 @@ impl Menu {
     /// Куда ведёт «Продолжить».
     pub fn target(&self) -> LevelId {
         self.asked.or(self.settings.aside.filter(|id| self.story.is_open(*id))).unwrap_or_else(|| self.story.current())
+    }
+    /// Ночь открывает деревня: сначала гору проходят при своём свете.
+    pub fn night_open(&self) -> bool {
+        self.story.best(LevelId::Village).done
     }
     /// Уровень, который вот-вот понадобится: его можно готовить заранее.
     pub fn wanted(&self) -> Option<LevelId> {
@@ -522,6 +535,8 @@ impl Menu {
             Item::Back if self.screen == Screen::Modes => (Screen::Levels, Action::Opened),
             Item::Back if matches!(self.screen, Screen::Hero | Screen::Levels | Screen::Journal) => (Screen::Title, Action::Opened),
             Item::Back => (self.origin, Action::Opened),
+            // Закрытая ночь молчит, как закрытый уровень.
+            Item::Hour if !self.night_open() => return None,
             // Ввод на переключателе листает варианты по кругу, на громкости ничего не делает.
             _ => {
                 let Kind::Choice(o) = item.kind() else { return None };
@@ -542,7 +557,7 @@ impl Menu {
         self.change(item, (self.value(item) as i32 + d).clamp(0, max as i32) as usize)
     }
     fn change(&mut self, item: Item, v: usize) -> Option<Action> {
-        if v == self.value(item) {
+        if v == self.value(item) || (item == Item::Hour && !self.night_open()) {
             return None;
         }
         self.set(item, v);
@@ -566,6 +581,8 @@ impl Menu {
             Item::Still => self.reduce_motion as usize,
             Item::Language => s.lang as usize,
             Item::Who => self.story.character as usize,
+            Item::Hour => (s.night && self.night_open()) as usize,
+            Item::Sky => s.weather as usize,
             _ => 0,
         }
     }
@@ -589,6 +606,8 @@ impl Menu {
                 core3d::lang::set(s.lang);
             }
             Item::Who => self.story.character = Character::ALL[v],
+            Item::Hour => s.night = v == 1,
+            Item::Sky => s.weather = Weather::ALL[v],
             _ => {}
         }
     }
@@ -716,6 +735,27 @@ mod tests {
         assert_eq!(m.focused(), Some(Item::Mode(Mode::Zen)));
         m.nav(Back);
         assert_eq!((m.settings.mode, m.screen(), m.focused()), (Mode::Zen, Screen::Levels, Some(Item::Modes)));
+    }
+
+    #[test]
+    fn night_opens_after_the_village() {
+        let mut m = at(Screen::Modes);
+        m.settings.night = true;
+        while m.focused() != Some(Item::Hour) {
+            m.nav(Down);
+        }
+        assert_eq!((m.value(Item::Hour), m.nav(Right), m.nav(Accept)), (0, None, None), "до деревни ночь закрыта");
+        let l = laid(&m);
+        let night = l.rows.iter().find(|r| r.item == Item::Hour).unwrap().options[1];
+        assert_eq!(m.pointer(&l, mid(night), Pointer::Down), None);
+        m.settings.night = false;
+        pass(&mut m, LevelId::Village);
+        assert_eq!((m.nav(Right), m.settings.night, m.screen()), (Some(Action::Changed(Item::Hour)), true, Screen::Modes));
+        m.nav(Down);
+        (0..9).for_each(|_| _ = m.nav(Right));
+        assert_eq!((m.focused(), m.settings.weather), (Some(Item::Sky), Weather::Storm));
+        m.nav(Accept);
+        assert_eq!(m.settings.weather, Weather::Clear, "по кругу");
     }
 
     #[test]

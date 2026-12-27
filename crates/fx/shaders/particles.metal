@@ -271,6 +271,7 @@ vertex DustV dust_vs(uint vid [[vertex_id]], constant Frame &f [[buffer(1)]], co
     float vis = sun_visible(f, u, hz, c);
     o.sun = half3(f.sun_color.rgb * sun_phase(f, rd) * vis * p.sun * 3.5);
     float3 am = cloud_ambient(f) * 1.2, lam = min(lamps_volume(f, c), 9.) * .42;
+    if (f.beam[0].w > 0.) { lam = dot(lam, float3(.4, .45, .15)) * float3(1.0, .80, .62); am *= 1.4; } /* в темноте снег у фонаря кремовый, а не ржавый */
     o.amb = half4(half3(am * p.sky + lam), half(a)); o.ambdn = half3((f.amb_down.rgb * .9 + am * .25) * p.sky + lam * .8);
     o.fog = half(fog_amount(f, rd, dist)); o.haze = half3(fog_color(f, rd));
     float4 cn = f.view_proj_nj * float4(w, 1); o.motion = motion_px(f, cn, w - v * u.drift_prev.w);

@@ -105,7 +105,9 @@ impl Scatter {
             q.hi = q.hi.max(c + r);
             items.push(Item { c, r, scale: i.scale, group: *g, hidden: false });
         }
-        let lists = (0..groups.len() * 8).map(|_| Vec::with_capacity(256)).collect();
+        // Запас сразу под плотный лес: в тумане первые кадры коротки, и списки дорастали бы на ходу.
+        let of = |g: usize| items.iter().filter(|i| i.group as usize == g).count().clamp(16, 2048);
+        let lists = (0..groups.len()).flat_map(|g| [of(g); 8]).map(Vec::with_capacity).collect();
         (Self { inst: raw.into_iter().map(|(_, i)| i).collect(), items, cells, lists }, place)
     }
     /// Убрать дерево из леса или вернуть. Правда, если что-то изменилось.
@@ -126,9 +128,9 @@ impl Scatter {
     /// Видимое камерой. `lod` множитель дальности (с учётом угла обзора). Деревья вплотную к отрезку от глаза до райдера
     /// уходят в вызовы с растворением: там шейдер убирает ветки, которые закрывают кадр.
     #[allow(clippy::too_many_arguments)]
-    pub fn view(&mut self, groups: &[Group], fr: &Frustum, eye: Vec3, rider: Vec3, lod: f32, ids: &mut Vec<u32>, out: &mut Vec<Batch>) {
+    pub fn view(&mut self, groups: &[Group], fr: &Frustum, eye: Vec3, rider: Vec3, lod: f32, reach: f32, ids: &mut Vec<u32>, out: &mut Vec<Batch>) {
         for c in &self.cells {
-            if !fr.aabb(c.lo, c.hi) {
+            if !fr.aabb(c.lo, c.hi) || eye.clamp(c.lo, c.hi).distance(eye) > reach {
                 continue;
             }
             for n in c.first..c.first + c.count {
@@ -293,11 +295,49 @@ pub fn halos(w: &World) -> Vec<GpuPoint> {
     w.lamps.iter().map(|l| GpuPoint { pos: l.pos.to_array(), on_at: l.on_at, color: l.color.to_array(), power: l.intensity }).collect()
 }
 
+/// Огни, которые горят только под сиянием: спирали лампочек на елях у домов деревни. Просыпаются, когда райдер подъезжает.
+/// Первый список для лампочек, второй для ореолов.
+pub fn festive(w: &World) -> [Vec<GpuPoint>; 2] {
+    let (mut bulbs, mut halos) = (vec![], vec![]);
+    let homes = || w.props.iter().filter(|p| matches!(p.kind, PropKind::CabinSmall | PropKind::CabinLarge | PropKind::Chapel));
+    // Из елей у домов берутся те, что ближе к пути: их и увидят. Наряженные не стоят вплотную друг к другу.
+    let aside = |p: Vec3| w.route.iter().map(|r| r.xz().distance(p.xz())).fold(f32::MAX, f32::min);
+    let by_home = |p: Vec3| homes().any(|h| h.pos.distance(p) < 34.0);
+    let mut near: Vec<(f32, &TreeInstance)> = w.trees.iter().filter(|t| (4.0..15.0).contains(&t.height) && by_home(t.pos)).map(|t| (aside(t.pos), t)).collect();
+    near.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    let mut lit: Vec<&TreeInstance> = Vec::with_capacity(TREES_LIT);
+    for (_, t) in near {
+        if lit.len() < TREES_LIT && lit.iter().all(|o| o.pos.distance(t.pos) > 13.0) {
+            lit.push(t);
+        }
+    }
+    for (k, t) in lit.iter().enumerate() {
+        const N: usize = 26;
+        // Каждая ель своего тона: янтарь, розовый, зелёный отсвет неба.
+        let tone = [vec3(1.0, 0.56, 0.20), vec3(1.0, 0.36, 0.34), vec3(0.42, 0.95, 0.50), vec3(0.66, 0.46, 1.0)][k % 4];
+        let wake = -(70.0 + 60.0 * core3d::noise::hash2i(k as i32, 5, 9));
+        for i in 0..N {
+            let u = (i as f32 + 0.5) / N as f32;
+            let a = t.yaw + u * 5.0 * std::f32::consts::TAU;
+            let r = t.height * 0.205 * (1.0 - u) + 0.10;
+            let p = t.pos + vec3(a.cos() * r, t.height * (0.16 + 0.80 * u), a.sin() * r);
+            let h = core3d::noise::hash2i(i as i32, k as i32, 4);
+            bulbs.push(GpuPoint { pos: p.to_array(), on_at: wake, color: tone.lerp(vec3(1.0, 0.70, 0.36), h * 0.45).to_array(), power: h });
+        }
+        halos.push(GpuPoint { pos: (t.pos + Vec3::Y * t.height * 0.42).to_array(), on_at: wake, color: tone.lerp(vec3(1.0, 0.62, 0.30), 0.35).to_array(), power: 13.0 });
+    }
+    [bulbs, halos]
+}
+/// Сколько елей наряжает сияние.
+const TREES_LIT: usize = 64;
+
 /// Точки, сгруппированные по z, чтобы в кадре проверять только близкие.
-pub fn visible_points(all: &[GpuPoint], fr: &Frustum, eye: Vec3, r: f32, range: f32, tod: f32, ids: &mut Vec<u32>) {
+/// `low`: ниже этой высоты огни закрыты облаками.
+#[allow(clippy::too_many_arguments)]
+pub fn visible_points(all: &[GpuPoint], fr: &Frustum, eye: Vec3, r: f32, range: f32, tod: f32, low: f32, ids: &mut Vec<u32>) {
     for (i, p) in all.iter().enumerate() {
         let c = Vec3::from(p.pos);
-        if tod > p.on_at && c.distance_squared(eye) < range * range && fr.sphere(c, r) {
+        if tod > p.on_at && c.y > low && c.distance_squared(eye) < range * range && fr.sphere(c, r) {
             ids.push(i as u32);
         }
     }

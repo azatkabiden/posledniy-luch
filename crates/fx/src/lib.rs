@@ -19,7 +19,7 @@ use core3d::{
     rig::Bone,
     scene::{PropKind, World},
 };
-use glam::{IVec4, Vec3, Vec4};
+use glam::{IVec4, Vec2, Vec3, Vec4};
 use gpu::{NSString, Buffer, CommandBuffer, ComputeEncoder, ComputePso, DepthState, Frame, Gpu, RenderEncoder, RenderPso, SceneEffects, Texture, mtl::*, slots, targets};
 use pool::Pool;
 use spray::{Bursts, Spray};
@@ -75,7 +75,8 @@ struct AirU {
     salt: u32,
     count: u32,
     kind: u32,
-    _pad: [f32; 2],
+    streak: f32,
+    _pad: f32,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -180,6 +181,10 @@ pub struct Fx {
     /// Биты: 1 дым, 2 позёмка, 4 пыль, 8 крупинки, 16 костёр, 32 снегопад, 64 тень облака, 128 лавина, 256 залпы, 512 струи. Только для замеров.
     #[doc(hidden)]
     pub parts: u32,
+    /// Игрок просил меньше движения: метель не чертит полос у камеры.
+    pub calm: bool,
+    /// Сила метели и порыв в этом кадре.
+    storm: Vec2,
     gpu: Gpu,
     kit: Arc<Kit>,
     events: Events,
@@ -256,6 +261,8 @@ impl Fx {
             ride: Ride::default(),
             speed_lines: 1.0,
             parts: !0,
+            calm: false,
+            storm: Vec2::ZERO,
             gpu: gpu.clone(),
             events: Events::new(sf.origin, sf.cell),
             second: None,
@@ -390,6 +397,8 @@ impl Fx {
         // Хребет сухой и ветреный, к деревне снегопад густеет.
         let fall = if s.tod < 0.36 { 0.24 + 0.06 * s.tod / 0.36 } else { 0.28 + 0.22 * smooth((s.tod - 0.36) / 0.5) };
         let ridge = (1.0 - smooth((s.tod - 0.12) / 0.16)) * (wind.length() / 3.5).clamp(0.0, 1.2);
+        // В метель позёмка идёт везде и густеет с порывом.
+        let ridge = ridge.max(self.storm.x * (0.45 + 0.75 * self.storm.y));
         let back = s.pose.pos(Bone::Board) - s.velocity.normalize_or_zero() * 4.0;
         let org = (back - Vec3::new(GRID[0] as f32 * 0.5, 6.0, GRID[2] as f32 * 0.5) * GRID_CELL) / GRID_CELL;
         let old = self.grid_org;
@@ -478,7 +487,7 @@ impl Fx {
 
     fn snow(&self, e: &RenderEncoder, ridge: f32) {
         let p = &self.kit.pipes;
-        let air = |size: f32, amount: f32, sway: f32, salt: u32, count: u32, kind: u32| AirU { size, amount, sway, salt, count, kind, _pad: [0.0; 2] };
+        let air = |size: f32, amount: f32, sway: f32, salt: u32, count: u32, kind: u32| AirU { size, amount, sway, salt, count, kind, streak: 0.0, _pad: 0.0 };
         e.setRenderPipelineState(&p.draw_flake);
         if ridge > 0.02 {
             let n = (HOPPERS.1 * ridge.min(1.0) * self.quality) as u32;
@@ -486,10 +495,14 @@ impl Fx {
             self.quads(e, n);
         }
         let fall = self.u.drift.w / 0.62;
+        let storm = self.storm.x;
+        // Метель летит полосами у самой камеры, а дальние хлопья всё равно тонут во мгле.
+        let share = [1.0 + if self.calm { 0.5 } else { 2.2 } * storm, 1.0, 1.0 - 0.35 * storm];
+        let streak = if self.calm { 0.4 } else { 3.2 } * storm * (0.5 + 0.5 * self.storm.y);
         for (i, (size, count, sway)) in FLAKES.into_iter().enumerate() {
-            let n = (count * fall * (0.3 + 0.7 * self.quality)) as u32;
+            let n = (count * fall * share[i] * (0.3 + 0.7 * self.quality)) as u32;
             if n > 0 {
-                vbytes(e, 2, &[air(size, 1.0, sway, 11 + 13 * i as u32, n, 0)]);
+                vbytes(e, 2, &[AirU { streak, ..air(size, 1.0, sway, 11 + 13 * i as u32, n, 0) }]);
                 self.quads(e, n);
             }
         }
@@ -532,6 +545,7 @@ impl Fx {
 
     fn compute(&mut self, world: &World, cb: &CommandBuffer, s: &FrameState, frame: &Frame, frame_buffer: &Buffer) {
         let dt = s.dt.clamp(0.0, 0.05);
+        self.storm = Vec2::new(frame.air.y, frame.air.z);
         self.update_uniforms(s, dt);
         self.sun = frame.sun_color.x > 0.01;
         let e = cb.computeCommandEncoder().expect("энкодер");
@@ -642,7 +656,7 @@ impl Fx {
             e.setFragmentTexture_atIndex(Some(&self.kit.noise), 2);
         }
         vbytes(e, 3, &[self.u]);
-        let air = |size: f32, amount: f32, sway: f32, salt: u32, count: u32, kind: u32| AirU { size, amount, sway, salt, count, kind, _pad: [0.0; 2] };
+        let air = |size: f32, amount: f32, sway: f32, salt: u32, count: u32, kind: u32| AirU { size, amount, sway, salt, count, kind, streak: 0.0, _pad: 0.0 };
 
         if self.shaded() {
             e.setRenderPipelineState(&p.draw_shade);
