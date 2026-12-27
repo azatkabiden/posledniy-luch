@@ -1,14 +1,15 @@
-//! Запись снимков: GPU дорисовывает, отдельный поток сжимает PNG. Игра в это время не ждёт.
+//! Writing photos: the GPU finishes drawing, a separate thread compresses the PNG. The game does not wait
+//! meanwhile.
 use crate::session::Photo;
 #[allow(unused_imports)]
 use gpu::{CommandBuffer, Gpu, mtl::*};
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering::*};
 
 static PENDING: AtomicUsize = AtomicUsize::new(0);
-/// Чем закончилась последняя запись: 1 записан, 2 нет. 0 означает, что новостей нет.
+/// How the last write ended: 1 written, 2 not. 0 means there is no news.
 static RESULT: AtomicU8 = AtomicU8::new(0);
 
-/// Итог записи снимка, один раз на снимок.
+/// The outcome of writing a photo, once per photo.
 pub fn outcome() -> Option<bool> {
     match RESULT.swap(0, AcqRel) {
         0 => None,
@@ -16,7 +17,8 @@ pub fn outcome() -> Option<bool> {
     }
 }
 
-/// Текстуры Metal можно читать с любого потока, а запись в эту уже закончена к моменту передачи.
+/// Metal textures can be read from any thread, and writing to this one is already finished by the time it is
+/// handed over.
 struct Ready(Gpu, Photo);
 unsafe impl Send for Ready {}
 
@@ -38,7 +40,7 @@ pub fn save_when_ready(gpu: &Gpu, cb: &CommandBuffer, photo: Photo) {
     });
 }
 
-/// Перед выходом дописать начатое.
+/// Finish what was started before exiting.
 pub fn wait_all(gpu: &Gpu) {
     while PENDING.load(Acquire) > 0 {
         gpu.poll();

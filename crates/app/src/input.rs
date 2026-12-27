@@ -1,28 +1,28 @@
-//! Ввод: клавиши, мышь и геймпад сводятся к одному `Drive` на кадр.
+//! Input: keys, mouse and gamepad come down to one `Drive` per frame.
 use core3d::glam::{Vec2, vec2};
 use ui::Nav;
 
-/// Команда райдеру за кадр. Сглаживает её уже физика.
+/// The command to the rider for a frame. The physics smooths it.
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub struct Drive {
-    /// + вправо по экрану.
+    /// + right on the screen.
     pub steer: f32,
-    /// + вперёд (быстрее), - назад (тормозить).
+    /// + forward (faster), - back (brake).
     pub pitch: f32,
-    /// Бочка: + вправо.
+    /// Barrel roll: + right.
     pub roll: f32,
     pub jump: bool,
     pub grab: bool,
-    /// Перемотать назад, пока держат.
+    /// Rewind while it is held.
     pub back: bool,
-    /// Поворот взгляда за кадр, радианы: + вправо, + вверх.
+    /// Turn of the view per frame, radians: + right, + up.
     pub look: Vec2,
-    /// Полёт в режиме фото: вперёд и вверх.
+    /// Flight in photo mode: forward and up.
     pub fly: Vec2,
     pub pad: bool,
 }
 
-/// Коды клавиш не зависят от раскладки: WASD работает и в русской.
+/// Key codes do not depend on the layout: WASD works in the Russian one too.
 pub mod key {
     pub const A: u16 = 0;
     pub const S: u16 = 1;
@@ -55,7 +55,7 @@ pub fn nav(code: u16) -> Option<Nav> {
     })
 }
 
-/// Состояние геймпада за один опрос.
+/// The state of the gamepad from one poll.
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Pad {
     pub connected: bool,
@@ -66,7 +66,7 @@ pub struct Pad {
     pub b: bool,
     pub x: bool,
     pub y: bool,
-    /// Верхние курки: левый и правый.
+    /// The bumpers: left and right.
     pub bumpers: [bool; 2],
     pub menu: bool,
     pub dpad: Vec2,
@@ -79,18 +79,18 @@ const PAD_LOOK: f32 = 2.6;
 pub struct Held {
     down: u128,
     pub shift: bool,
-    /// Накопленное с прошлого кадра движение мыши, точки.
+    /// Mouse movement accumulated since the last frame, points.
     pub mouse: Vec2,
     pub pad: Pad,
     was: Pad,
-    /// Последним трогали геймпад.
+    /// The gamepad was touched last.
     pub on_pad: bool,
-    /// Райдер в полёте: стик по вертикали крутит сальто, а не разгоняет.
+    /// The rider is in flight: the vertical of the stick turns flips instead of speeding up.
     pub air: bool,
     repeat: f32,
-    /// Кнопка прыжка нажата ещё в меню: до отпускания это не прыжок.
+    /// The jump button was pressed back in the menu: until it is released this is not a jump.
     spent: bool,
-    /// То же с кнопкой перемотки: ею же листают меню и выходят из него.
+    /// The same for the rewind button: it also pages through the menu and leaves it.
     done: bool,
 }
 
@@ -110,11 +110,11 @@ impl Held {
     pub fn is(&self, code: u16) -> bool {
         self.down >> code & 1 == 1
     }
-    /// Окно потеряло фокус: отпускания клавиш уже не придут.
+    /// The window lost focus: the key releases will not come any more.
     pub fn release_all(&mut self) {
         (self.down, self.shift, self.mouse) = (0, false, Vec2::ZERO);
     }
-    /// Открыто меню: чем подтвердили пункт, тем на снегу не прыгают.
+    /// A menu is open: whatever confirmed an item does not jump on the snow.
     pub fn in_menu(&mut self) {
         (self.spent, self.done) = (true, true);
     }
@@ -123,7 +123,7 @@ impl Held {
         on(pos) - on(neg)
     }
 
-    /// Новый опрос геймпада. Возвращает шаг по меню: нажатие сразу, удержание с повтором.
+    /// A new poll of the gamepad. Returns a step through the menu: a press at once, holding repeats.
     pub fn poll(&mut self, pad: Pad, dt: f32) -> Option<Nav> {
         self.was = std::mem::replace(&mut self.pad, pad);
         let stick = if pad.dpad != Vec2::ZERO { pad.dpad } else { deadzone(pad.left) };
@@ -153,7 +153,7 @@ impl Held {
         f(&self.pad) && !f(&self.was)
     }
 
-    /// Забрать команду за кадр. `invert` переворачивает взгляд по вертикали.
+    /// Takes the command for the frame. `invert` flips the view vertically.
     pub fn take(&mut self, dt: f32, invert: bool) -> Drive {
         let p = &self.pad;
         let (l, r) = (deadzone(p.left), deadzone(p.right));
@@ -162,7 +162,7 @@ impl Held {
         if invert {
             look.y = -look.y;
         }
-        // Триггеры точнее стика: стик по вертикали слушаем, только если отклонён намеренно.
+        // Triggers are more precise than the stick: its vertical is heeded only when tilted on purpose.
         let lean = if self.air { l.y } else { p.triggers[1] - p.triggers[0] + if l.y.abs() > 0.55 { l.y } else { 0.0 } };
         let side = |k: usize| p.bumpers[k] as i32 as f32;
         let keys = self.axis([key::DOWN, key::S], [key::UP, key::W]);
@@ -206,7 +206,7 @@ mod tests {
         let mut h = Held::default();
         h.in_menu();
         h.press(key::SPACE, true);
-        assert!(!h.take(0.01, false).jump && !h.take(0.01, false).jump, "пробел, которым начали спуск");
+        assert!(!h.take(0.01, false).jump && !h.take(0.01, false).jump, "the space that started the run");
         h.press(key::SPACE, false);
         h.take(0.01, false);
         h.press(key::SPACE, true);
@@ -236,9 +236,9 @@ mod tests {
         let pad = Pad { connected: true, left: vec2(0.0, -0.4), triggers: [0.0, 1.0], bumpers: [false, true], ..Default::default() };
         h.poll(pad, 0.01);
         assert!(h.on_pad);
-        assert_eq!((h.take(0.01, false).pitch, h.take(0.01, false).roll), (1.0, 1.0), "на снегу правый триггер разгоняет");
+        assert_eq!((h.take(0.01, false).pitch, h.take(0.01, false).roll), (1.0, 1.0), "on the snow the right trigger speeds up");
         h.air = true;
-        assert!(h.take(0.01, false).pitch < -0.2, "в полёте тот же стик это сальто назад");
+        assert!(h.take(0.01, false).pitch < -0.2, "in flight the same stick is a back flip");
     }
 
     #[test]
@@ -258,6 +258,6 @@ mod tests {
         let steps = (0..60).filter(|_| h.poll(pad, 1.0 / 60.0) == Some(Nav::Down)).count();
         assert!((4..=7).contains(&steps), "{steps}");
         assert_eq!(h.poll(Pad { a: true, ..pad }, 0.01), Some(Nav::Accept));
-        assert_eq!(h.poll(Pad { a: true, connected: true, ..Default::default() }, 0.01), None, "удержание не жмёт повторно");
+        assert_eq!(h.poll(Pad { a: true, connected: true, ..Default::default() }, 0.01), None, "holding does not press again");
     }
 }

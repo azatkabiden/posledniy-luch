@@ -1,4 +1,5 @@
-//! Взгляд вперёд для надписей: есть ли в ближайшие секунды то, на чём нужны глаза. Память не выделяет.
+//! A look ahead for the captions: whether the next few seconds hold anything that needs the eyes. Allocates
+//! no memory.
 use core3d::{
     actors::Actors,
     glam::{Vec2, Vec3, vec2},
@@ -6,13 +7,13 @@ use core3d::{
     scene::World,
 };
 
-/// На столько секунд вперёд свободный путь считается спокойным.
+/// A clear way this many seconds ahead counts as calm.
 const SIGHT: f32 = 2.6;
-/// Полёт короче этого это кочка: на ней строка не мешает.
+/// A flight shorter than this is a bump: a line does not get in the way there.
 const JUMP: f32 = 0.4;
 const G: f32 = 9.81;
 
-/// Перила и препятствия уровня и длина трассы.
+/// The rails and obstacles of a level and the length of the course.
 pub struct Ahead {
     things: Vec<(Vec2, f32)>,
     length: f32,
@@ -38,7 +39,7 @@ impl Ahead {
         Self { things: rails.chain(props).collect(), length: level.world.route.windows(2).map(|w| w[0].distance(w[1])).sum() }
     }
 
-    /// Секунд до финиша, если ехать как сейчас.
+    /// Seconds to the finish at the current pace.
     pub fn left(&self, progress: f32, speed: f32) -> f32 {
         (1.0 - progress) * self.length / speed.max(3.0)
     }
@@ -53,7 +54,7 @@ impl Ahead {
         let meets = |p: Vec2, r: f32| {
             let d = p - at;
             let along = d.dot(dir);
-            // Коридор расширяется: чем дальше, тем больше места, куда ещё можно свернуть.
+            // The corridor widens: the farther away, the more room there still is to turn.
             along > -r && along < far + r && d.perp_dot(dir).abs() < r + 1.5 + 0.06 * along.max(0.0)
         };
         self.things.iter().any(|t| meets(t.0, t.1))
@@ -63,16 +64,16 @@ impl Ahead {
     }
 }
 
-/// Подбросит ли этот склон: точка катится по нему с постоянным ходом и отрывается там, где снег уходит вниз быстрее,
-/// чем она успевает падать.
+/// Whether this slope will throw the rider up: a point rolls down it at a constant pace and takes off where
+/// the snow drops away faster than the point can fall.
 fn leap(height: impl Fn(f32) -> f32, speed: f32, far: f32) -> bool {
     const STEP: f32 = 1.0;
     let dt = STEP / speed;
-    // В начале точка катится по склону, а не висит над ним.
+    // At the start the point rolls on the slope rather than hanging above it.
     let mut y = height(0.0);
     let mut rise = (y - height(-STEP)) / dt;
     let (mut last, mut air, mut d) = (y, 0.0, 0.0);
-    // Прыжок, начавшийся перед краем взгляда, досматриваем.
+    // A jump that began before the edge of the look ahead is followed to its end.
     while d < far || air > 0.0 {
         d += STEP;
         let ground = height(d);
@@ -97,10 +98,10 @@ mod tests {
     #[test]
     fn slopes_that_throw() {
         let slope = |d: f32| -0.22 * d;
-        assert!(!leap(slope, 16.0, 40.0), "ровный склон");
-        assert!(!leap(|d| slope(d) + 0.12 * (d * 0.4).sin(), 14.0, 36.0), "мелкие волны");
-        assert!(leap(|d| slope(d) + if (12.0..20.0).contains(&d) { (d - 12.0) * 0.3 } else { 0.0 }, 14.0, 36.0), "трамплин");
-        assert!(leap(|d| slope(d) - if d > 25.0 { 4.0 } else { 0.0 }, 12.0, 31.0), "обрыв");
-        assert!(!leap(|d| slope(d) - if d > 45.0 { 4.0 } else { 0.0 }, 12.0, 31.0), "обрыв ещё далеко");
+        assert!(!leap(slope, 16.0, 40.0), "an even slope");
+        assert!(!leap(|d| slope(d) + 0.12 * (d * 0.4).sin(), 14.0, 36.0), "small waves");
+        assert!(leap(|d| slope(d) + if (12.0..20.0).contains(&d) { (d - 12.0) * 0.3 } else { 0.0 }, 14.0, 36.0), "a jump");
+        assert!(leap(|d| slope(d) - if d > 25.0 { 4.0 } else { 0.0 }, 12.0, 31.0), "a drop");
+        assert!(!leap(|d| slope(d) - if d > 45.0 { 4.0 } else { 0.0 }, 12.0, 31.0), "the drop is still far away");
     }
 }

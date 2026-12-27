@@ -1,8 +1,10 @@
-//! Развилки долгого спуска. Пути в сторону построены вместе с уровнями: две петли через лес и дальняя
-//! сторона скалы в кулуаре. В самих уровнях к ним ведёт разве что указатель, а здесь, где никто не гонится, выбор видно
-//! заранее: у входа горят два костра, как открытые ворота, а в лесу за ними ещё пара.
+//! The forks of the long way down. The ways aside are built together with the levels: two loops through the
+//! forest and the far side of the rock in the couloir. In the levels themselves at most a signpost leads to
+//! them, while here, where nobody is giving chase, the choice can be seen in advance: two fires burn at the
+//! entrance like an open gate, and in the forest there is another pair behind them.
 //!
-//! Мир уровня в кеше не меняется: костры ставятся после загрузки и только для долгого спуска.
+//! The level world in the cache does not change: the fires are placed after loading and only for the long way
+//! down.
 use core3d::atmosphere::smooth;
 use core3d::glam::{FloatExt, Vec2, Vec3, vec2, vec3};
 use core3d::grid::Grid;
@@ -10,18 +12,19 @@ use core3d::level::{Level, LevelId, StageInstance, StageProp};
 use core3d::scene::{Collider, Lamp, World};
 use world::dims::{BEACON_FIRE, BEACON_RADIUS};
 
-/// Середины пар костров: метры от старта участка и смещение от трассы по X, те же, что у самих путей в плане горы.
-/// Рядом половина просвета между ними.
+/// Middles of the pairs of fires: metres from the start of the section and the offset from the course along
+/// X, the same as those of the ways themselves in the plan of the mountain. Next to them is half the gap
+/// between the fires.
 const FORKS: &[(LevelId, &[(f32, f32, f32)])] = &[
     (LevelId::BearForest, &[(770.0, 32.0, 5.6), (850.0, 66.0, 5.2), (1280.0, -34.0, 5.6), (1370.0, -70.0, 5.2)]),
     (LevelId::Avalanche, &[(562.0, 25.5, 8.0)]),
 ];
 const FIRE: Vec3 = vec3(1.0, 0.42, 0.12);
 const POWER: f32 = 26.0;
-/// Докуда достаёт свет костра, м.
+/// How far the light of a fire reaches, m.
 const REACH: f32 = 34.0;
 
-/// Зажечь костры у развилок этого участка.
+/// Light the fires at the forks of this section.
 pub fn mark(level: &mut Level) {
     let Some((_, forks)) = FORKS.iter().find(|f| f.0 == level.data.id) else { return };
     let (w, d) = (&mut level.world, &mut level.data);
@@ -42,7 +45,7 @@ pub fn mark(level: &mut Level) {
     w.lamps.extend(&lamps);
 }
 
-/// X трассы на этой высоте и её поворот.
+/// X of the course at this height and its turn.
 fn axis(w: &World, z: f32) -> f32 {
     let i = w.route.partition_point(|p| p.z <= z).clamp(1, w.route.len() - 1);
     let (a, b) = (w.route[i - 1], w.route[i]);
@@ -52,7 +55,8 @@ fn heading(w: &World, z: f32) -> f32 {
     ((axis(w, z + 4.0) - axis(w, z - 4.0)) / 8.0).atan()
 }
 
-/// Свет костров на снегу и ближних соснах: то же, что запекает `world`, только поверх готового.
+/// The light of the fires on the snow and the nearest pines: the same as `world` bakes, only on top of the
+/// finished one.
 fn light(w: &mut World, lamps: &[Lamp]) {
     let fade = |r: f32| 1.0 - smooth((r / REACH - 0.6) / 0.4);
     let old = &w.lamp_map;
@@ -62,7 +66,8 @@ fn light(w: &mut World, lamps: &[Lamp]) {
         lo = lo.min(((p - REACH) / 2.0).floor() * 2.0);
         hi = hi.max(p + REACH);
     }
-    // Петли уходят дальше, чем горят прежние лампы: карта света растёт до них, старые ячейки остаются на своих местах.
+    // The loops go farther than the existing lamps shine: the light map grows out to them, and the old cells
+    // stay in place.
     let n = ((hi - lo) / old.cell).ceil();
     let mut map = Grid::filled(lo, old.cell, n.x as usize + 1, n.y as usize + 1, 0.0f32);
     let shift = ((old.origin - lo) / old.cell).round();
@@ -109,11 +114,12 @@ mod tests {
     use core3d::level::Character;
     use sim::{Autopilot, Input, Sim};
 
-    /// Путь в сторону от трассы: петли по их настоящей оси, вокруг скалы по точкам (метры от старта участка, смещение).
+    /// The way aside from the course: the loops along their real axis, around the rock by points (metres from
+    /// the start of the section, offset).
     fn way(name: &str, w: &World) -> Vec<Vec2> {
         match name {
-            "левая петля" => world::level_trails(LevelId::BearForest)[0].clone(),
-            "правая петля" => world::level_trails(LevelId::BearForest)[1].clone(),
+            "left loop" => world::level_trails(LevelId::BearForest)[0].clone(),
+            "right loop" => world::level_trails(LevelId::BearForest)[1].clone(),
             _ => (0..=95).map(|i| {
                 let d = 520.0 + 2.0 * i as f32;
                 let off = 26.0 * smooth((d - 520.0) / 45.0) * (1.0 - smooth((d - 645.0) / 65.0));
@@ -121,7 +127,7 @@ mod tests {
             }).collect(),
         }
     }
-    /// Та же гора, но автопилот ведёт в сторону.
+    /// The same mountain, but the autopilot leads aside.
     fn aside(w: &mut World, way: &[Vec2]) {
         let end = way[way.len() - 1].y;
         let turned = |p: Vec3| {
@@ -131,11 +137,12 @@ mod tests {
         w.route = w.route.iter().map(|p| vec3(turned(*p), 0.0, p.z)).map(|p| p.with_y(w.height(p.x, p.z))).collect();
     }
 
-    /// Каждый путь проезжается обоими героями без падений и обратно на трассу, костры не мешают.
+    /// Each way can be ridden by both riders without a fall and back onto the course, and the fires are not
+    /// in the way.
     #[test]
-    #[ignore = "собирает мир"]
+    #[ignore = "builds the world"]
     fn every_way_is_open_to_both() {
-        for (name, id) in [("левая петля", LevelId::BearForest), ("правая петля", LevelId::BearForest), ("за скалой", LevelId::Avalanche)] {
+        for (name, id) in [("left loop", LevelId::BearForest), ("right loop", LevelId::BearForest), ("behind the rock", LevelId::Avalanche)] {
             for who in Character::ALL {
                 let time = |turn: bool| {
                     let mut l = world::load_level(&Paths::find().cache(), id);
@@ -156,17 +163,17 @@ mod tests {
                             return (t, far);
                         }
                         if at.z > from {
-                            assert!(!f.tumbling, "{name}, {who:?}, в сторону {turn}: упал на {:.0} м", at.z - w.spawn.z);
+                            assert!(!f.tumbling, "{name}, {who:?}, aside {turn}: fell at {:.0} m", at.z - w.spawn.z);
                             t += 1.0 / 60.0;
                             far = far.max((at.x - axis(w, at.z)).abs());
                         }
                         let input = p.input(w, &f);
                         f = s.update(w, &input, 1.0 / 60.0);
                     }
-                    panic!("{name}, {who:?}: не доехал");
+                    panic!("{name}, {who:?}: did not make it");
                 };
                 let ((main, _), (side, far)) = (time(false), time(true));
-                println!("{name}, {who:?}: по трассе {main:.1} с, в сторону {side:.1} с, от линии не дальше {far:.1} м");
+                println!("{name}, {who:?}: along the course {main:.1} s, aside {side:.1} s, no farther than {far:.1} m from the line");
             }
         }
     }

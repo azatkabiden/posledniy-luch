@@ -34,30 +34,30 @@ unsafe extern "system" {
     fn GetUserPreferredUILanguages(flags: u32, count: *mut u32, names: *mut u16, size: *mut u32) -> i32;
 }
 
-/// Сегодняшняя дата по местному времени: год, месяц, день.
+/// Today's date in local time: year, month, day.
 pub fn today() -> (i32, u32, u32) {
-    // SAFETY: SYSTEMTIME это восемь WORD: год, месяц, день недели, день и время.
+    // SAFETY: SYSTEMTIME is eight WORDs: year, month, day of the week, day and time.
     let mut t = [0u16; 8];
     unsafe { GetLocalTime(&mut t) };
     (t[0] as i32, t[1] as u32, t[3] as u32)
 }
 pub fn on_mains() -> bool {
     let mut p = Power::default();
-    // SAFETY: структура по документации, отказ оставит в ней ноль.
+    // SAFETY: the structure follows the documentation, a failure leaves a zero in it.
     unsafe { GetSystemPowerStatus(&mut p) == 0 || p.ac != 0 && p.saver == 0 }
 }
-/// Пик и текущая память процесса, МБ.
+/// Peak and current memory of the process, MB.
 pub fn memory_mb() -> (f64, f64) {
     let mut m = Memory { size: size_of::<Memory>() as u32, ..Default::default() };
-    // SAFETY: размер структуры передан.
+    // SAFETY: the size of the structure is passed.
     unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut m, m.size) };
     (m.peak as f64 / 1048576.0, m.now as f64 / 1048576.0)
 }
-/// Процессорное время всех потоков, секунды.
+/// Processor time of all threads, seconds.
 pub fn cpu_seconds() -> f64 {
     let mut t = [0u64; 4];
     let [born, died, kernel, user] = &mut t;
-    // SAFETY: FILETIME это 64 бита, счёт идёт по 100 нс.
+    // SAFETY: FILETIME is 64 bits, counted in units of 100 ns.
     unsafe { GetProcessTimes(GetCurrentProcess(), born, died, kernel, user) };
     (t[2] + t[3]) as f64 * 1e-7
 }
@@ -65,18 +65,19 @@ pub fn cpu_seconds() -> f64 {
 unsafe extern "system" {
     fn SystemParametersInfoW(action: u32, n: u32, out: *mut i32, flags: u32) -> i32;
 }
-/// Анимации выключены в специальных возможностях.
+/// Animations are switched off in the accessibility settings.
 pub fn reduce_motion() -> bool {
     let mut on = 1;
-    // SAFETY: SPI_GETCLIENTAREAANIMATION пишет один BOOL.
+    // SAFETY: SPI_GETCLIENTAREAANIMATION writes a single BOOL.
     unsafe { SystemParametersInfoW(0x1042, 0, &mut on, 0) != 0 && on == 0 }
 }
-/// Языки человека по порядку.
+/// The user's languages in order.
 pub fn languages() -> Vec<String> {
     const BY_NAME: u32 = 8;
     let (mut count, mut names) = (0, [0u16; 512]);
     let mut size = names.len() as u32;
-    // SAFETY: длина буфера передана; ответ это строки через ноль, в конце два нуля.
+    // SAFETY: the buffer length is passed; the answer is strings separated by zeros, with two zeros at the
+    // end.
     if unsafe { GetUserPreferredUILanguages(BY_NAME, &mut count, names.as_mut_ptr(), &mut size) } == 0 {
         return vec![];
     }
@@ -86,13 +87,13 @@ pub fn work() -> Work {
     Work::default()
 }
 pub fn interactive() {}
-/// Работа впрок: только в свободное время.
+/// Work done in advance: only in spare time.
 pub fn background() {
-    // SAFETY: псевдоописатель текущего потока закрывать не нужно.
+    // SAFETY: the pseudo handle of the current thread does not have to be closed.
     unsafe { SetThreadPriority(GetCurrentThread(), -15) };
 }
-/// Игра собрана без окна консоли, но если её запустили из терминала, печатать надо туда.
+/// The game is built without a console window, but if it was started from a terminal, that is where to print.
 pub fn console() {
-    // SAFETY: без консоли у родителя вызов просто откажет.
+    // SAFETY: if the parent has no console, the call simply fails.
     unsafe { AttachConsole(u32::MAX) };
 }

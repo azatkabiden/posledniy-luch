@@ -1,5 +1,5 @@
-//! «Последний луч»: точка входа. Режимы описаны в `args::HELP`.
-// Игра запускается двойным щелчком: лишнее чёрное окно консоли на Windows ни к чему.
+//! "Last Light": the entry point. The modes are described in `args::HELP`.
+// The game is started with a double click: an extra black console window on Windows is of no use.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 #![cfg_attr(not(metal), allow(unused_unsafe))]
 mod ahead;
@@ -51,7 +51,7 @@ fn main() {
     };
     match &args.mode {
         Mode::Help => print!("{}", args::HELP.get()),
-        Mode::Icon { out } => std::fs::write(out, icon::file(out)).expect("не записать иконку"),
+        Mode::Icon { out } => std::fs::write(out, icon::file(out)).expect("cannot write the icon"),
         Mode::Play => play(&args),
         Mode::Shot { out, at, ui } => headless::shot(&gpu::Gpu::new(), &args, out, *at, *ui),
         Mode::Film { dir, from, to, fps, ui } => headless::film(&gpu::Gpu::new(), &args, dir, *from, *to, *fps, *ui),
@@ -60,17 +60,17 @@ fn main() {
     }
 }
 
-/// Язык нужен ещё до разбора ключей: на нём пойдут и ошибки, и справка.
+/// The language is needed even before the options are parsed: both the errors and the help are in it.
 fn language() -> Lang {
     let keys: Vec<String> = std::env::args().skip(1).collect();
     let asked = keys.iter().position(|k| k == "--lang").and_then(|i| Lang::from_tag(keys.get(i + 1)?));
-    // Кадры и замеры не должны зависеть от того, чей это компьютер.
+    // Shots and measurements must not depend on whose computer this is.
     let bare = keys.iter().any(|k| matches!(k.as_str(), "--shot" | "--film" | "--bench" | "--words" | "--icon"));
     asked.unwrap_or_else(|| if bare { Lang::default() } else { paths::Paths::find().load_settings().lang })
 }
 
 fn play(args: &Args) {
-    // Без окна консоли упавшая игра исчезла бы молча.
+    // Without a console window a crashed game would vanish silently.
     #[cfg(not(metal))]
     std::panic::set_hook(Box::new(|i| gpu::fail(&core3d::both!(format!, "Игра остановилась из-за ошибки:\n{i}", "The game stopped because of an error:\n{i}"))));
     let gpu = gpu::Gpu::new();
@@ -80,27 +80,28 @@ fn play(args: &Args) {
     if let Some(q) = args.quality {
         settings.quality = q;
     } else if !paths.settled() && gpu.weak() {
-        // Первый запуск на встроенной видеокарте: лучше ровно и попроще. В настройках можно вернуть.
+        // First launch on an integrated graphics card: smooth and simpler is better. The settings can bring
+        // it back.
         settings.quality = ui::Quality::Quiet;
     }
-    // Мир собирается в фоне, окно с названием появляется сразу.
+    // The world is assembled in the background, and the window with the title appears at once.
     let progress = Arc::new(Progress::default());
     let (tx, rx) = mpsc::channel();
     let (g, cache, p, mute) = (gpu.clone(), paths.cache(), progress.clone(), args.mute);
-    // Старт сразу там, куда ведёт «Продолжить».
+    // Starts right where "Continue" leads.
     let story = quest::Progress::load(&paths.progress());
     settings.mode = args.way.unwrap_or(settings.mode);
     let who = args.rider.unwrap_or(story.character);
     let id = args.level.or(settings.aside.filter(|l| story.is_open(*l))).unwrap_or_else(|| story.current());
     let ride = Ride { mode: settings.mode, conditions: args.conditions, ..Ride::new(id, who) };
     std::thread::Builder::new()
-        .name("загрузка".into())
+        .name("loading".into())
         .stack_size(16 << 20)
         .spawn(move || {
             let _ = tx.send(Game::load(&g, &cache, &settings, ride, (1920, 1200), mute, &p));
             Game::fill_cache(cache);
         })
-        .expect("поток загрузки");
+        .expect("loading thread");
     let mut session = session::Session::new(&gpu, paths, settings, (rx, progress));
     (session.auto, session.conditions, session.date) = (args.auto, args.conditions, args.day);
     session.ui.menu.story.character = who;

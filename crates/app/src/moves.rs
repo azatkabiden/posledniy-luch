@@ -1,4 +1,5 @@
-//! Что райдер сделал за кадр: из физики в факты для уровня и в название трюка для экрана.
+//! What the rider did in a frame: from the physics into facts for the level and the name of a trick for the
+//! screen.
 use core3d::{
     actors::List,
     both,
@@ -11,7 +12,7 @@ use std::f32::consts::{PI, TAU};
 use std::fmt::Write;
 use ui::{line, story::Line};
 
-/// Скольжение по перилам в этом кадре. Из него собираются искры, звук и метры для цели.
+/// The slide along a rail in this frame. Sparks, sound and metres for the goal are made from it.
 #[derive(Clone, Copy, Debug)]
 pub struct Grind {
     pub kind: core3d::level::RailKind,
@@ -23,7 +24,7 @@ pub struct Grind {
     pub side: f32,
 }
 
-/// Вращение, набранное в полёте, рад: вокруг вертикали, сальто (+ вперёд), бочка (+ вправо).
+/// Rotation gathered in flight, rad: around the vertical, flip (+ forward), barrel roll (+ right).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Turns {
     pub spin: f32,
@@ -38,29 +39,30 @@ pub struct Moves {
     grab: f32,
     kind: Option<Grab>,
     rail: f32,
-    /// Сколько трюков связано подряд и сколько секунд райдер едет просто по снегу после последнего.
+    /// How many tricks are linked in a row and how many seconds the rider has simply been on the snow since
+    /// the last one.
     chain: u8,
     pause: f32,
-    /// Последним звеном были перила.
+    /// The last link was a rail.
     railed: bool,
 }
-/// Чистое приземление или конец перил.
+/// A clean landing or the end of a rail.
 #[derive(Clone, Copy)]
 pub struct Trick {
     pub text: Line,
-    /// Какой по счёту в связке, с единицы.
+    /// Which one in the combo, counting from one.
     pub combo: u8,
-    /// Что из этого стоит в журнале.
+    /// What of this is in the journal.
     pub kinds: List<&'static Entry, 8>,
 }
 
-/// Со скольких трюков связка стоит слов.
+/// From how many tricks a combo is worth mentioning.
 pub const COMBO: u8 = 3;
-/// Короче этого полёт или скольжение не стоят слов.
+/// A flight or a slide shorter than this is not worth mentioning.
 const AIR: f32 = 0.45;
 const RAIL: f32 = 3.0;
 const GRAB: f32 = 0.35;
-/// Столько можно ехать по снегу между трюками, чтобы они остались одной связкой, с.
+/// How long you can ride on the snow between tricks for them to stay one combo, s.
 const PAUSE: f32 = 1.8;
 
 fn grab_name(g: Grab) -> (Text, &'static str) {
@@ -77,12 +79,12 @@ fn turns(sim: &Sim) -> Turns {
     let (spin, flip, roll) = sim.turns();
     Turns { spin, flip, roll }
 }
-/// По каким перилам едет.
+/// Which rail is being ridden.
 pub fn grind(sim: &Sim) -> Option<Grind> {
     sim.grind().map(|g| Grind { kind: g.kind, pos: g.pos, tangent: g.tangent, speed: g.speed, length: g.length, at: g.at, side: g.side })
 }
 
-/// Полный оборот засчитывается и с небольшим недокрутом: доску к снегу доворачивает приземление.
+/// A full rotation counts even when slightly short: the landing turns the board the rest of the way.
 fn whole(angle: f32) -> u8 {
     ((angle.abs() + 0.95) / TAU).floor() as u8
 }
@@ -94,7 +96,7 @@ const FRONT: [Text; 3] = [t("сальто вперёд", "frontflip"), t("дво
 const BACK: [Text; 3] = [t("сальто назад", "backflip"), t("двойное сальто назад", "double backflip"), t("тройное сальто назад", "triple backflip")];
 const ROLL: [Text; 3] = [t("бочка", "barrel roll"), t("двойная бочка", "double barrel roll"), t("тройная бочка", "triple barrel roll")];
 
-/// «Двойное сальто назад + бочка + 360 + инди»; пусто, если это был просто прыжок.
+/// "Double back flip + barrel roll + 360 + indy"; empty if it was a plain jump.
 fn name(turns: Turns, air: f32, grab: Option<Grab>) -> Option<Line> {
     let mut s = Line::default();
     if air < AIR {
@@ -106,7 +108,7 @@ fn name(turns: Turns, air: f32, grab: Option<Grab>) -> Option<Line> {
     let many = |n: u8, names: [Text; 3]| names[(n.clamp(1, 3) - 1) as usize];
     let (flips, rolls, spin) = (whole(turns.flip), whole(turns.roll), halves(turns.spin));
     if flips > 0 {
-        // По-английски сторона входит в само слово.
+        // In English the side is part of the word itself.
         add(format_args!("{}", if turns.flip > 0.0 { many(flips, FRONT) } else { many(flips, BACK) }));
     }
     if rolls > 0 {
@@ -120,7 +122,7 @@ fn name(turns: Turns, air: f32, grab: Option<Grab>) -> Option<Line> {
     }
     if s.is_empty() { None } else { Some(capital(&s)) }
 }
-/// Записи журнала, которые заслужил полёт.
+/// The journal entries the flight has earned.
 fn kinds(turns: Turns, grab: Option<Grab>, out: &mut List<&'static Entry, 8>) {
     let (flips, rolls, spin) = (whole(turns.flip), whole(turns.roll), halves(turns.spin));
     let mut add = |yes: bool, key: &str| {
@@ -148,7 +150,8 @@ fn capital(s: &str) -> Line {
 }
 
 impl Moves {
-    /// Звать после каждого шага физики. Вторая часть ответа приходит в кадре приземления или в конце перил.
+    /// Call it after every physics step. The second part of the answer comes in the frame of a landing or at
+    /// the end of a rail.
     pub fn update(&mut self, sim: &Sim, grind: Option<&Grind>, progress: f32, dt: f32) -> (RideFacts, Option<Trick>) {
         self.step(sim.air_time(), turns(sim), (sim.grab() > 0.6).then(|| sim.grab_kind()), sim.down(), grind.map(|g| g.speed * dt), progress, dt)
     }
@@ -157,18 +160,18 @@ impl Moves {
         let mut facts = RideFacts { air, down, progress, grind: slid.unwrap_or(0.0), ..Default::default() };
         let mut done = None;
         if down {
-            // Связка гаснет молча.
+            // A combo dies out silently.
             (self.chain, self.railed) = (0, false);
         } else if air <= 0.0 && slid.is_none() && self.air <= 0.0 && self.rail <= 0.0 {
             self.pause += dt;
-            // С перил на перила прыгают: между ними нет снега.
+            // You jump from rail to rail: there is no snow between them.
             self.railed &= self.pause < 0.2;
             if self.pause > PAUSE {
                 self.chain = 0;
             }
         }
         if air > 0.0 {
-            // Новый прыжок мог начаться в том же кадре, в котором закончился прошлый.
+            // A new jump may have begun in the same frame the previous one ended.
             if air < self.air {
                 (self.grab, self.kind) = (0.0, None);
             }
@@ -212,7 +215,7 @@ impl Moves {
         }
         (facts, done)
     }
-    /// Ещё одно звено.
+    /// One more link.
     fn link(&mut self, text: Line) -> Trick {
         self.chain = self.chain.saturating_add(1);
         Trick { text, combo: self.chain, kinds: List::default() }
@@ -237,13 +240,13 @@ mod tests {
             let k = i as f32 / n as f32;
             let t = Turns { spin: t.spin * k, flip: t.flip * k, roll: t.roll * k };
             let (f, s) = m.step(i as f32 / 60.0, t, grab, false, None, 0.0, STEP);
-            assert!(s.is_none() && f.flips == 0, "в воздухе ещё ничего не сделано");
+            assert!(s.is_none() && f.flips == 0, "nothing has been done in the air yet");
         }
         let (f, s) = m.step(0.0, Turns::default(), None, down, None, 0.0, STEP);
-        assert!(m.step(0.0, Turns::default(), None, down, None, 0.0, STEP).1.is_none(), "одно приземление, одна строка");
+        assert!(m.step(0.0, Turns::default(), None, down, None, 0.0, STEP).1.is_none(), "one landing, one line");
         (f, s)
     }
-    /// Проехать `secs` секунд по снегу или по перилам.
+    /// Rides for `secs` seconds on the snow or on a rail.
     fn glide(m: &mut Moves, secs: f32, rail: Option<f32>) -> Option<Trick> {
         (0..(secs / STEP) as i32).filter_map(|_| m.step(0.0, Turns::default(), None, false, rail.map(|v| v * STEP), 0.0, STEP).1).last()
     }
@@ -255,10 +258,10 @@ mod tests {
         assert_eq!((f.flips, f.spins, f.barrels, s.as_deref()), (1, 1, 0, Some("Сальто назад + 360")));
         assert_eq!(jump(t(0.0, 0.0, TAU), 1.0, false, false).1.as_deref(), Some("Бочка"));
         assert_eq!(jump(t(-PI, 2.0 * TAU, 0.0), 2.0, true, false).1.as_deref(), Some("Двойное сальто вперёд + 180 + инди"));
-        assert_eq!(jump(t(0.3, 0.4, 0.0), 1.2, false, false).1, None, "просто прыжок");
-        assert_eq!(jump(t(PI, 0.0, 0.0), 0.2, false, false).1, None, "кочка");
+        assert_eq!(jump(t(0.3, 0.4, 0.0), 1.2, false, false).1, None, "a plain jump");
+        assert_eq!(jump(t(PI, 0.0, 0.0), 0.2, false, false).1, None, "a bump");
         let (f, s) = jump(t(0.0, -TAU, 0.0), 1.4, false, true);
-        assert_eq!((f.flips, s), (0, None), "упал: не засчитано");
+        assert_eq!((f.flips, s), (0, None), "fell: does not count");
     }
 
     #[test]
@@ -282,7 +285,8 @@ mod tests {
         let mut m = Moves::default();
         let a = fly(&mut m, flip, 1.2, Some(Grab::Safety), false).1.unwrap();
         assert_eq!((a.combo, keys(&a)), (1, vec!["trick-backflip", "trick-safety"]));
-        // Перила после полёта, потом с перил на перила через простой прыжок: он связку держит, но звеном не считается.
+        // A rail after a flight, then from rail to rail through a plain jump: it keeps the combo going but
+        // does not count as a link.
         glide(&mut m, 1.0, None);
         assert!(glide(&mut m, 1.0, Some(9.0)).is_none());
         let b = glide(&mut m, 0.1, None).unwrap();
@@ -293,10 +297,10 @@ mod tests {
         let c = c.unwrap();
         assert_eq!((f.combo, c.combo, keys(&c)), (3, 3, vec!["trick-rail", "trick-rail-to-rail", "trick-chain"]));
         m.step(0.0, Turns::default(), None, false, None, 0.0, STEP);
-        // Пауза подольше: счёт сначала.
+        // A longer pause: the count starts over.
         glide(&mut m, 2.0, None);
         assert_eq!(fly(&mut m, flip, 1.2, None, false).1.unwrap().combo, 1);
-        // Падение гасит связку, ничего не говоря.
+        // A fall ends the combo without saying anything.
         assert!(fly(&mut m, flip, 1.2, None, true).1.is_none());
         assert_eq!(fly(&mut m, flip, 1.2, None, false).1.unwrap().combo, 1);
     }

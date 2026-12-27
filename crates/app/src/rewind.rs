@@ -1,8 +1,9 @@
-//! Перемотка: последние секунды спуска целиком, в памяти, выделенной один раз при загрузке.
+//! Rewind: the last seconds of the run in full, in memory allocated once on loading.
 //!
-//! Двадцать раз в секунду в кольцо ложится точный снимок физики, событий уровня, автопилота и камеры. Пока кнопку
-//! держат, на экран идёт смесь двух соседних снимков; отпустили, и лента доезжает до ближайшего снимка раньше,
-//! из которого всё продолжается бит в бит. Поэтому те же нажатия после перемотки дают тот же спуск.
+//! Twenty times a second an exact snapshot of the physics, the level events, the autopilot and the camera
+//! goes into the ring. While the button is held, the screen shows a blend of two neighbouring snapshots; let
+//! go, and the tape runs on to the nearest earlier snapshot, from which everything continues bit for bit. So
+//! the same key presses after a rewind give the same run.
 use crate::moves::Moves;
 use core3d::{
     actors::{Actors, Bear, FallingTree, MovingProp},
@@ -14,17 +15,17 @@ use core3d::{
 use quest::{Boom, Quest};
 use sim::{Autopilot, Pilot, Sim};
 
-/// Снимков в кольце: девять с половиной секунд, около девяти мегабайт.
+/// Snapshots in the ring: nine and a half seconds, about nine megabytes.
 const SHOTS: usize = 190;
 const EVERY: f32 = 0.05;
-/// Быстрее этого лента не идёт: глаз ещё узнаёт, что было.
+/// The tape goes no faster than this: the eye still recognises what happened.
 const TOP: f32 = 2.4;
-/// Сколько после перемотки мир разгоняется до обычного хода.
+/// How long the world takes to get back to its normal pace after a rewind.
 const EASE: f32 = 0.35;
-/// Темнота вокруг места, где райдера переставили: та же, что была тогда.
+/// The darkness around the place where the rider was moved: the same as it was then.
 const DARK: f32 = 0.22;
 
-/// Всё, что перемотка сохраняет и возвращает.
+/// Everything the rewind saves and brings back.
 pub struct Parts<'a> {
     pub sim: &'a mut Sim,
     pub quest: &'a mut Quest,
@@ -38,9 +39,9 @@ pub struct Parts<'a> {
 #[derive(Clone)]
 struct Shot {
     at: f32,
-    /// Перед этим снимком райдера переставили: с прошлым его не смешать.
+    /// The rider was moved before this snapshot: it cannot be blended with the previous one.
     cut: bool,
-    /// Здесь можно остаться. Нельзя, пока заказан возврат к контрольной точке.
+    /// It is possible to stay here. It is not while a return to the checkpoint is requested.
     firm: bool,
     state: FrameState,
     second: Option<BoardContact>,
@@ -56,24 +57,24 @@ struct Shot {
 struct Back {
     at: f32,
     speed: f32,
-    /// До какого снимка след уже восстановлен.
+    /// Up to which snapshot the trail has been restored.
     drawn: usize,
-    /// Какой снимок ближе всего к показанному кадру.
+    /// Which snapshot is closest to the frame shown.
     shown: usize,
 }
 
-/// Что показать в этом кадре перемотки.
+/// What to show in this frame of the rewind.
 pub struct View {
     pub state: FrameState,
     pub second: Option<BoardContact>,
-    /// Во сколько раз быстрее обычного идёт назад.
+    /// How many times faster than usual it goes backwards.
     pub pace: f32,
 }
-/// Точка старого следа по порядку; последнее: с неё начинается новая линия.
+/// A point of the old trail, in order; the last argument: a new line starts from it.
 pub type Trail<'a> = &'a mut dyn FnMut(&FrameState, Option<&BoardContact>, bool);
 #[allow(clippy::large_enum_variant)]
 pub enum Turn {
-    /// Обычная езда; время кадра после перемотки чуть замедлено.
+    /// The ordinary ride; frame time after a rewind is slightly slowed down.
     Ride(f32),
     Show(View),
 }
@@ -87,7 +88,7 @@ pub struct Rewind {
     jumped: bool,
     back: Option<Back>,
     ease: f32,
-    /// Живое и подвижное в показанный миг.
+    /// What is alive and moving at the moment shown.
     pub actors: Actors,
 }
 
@@ -106,11 +107,12 @@ impl Rewind {
             boom: p.boom.clone(),
             push: 0.0,
         };
-        // `vec!` скопировал бы образец без запаса в списках, поэтому каждый снимок клонируется отдельно.
+        // `vec!` would copy the sample without the spare room in its lists, so each snapshot is cloned
+        // separately.
         let ring = (0..SHOTS).map(|_| shot.clone()).collect();
         Self { ring, first: 0, len: 0, clock: 0.0, since: 0.0, jumped: false, back: None, ease: 1.0, actors: Actors::default() }
     }
-    /// Новый спуск: прошлое не вернуть.
+    /// A new run: the past cannot be brought back.
     pub fn clear(&mut self) {
         (self.first, self.len, self.clock, self.since) = (0, 0, 0.0, 0.0);
         (self.jumped, self.back, self.ease) = (false, None, 1.0);
@@ -118,7 +120,7 @@ impl Rewind {
     pub fn active(&self) -> bool {
         self.back.is_some()
     }
-    /// Сколько прошлого ещё осталось, 0..1.
+    /// How much of the past is still left, 0..1.
     pub fn stock(&self) -> f32 {
         if self.len < 2 {
             return 0.0;
@@ -126,7 +128,7 @@ impl Rewind {
         let now = self.back.map_or(self.shot(self.len - 1).at, |b| b.at);
         ((now - self.shot(0).at) / ((SHOTS - 1) as f32 * EVERY)).clamp(0.0, 1.0)
     }
-    /// Затемнение вокруг места, где райдера переставили.
+    /// The fade around the place where the rider was moved.
     pub fn dark(&self) -> f32 {
         let Some(b) = self.back else { return 0.0 };
         (1..self.len).filter(|&i| self.shot(i).cut).map(|i| 1.0 - (self.shot(i).at - b.at).abs() / DARK).fold(0.0, f32::max)
@@ -135,7 +137,7 @@ impl Rewind {
         &self.ring[(self.first + i) % SHOTS]
     }
 
-    /// Звать после каждого шага. Снимок ложится, когда подошло время или райдера только что переставили.
+    /// Call it after every step. A snapshot is taken when its time has come or the rider has just been moved.
     pub fn record(&mut self, p: &Parts, second: Option<BoardContact>, dt: f32) {
         self.clock += dt;
         self.since += dt;
@@ -162,14 +164,15 @@ impl Rewind {
         (self.since, self.jumped) = (0.0, false);
     }
 
-    /// Начало кадра. Пока держат, лента идёт назад. Отпустили: состояние возвращается в `p`, и этот же кадр уже едет.
-    /// `trail` получает пары соседних снимков, между которыми надо заново провести старый след.
+    /// The start of a frame. While the button is held, the tape goes backwards. Once released, the state goes
+    /// back into `p`, and this very frame already rides. `trail` receives pairs of neighbouring snapshots
+    /// between which the old trail has to be drawn again.
     pub fn turn(&mut self, held: bool, p: &mut Parts, second: Option<BoardContact>, dt: f32, trail: Trail) -> Turn {
         if self.back.is_none() {
             if !held || self.len < 2 || dt <= 0.0 {
                 return Turn::Ride(self.flow(dt));
             }
-            // Лента начинается ровно с того, что сейчас на экране.
+            // The tape starts exactly from what is on the screen now.
             if self.since > 0.0 {
                 self.push(p, second);
             }
@@ -178,7 +181,7 @@ impl Rewind {
         let Some(mut b) = self.back else { return Turn::Ride(dt) };
         let oldest = self.shot(0).at;
         if held {
-            // Разгон мягкий, а у края запаса лента сама притормаживает.
+            // The start is gentle, and near the end of the stock the tape slows down by itself.
             b.speed += (TOP - b.speed) * (1.0 - (-dt * 2.2).exp());
             b.at = (b.at - b.speed.min((b.at - oldest) * 4.0 + 0.05) * dt).max(oldest);
         } else {
@@ -198,7 +201,7 @@ impl Rewind {
         self.len = (i + 2).min(self.len);
         b.drawn = self.retrace(i, b.drawn, trail);
         let (mut v, near) = self.view(i, b, dt);
-        // Лента могла за кадр перескочить перестановку целиком.
+        // The tape may have skipped a move completely within a frame.
         v.state.camera.cut = (near + 1..=b.shown.min(len - 1)).any(|k| self.shot(k).cut);
         b.shown = near;
         self.back = Some(b);
@@ -208,7 +211,7 @@ impl Rewind {
         }
         Turn::Show(v)
     }
-    /// Последний снимок не позже `at`.
+    /// The last snapshot no later than `at`.
     fn under(&self, at: f32) -> usize {
         (0..self.len).rev().find(|&i| self.shot(i).at <= at).unwrap_or(0)
     }
@@ -224,8 +227,8 @@ impl Rewind {
         (self.back, self.ease, self.jumped) = (None, 0.0, false);
         self.tail(i, trail);
     }
-    /// След под самой доской и сразу за ней: перемотка стирает кругами и задевает его. Перо остаётся на снимке `i`,
-    /// поэтому новый след начинается без разрыва.
+    /// The trail right under the board and just behind it: the rewind erases in circles and touches it. The
+    /// pen stays at snapshot `i`, so the new trail begins without a gap.
     fn tail(&self, i: usize, trail: Trail) {
         let mut j = i;
         while j > 0 && !self.shot(j).cut && self.apart(j, i) < 1.7 && i - j < 8 {
@@ -236,15 +239,15 @@ impl Rewind {
     fn apart(&self, a: usize, b: usize) -> f32 {
         self.shot(a).state.contact.nose.distance(self.shot(b).state.contact.nose)
     }
-    /// Ближняя карта следа едет вместе с райдером и позади него пуста: старый след проводится заново, пока до него
-    /// ещё полтора десятка метров.
+    /// The near trail map moves with the rider and is empty behind them: the old trail is drawn again while
+    /// it is still some fifteen metres away.
     fn retrace(&self, now: usize, drawn: usize, trail: Trail) -> usize {
         const AHEAD: f32 = 15.0;
         let mut j = drawn.min(now);
         while j > 0 && !self.shot(j).cut && self.apart(j, now) < AHEAD {
             j -= 1;
         }
-        // Не больше шести за кадр: остальное догонит следующий.
+        // No more than six per frame: the next one will catch up with the rest.
         let from = drawn.min(now);
         let j = j.max(from.saturating_sub(6));
         (j..=from).filter(|_| j < from).for_each(|k| trail(&self.shot(k).state, self.shot(k).second.as_ref(), k == j));
@@ -255,7 +258,8 @@ impl Rewind {
         let next = (i + 1).min(self.len - 1);
         let (x, y) = (&self.ring[(self.first + i) % SHOTS], &self.ring[(self.first + next) % SHOTS]);
         let t = if next == i { 0.0 } else { ((b.at - x.at) / (y.at - x.at).max(1e-4)).clamp(0.0, 1.0) };
-        // Через перестановку не смешиваем: до середины видно одно место, дальше другое, а между ними темно.
+        // There is no blending across a move: one place is seen up to the middle, the other after it, with
+        // darkness between them.
         let t = if y.cut && next != i { t.round() } else { t };
         let state = blend(&x.state, &y.state, t, dt);
         let second = x.second.zip(y.second).map(|(a, b)| contact(&a, &b, t));
@@ -270,10 +274,10 @@ impl Rewind {
         self.ease += dt / EASE;
         dt * (0.35 + 0.65 * smooth(self.ease))
     }
-    /// Сколько памяти держит кольцо, байт.
+    /// How much memory the ring holds, bytes.
     #[cfg(test)]
     fn bytes(&self) -> usize {
-        // Списки сосен лежат отдельно: по 48 мест.
+        // The lists of pines lie apart: 48 places each.
         SHOTS * (size_of::<Shot>() + quest::Moment::HEAP)
     }
 }
@@ -288,7 +292,7 @@ fn matrix(a: &Mat4, b: &Mat4, t: f32) -> Mat4 {
 fn mix(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
-/// Удары и толчки в обратную сторону не звучат и не пылят.
+/// Impacts and jolts make neither sound nor dust in the opposite direction.
 fn contact(a: &BoardContact, b: &BoardContact, t: f32) -> BoardContact {
     let near = if t < 0.5 { a } else { b };
     BoardContact { tail: a.tail.lerp(b.tail, t), nose: a.nose.lerp(b.nose, t), speed: mix(a.speed, b.speed, t), impact: 0.0, crash: 0.0, ..*near }
@@ -341,7 +345,7 @@ fn actors(a: &Actors, b: &Actors, t: f32, out: &mut Actors) {
     }
     out.mates.clear();
     for (x, y) in a.mates.iter().zip(b.mates.iter()) {
-        // Рысканье и место в змейке копятся без заворота, поэтому смешиваются напрямую.
+        // Yaw and place in the weave accumulate without wrapping, so they are blended directly.
         out.mates.push(Mate { pos: x.pos.lerp(y.pos, t), up: x.up.lerp(y.up, t), yaw: mix(x.yaw, y.yaw, t), beat: mix(x.beat, y.beat, t), rest: mix(x.rest, y.rest, t), idle: mix(x.idle, y.idle, t), ..*x });
     }
     out.fireworks = match (a.fireworks, b.fireworks) {
@@ -349,7 +353,7 @@ fn actors(a: &Actors, b: &Actors, t: f32, out: &mut Actors) {
         _ => near.fireworks,
     };
     (out.lights_taken, out.light_picked) = (near.lights_taken, None);
-    // Земля дрожит только вперёд.
+    // The ground shakes only forwards.
     out.rumble = 0.0;
 }
 
@@ -368,7 +372,7 @@ mod tests {
     const DT: f32 = 1.0 / 60.0;
     type Put = Option<(core3d::glam::Vec3, core3d::glam::Vec3)>;
 
-    /// Игра без видеокарты: тот же порядок шага, что в `Game::step`.
+    /// The game without a graphics card: the same order of a step as in `Game::step`.
     struct Run {
         level: Level,
         sim: Sim,
@@ -379,9 +383,9 @@ mod tests {
         push: f32,
         state: FrameState,
         tape: Rewind,
-        /// Нажатия и отпечаток каждого кадра.
+        /// The key presses and the fingerprint of every frame.
         log: Vec<(Input, u64, Put)>,
-        /// Куда тест сам переставит райдера перед следующим шагом.
+        /// Where the test itself will move the rider before the next step.
         put: Put,
         swap: Option<(f32, f32)>,
     }
@@ -438,7 +442,7 @@ mod tests {
             self.auto.watch(&self.level.world, self.quest.actors());
             self.auto.input(&self.level.world, &self.state)
         }
-        /// Автопилот до события. Возвращает, случилось ли оно.
+        /// The autopilot until an event. Returns whether it happened.
         fn until(&mut self, secs: f32, mut done: impl FnMut(&Self) -> bool) -> bool {
             for _ in 0..(secs / DT) as u32 {
                 let i = self.drive();
@@ -449,7 +453,7 @@ mod tests {
             }
             false
         }
-        /// Кадр с зажатой или отпущенной кнопкой. true, если лента ещё идёт.
+        /// A frame with the button held or released. true if the tape is still going.
         fn turn(&mut self, held: bool) -> bool {
             let second = self.sim.ski_contact(&self.state);
             let mut p = Parts { sim: &mut self.sim, quest: &mut self.quest, auto: &mut self.auto, moves: &mut self.moves, boom: &mut self.boom, push: &mut self.push, state: &mut self.state };
@@ -461,31 +465,32 @@ mod tests {
                 }
             }
         }
-        /// Держать кнопку `secs`, отпустить, повторить те же нажатия и сверить каждый кадр. Возвращает отмотанное, с.
+        /// Hold the button for `secs`, let go, repeat the same key presses and compare every frame. Returns
+        /// how much was rewound, s.
         fn check(&mut self, name: &str, secs: f32) -> f32 {
             let before = self.log.len();
             let mut last = self.state;
             for _ in 0..(secs / DT) as u32 {
                 assert!(self.turn(true));
                 let (a, b) = (last.pose.pos(Bone::Pelvis), self.state.pose.pos(Bone::Pelvis));
-                assert!(self.state.camera.cut || a.distance(b) < 2.6, "{name}: рывок {}", a.distance(b));
+                assert!(self.state.camera.cut || a.distance(b) < 2.6, "{name}: jolt {}", a.distance(b));
                 last = self.state;
             }
             let mut n = 0;
             while self.turn(false) {
                 n += 1;
-                assert!(n < 40, "{name}: лента не остановилась");
+                assert!(n < 40, "{name}: the tape did not stop");
             }
-            // Отпечаток снимка лежит в журнале: по нему и находится кадр, на который вернулись.
+            // The fingerprint of the snapshot is in the log: it leads to the frame that was returned to.
             let here = print(&self.state, &self.quest);
-            let at = self.log.iter().rposition(|l| l.1 == here).unwrap_or_else(|| panic!("{name}: такого кадра не было"));
+            let at = self.log.iter().rposition(|l| l.1 == here).unwrap_or_else(|| panic!("{name}: there was no such frame"));
             let again: Vec<_> = self.log.drain(at + 1..).collect();
             assert_eq!(at + 1 + again.len(), before);
             self.swap = None;
             for (i, (input, was, put)) in again.iter().enumerate() {
                 self.put = *put;
                 self.step(*input);
-                assert_eq!(self.log.last().unwrap().1, *was, "{name}: разошлось через {i} кадров после возврата");
+                assert_eq!(self.log.last().unwrap().1, *was, "{name}: diverged {i} frames after the return");
             }
             again.len() as f32 * DT
         }
@@ -498,85 +503,86 @@ mod tests {
         while !r.sim.finished() && t < 60 * 300 {
             t += 1;
             let mut i = r.drive();
-            // Одно нарочное падение: полный ход в лес.
-            if t > 1200 && !seen.contains(&"падение") && wanted.contains(&"падение") {
+            // One deliberate fall: full speed into the forest.
+            if t > 1200 && !seen.contains(&"fall") && wanted.contains(&"fall") {
                 i = Input { steer: 1.0, pitch: 1.0, ..Input::default() };
             }
-            // Перила автопилот объезжает: ставим его прямо перед ними.
-            if t % 240 == 239 && !seen.contains(&"перила") && wanted.contains(&"перила") {
+            // The autopilot goes around rails: we put it right in front of one.
+            if t % 240 == 239 && !seen.contains(&"rail") && wanted.contains(&"rail") {
                 let rail = &r.level.data.rails[t / 240 % r.level.data.rails.len()];
                 let (a, b) = (rail.points[0], rail.points[1]);
                 let dir = (b - a).normalize();
                 r.put = Some((a - dir * 2.5, dir));
             }
-            // Стоит и ждёт медведя или лавину.
+            // Stands and waits for the bear or the avalanche.
             let chased = r.quest.actors().bear.is_some() || r.quest.actors().avalanche.is_some_and(|a| a.gap < 60.0);
-            if chased && !seen.contains(&"поймали") && wanted.contains(&"поймали") {
+            if chased && !seen.contains(&"caught") && wanted.contains(&"caught") {
                 i = Input { pitch: -1.0, ..Input::default() };
             }
             r.step(i);
             spins = spins.max(r.sim.air_time());
             let a = r.quest.actors();
             let now = [
-                ("прыжок", r.sim.air_time() > 0.6),
-                ("перила", moves::grind(&r.sim).is_some_and(|g| g.at > 0.4)),
-                ("падение", r.sim.down() && r.state.velocity.length() < 4.0),
-                ("поймали", r.swap.is_some()),
-                ("погоня", a.bear.is_some_and(|b| b.gap < 25.0) || a.avalanche.is_some_and(|v| v.gap < 45.0)),
-                ("сосна", a.trees.iter().any(|t| t.spin.abs() > 0.3)),
-                ("точка", r.quest.checkpoint(&r.level).progress > 0.0 && r.sim.progress(&r.level.world) - r.quest.checkpoint(&r.level).progress < 0.01),
-                ("огонёк", a.light_picked.is_some()),
+                ("jump", r.sim.air_time() > 0.6),
+                ("rail", moves::grind(&r.sim).is_some_and(|g| g.at > 0.4)),
+                ("fall", r.sim.down() && r.state.velocity.length() < 4.0),
+                ("caught", r.swap.is_some()),
+                ("chase", a.bear.is_some_and(|b| b.gap < 25.0) || a.avalanche.is_some_and(|v| v.gap < 45.0)),
+                ("pine", a.trees.iter().any(|t| t.spin.abs() > 0.3)),
+                ("checkpoint", r.quest.checkpoint(&r.level).progress > 0.0 && r.sim.progress(&r.level.world) - r.quest.checkpoint(&r.level).progress < 0.01),
+                ("light", a.light_picked.is_some()),
             ];
             for (name, on) in now {
                 if on && !seen.contains(&name) && t > 90 {
                     seen.push(name);
-                    // Чуть погодя: событие должно оказаться внутри отмотанного.
+                    // A little later: the event has to end up inside what is rewound.
                     r.until(0.3, |_| false);
                     let back = r.check(name, 0.9);
-                    assert!(back > 0.6, "{name}: отмотано {back}");
+                    assert!(back > 0.6, "{name}: rewound {back}");
                     let back = r.check(name, 6.0);
-                    println!("{id:?} {hero:?} {name}: {back:.1} с");
+                    println!("{id:?} {hero:?} {name}: {back:.1} s");
                 }
             }
         }
         for w in wanted {
-            assert!(seen.contains(w), "{id:?}: не встретилось {w}, было {seen:?}");
+            assert!(seen.contains(w), "{id:?}: {w} did not come up, there were {seen:?}");
         }
     }
 
     #[test]
-    #[ignore = "собирает мир"]
+    #[ignore = "builds the world"]
     fn same_keys_after_a_rewind_give_the_same_run_on_summit() {
-        whole(LevelId::Summit, Character::Skier, &["прыжок", "падение", "точка", "огонёк"]);
+        whole(LevelId::Summit, Character::Skier, &["jump", "fall", "checkpoint", "light"]);
     }
     #[test]
-    #[ignore = "собирает мир"]
+    #[ignore = "builds the world"]
     fn same_keys_after_a_rewind_give_the_same_run_from_the_bear() {
-        whole(LevelId::BearForest, Character::Snowboarder, &["прыжок", "поймали", "погоня", "сосна", "точка"]);
+        whole(LevelId::BearForest, Character::Snowboarder, &["jump", "caught", "chase", "pine", "checkpoint"]);
     }
     #[test]
-    #[ignore = "собирает мир"]
+    #[ignore = "builds the world"]
     fn same_keys_after_a_rewind_give_the_same_run_from_the_avalanche() {
-        whole(LevelId::Avalanche, Character::Snowboarder, &["прыжок", "поймали", "погоня", "точка"]);
+        whole(LevelId::Avalanche, Character::Snowboarder, &["jump", "caught", "chase", "checkpoint"]);
     }
     #[test]
-    #[ignore = "собирает мир"]
+    #[ignore = "builds the world"]
     fn same_keys_after_a_rewind_give_the_same_run_by_torchlight() {
-        whole(LevelId::Torchlight, Character::Skier, &["точка"]);
+        whole(LevelId::Torchlight, Character::Skier, &["checkpoint"]);
     }
     #[test]
-    #[ignore = "собирает мир"]
+    #[ignore = "builds the world"]
     fn same_keys_after_a_rewind_give_the_same_run_on_rails() {
-        whole(LevelId::Sawmill, Character::Snowboarder, &["перила", "точка"]);
+        whole(LevelId::Sawmill, Character::Snowboarder, &["rail", "checkpoint"]);
     }
 
-    /// Падение, огонёк и цель возвращаются, время спуска нет; запас кончается мягко; память не растёт.
+    /// The fall, the light and the goal come back, ride time does not; the stock ends gently; memory does not
+    /// grow.
     #[test]
-    #[ignore = "собирает мир"]
+    #[ignore = "builds the world"]
     fn rewind_gives_back_a_clean_run_and_never_allocates() {
         let mut r = Run::new(LevelId::Summit, Character::Snowboarder);
-        assert!(r.tape.bytes() <= 10 << 20, "кольцо {} байт", r.tape.bytes());
-        assert!(!r.turn(true), "в самом начале отматывать нечего");
+        assert!(r.tape.bytes() <= 10 << 20, "the ring is {} bytes", r.tape.bytes());
+        assert!(!r.turn(true), "there is nothing to rewind at the very beginning");
         r.until(20.0, |_| false);
         let clean = r.quest.tally().falls;
         for _ in 0..600 {
@@ -585,7 +591,7 @@ mod tests {
                 break;
             }
         }
-        assert!(r.quest.tally().falls > clean, "не упал");
+        assert!(r.quest.tally().falls > clean, "did not fall");
         let time = r.quest.time();
         let (mut stock, mut slow) = (r.tape.stock(), false);
         assert!(stock > 0.98);
@@ -595,11 +601,11 @@ mod tests {
             slow |= stock > 0.0 && stock - r.tape.stock() < 0.001;
             stock = r.tape.stock();
         }
-        assert!(stock < 0.01 && slow && r.tape.active(), "держит на краю запаса: {stock}");
+        assert!(stock < 0.01 && slow && r.tape.active(), "holds at the edge of the stock: {stock}");
         while r.turn(false) {}
-        assert_eq!((r.quest.tally().falls, r.quest.time()), (clean, time), "падения нет, время идёт дальше");
+        assert_eq!((r.quest.tally().falls, r.quest.time()), (clean, time), "there is no fall, time goes on");
         assert!(!r.sim.down());
-        // Счётчик общий с соседними тестами, поэтому достаточно одного тихого раза из многих.
+        // The counter is shared with neighbouring tests, so one quiet time out of many is enough.
         let quiet = (0..40).any(|_| {
             r.until(0.6, |_| false);
             let was = crate::system::allocations();
@@ -607,7 +613,7 @@ mod tests {
             while r.turn(false) {}
             crate::system::allocations() == was
         });
-        assert!(quiet, "перемотка выделяет память");
-        println!("кольцо {:.1} МБ, снимок {} байт", r.tape.bytes() as f32 / (1 << 20) as f32, size_of::<Shot>());
+        assert!(quiet, "the rewind allocates memory");
+        println!("ring {:.1} MB, snapshot {} bytes", r.tape.bytes() as f32 / (1 << 20) as f32, size_of::<Shot>());
     }
 }

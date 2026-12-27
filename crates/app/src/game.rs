@@ -1,4 +1,4 @@
-//! Мир, физика, рендер, эффекты и звук вместе. Остальное приложение видит только это.
+//! World, physics, renderer, effects and sound together. The rest of the app sees only this.
 use crate::{
     ahead::Ahead,
     ghost::{self, Ghost},
@@ -34,7 +34,8 @@ use std::{
 };
 use ui::{Action, Item, Quality, Settings, Ui};
 
-/// Ход загрузки. Крейты о своём ходе не сообщают, поэтому внутри этапа полоса ползёт по времени, замедляясь.
+/// Loading progress. The crates do not report their own, so within a stage the bar creeps with time, slowing
+/// down.
 pub struct Progress(Mutex<(f32, f32, Instant)>);
 impl Default for Progress {
     fn default() -> Self {
@@ -42,7 +43,7 @@ impl Default for Progress {
     }
 }
 impl Progress {
-    /// Этап завершён: общая доля и доля, к которой ползти дальше.
+    /// A stage is done: the overall share and the share to creep towards next.
     fn step(&self, done: f32, next: f32) {
         *self.0.lock().unwrap() = (done, next, Instant::now());
     }
@@ -52,7 +53,8 @@ impl Progress {
     }
 }
 
-/// Всё, что меняется вместе с уровнем. Собирается в стороне и целиком подменяет прежнее.
+/// Everything that changes together with the level. It is assembled aside and replaces the previous one as a
+/// whole.
 struct Stage {
     level: Level,
     sim: Sim,
@@ -62,14 +64,15 @@ struct Stage {
     moves: Moves,
     boom: Boom,
     ahead: Ahead,
-    /// Райдер ещё не трогался с места старта.
+    /// The rider has not moved from the start yet.
     fresh: bool,
 }
 impl Stage {
     fn new(gpu: &Gpu, builder: Option<&LevelBuilder>, kit: Arc<fx::Kit>, shared: Option<fx::Shared>, mut level: Level, ride: &Ride) -> (Self, Option<LevelScene>) {
         let homes = homes(&level.world, ride);
-        // Следующий участок собирается при живом прошлом, поэтому по очереди: дальние горы, потом сцена, и всё, что
-        // уже в видеопамяти, сразу уходит из обычной. Физике и эффектам от карт света нужны только их размеры.
+        // The next section is assembled while the previous one is alive, so things go in turn: distant
+        // mountains, then the scene, and whatever is already in video memory leaves ordinary memory at once.
+        // The physics and the effects need only the sizes of the light maps.
         let mut ready = None;
         if let Some(b) = builder.filter(|_| shared.is_some()) {
             let far = b.far(&level.world, &level.data, &homes);
@@ -77,7 +80,8 @@ impl Stage {
             ready = Some(b.build_on(far, &level.world, &level.data));
             (level.world.sun_horizon.data, level.world.lamp_map.data) = Default::default();
         }
-        // Потоки набора, а не свои: участок в пути собирается в наборе фоновых, и быстрые ядра остаются езде.
+        // Threads of the pool, not of our own: on the move a section is assembled in the background pool, and
+        // the fast cores stay with the ride.
         let (scene, (sim, fx)) = rayon::join(
             || ready.or_else(|| builder.map(|b| b.build_part(&level.world, &level.data, &homes))),
             || {
@@ -93,7 +97,7 @@ impl Stage {
         let quest = Quest::with(&level, ride);
         (Self { sim: sim.0, auto: sim.1, quest, fx, moves: Moves::default(), boom: Boom::default(), ahead: Ahead::new(&level), fresh: true, level }, scene)
     }
-    /// Другой герой, режим или условия. Место и ход райдера остаются.
+    /// Another rider, mode or conditions. The rider's place and motion stay.
     fn set_ride(&mut self, ride: &Ride) {
         self.sim.set_ride(&self.level.world, ride);
         self.sim.set_through(ride.onward().is_some());
@@ -102,20 +106,22 @@ impl Stage {
     fn parts<'a>(&'a mut self, push: &'a mut f32, state: &'a mut FrameState) -> Parts<'a> {
         Parts { sim: &mut self.sim, quest: &mut self.quest, auto: &mut self.auto, moves: &mut self.moves, boom: &mut self.boom, push, state }
     }
-    /// Дальние горы и запечённый свет уже в видеопамяти, физике и звуку они не нужны.
+    /// The distant mountains and the baked light are already in video memory; the physics and the sound do
+    /// not need them.
     fn release(&mut self) {
         let w = &mut self.level.world;
         (w.far, w.far_sun_horizon, w.sun_horizon, w.lamp_map) = Default::default();
     }
 }
-/// Движения факельщиков: полсекунды настоящей физики, и только для уровня, где они едут. Записанное однажды остаётся.
+/// The movements of the torchbearers: half a second of real physics, and only for the level they ride on.
+/// Once recorded, they stay.
 fn crew(id: LevelId) -> Option<Arc<core3d::crew::Moves>> {
     static MOVES: std::sync::OnceLock<Arc<core3d::crew::Moves>> = std::sync::OnceLock::new();
     (id.info().mates > 0).then(|| MOVES.get_or_init(|| Arc::new(sim::crew::moves())).clone())
 }
 
 struct Arrival {
-    /// Каким спуск был, когда уровень начали собирать.
+    /// What the ride was when the level began to be assembled.
     ride: Ride,
     stage: Stage,
     scene: LevelScene,
@@ -124,7 +130,7 @@ struct Arrival {
 }
 unsafe impl Send for Arrival {}
 impl Arrival {
-    /// Собрать уровень целиком. Зовётся в своём потоке.
+    /// Assembles a level as a whole. Called in a thread of its own.
     fn build(gpu: &Gpu, builder: &LevelBuilder, kit: Arc<fx::Kit>, shared: Option<fx::Shared>, mut level: Level, ride: Ride) -> Self {
         if ride.trip.is_some() {
             crate::forks::mark(&mut level);
@@ -132,10 +138,11 @@ impl Arrival {
         let id = level.data.id;
         let (made, crew) = rayon::join(|| Moved(Stage::new(gpu, Some(builder), kit, shared, level, &ride)), || crew(id));
         let (mut stage, scene) = made.take();
-        // Сразу, а не на въезде: следующий участок ждёт у ворот до минуты, и всё это время в памяти их два.
+        // At once, not on entering: the next section waits at the gate for up to a minute, and all that time
+        // there are two of them in memory.
         stage.release();
         let ear = audio::Ear::new(&stage.level.world, &stage.level.data);
-        Self { ride, stage, scene: scene.expect("сцена"), ear, crew }
+        Self { ride, stage, scene: scene.expect("scene"), ear, crew }
     }
 }
 
@@ -143,53 +150,54 @@ pub struct Game {
     gpu: Gpu,
     cache: PathBuf,
     renderer: Renderer,
-    /// Высота кадра и качество, под которые подобран масштаб рендера.
+    /// The frame height and quality the render scale was chosen for.
     height: usize,
     look: Quality,
     builder: LevelBuilder,
     kit: Arc<fx::Kit>,
     audio: Option<audio::Audio>,
     ride: Ride,
-    /// Пусто, только пока под затемнением один уровень сменяется другим.
+    /// Empty only while one level is being replaced by another under the fade.
     stage: Option<Stage>,
-    /// Мир следующего уровня, прочитанный заранее.
+    /// The world of the next level, read in advance.
     spare: Option<(LevelId, Receiver<Level>)>,
     coming: Option<(LevelId, Receiver<Arrival>, Instant)>,
-    /// Следующий участок долгого спуска: собирается, пока едут этот.
+    /// The next section of the long way down: it is assembled while this one is being ridden.
     next: Option<(LevelId, Receiver<Arrival>)>,
-    /// Счёт, с которым начат нынешний участок.
+    /// The tally the current section was started with.
     carry: Carry,
-    /// Только что въехали в следующий участок.
+    /// Has only just entered the next section.
     crossed: bool,
-    /// Ждать следующий участок у ворот, а не ехать дальше по старому: проверкам нужен один и тот же спуск каждый раз.
+    /// Wait for the next section at the gate instead of riding on over the old one: checks need the very same
+    /// run every time.
     pub strict: bool,
     state: FrameState,
     calm: Actors,
-    /// Игрок просил меньше движения: порывы метели не ходят.
+    /// The player asked for less motion: no blizzard gusts.
     still: bool,
-    /// Оттолкнуться после старта: сам райдер на вершине стоит.
+    /// A push after the start: on its own the rider just stands at the summit.
     push: f32,
     paused: bool,
     frozen: bool,
     tape: Rewind,
     pub ghost: Ghost,
-    /// Во что герой одет: с этим его призрак и запомнит.
+    /// What the rider is wearing: their ghost will remember them in it.
     outfit: usize,
-    /// Время последнего кадра езды или меню, с.
+    /// Time of the last frame of a ride or a menu, s.
     dt: f32,
-    /// Кнопку перемотки держат.
+    /// The rewind button is held.
     held: bool,
-    /// Первый кадр после перемотки: звук не должен принять перестановку за рывок.
+    /// The first frame after a rewind: the sound must not take the move for a jolt.
     resumed: bool,
-    /// Трюк, который только что закончился.
+    /// The trick that has just ended.
     trick: Option<Trick>,
-    /// Время кадра по частям; забирает и обнуляет тот, кто рисует.
+    /// Frame time by parts; whoever draws takes it and resets it to zero.
     pub cost: Cost,
 }
-// Собирается в потоке загрузки и ровно один раз переезжает в главный. Объекты Metal это допускают.
+// It is assembled in the loading thread and moves to the main one exactly once. Metal objects allow that.
 unsafe impl Send for Game {}
 
-/// Эффекты с секундомером: рендер вызывает их из середины своей работы.
+/// Effects with a stopwatch: the renderer calls them from the middle of its work.
 struct Timed<'a> {
     fx: fx::Over<'a>,
     cost: Cost,
@@ -231,8 +239,9 @@ fn config(q: Quality, blur: f32) -> RenderConfig {
     });
     RenderConfig { speed_blur: blur, ..preset }
 }
-/// Масштабы подобраны под экран MacBook, где пикселей почти две тысячи строк. На обычном мониторе те же доли дали бы
-/// мыло, поэтому там они растут настолько, чтобы рисовалось столько же пикселей, но не больше самого экрана.
+/// The scales were chosen for the MacBook screen, which has almost two thousand rows of pixels. On an
+/// ordinary monitor the same shares would look blurry, so there they grow until just as many pixels are
+/// drawn, but no more than the screen itself has.
 fn fit(c: RenderConfig, q: Quality, out: usize) -> RenderConfig {
     if cfg!(metal) {
         return c;
@@ -242,8 +251,9 @@ fn fit(c: RenderConfig, q: Quality, out: usize) -> RenderConfig {
     RenderConfig { scale: (base.scale * k).min(1.0), min_scale: (base.min_scale * k.min(1.4)).min(1.0), ..c }
 }
 
-/// Где кончается каждый участок долгого спуска, сверху вниз: по этим точкам рендер выравнивает дальние склоны.
-/// Участки одной горы одинаковой длины и стоят друг под другом, поэтому хватает того мира, который уже есть.
+/// Where each section of the long way down ends, from top to bottom: the renderer levels the distant slopes
+/// by these points. The sections of one mountain are equally long and stand one below another, so the world
+/// already at hand is enough.
 fn homes(w: &World, ride: &Ride) -> Vec<Vec2> {
     let long = ((w.finish.z - w.spawn.z) / 100.0).round() * 100.0;
     let end = (w.finish.z / 100.0).round() * 100.0;
@@ -251,15 +261,16 @@ fn homes(w: &World, ride: &Ride) -> Vec<Vec2> {
 }
 
 const PUSH: f32 = 1.6;
-/// Скорость, с которой возвращаются на трассу, м/с.
+/// The speed of returning to the course, m/s.
 const RETURN_SPEED: f32 = 5.0;
 const ROLL_SPEED: f32 = 8.0;
-/// Доля участка, после которой собирается следующий. Два уровня рядом стоят памяти, поэтому не с самого начала, а
-/// запас до ворот всё равно больше полуминуты при сборке в пару секунд.
+/// The share of a section after which the next one is assembled. Two levels side by side cost memory, so not
+/// from the very start, and the margin before the gate is still over half a minute against a couple of
+/// seconds of assembly.
 const AHEAD: f32 = 0.70;
 
 impl Game {
-    /// Долгий спуск начинается с того участка, который назван в `ride.level`, или с первого.
+    /// The long way down starts from the section named in `ride.level`, or from the first one.
     pub fn load(gpu: &Gpu, cache: &Path, settings: &Settings, ride: Ride, out: (usize, usize), mute: bool, progress: &Progress) -> Self {
         let ride = if ride.level.is_trip() { Ride { trip: Some(ride.level), level: ride.level.info().parts[0], ..ride } } else { ride };
         let (level, assets) = std::thread::scope(|s| {
@@ -271,12 +282,13 @@ impl Game {
                 level
             });
             let a = s.spawn(|| assets(cache));
-            let w = w.join().expect("мир");
+            let w = w.join().expect("world");
             progress.step(0.35, 0.6);
-            (w, a.join().expect("модели"))
+            (w, a.join().expect("models"))
         });
         progress.step(0.6, 0.97);
-        // Шейдеры рендера и эффектов собираются одновременно: это самая долгая часть запуска с готовым кешем.
+        // The shaders of the renderer and of the effects are built at the same time: this is the longest part
+        // of a launch with a ready cache.
         let (mut renderer, mut stage, crew) = std::thread::scope(|s| {
             let crew = s.spawn(|| crew(ride.level));
             let world = &level.world;
@@ -288,7 +300,7 @@ impl Game {
             sim.set_level(data);
             let auto = Autopilot::new(world);
             let quest = Quest::with(&level, &ride);
-            (r.join().expect("рендер").take(), (fx, sim, auto, quest), crew.join().expect("спутники"))
+            (r.join().expect("renderer").take(), (fx, sim, auto, quest), crew.join().expect("companions"))
         });
         stage.0.level(&level.data);
         renderer.resize(out.0, out.1);
@@ -343,29 +355,30 @@ impl Game {
         g
     }
 
-    // ---- уровни ----
+    // ---- levels ----
 
-    /// Загруженный уровень или долгий спуск целиком; пусто во время смены.
+    /// The loaded level or the long way down as a whole; empty during a change.
     pub fn level(&self) -> Option<LevelId> {
         self.stage.as_ref().map(|_| self.ride.whole())
     }
-    /// Стоит ли уже то, что просят: этот уровень, а у долгого спуска ещё и тот же участок с тем же счётом.
+    /// Whether what is asked for is already in place: this level, and for the long way down also the same
+    /// section with the same tally.
     pub fn stands(&self, id: LevelId, from: Option<(LevelId, Carry)>) -> bool {
         self.level() == Some(id) && from.is_none_or(|(part, carry)| (part, carry) == (self.ride.level, self.carry))
     }
-    /// Прочитать мир уровня заранее. Держится только один такой, и только в обычной памяти.
+    /// Reads the world of a level in advance. Only one such world is kept, and only in ordinary memory.
     pub fn prepare(&mut self, id: LevelId) {
         if self.spare.as_ref().is_some_and(|s| s.0 == id) || self.stage.as_ref().is_some_and(|s| s.level.data.id == id) || self.coming.is_some() {
             return;
         }
         self.spare = Some((id, read(self.cache.clone(), id)));
     }
-    /// Мир впрок не понадобился.
+    /// The world read in advance was not needed.
     pub fn forget(&mut self) {
         self.spare = None;
     }
-    /// Отпустить старый уровень и собирать новый. Экран в это время тёмный: `render` рисует только интерфейс.
-    /// `from`: участок долгого спуска и счёт, с которыми его начинают.
+    /// Lets the old level go and assembles a new one. The screen is dark meanwhile: `render` draws only the
+    /// interface. `from`: the section of the long way down and the tally it is started with.
     pub fn leave_for(&mut self, id: LevelId, from: Option<(LevelId, Carry)>) {
         let whole = id;
         (self.ride.trip, self.next) = (id.is_trip().then_some(id), None);
@@ -383,27 +396,27 @@ impl Game {
         let ready = self.spare.take().filter(|s| s.0 == id).map(|s| s.1);
         let (tx, rx) = channel();
         let (gpu, builder, kit, cache, ride) = (self.gpu.clone(), self.builder.clone(), self.kit.clone(), self.cache.clone(), self.ride);
-        spawn("уровень", move || {
+        spawn("level", move || {
             let level = ready.and_then(|r| r.recv().ok()).unwrap_or_else(|| world::load_level(&cache, id));
             let _ = tx.send(Arrival::build(&gpu, &builder, kit, None, level, ride));
         });
         self.coming = Some((whole, rx, Instant::now()));
     }
-    /// Какой уровень собирается и сколько уже, с.
+    /// Which level is being assembled and for how long already, s.
     pub fn coming(&self) -> Option<(LevelId, f32)> {
         self.coming.as_ref().map(|c| (c.0, c.2.elapsed().as_secs_f32()))
     }
-    /// Забрать готовый уровень. true ровно один раз, когда он встал на место.
+    /// Takes a finished level. true exactly once, when it is in place.
     pub fn arrive(&mut self) -> bool {
         let Some((_, rx, _)) = &self.coming else { return false };
         let Arrival { ride, mut stage, scene, crew, .. } = match rx.try_recv() {
             Ok(a) => a,
             Err(TryRecvError::Empty) => return false,
-            Err(TryRecvError::Disconnected) => panic!("уровень не собрался"),
+            Err(TryRecvError::Disconnected) => panic!("the level was not assembled"),
         };
         self.coming = None;
         if ride != self.ride {
-            // Героя или режим сменили, пока уровень собирался.
+            // The rider or the mode was changed while the level was being assembled.
             stage.quest = Quest::with(&stage.level, &self.ride);
         }
         stage.quest.set_carry(self.carry);
@@ -419,18 +432,19 @@ impl Game {
         self.step(&Input::default(), 1.0 / 60.0);
         true
     }
-    // ---- долгий спуск ----
+    // ---- the long way down ----
 
-    /// Собрать следующий участок заранее и въехать в него у ворот. Снег, лес и координаты у соседей общие, поэтому
-    /// подменяется всё сразу и на ходу: ход, поза, камера, след и частицы переходят как есть.
+    /// Assembles the next section in advance and enters it at the gate. Neighbours share the snow, the forest
+    /// and the coordinates, so everything is replaced at once and on the move: motion, pose, camera, trail
+    /// and particles carry over as they are.
     fn go_on(&mut self) {
         let (Some(id), Some(st)) = (self.ride.onward(), &self.stage) else { return };
         if self.next.is_none() && st.sim.progress(&st.level.world) > AHEAD {
             let (tx, rx) = channel();
             let (gpu, builder, kit, cache, ride) = (self.gpu.clone(), self.builder.clone(), self.kit.clone(), self.cache.clone(), Ride { level: id, ..self.ride });
             let shared = st.fx.share();
-            spawn("участок", move || {
-                // Идёт езда: сборка не должна отнимать у неё быстрые ядра.
+            spawn("section", move || {
+                // A ride is in progress: the assembly must not take the fast cores from it.
                 system::background();
                 let behind = |_| {
                     system::background();
@@ -445,7 +459,8 @@ impl Game {
             });
             self.next = Some((id, rx));
         }
-        // На перилах и в кувырке ждём: они помнят мир, в котором начались. Общего снега за воротами хватает.
+        // On a rail and in a tumble we wait: they remember the world they began in. There is enough shared
+        // snow past the gate.
         if !st.quest.at_gate(&st.level) || st.sim.down() || st.sim.grind().is_some() {
             return;
         }
@@ -475,25 +490,27 @@ impl Game {
             a.set_ride(&self.ride);
             a.relay(ear)
         });
-        // Прошлое осталось в другом мире: отмотать можно до самых ворот, но не за них.
+        // The past stayed in another world: you can rewind right up to the gate, but not beyond it.
         self.tape.clear();
         self.stage = Some(stage);
-        // Освобождение старого мира это миллисекунды: в кадре им не место.
+        // Freeing the old world takes milliseconds: they have no place in a frame.
         let old = Moved((old, scene, ear));
-        spawn("прошлый участок", move || drop(old.take()));
+        spawn("previous section", move || drop(old.take()));
     }
-    /// Участок и счёт, если в этом кадре въехали в следующий.
+    /// The section and the tally, if the next one was entered in this frame.
     pub fn take_crossing(&mut self) -> Option<(LevelId, Carry)> {
         std::mem::take(&mut self.crossed).then_some((self.ride.level, self.carry))
     }
-    /// Доля всего пути: у долгого спуска по всем участкам, у обычного уровня то же, что `progress`.
+    /// Share of the whole way: over all the sections for the long way down, the same as `progress` for an
+    /// ordinary level.
     pub fn journey(&self) -> f32 {
         (self.ride.part() as f32 + self.progress()) / self.ride.parts().len().max(1) as f32
     }
 
-    /// Построить недостающие уровни, пока игрок на первом: дальше они только читаются с диска.
+    /// Builds the missing levels while the player is on the first one: from then on they are only read from
+    /// disk.
     pub fn fill_cache(cache: PathBuf) {
-        spawn("запас", move || {
+        spawn("stock", move || {
             system::background();
             let pool = rayon::ThreadPoolBuilder::new().num_threads(2).start_handler(|_| system::background()).build();
             let Ok(pool) = pool else { return };
@@ -514,11 +531,11 @@ impl Game {
     pub fn actors(&self) -> &Actors {
         self.stage.as_ref().map_or(&self.calm, |s| if self.tape.active() { &self.tape.actors } else { s.quest.actors() })
     }
-    /// Вал лавины только что накатил: момент оглянуться.
+    /// The avalanche has only just surged: a moment to look back.
     pub fn looming(&self) -> bool {
         self.stage.as_ref().is_some_and(|s| s.quest.glance().is_some())
     }
-    /// Скоро ли прыжок, перила или препятствие и сколько секунд до финиша.
+    /// Whether a jump, a rail or an obstacle is coming soon, and how many seconds are left to the finish.
     pub fn outlook(&self) -> (bool, f32) {
         self.stage.as_ref().map_or((false, f32::MAX), |s| {
             let (pos, vel) = (self.state.pose.pos(Bone::Board), self.state.velocity);
@@ -529,7 +546,7 @@ impl Game {
     pub fn data(&self) -> Option<&core3d::level::LevelData> {
         self.stage.as_ref().map(|s| &s.level.data)
     }
-    /// Огоньки, цели и время спуска на эту минуту.
+    /// Lights, goals and ride time as of this minute.
     pub fn report(&self) -> Option<Report> {
         self.stage.as_ref().map(|s| s.quest.report(&s.level))
     }
@@ -539,18 +556,18 @@ impl Game {
     pub fn stats(&self) -> gfx::Stats {
         self.renderer.stats()
     }
-    /// Доехал до конца и остановился.
+    /// Reached the end and stopped.
     pub fn at_finish(&self) -> bool {
         self.stage.as_ref().is_some_and(|s| s.sim.finished())
     }
-    /// Сколько дрожи отдать камере, 0..1: земля под ногами и сама доска на скорости.
+    /// How much shaking to give to the camera, 0..1: the ground underfoot and the board itself at speed.
     pub fn rumble(&self) -> f32 {
         self.stage.as_ref().filter(|_| !self.tape.active()).map_or(0.0, |s| s.quest.actors().rumble.max(s.sim.rattle()))
     }
     pub fn grinding(&self) -> bool {
         self.stage.as_ref().is_some_and(|s| moves::grind(&s.sim).is_some())
     }
-    /// Просьбы уровня. Забирать до `None` после каждого шага.
+    /// The requests of the level. Take them until `None` after every step.
     pub fn take_order(&mut self) -> Option<Order> {
         let o = self.stage.as_mut()?.quest.take_order();
         if let Some(Order::Finished(r)) = &o {
@@ -591,7 +608,7 @@ impl Game {
             a.set_volumes(v(s.master), v(s.music), v(s.effects));
         }
     }
-    /// Настройки эффектов живут вместе с уровнем, поэтому ставятся и после его смены.
+    /// The effect settings live together with the level, so they are applied after it changes too.
     fn quality(&mut self, q: Quality, blur: f32) {
         if let Some(s) = &mut self.stage {
             s.fx.quality = if q == Quality::Quiet { 0.5 } else { 1.0 };
@@ -599,7 +616,8 @@ impl Game {
             s.fx.calm = self.still;
         }
     }
-    /// Сколько GPU можно тратить на кадр, мс: под это рендер подстраивает разрешение. 0 оставляет его постоянным.
+    /// How much GPU time a frame may take, ms: the renderer adjusts the resolution to it. 0 keeps it
+    /// constant.
     pub fn budget(&mut self, target_ms: f32) {
         let c = self.renderer.config;
         if c.target_ms != target_ms {
@@ -630,7 +648,8 @@ impl Game {
             }
         }
     }
-    /// Мир замер под настройками, открытыми не из паузы: шорох ещё катящегося райдера не должен тянуться.
+    /// The world froze under settings opened from somewhere other than pause: the hiss of a rider still
+    /// sliding must not drag on.
     pub fn freeze(&mut self, frozen: bool) {
         if self.frozen != frozen {
             self.frozen = frozen;
@@ -641,7 +660,8 @@ impl Game {
             }
         }
     }
-    /// Во что герой одет. Мир и лента перемотки об этом не знают, поэтому это не часть `Ride`.
+    /// What the rider is wearing. The world and the rewind tape know nothing of it, so it is not part of
+    /// `Ride`.
     pub fn dress(&mut self, l: Look) {
         if !l.shut {
             self.outfit = l.outfit as usize;
@@ -651,7 +671,8 @@ impl Game {
     pub fn ride_info(&self) -> &Ride {
         &self.ride
     }
-    /// Герой, режим и условия спуска: отсюда они расходятся по всем частям. Уровень меняют только `leave_for` и ворота долгого спуска.
+    /// Rider, mode and conditions of the run: from here they go out to every part. Only `leave_for` and the
+    /// gates of the long way down change the level.
     pub fn set_ride(&mut self, ride: Ride) {
         let ride = Ride { level: self.ride.level, trip: self.ride.trip, ..ride };
         let was = std::mem::replace(&mut self.ride, ride);
@@ -668,7 +689,7 @@ impl Game {
                 s.quest = Quest::with(&s.level, &ride);
                 s.quest.set_carry(self.carry);
             }
-            // Прошлое было с другим героем или при другом небе.
+            // The past was with another rider or under another sky.
             self.tape.clear();
             s.set_ride(&ride);
             if anew {
@@ -676,10 +697,11 @@ impl Game {
             }
         }
     }
-    /// Спуск с начала: своя запись чиста, а лучший спуск этого героя здесь поедет рядом.
+    /// A run from the beginning: its own recording is clean, and this rider's best run here goes alongside.
     fn summon(&mut self) {
         if let Some(s) = &self.stage {
-            // В долгом спуске призрака нет: путь там выбирают сами, а его участок не должен переписать запись уровня.
+            // There is no ghost on the long way down: the way there is your own choice, and its section must
+            // not overwrite the recording of the level.
             let counts = self.ride.mode.info().goals && self.ride.trip.is_none();
             self.ghost.start(ghost::place(&s.level.world), self.ride.whole(), self.ride.hero, counts);
         }
@@ -720,29 +742,30 @@ impl Game {
         self.go_on();
     }
 
-    // ---- перемотка ----
+    // ---- rewind ----
 
-    /// Держат ли кнопку перемотки. Действует со следующего кадра езды.
+    /// Whether the rewind button is held. Takes effect from the next frame of the ride.
     pub fn hold_back(&mut self, held: bool) {
         self.held = held;
     }
-    /// Лента сейчас идёт назад.
+    /// The tape is going backwards now.
     pub fn rewinding(&self) -> bool {
         self.tape.active()
     }
-    /// Сколько прошлого можно отмотать, 0..1.
+    /// How much of the past can be rewound, 0..1.
     pub fn stock(&self) -> f32 {
         self.tape.stock()
     }
-    /// Темнота вокруг старой перестановки, пока лента идёт через неё.
+    /// The darkness around an old move, while the tape goes through it.
     pub fn dark(&self) -> f32 {
         self.tape.dark()
     }
-    /// Финиш уровня уже пересечён.
+    /// The finish of the level has already been crossed.
     pub fn over(&self) -> bool {
         self.stage.as_ref().is_some_and(|s| s.quest.finished())
     }
-    /// Кадр перемотки. `None`: лента показала своё, ехать не надо. Иначе время, на которое ехать.
+    /// A frame of the rewind. `None`: the tape has shown its own, there is nothing to ride. Otherwise the
+    /// time to ride for.
     fn turn(&mut self, dt: f32) -> Option<f32> {
         self.dt = dt;
         let Some(st) = &mut self.stage else { return Some(dt) };
@@ -775,10 +798,11 @@ impl Game {
             }
         }
     }
-    /// Тронуться со старта. `rolling`: спуск продолжает прошлый уровень, поэтому из темноты выезжают уже на ходу.
+    /// Sets off from the start. `rolling`: the run continues the previous level, so it comes out of the dark
+    /// already moving.
     pub fn launch(&mut self, rolling: bool) {
         self.push = PUSH;
-        // Призрака могли попросить, пока стояли на старте.
+        // The ghost may have been asked for while standing at the start.
         self.summon();
         if rolling && self.ride.level.info().rolling {
             self.put(0.0, ROLL_SPEED);
@@ -787,7 +811,7 @@ impl Game {
             s.fresh = false;
         }
     }
-    /// Стоит на старте этого уровня: можно ехать без затемнения.
+    /// Standing at the start of this level: the ride can begin without a fade.
     pub fn fresh(&self, id: LevelId) -> bool {
         self.level() == Some(id) && self.stage.as_ref().is_some_and(|s| s.fresh)
     }
@@ -798,7 +822,7 @@ impl Game {
         let pitch = if self.push > 0.0 { d.pitch.max(smooth((PUSH - self.push) * 3.0)) } else { d.pitch };
         self.step(&Input { steer: d.steer, pitch, roll: d.roll, jump: d.jump, grab: d.grab, look: d.look }, dt);
     }
-    /// Райдер стоит, а мир вокруг живёт.
+    /// The rider stands, and the world around lives.
     pub fn wait(&mut self, dt: f32) {
         self.held = false;
         let Some(dt) = self.turn(dt) else { return };
@@ -811,8 +835,8 @@ impl Game {
         s.moves.reset();
         self.trick = None;
     }
-    /// Вернуться на трассу: на трассе к контрольной точке (придёт `Order::ReturnTo`), на вольной горе
-    /// рядом с местом остановки. true, если переставлять надо самим.
+    /// Return to the course: on a course to the checkpoint (`Order::ReturnTo` will come), on an open mountain
+    /// near where the rider stopped. true if the caller has to do the moving.
     pub fn give_up(&mut self) -> bool {
         let Some(s) = &mut self.stage else { return false };
         if self.tape.active() {
@@ -825,19 +849,19 @@ impl Game {
         false
     }
     pub fn respawn(&mut self) {
-        // Чуть выше по склону: место, где застрял, остаётся впереди и видно.
+        // Slightly higher up the slope: the place where the rider got stuck stays ahead and in sight.
         self.put((self.progress() - 0.004).max(0.0), RETURN_SPEED);
     }
     pub fn return_to(&mut self, progress: f32) {
         self.put(progress, RETURN_SPEED);
     }
-    /// Уровень сначала; у долгого спуска участок, который стоит сейчас.
+    /// The level from the beginning; for the long way down, the section in place now.
     pub fn restart(&mut self) {
         let ride = self.ride;
         let Some(s) = &mut self.stage else { return };
         s.sim.respawn(&s.level.world);
         s.auto = Autopilot::new(&s.level.world);
-        // Уровень тот же, поэтому подсказки, которые уже звучали, молчат.
+        // The level is the same, so hints that have already been given stay silent.
         s.quest = s.quest.again(&s.level, &ride);
         s.fx.reset();
         s.moves.reset();
@@ -847,16 +871,18 @@ impl Game {
         (self.trick, self.push) = (None, 0.0);
         self.summon();
     }
-    /// Кадр автопилота.
+    /// A frame of the autopilot.
     pub fn autopilot(&mut self, dt: f32) {
         let Some(dt) = self.turn(dt) else { return };
         let Some(s) = &mut self.stage else { return };
         s.auto.watch(&s.level.world, s.quest.actors());
-        // Сразу после рестарта состояние ещё от прошлого спуска: по нему ехать нельзя, иначе спуск не повторится.
+        // Right after a restart the state is still from the previous run: riding by it would make the run
+        // unrepeatable.
         let input = if std::mem::take(&mut s.fresh) { Input::default() } else { self.cost.time(Part::Auto, || s.auto.input(&s.level.world, &self.state)) };
         self.step(&input, dt);
     }
-    /// Автопилот без игры вокруг (снимки, замер): догнали, значит сразу к контрольной точке.
+    /// The autopilot without the game around it (shots, measurements): when caught, straight to the
+    /// checkpoint.
     pub fn demo(&mut self, dt: f32) {
         self.autopilot(dt);
         while let Some(o) = self.take_order() {
@@ -871,10 +897,10 @@ impl Game {
         }
     }
 
-    /// `view` это состояние кадра, возможно, с другой камерой.
+    /// `view` is the state of the frame, possibly with another camera.
     pub fn render(&mut self, cb: &CommandBuffer, view: &FrameState, ui: Option<&mut Ui>, target: &Texture) {
         let Some(stage) = &mut self.stage else {
-            // Уровень меняется: рисуется только интерфейс.
+            // The level is changing: only the interface is drawn.
             match ui {
                 Some(ui) => self.renderer.render(cb, view, None, Some(&mut |e| ui.draw(e)), target),
                 None => self.renderer.render(cb, view, None, None, target),
@@ -897,11 +923,11 @@ impl Game {
 }
 
 fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
-    std::thread::Builder::new().name(name.into()).spawn(f).expect("поток");
+    std::thread::Builder::new().name(name.into()).spawn(f).expect("thread");
 }
 fn read(cache: PathBuf, id: LevelId) -> Receiver<Level> {
     let (tx, rx) = channel();
-    spawn("мир впрок", move || {
+    spawn("spare world", move || {
         let _ = tx.send(world::load_level(&cache, id));
     });
     rx

@@ -1,7 +1,7 @@
-//! Окно macOS: слой Metal, подача кадров от CAMetalDisplayLink, ввод и меню приложения.
+//! The macOS window: a Metal layer, frames fed by CAMetalDisplayLink, input and the app menu.
 //!
-//! Все события AppKit складываются в очередь и разбираются в начале кадра. Обработчики системы могут прийти
-//! вложенно (смена размера во время перехода в полный экран), и очередь избавляет от повторного входа в игру.
+//! All AppKit events go into a queue and are handled at the start of a frame. System handlers can come nested
+//! (a resize during the transition to full screen), and the queue saves the game from being re-entered.
 use crate::{
     args::Args,
     pad::PadReader,
@@ -41,14 +41,14 @@ enum Event {
     Key { code: u16, down: bool, repeat: bool },
     Mods { shift: bool, command: bool },
     Mouse { at: Vec2, delta: Vec2, what: Pointer },
-    /// Прокрутка двумя пальцами: ещё один способ оглядеться.
+    /// Two-finger scrolling: one more way to look around.
     Scroll(Vec2),
     Size,
     Focus(bool),
     Fullscreen(bool),
 }
 
-/// Общее для вида, делегата и игры.
+/// Shared by the view, the delegate and the game.
 struct Shared {
     events: RefCell<Vec<Event>>,
     link: RefCell<Option<Retained<CAMetalDisplayLink>>>,
@@ -58,7 +58,8 @@ struct Shared {
 impl Shared {
     fn push(&self, e: Event) {
         self.events.borrow_mut().push(e);
-        // Меню на паузе спит: первое же событие будит подачу кадров, иначе отклик опоздал бы.
+        // The pause menu sleeps: the very first event wakes the feed of frames, or the response would be
+        // late.
         if let Some(l) = &*self.link.borrow()
             && l.preferredFrameRateRange().maximum < 30.0
         {
@@ -90,7 +91,8 @@ define_class!(
         }
         #[unsafe(method(keyDown:))]
         fn key_down(&self, e: &NSEvent) {
-            // Сочетание с Cmd это команда системе, и отпускание такой клавиши macOS не присылает.
+            // A combination with Cmd is a command to the system, and macOS does not send the release of such
+            // a key.
             if e.modifierFlags().contains(NSEventModifierFlags::Command) {
                 return;
             }
@@ -153,7 +155,7 @@ impl View {
 
 struct Delegate {
     shared: Rc<Shared>,
-    /// В куче: выравнивание матриц внутри больше, чем умеет хранить объект Objective-C.
+    /// On the heap: the matrices inside need a larger alignment than an Objective-C object can hold.
     host: RefCell<Box<Host>>,
 }
 
@@ -216,7 +218,7 @@ define_class!(
             if let Ok(mut h) = self.ivars().host.try_borrow_mut() {
                 h.seen_by_player(s.visible.get());
             }
-            // Окно не видно, значит, и кадры не нужны совсем.
+            // The window cannot be seen, so no frames are needed at all.
             s.wake();
         }
         #[unsafe(method(windowDidBecomeKey:))]
@@ -240,7 +242,7 @@ define_class!(
     unsafe impl CAMetalDisplayLinkDelegate for App {
         #[unsafe(method(metalDisplayLink:needsUpdate:))]
         fn frame(&self, _: &CAMetalDisplayLink, u: &CAMetalDisplayLinkUpdate) {
-            // Системное окно поверх (диалог, меню) крутит свой цикл событий внутри нашего кадра: пропустить.
+            // A system window on top (a dialog, a menu) runs its own event loop inside our frame: skip.
             if let Ok(mut h) = self.ivars().host.try_borrow_mut() {
                 h.frame(u.targetTimestamp(), || Some(u.drawable()));
             }
@@ -248,12 +250,13 @@ define_class!(
     }
 
     impl App {
-        /// Проверочный запуск на спящем или заблокированном экране: система кадров не просит, просим сами.
+        /// A check run on a sleeping or locked screen: the system does not ask for frames, so we ask
+        /// ourselves.
         #[unsafe(method(selfTick:))]
         fn self_tick(&self, _: &NSTimer) {
             if let Ok(mut h) = self.ivars().host.try_borrow_mut() {
                 let now = CACurrentMediaTime();
-                // Та же частота, какую просили бы у экрана, иначе замер паузы ничего бы не значил.
+                // The same rate as would be asked of the screen, or measuring the pause would mean nothing.
                 if h.self_driven && now - h.last < 0.94 / h.applied.0.max(1.0) as f64 {
                     return;
                 }
@@ -261,7 +264,7 @@ define_class!(
                 h.seen = h.last;
                 if h.quiet > 120 {
                     if !h.self_driven {
-                        // Слой не отдаёт кадры сам, пока жив CAMetalDisplayLink.
+                        // The layer does not hand out frames by itself while CAMetalDisplayLink is alive.
                         h.self_driven = true;
                         h.close_link();
                     }
@@ -283,7 +286,7 @@ fn reduce_motion() -> bool {
     NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
 }
 
-/// Сколько процессора и видеокарты ушло, пока игра была в этом состоянии.
+/// How much processor and graphics card time was spent while the game was in this state.
 #[derive(Clone, Copy, Default)]
 struct Spent {
     wall: f64,
@@ -301,10 +304,10 @@ struct Host {
     window: Retained<NSWindow>,
     view: Retained<View>,
     layer: Retained<CAMetalLayer>,
-    /// Разбираемые события; меняется местами с очередью, поэтому память не выделяется.
+    /// The events being handled; it swaps places with the queue, so no memory is allocated.
     inbox: Vec<Event>,
     clock: Arc<GpuClock>,
-    /// Один обработчик на все кадры: новый блок в каждом кадре был бы лишним выделением.
+    /// One handler for all frames: a new block in every frame would be an extra allocation.
     on_done: RcBlock<dyn Fn(NonNull<ProtocolObject<dyn MTLCommandBuffer>>)>,
     last: f64,
     captured: bool,
@@ -313,19 +316,19 @@ struct Host {
     check_power: f32,
     times: [Series; 3],
     costs: Costs,
-    /// Когда кадры на самом деле появились на экране, секунды. Заполняется только в проверочном запуске.
+    /// When frames really appeared on the screen, seconds. Filled in only in a check run.
     shown: Arc<Mutex<Vec<f64>>>,
     on_shown: Option<RcBlock<dyn Fn(NonNull<ProtocolObject<dyn MTLDrawable>>)>>,
     spent: [Spent; 4],
     phase: (usize, Instant, f64, f64),
     born: Instant,
-    /// Через сколько секунд после появления окна мир готов.
+    /// How many seconds after the window appeared the world is ready.
     ready: Option<f32>,
     print: bool,
     exit_after: Option<f32>,
     fullscreen: bool,
     self_driven: bool,
-    /// Время последнего кадра при прошлой проверке и сколько проверок подряд оно не менялось.
+    /// Time of the last frame at the previous check and how many checks in a row it has not changed.
     seen: f64,
     quiet: u32,
     script: Vec<(f32, u16, bool)>,
@@ -359,21 +362,21 @@ impl Host {
         }
     }
 
-    /// Свёрнутое или закрытое другими окно: игра встаёт на паузу, музыка уходит под фильтр.
+    /// The window is minimised or covered by others: the game pauses, the music goes under a filter.
     fn seen_by_player(&mut self, visible: bool) {
         self.account(if visible { self.session.pace() as usize } else { 3 });
         if visible {
             self.session.touch();
         } else {
             self.session.blur();
-            // Кадров больше не будет, а курсор нужен игроку прямо сейчас.
+            // There will be no more frames, and the player needs the cursor right now.
             self.capture_mouse(false);
             if let Some(g) = &mut self.session.game {
                 g.set_paused(true);
             }
         }
     }
-    /// Записать время с прошлого вызова на счёт прежнего состояния и перейти в новое.
+    /// Books the time since the previous call to the previous state and moves to the new one.
     fn account(&mut self, next: usize) {
         if !self.print {
             return;
@@ -396,10 +399,11 @@ impl Host {
         self.session.resize(w as usize, h as usize, scale as f32);
     }
 
-    /// `now` это время показа кадра, `drawable` забирается, только если рисовать действительно нужно.
+    /// `now` is the time the frame is shown; `drawable` is taken only if there really is something to draw.
     fn frame(&mut self, now: f64, drawable: impl FnOnce() -> Option<Retained<ProtocolObject<dyn CAMetalDrawable>>>) {
         let begin = Instant::now();
-        // Шаг берётся из расписания экрана, а не из часов: движение ровное, даже если кадр начат чуть позже.
+        // The step comes from the schedule of the screen, not from a clock: the motion is even though the
+        // frame started slightly late.
         let dt = if self.last > 0.0 { (now - self.last) as f32 } else { 1.0 / 60.0 };
         self.last = now;
         if let Some(g) = &mut self.session.game {
@@ -407,7 +411,7 @@ impl Host {
         }
         let step = dt.clamp(0.0, 0.05);
 
-        // Часы сценария идут с готового мира, иначе нажатия попадали бы в загрузку.
+        // The clock of the script starts when the world is ready, or key presses would land in the loading.
         if self.session.game.is_some() {
             self.played += dt;
             self.ready.get_or_insert_with(|| self.born.elapsed().as_secs_f32());
@@ -444,7 +448,8 @@ impl Host {
         let opening = Instant::now();
         let Some(drawable) = drawable() else { return };
         let target = drawable.texture();
-        // Слой отдаёт кадры прежнего размера ещё пару раз после смены: рисовать надо под то, что пришло.
+        // The layer hands out frames of the old size a couple more times after a change: draw for whatever
+        // has come.
         let (w, h) = (target.width(), target.height());
         if self.session.drawable_mismatch(w, h) {
             let scale = self.window.backingScaleFactor() as f32;
@@ -506,7 +511,8 @@ impl Host {
                 Event::Scroll(d) if self.captured => s.held.mouse -= d * 0.8,
                 Event::Scroll(_) => {}
                 Event::Size => {
-                    // Пока край тянут, картинку растягивает система; пересоздавать цели рендера на каждый пиксель дорого.
+                    // While the edge is being dragged, the system stretches the picture; recreating render
+                    // targets for every pixel is expensive.
                     if !self.shared.resizing.get() {
                         self.resize();
                     }
@@ -516,7 +522,7 @@ impl Host {
                 Event::Fullscreen(on) => s.fullscreen_changed(on),
             }
         }
-        // Событие подняло частоту спящего меню: `pace` должна вернуть её обратно.
+        // An event raised the rate of the sleeping menu: `pace` has to bring it back down.
         if !self.inbox.is_empty() && self.applied.0 < 30.0 {
             self.applied.0 = 0.0;
         }
@@ -538,13 +544,14 @@ impl Host {
                 Command::Quit => self.quit(),
                 Command::Fullscreen(on) => {
                     if self.window.styleMask().contains(NSWindowStyleMask::FullScreen) != on {
-                        // Отложить до конца кадра: переход сразу же шлёт события окну.
+                        // Put off to the end of the frame: the transition sends events to the window right
+                        // away.
                         unsafe { self.window.performSelectorOnMainThread_withObject_waitUntilDone(sel!(toggleFullScreen:), None, false) };
                     }
                 }
                 Command::Rate => self.applied = (0.0, 0.0),
                 Command::Language => {
-                    let mtm = MainThreadMarker::new().expect("главный поток");
+                    let mtm = MainThreadMarker::new().expect("the main thread");
                     self.window.setTitle(&NSString::from_str(GAME.get()));
                     menu(mtm, &NSApplication::sharedApplication(mtm));
                 }
@@ -553,7 +560,7 @@ impl Host {
         self.session.commands.clear();
     }
 
-    /// Частота и глубина очереди кадров под то, что сейчас на экране.
+    /// The frame rate and the depth of the frame queue that suit what is on the screen now.
     fn pace(&mut self, dt: f32) {
         self.check_power -= dt;
         if self.check_power <= 0.0 {
@@ -569,7 +576,7 @@ impl Host {
             ui::Rate::Fps120 => 120.0,
         };
         if let Some(g) = &mut self.session.game {
-            // Запас до конца интервала остаётся системе и на случай перегрева.
+            // The margin to the end of the interval is left to the system and for the case of overheating.
             g.budget(if full > 90.0 { 5.8 } else { 9.5 });
         }
         let rate = match self.session.pace() {
@@ -578,7 +585,8 @@ impl Host {
             Pace::Idle => 15.0,
         };
         let rate = f32::min(rate, screen);
-        // Один кадр очереди даёт наименьшую задержку, но если работа занимает больше половины интервала, кадры начнут пропадать.
+        // One frame in the queue gives the lowest latency, but if the work takes more than half of the
+        // interval, frames will start to drop.
         let load = self.clock.last_ms() * rate / 1000.0;
         let latency = if load > 0.62 || (self.applied.1 == 2.0 && load > 0.45) { 2.0 } else { 1.0 };
         if self.applied != (rate, latency) {
@@ -590,7 +598,8 @@ impl Host {
         }
     }
 
-    /// Выход после конца кадра: прямо сейчас игра занята, и `applicationWillTerminate` не смог бы прибрать за собой.
+    /// Exit after the end of the frame: right now the game is busy, and `applicationWillTerminate` could not
+    /// clean up after itself.
     fn quit(&self) {
         let app = NSApplication::sharedApplication(self.window.mtm());
         unsafe { app.performSelectorOnMainThread_withObject_waitUntilDone(sel!(terminate:), None, false) };
@@ -606,7 +615,7 @@ impl Host {
         self.session.close();
         self.close_link();
         self.capture_mouse(false);
-        // Дождаться GPU, иначе он дочитывает уже освобождённые буферы.
+        // Wait for the GPU, or it will still be reading buffers that are already freed.
         while self.clock.in_flight.load(Acquire) > 0 {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
@@ -634,11 +643,11 @@ impl Host {
 }
 
 impl Host {
-    /// Ровность показа: интервалы между настоящими появлениями кадров на экране.
+    /// Evenness of display: the intervals between frames really appearing on the screen.
     fn print_shown(&self) {
         let shown = self.shown.lock().unwrap();
         let mut s = Series::new(shown.len().max(1));
-        // Перерывы длиннее четверти секунды это пауза, а не пропуск.
+        // Breaks longer than a quarter of a second are a pause, not a dropped frame.
         shown.windows(2).map(|w| ((w[1] - w[0]) * 1e3) as f32).filter(|d| (0.0..250.0).contains(d)).for_each(|d| s.push(d));
         let m = s.summary();
         if m.count > 0 {
@@ -687,7 +696,7 @@ fn menu(mtm: MainThreadMarker, app: &NSApplication) {
     app.setWindowsMenu(Some(&w));
 }
 
-/// Иконка в Dock для запуска без бандла.
+/// The Dock icon for a launch without the bundle.
 fn dock_icon(app: &NSApplication) {
     const N: usize = 256;
     let px = crate::icon::draw(N);
@@ -704,7 +713,7 @@ fn dock_icon(app: &NSApplication) {
 }
 
 pub fn run(gpu: Gpu, session: Session, args: &Args) {
-    let mtm = MainThreadMarker::new().expect("главный поток");
+    let mtm = MainThreadMarker::new().expect("the main thread");
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
     menu(mtm, &app);
@@ -712,7 +721,8 @@ pub fn run(gpu: Gpu, session: Session, args: &Args) {
         dock_icon(&app);
     }
 
-    // Размер из командной строки в пикселях экрана, чтобы замеры в окне и без него совпадали.
+    // The size from the command line is in screen pixels, so that measurements in a window and without one
+    // agree.
     let screen = NSScreen::mainScreen(mtm);
     let scale = screen.as_ref().map_or(1.0, |s| s.backingScaleFactor());
     let room = screen.as_ref().map_or(NSSize::new(1280.0, 800.0), |s| s.visibleFrame().size);
@@ -742,9 +752,11 @@ pub fn run(gpu: Gpu, session: Session, args: &Args) {
     layer.setFramebufferOnly(true);
     layer.setMaximumDrawableCount(3);
     layer.setOpaque(true);
-    // Пока окно тянут за край, кадр прежнего размера заполняет его целиком без искажений.
+    // While the window is dragged by its edge, a frame of the old size fills it completely without
+    // distortion.
     layer.setContentsGravity(unsafe { kCAGravityResizeAspectFill });
-    // Цвета подобраны в sRGB: без метки широкий охват экрана сделал бы закат ядовитым.
+    // The colours were chosen in sRGB: without the tag the wide gamut of the screen would make the sunset
+    // garish.
     layer.setColorspace(CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB })).as_deref());
     view.setLayer(Some(&layer));
     view.setWantsLayer(true);
@@ -781,7 +793,7 @@ pub fn run(gpu: Gpu, session: Session, args: &Args) {
             let shown = shown.clone();
             RcBlock::new(move |d: NonNull<ProtocolObject<dyn MTLDrawable>>| {
                 let t = unsafe { d.as_ref() }.presentedTime();
-                // Ноль: система кадр выбросила, не показав.
+                // Zero: the system dropped the frame without showing it.
                 if t > 0.0 {
                     shown.lock().unwrap().push(t);
                 }

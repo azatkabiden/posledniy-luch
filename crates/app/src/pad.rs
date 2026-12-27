@@ -1,4 +1,4 @@
-//! Геймпад через GameController и лёгкая вибрация от снега через CoreHaptics.
+//! The gamepad through GameController and a light vibration from the snow through CoreHaptics.
 use crate::{input::Pad, rumble::Feel};
 use core3d::{frame::FrameState, glam::vec2};
 use objc2::{AnyThread, msg_send, rc::Retained, runtime::ProtocolObject};
@@ -9,7 +9,7 @@ use objc2_game_controller::*;
 pub struct PadReader {
     gamepad: Option<(Retained<GCController>, Retained<GCExtendedGamepad>)>,
     rumble: Option<Rumble>,
-    /// Искать новый геймпад каждый кадр незачем.
+    /// There is no need to look for a new gamepad every frame.
     search_in: f32,
 }
 
@@ -47,7 +47,8 @@ impl PadReader {
         }
     }
 
-    /// `None` на паузе и в меню: вибрации нет. Второе в паре это дрожь земли 0..1.
+    /// `None` on pause and in the menu: no vibration. The second in the pair is the shaking of the ground
+    /// 0..1.
     pub fn feel(&mut self, s: Option<(&FrameState, f32)>, dt: f32) {
         if let Some(r) = &mut self.rumble {
             r.update(s, dt);
@@ -62,16 +63,16 @@ struct Rumble {
     sent: f32,
     wait: f32,
     playing: bool,
-    /// Сколько звучит текущее событие.
+    /// How long the current event has been playing.
     age: f32,
 }
-/// Событие длится полминуты и перезапускается: бесконечных непрерывных событий нет.
+/// An event lasts half a minute and is restarted: there are no endless continuous events.
 const LONG: f32 = 28.0;
 
 impl Rumble {
     fn new(c: &GCController) -> Option<Self> {
         unsafe {
-            // Привязки прячут этот метод за iOS, но на macOS он есть с версии 11.
+            // The bindings hide this method behind iOS, but macOS has had it since version 11.
             let engine: Option<Retained<CHHapticEngine>> = msg_send![&*c.haptics()?, createEngineWithLocality: GCHapticsLocalityDefault];
             let engine = engine?;
             engine.startAndReturnError().ok()?;
@@ -87,7 +88,7 @@ impl Rumble {
         let out = self.feel.update(s, dt);
         self.wait += dt;
         self.age += dt;
-        // 30 раз в секунду достаточно: каждая отправка это объект и вызов в чужой процесс.
+        // 30 times a second is enough: every request is an object and a call into another process.
         if self.wait < 1.0 / 30.0 && self.playing {
             return;
         }

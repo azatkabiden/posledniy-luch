@@ -1,5 +1,6 @@
-//! Где лежат кеш, настройки и снимки. У собранной из исходников игры всё в папке проекта. У скачанной кеш и настройки
-//! там, где система хранит данные программ, а снимки в «Изображениях».
+//! Where the cache, the settings and the photos live. A game built from source keeps everything in the
+//! project folder. A downloaded one keeps the cache and the settings where the system stores app data, and
+//! the photos in "Pictures".
 use crate::system;
 use core3d::{
     both,
@@ -14,13 +15,14 @@ use ui::Settings;
 #[derive(Clone)]
 pub struct Paths {
     pub root: PathBuf,
-    /// Системная папка «Изображения»; пусто, если снимки лежат рядом с остальным.
+    /// The system "Pictures" folder; empty if the photos lie next to everything else.
     pictures: Option<PathBuf>,
 }
 
-/// Имя папки с данными. От языка не зависит: иначе после его смены пропал бы прогресс.
+/// The name of the data folder. It does not depend on the language: otherwise changing it would lose the
+/// progress.
 const DATA: &str = GAME.of(Lang::Ru);
-/// Снимки, когда они лежат рядом с игрой.
+/// Photos, when they lie next to the game.
 const SHOTS: Text = t("Снимки", "Photos");
 
 fn writable(dir: &Path) -> bool {
@@ -29,18 +31,18 @@ fn writable(dir: &Path) -> bool {
     let _ = std::fs::remove_file(probe);
     ok
 }
-/// Папка проекта это ближайший предок программы, где лежат и Cargo.toml, и crates/.
+/// The project folder is the nearest ancestor of the program that holds both Cargo.toml and crates/.
 fn project(exe: &Path) -> Option<PathBuf> {
     exe.ancestors().find(|d| d.join("Cargo.toml").is_file() && d.join("crates").is_dir()).map(Path::to_path_buf)
 }
 
 impl Paths {
-    /// Всё в одной папке.
+    /// Everything in one folder.
     pub fn at(root: PathBuf) -> Self {
         Self { pictures: None, root }
     }
     pub fn find() -> Self {
-        // Запуск «с нуля» и проверки в стороне от своих настроек: LUCH_ROOT=/куда/угодно ./play
+        // A launch from scratch and checks away from your own settings: LUCH_ROOT=/any/where ./play
         if let Some(root) = std::env::var_os("LUCH_ROOT").map(PathBuf::from).filter(|r| writable(&r.join("cache"))) {
             return Self::at(root);
         }
@@ -55,7 +57,7 @@ impl Paths {
     fn photos(&self) -> PathBuf {
         self.pictures.as_ref().map_or_else(|| self.root.join(SHOTS.get()), |p| p.join(GAME.get()))
     }
-    /// Что сказать игроку о готовом снимке.
+    /// What to tell the player about a finished photo.
     pub fn saved_to(&self) -> Text {
         if self.pictures.is_none() {
             t("Снимок сохранён в папку «Снимки»", "Photo saved to the Photos folder")
@@ -69,29 +71,30 @@ impl Paths {
     fn settings_file(&self) -> PathBuf {
         self.cache().join("settings.txt")
     }
-    /// Настройки уже сохранялись: это не первый запуск.
+    /// The settings have been saved before: this is not the first launch.
     pub fn settled(&self) -> bool {
         self.settings_file().exists()
     }
-    /// При первом запуске язык берётся у системы. В файле, где его ещё нет, игра была русской и такой остаётся.
+    /// On the first launch the language is taken from the system. In a file that has none yet the game was
+    /// Russian, and it stays so.
     pub fn load_settings(&self) -> Settings {
-        // Испорченный байт не должен стоить всех настроек сразу.
+        // A damaged byte must not cost all the settings at once.
         std::fs::read(self.settings_file()).map_or_else(|_| Settings { lang: Lang::choose(system::languages()), ..Settings::default() }, |b| Settings::parse(&String::from_utf8_lossy(&b)))
     }
-    /// Через временный файл: выключение посреди записи не оставит пустых настроек.
+    /// Through a temporary file: a shutdown in the middle of writing will not leave empty settings.
     pub fn save_settings(&self, s: &Settings) {
         let (to, tmp) = (self.settings_file(), self.cache().join("settings.tmp"));
-        // Ключи, которых эта сборка не знает, остаются: настройки могла писать версия новее.
+        // Keys this build does not know stay: a newer version may have written the settings.
         let rest = std::fs::read(&to).map(|b| Settings::rest(&String::from_utf8_lossy(&b))).unwrap_or_default();
         if let Err(e) = std::fs::write(&tmp, s.to_text() + &rest).and_then(|()| std::fs::rename(&tmp, &to)) {
             both!(eprintln!, "настройки не сохранились: {e}", "settings were not saved: {e}");
         }
     }
-    /// Пройденные уровни и выбранный герой.
+    /// Finished levels and the chosen rider.
     pub fn progress(&self) -> PathBuf {
         self.cache().join("progress.txt")
     }
-    /// Свободное имя для нового снимка. Файл появится позже, поэтому выданные номера не повторяются.
+    /// A free name for a new photo. The file appears later, so numbers already handed out are not repeated.
     pub fn next_photo(&self) -> PathBuf {
         static GIVEN: AtomicU32 = AtomicU32::new(0);
         let dir = self.photos();
@@ -113,11 +116,11 @@ mod tests {
         std::fs::write(p.cache().join("settings.txt"), b"volume = 3\n\xff\xfe\nmusic = 1\n").unwrap();
         let s = p.load_settings();
         assert_eq!((s.master, s.music), (3, 1));
-        std::fs::write(p.cache().join("settings.txt"), "volume = 3\nmoon = full   # из новой версии\n").unwrap();
+        std::fs::write(p.cache().join("settings.txt"), "volume = 3\nmoon = full   # from a newer version\n").unwrap();
         (0..2).for_each(|_| p.save_settings(&s));
         let text = std::fs::read_to_string(p.cache().join("settings.txt")).unwrap();
         assert_eq!((text.matches("moon = full").count(), text.matches("volume").count()), (1, 1));
-        assert_ne!(p.next_photo(), p.next_photo(), "первый снимок ещё пишется");
+        assert_ne!(p.next_photo(), p.next_photo(), "the first photo is still being written");
         let _ = std::fs::remove_dir_all(&p.root);
     }
     #[test]
