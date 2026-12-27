@@ -438,9 +438,9 @@ impl Ghost {
         // Расстояние до отрезка от камеры до героя: всё, что стоит на нём, заслоняло бы самого героя.
         let (a, d) = (eye, hero - eye);
         let off = p.distance(a + d * ((p - a).dot(d) / d.length_squared().max(1e-4)).clamp(0.0, 1.0));
-        let want = if back { 0.0 } else { smooth((off - 1.2) / 3.0) };
+        let want = if back { 0.0 } else { smooth((off - 0.9) / 1.1) };
         self.seen += (want - self.seen) * (1.0 - (-dt.max(0.0) / 0.25).exp());
-        let seen = seen * self.seen.min(smooth((off - 0.6) / 2.0));
+        let seen = seen * self.seen.min(smooth((off - 0.6) / 1.0)) * smooth((p.distance(eye) - 2.0) / 2.5);
         (seen > 0.004).then_some(Shade { pose, who: r.who, dyes: self.dyes, seen })
     }
 }
@@ -639,6 +639,8 @@ mod tests {
         let at = |g: &mut Ghost, hero, eye, back| g.shade(hero, eye, back, 10.0).map(|s| (s.seen, s.pose.pos(Bone::Board).x));
         let (seen, x) = at(&mut g, far, far + Vec3::Z * 5.0, false).unwrap();
         assert!(seen > 0.99 && (x - 8.0).abs() < 0.05);
+        let aside = Vec3::new(5.6, 1.0, 2.0);
+        assert!(at(&mut g, aside, aside - Vec3::Z * 6.0, false).unwrap().0 > 0.95, "в 2,4 м сбоку виден целиком");
         assert!(at(&mut g, far, far + Vec3::Z * 5.0, true).is_none(), "в перемотке погас");
         assert_eq!(g.now, 1.0, "и не сдвинулся");
         assert!(at(&mut g, Vec3::new(8.0, 1.5, 2.3), far, false).is_none(), "рядом с героем");

@@ -62,8 +62,10 @@ struct _Array_std140_matrixx3Cfloatx2C4x2C4x3E56_0
 struct GhostU_std140_0
 {
     @align(16) cur_0 : _Array_std140_matrixx3Cfloatx2C4x2C4x3E56_0,
+    @align(16) prev_0 : _Array_std140_matrixx3Cfloatx2C4x2C4x3E56_0,
     @align(16) dye_0 : array<vec4<f32>, i32(32)>,
     @align(16) tone_0 : vec4<f32>,
+    @align(16) foot_0 : vec4<f32>,
 };
 
 @binding(67) @group(0) var<uniform> k_0 : GhostU_std140_0;
@@ -73,16 +75,19 @@ fn smooth_step_0( a_0 : f32,  b_0 : f32,  x_0 : f32) -> f32
     return t_0 * t_0 * (3.0f - 2.0f * t_0);
 }
 
-struct pixelOutput_0
+struct GhostOut_0
 {
-    @location(0) output_0 : vec4<f32>,
+    @location(0) color_1 : vec4<f32>,
+    @location(1) motion_0 : vec2<f32>,
 };
 
 struct pixelInput_0
 {
-    @location(0) w_0 : vec3<f32>,
-    @location(1) n_0 : vec3<f32>,
-    @location(2) tint_0 : vec3<f32>,
+    @location(0) cur_1 : vec4<f32>,
+    @location(1) prev_1 : vec4<f32>,
+    @location(2) w_0 : vec3<f32>,
+    @location(3) n_0 : vec3<f32>,
+    @location(4) tint_0 : vec3<f32>,
 };
 
 fn fog_amount_0( _S1 : vec3<f32>,  _S2 : f32) -> f32
@@ -100,19 +105,21 @@ fn fog_amount_0( _S1 : vec3<f32>,  _S2 : f32) -> f32
     return 1.0f - exp(- f_0.fog_0.w * _S2 * g_0);
 }
 
-@fragment
-fn ghost_fs( _S4 : pixelInput_0, @builtin(position) pos_1 : vec4<f32>) -> pixelOutput_0
+fn motion_px_0( _S4 : vec4<f32>,  _S5 : vec4<f32>) -> vec2<f32>
 {
-    var ev_0 : vec3<f32> = _S4.w_0 - f_0.eye_0.xyz;
+    return (_S5.xy / vec2<f32>(_S5.w) - _S4.xy / vec2<f32>(_S4.w)) * vec2<f32>(0.5f, -0.5f) * f_0.viewport_0.xy;
+}
+
+@fragment
+fn ghost_fs( _S6 : pixelInput_0, @builtin(position) pos_1 : vec4<f32>) -> GhostOut_0
+{
+    var ev_0 : vec3<f32> = _S6.w_0 - f_0.eye_0.xyz;
     var t_1 : f32 = length(ev_0);
-    var _S5 : vec3<f32> = vec3<f32>(t_1);
-    var rim_0 : f32 = 1.0f - saturate(abs(dot(normalize(_S4.n_0), ev_0 / _S5)));
-    var near_0 : f32 = smooth_step_0(2.0f, 5.0f, t_1);
-    if(((dot(_S4.n_0, ev_0)) > 0.0f))
-    {
-        discard;
-    }
-    var _S6 : pixelOutput_0 = pixelOutput_0( vec4<f32>(k_0.tone_0.xyz * (vec3<f32>(0.69999998807907104f) + vec3<f32>(0.80000001192092896f) * sqrt(_S4.tint_0)), (0.20000000298023224f + 0.55000001192092896f * rim_0) * k_0.tone_0.w * near_0 * (1.0f - fog_amount_0(ev_0 / _S5, t_1))) );
-    return _S6;
+    var _S7 : vec3<f32> = vec3<f32>(t_1);
+    var edge_0 : f32 = smooth_step_0(0.0f, 0.75f, 1.0f - abs(dot(normalize(_S6.n_0), ev_0 / _S7)));
+    var o_0 : GhostOut_0;
+    o_0.color_1 = vec4<f32>(k_0.tone_0.xyz * (vec3<f32>(0.75f) + vec3<f32>(0.5f) * sqrt(_S6.tint_0)) * vec3<f32>((0.60000002384185791f + 0.55000001192092896f * edge_0)), (0.23999999463558197f + 0.68000000715255737f * edge_0) * k_0.tone_0.w * (1.0f - fog_amount_0(ev_0 / _S7, t_1)));
+    o_0.motion_0 = motion_px_0(_S6.cur_1, _S6.prev_1);
+    return o_0;
 }
 

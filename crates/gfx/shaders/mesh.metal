@@ -394,18 +394,32 @@ vertex LV bulb_vs(uint vid [[vertex_id]], uint iid [[instance_id]], const device
 }
 fragment GOut bulb_fs(LV in [[stage_in]], constant Frame &f [[buffer(1)]]) { GOut o; o.color = float4(in.c, 1); o.motion = motion_px(f, in.cur, in.prev); o.depth = 1. / in.pos.w; return o; }
 
-// ---- призрак: лучший спуск рядом, тёплый отсвет без тела. Край плотнее, а сквозь середину видно гору ----
-struct GhostU { float4x4 cur[BONES]; float4 dye[32]; float4 tone; }; // tone: цвет света, w насколько видно
-struct GV { float4 pos [[position]]; float3 w; half3 n; half3 tint; };
+// ---- призрак: лучший спуск рядом. Светится мягкий контур, сквозь середину видно гору ----
+struct GhostU { float4x4 cur[BONES], prev[BONES]; float4 dye[32]; float4 tone, foot; }; // tone: цвет света, w насколько видно; foot: место доски
+struct GV { float4 pos [[position]]; float4 cur, prev; float3 w; float3 n; float3 tint; };
 vertex GV ghost_vs(uint vid [[vertex_id]], const device VertexIn *vb [[buffer(0)]], constant Frame &f [[buffer(1)]], constant GhostU &k [[buffer(3)]], const device uchar4 *skin [[buffer(4)]]) {
-    VertexIn v = vb[vid]; float4 l = float4(float3(v.pos), 1); uchar4 j = skin[vid * 2]; float4 wt = float4(skin[vid * 2 + 1]) / 255.; float3 w = 0., n = 0., ln = vn(v);
-    for (int a = 0; a < 4; a++) { if (wt[a] == 0.) continue; float4x4 m = k.cur[j[a]]; w += wt[a] * (m * l).xyz; n += wt[a] * (m * float4(ln, 0)).xyz; }
-    float4 al = float4(uchar4(v.albedo)) / 255.; GV o; o.w = w; o.n = half3(normalize(n)); o.tint = half3(al.rgb * al.rgb * k.dye[v.wind[1] & 31].rgb); o.pos = f.view_proj * float4(w, 1); return o;
+    VertexIn v = vb[vid]; float4 l = float4(float3(v.pos), 1); uchar4 j = skin[vid * 2]; float4 wt = float4(skin[vid * 2 + 1]) / 255.; float3 w = 0., p = 0., n = 0., ln = vn(v);
+    for (int a = 0; a < 4; a++) { if (wt[a] == 0.) continue; float4x4 m = k.cur[j[a]]; w += wt[a] * (m * l).xyz; p += wt[a] * (k.prev[j[a]] * l).xyz; n += wt[a] * (m * float4(ln, 0)).xyz; }
+    float4 al = float4(uchar4(v.albedo)) / 255.; GV o; o.w = w; o.n = n; o.tint = al.rgb * al.rgb * k.dye[v.wind[1] & 31].rgb;
+    o.pos = f.view_proj * float4(w, 1); o.cur = f.view_proj_nj * float4(w, 1); o.prev = f.prev_view_proj_nj * float4(p, 1); return o;
 }
-fragment float4 ghost_fs(GV in [[stage_in]], constant Frame &f [[buffer(1)]], constant GhostU &k [[buffer(3)]]) {
-    float3 ev = in.w - f.eye.xyz; float t = length(ev), rim = 1. - saturate(abs(dot(normalize(float3(in.n)), ev / t))), near = smoothstep(2., 5., t);
-    // Изнанку не рисуем: иначе слои складываются в плотное пятно.
-    if (dot(float3(in.n), ev) > 0.) discard_fragment();
-    float3 c = k.tone.rgb * (.7 + .8 * sqrt(float3(in.tint)));
-    return float4(c, (.2 + .55 * rim) * k.tone.w * near * (1. - fog_amount(f, ev / t, t)));
+struct GhostOut { float4 color [[color(0)]]; float2 motion [[color(1)]]; };
+fragment GhostOut ghost_fs(GV in [[stage_in]], constant Frame &f [[buffer(1)]], constant GhostU &k [[buffer(3)]]) {
+    float3 ev = in.w - f.eye.xyz; float t = length(ev), rim = 1. - abs(dot(normalize(in.n), ev / t));
+    // Наряд лишь оттеняет свет: видно, что это свой спуск, но цвет остаётся фонарным.
+    float edge = smoothstep(.0, .75, rim); float3 c = k.tone.rgb * (.75 + .5 * sqrt(in.tint)) * (.6 + .55 * edge);
+    GhostOut o; o.color = float4(c, (.24 + .68 * edge) * k.tone.w * (1. - fog_amount(f, ev / t, t))); o.motion = motion_px(f, in.cur, in.prev); return o;
+}
+// Отсвет под призраком: свет ложится на то, что уже нарисовано вокруг доски.
+struct GlowV { float4 pos [[position]]; float3 ray; };
+constant float GLOW_R = 2.4;
+vertex GlowV ghost_glow_vs(uint vid [[vertex_id]], constant Frame &f [[buffer(1)]], constant GhostU &k [[buffer(3)]]) {
+    // Лист стоит ближе света, иначе нижнюю половину срезал бы склон.
+    float2 q = float2(vid & 1, vid >> 1) * 2. - 1.; float3 d = k.foot.xyz - f.eye.xyz; float3 c = k.foot.xyz - normalize(d) * min(GLOW_R, length(d) * .5); float3 w = c + (f.right.xyz * q.x + f.up.xyz * q.y) * GLOW_R;
+    GlowV o; o.ray = w - f.eye.xyz; o.pos = f.view_proj * float4(w, 1); return o;
+}
+fragment float4 ghost_glow_fs(GlowV in [[stage_in]], float depth [[color(2)]], constant Frame &f [[buffer(1)]], constant GhostU &k [[buffer(3)]]) {
+    if (depth <= 0.) discard_fragment();
+    float3 p = f.eye.xyz + in.ray * (depth / dot(in.ray, f.fwd.xyz)); float r = saturate(1. - length(p - k.foot.xyz) / GLOW_R);
+    return float4(k.tone.rgb * (.3 * r * r * k.tone.w), 0);
 }
