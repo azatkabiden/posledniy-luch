@@ -57,6 +57,7 @@ pub const SHADERS: &[(&str, &str, &str)] = &[
     ("fx", "fx_emit", include_str!("../../wgsl/fx.fx_emit.wgsl")),
     ("fx", "fx_dust", include_str!("../../wgsl/fx.fx_dust.wgsl")),
     ("fx", "fx_grain", include_str!("../../wgsl/fx.fx_grain.wgsl")),
+    ("fx", "fx_grain_light", include_str!("../../wgsl/fx.fx_grain_light.wgsl")),
     ("fx", "dust_vs", include_str!("../../wgsl/fx.dust_vs.wgsl")),
     ("fx", "dust_fs", include_str!("../../wgsl/fx.dust_fs.wgsl")),
     ("fx", "grain_vs", include_str!("../../wgsl/fx.grain_vs.wgsl")),

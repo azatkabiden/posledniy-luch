@@ -109,6 +109,7 @@ struct Pipes {
     emit: ComputePso,
     dust: ComputePso,
     grain: ComputePso,
+    grain_light: ComputePso,
     shade: ComputePso,
     draw_shade: RenderPso,
     draw_dust: RenderPso,
@@ -506,14 +507,17 @@ impl SceneEffects for Fx {
                 e.setTexture_atIndex(Some(&self.shade), 3);
             }
             bytes(&e, 3, &self.u);
-            for (pool, buf, pso) in [(&self.dust, &self.dust_buf, &self.pipes.dust), (&self.grains, &self.grain_buf, &self.pipes.grain)] {
+            let p = &self.pipes;
+            for (pool, buf, passes) in [(&self.dust, &self.dust_buf, &[&p.dust][..]), (&self.grains, &self.grain_buf, &[&p.grain, &p.grain_light][..])] {
                 if pool.live() == 0 {
                     continue;
                 }
-                e.setComputePipelineState(pso);
                 bytes(&e, 2, &[pool.tail(), pool.mask()]);
                 unsafe { e.setBuffer_offset_atIndex(Some(buf), 0, 4) };
-                e.dispatchThreads_threadsPerThreadgroup(gpu::size(pool.live() as usize, 1, 1), group);
+                for pso in passes {
+                    e.setComputePipelineState(pso);
+                    e.dispatchThreads_threadsPerThreadgroup(gpu::size(pool.live() as usize, 1, 1), group);
+                }
             }
             if self.shaded() {
                 e.setComputePipelineState(&self.pipes.shade);
@@ -669,6 +673,7 @@ impl Pipes {
             emit: gpu.compute(lib, "fx_emit"),
             dust: gpu.compute(lib, "fx_dust"),
             grain: gpu.compute(lib, "fx_grain"),
+            grain_light: gpu.compute(lib, "fx_grain_light"),
             shade: gpu.compute(lib, "fx_shade"),
             draw_shade: draw("shade_vs", "shade_fs"),
             draw_dust: draw("dust_vs", "dust_fs"),

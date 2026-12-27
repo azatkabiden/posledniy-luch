@@ -154,8 +154,9 @@ kernel void fx_dust(uint id [[thread_position_in_grid]], constant Span &r [[buff
 }
 
 // ---- крупинки ----
-kernel void fx_grain(uint id [[thread_position_in_grid]], constant Span &r [[buffer(2)]], constant FxU &u [[buffer(3)]], constant Frame &f [[buffer(1)]],
-                     device Particle *ps [[buffer(4)]], const device atomic_uint *prev [[buffer(5)]], texture2d<float> hm [[texture(0)]], texture3d<float> curl [[texture(1)]], texture2d<float> tr [[texture(2)]]) {
+// Движение и свет это два прохода: вместе в одном шейдере они роняют программный DirectX 12.
+kernel void fx_grain(uint id [[thread_position_in_grid]], constant Span &r [[buffer(2)]], constant FxU &u [[buffer(3)]],
+                     device Particle *ps [[buffer(4)]], texture2d<float> hm [[texture(0)]], texture3d<float> curl [[texture(1)]], texture2d<float> tr [[texture(2)]]) {
     device Particle &d = ps[(r.first + id) & r.mask]; Particle p = d; if (p.age >= p.life) return;
     float dt = u.drift_prev.w; float3 x = p.pos, v = p.vel; p.age += dt;
     if (p.grow >= 0.) { // ещё летит (у осевших grow < 0)
@@ -170,7 +171,7 @@ kernel void fx_grain(uint id [[thread_position_in_grid]], constant Span &r [[buf
             if (x.y < h) {
                 float3 n = normalize(float3(-g.x, 1., -g.y)); float vn = dot(v, n);
                 x.y = h + p.size * .4;
-                // Искра скачет, щепки скользят, мелочь остаётся лежать. Без ветвлений: на вложенных падает DirectX 12.
+                // Искра скачет, щепки скользят, мелочь остаётся лежать.
                 float spark = float(p.kind == SPARK), chip = float((p.kind == CHIP) | (p.kind == NEEDLE) | (p.kind == BARK)), small = float(p.size < .004);
                 float rest = (1. - spark) * max(float(vn > mix(-1.6, -1.2, chip)), small * (1. - chip));
                 float2 keep = mix(mix(float2(.45, .22), float2(.4, .2), chip), float2(.6, .35), spark);
@@ -182,8 +183,13 @@ kernel void fx_grain(uint id [[thread_position_in_grid]], constant Span &r [[buf
             }
         }
     }
-    if (p.grow >= 0.) relight(p, id, 4u, x, dt, f, u, prev);
     p.pos = x; p.vel = v; d = p;
+}
+kernel void fx_grain_light(uint id [[thread_position_in_grid]], constant Span &r [[buffer(2)]], constant FxU &u [[buffer(3)]], constant Frame &f [[buffer(1)]],
+                           device Particle *ps [[buffer(4)]], const device atomic_uint *prev [[buffer(5)]]) {
+    uint i = (r.first + id) & r.mask; Particle p = ps[i]; if (p.age >= p.life || p.grow < 0.) return;
+    relight(p, id, 4u, p.pos, u.drift_prev.w, f, u, prev);
+    ps[i].sun = p.sun; ps[i].sky = p.sky;
 }
 
 // ---- свет в снежном облаке ----
