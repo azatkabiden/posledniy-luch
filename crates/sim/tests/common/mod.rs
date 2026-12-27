@@ -78,7 +78,7 @@ pub fn cache() -> std::path::PathBuf {
 pub const DT: f32 = 1.0 / 120.0;
 
 pub fn levels() -> impl Iterator<Item = Level> {
-    STORY.into_iter().chain([LevelId::Free]).map(|id| world::load_level(&cache(), id))
+    STORY.into_iter().chain([LevelId::Park, LevelId::Free]).map(|id| world::load_level(&cache(), id))
 }
 
 #[derive(Clone, Copy)]

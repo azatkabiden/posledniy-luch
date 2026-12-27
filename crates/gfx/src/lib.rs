@@ -27,7 +27,7 @@ pub use timing::{PASS_NAMES, PASSES, Pass, Stats};
 
 use actors::{ActorInst, BearSkin, Cast};
 use assets::{BankBuilder, MeshRef, Skinned, Span};
-use core3d::{atmosphere::{Atmosphere, MOON}, frame::FrameState, level::*, mesh::DYES, outfits::{self, Look}, ride::{Ride, Weather}, rig::{BONES, Bone}, scene::World};
+use core3d::{atmosphere::{Atmosphere, MOON}, frame::FrameState, level::*, mesh::DYES, outfits::{self, Look}, ride::{Ride, Weather}, rig::{BONES, Bone, RiderPose}, scene::World};
 use cull::Frustum;
 use glam::{Mat4, Vec2, Vec3, Vec4, vec2, vec4};
 use gpu::{mtl::*, *};
@@ -117,6 +117,9 @@ pub struct Renderer {
     vol_on: bool,
     frames: Ring,
     skins: Ring,
+    ghosts: Ring,
+    /// Призрак этого кадра: матрицы костей, кто это и насколько видно.
+    ghost: Option<Shade>,
     ids_ring: Ring,
     nodes_ring: Ring,
     actor_ring: Ring,
@@ -148,6 +151,17 @@ pub struct Renderer {
 
 const VERTEX_TEX: [usize; 10] = [0, 1, 7, 8, 9, 10, 11, 12, 14, 19];
 const IDS_CAP: usize = 1 << 18;
+struct Shade {
+    skin: [Mat4; BONES],
+    /// Прошлый кадр: без него апскейл размазал бы фигуру вместе со снегом.
+    prev: [Mat4; BONES],
+    foot: Vec3,
+    dyes: [Vec4; DYES],
+    who: Character,
+    seen: f32,
+}
+/// Свет призрака на экране: янтарь фонаря.
+const GHOST: Vec3 = Vec3::new(1.0, 0.36, 0.11);
 /// За столько секунд новый наряд проступает на две трети.
 const DRESS: f32 = 0.07;
 
@@ -213,6 +227,8 @@ impl Renderer {
             bear: hero(&story.bear, &story.bear_shadow),
             no_trail: level::blank(gpu),
             frames: Ring::new(gpu, cell),
+            ghosts: Ring::new(gpu, BONES * 128 + DYES * 16 + 32),
+            ghost: None,
             skins: Ring::new(gpu, BONES * 128 + 2 * std::mem::size_of::<ClothU>() + DYES * 16),
             ids_ring: Ring::new(gpu, IDS_CAP * 4),
             nodes_ring: Ring::new(gpu, 8192 * 16),
@@ -319,8 +335,19 @@ impl Renderer {
     pub fn set_moves(&mut self, m: Option<Arc<core3d::crew::Moves>>) {
         self.crew.set_moves(m);
     }
+    /// Призрак рядом с героем: поза, чей он, краски наряда и насколько виден. Действует на следующий кадр.
+    pub fn set_ghost(&mut self, g: Option<(&RiderPose, Character, &[Vec4; DYES], f32)>) {
+        let was = self.ghost.take().map(|g| g.skin);
+        self.ghost = g.map(|(pose, who, dyes, seen)| {
+            let skin = pose.skin_matrices();
+            Shade { skin, prev: was.unwrap_or(skin), foot: pose.pos(Bone::Board), dyes: *dyes, who, seen }
+        });
+    }
     fn hero(&self) -> &[Skinned; 2] {
-        let r = &self.riders[self.who as usize];
+        self.model(self.who)
+    }
+    fn model(&self, who: Character) -> &[Skinned; 2] {
+        let r = &self.riders[who as usize];
         if r[0].is_empty() { &self.riders[0] } else { r }
     }
     /// Всё живое в этом кадре. Зовётся перед `render`; без вызова остаётся прошлое состояние.
@@ -728,6 +755,10 @@ impl Renderer {
         if let Some(fx) = effects {
             fx.draw(e, &fb);
         }
+        // Последним: его глубина нужна только ему самому и ничего больше не заслонит.
+        if let Some(g) = &self.ghost {
+            self.draw_ghost(e, g, &fb, slot, atm.exposure, &mut info);
+        }
         e.endEncoding();
 
         // --- апскейл ---
@@ -740,6 +771,8 @@ impl Renderer {
         let q = f.view_proj_nj * sun.extend(0.0);
         let at = vec2(q.x / q.w.max(1e-4) * 0.5 + 0.5, 0.5 - q.y / q.w.max(1e-4) * 0.5);
         let off = (at - Vec2::splat(0.5)).abs().max_element() - 0.5;
+        // Солнце в кадре не должно слепить: его ореол кладёт на дорогу светлую пелену, поэтому против света он слабее.
+        let glare = if q.w > 0.05 { (atm.sun_color.x / 7.4).min(1.0) * (1.0 - off / 0.45).clamp(0.0, 1.0) } else { 0.0 };
         let k = if q.w > 0.05 { (atm.shafts / 0.0065).min(1.0) * (atm.sun_color.x / 7.4).min(1.0) * (1.0 - off / 0.45).clamp(0.0, 1.0) } else { 0.0 };
         let rays = (k > 0.01).then(|| upscale::RayU { sun: at, uv_scale: vec2(rs.0 as f32 / self.t.max.0 as f32, rs.1 as f32 / self.t.max.1 as f32), aspect: out.0 as f32 / out.1 as f32, reach: 0.62, pad: [0.0; 2] });
         self.draw_bloom(cb, n, &full, rays.as_ref());
@@ -758,7 +791,7 @@ impl Renderer {
         let e = cb.renderCommandEncoderWithDescriptor(&rp).unwrap();
         e.setRenderPipelineState(&self.p.output[own]);
         let (blur, hero) = self.rush(state, &f, out);
-        let post = PostU { exposure: atm.exposure * cfg.exposure, bloom: cfg.bloom, vignette: 0.55, grain: cfg.grain, size: vec2(out.0 as f32, out.1 as f32), uv_scale: Vec2::ONE, rays: (if rays.is_some() { Vec3::new(3.0, 1.45, 0.58) * k } else { Vec3::ZERO }).extend((self.index % 4096) as f32), blur, hero };
+        let post = PostU { exposure: atm.exposure * cfg.exposure, bloom: cfg.bloom * (1.0 - 0.55 * glare), vignette: 0.55, grain: cfg.grain, size: vec2(out.0 as f32, out.1 as f32), uv_scale: Vec2::ONE, rays: (if rays.is_some() { Vec3::new(3.0, 1.45, 0.58) * k } else { Vec3::ZERO }).extend((self.index % 4096) as f32), blur, hero };
         set_fragment_bytes(&e, &post, 0);
         unsafe {
             e.setFragmentTexture_atIndex(Some(&full), 0);
@@ -786,7 +819,7 @@ impl Renderer {
     /// Небо и воздух этого кадра с учётом погоды. В ясный вечер это ровно `Atmosphere::at`.
     fn weather(&self, lv: &LevelScene, state: &FrameState) -> Sky {
         use core3d::atmosphere::{Air, moon, smooth};
-        let c = &self.ride.conditions;
+        let c = &self.ride.now(state.storm);
         let clouds = if lv.bank.y > 0.0 { c.amount(Weather::Clouds) } else { 0.0 };
         let (y, deep) = (state.camera.eye.y - lv.bank.x, lv.bank.y);
         let edge = deep * 0.34;
@@ -858,6 +891,35 @@ impl Renderer {
     }
 
     /// Один набор текстур на весь проход: между вызовами меняются только буферы.
+    fn draw_ghost(&self, e: &RenderEncoder, g: &Shade, fb: &Buffer, slot: usize, exposure: f32, info: &mut Stats) {
+        // Делим на выдержку: и ночью, и на солнце он одинаково тихий.
+        let tone = (GHOST / exposure.max(1e-3)).extend(g.seen);
+        // Порядок как в GhostU.
+        let b = self.ghosts.write(slot, &g.skin);
+        write(b, BONES * 64, &g.prev);
+        write(b, BONES * 128, &g.dyes);
+        write(b, BONES * 128 + DYES * 16, &[tone, g.foot.extend(0.0)]);
+        let m = &self.model(g.who)[0];
+        unsafe {
+            e.setVertexBuffer_offset_atIndex(Some(fb), 0, 1);
+            e.setFragmentBuffer_offset_atIndex(Some(fb), 0, 1);
+            e.setVertexBuffer_offset_atIndex(Some(b), 0, 3);
+            e.setFragmentBuffer_offset_atIndex(Some(b), 0, 3);
+            e.setDepthStencilState(Some(&self.p.ds_test));
+            e.setRenderPipelineState(&self.p.ghost[2]);
+            e.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::TriangleStrip, 0, 4);
+            e.setVertexBuffer_offset_atIndex(Some(&m.vertices), 0, 0);
+            e.setVertexBuffer_offset_atIndex(Some(&m.skin), 0, 4);
+            // Сначала глубина, потом цвет: виден только ближний слой, и руки сквозь куртку не просвечивают.
+            for (i, ds) in [&self.p.ds_write, &self.p.ds_test].into_iter().enumerate() {
+                e.setDepthStencilState(Some(ds));
+                e.setRenderPipelineState(&self.p.ghost[i]);
+                e.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset(MTLPrimitiveType::Triangle, m.solid.count, MTLIndexType::UInt32, &m.indices, m.solid.first * 4);
+            }
+        }
+        info.draws += 3;
+        info.triangles += m.solid.count / 3 * 2;
+    }
     fn bind_scene(&self, e: &RenderEncoder, lv: &LevelScene, fb: &Buffer, scene_at: usize, trail: [&Texture; 2]) {
         let t = &lv.terrain;
         let v: [&Texture; 21] = [

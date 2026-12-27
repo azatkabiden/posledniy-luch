@@ -2,6 +2,7 @@
 use crate::hud::{Notice, Seg, fall_segments};
 use core3d::{
     both,
+    daily::{Daily, Day},
     lang::{self, Lang, Text, t},
     level::{Character, Goal},
     outfits::Need,
@@ -103,6 +104,27 @@ pub fn goal(g: Goal) -> Line {
     }
 }
 
+/// Имя дня: «Сегодня», «Вчера», «24 декабря», а прошлогодний с годом.
+pub fn day(d: Day, today: Day) -> Line {
+    match today.0 - d.0 {
+        0 => return t("Сегодня", "Today").get().into(),
+        1 => return t("Вчера", "Yesterday").get().into(),
+        2 => return t("Позавчера", "Two days ago").get().into(),
+        _ => {}
+    }
+    const MONTHS: [Text; 12] = [
+        t("января", "January"), t("февраля", "February"), t("марта", "March"), t("апреля", "April"), t("мая", "May"), t("июня", "June"),
+        t("июля", "July"), t("августа", "August"), t("сентября", "September"), t("октября", "October"), t("ноября", "November"), t("декабря", "December"),
+    ];
+    let (y, m, n) = d.date();
+    let month = MONTHS[m as usize - 1];
+    if y == today.date().0 { both!(line!, "{n} {month}", "{month} {n}") } else { both!(line!, "{n} {month} {y}", "{month} {n}, {y}") }
+}
+/// «Ледник, снег на закате».
+pub fn run(d: &Daily) -> Line {
+    line!("{}, {}", d.level.title(), d.hour())
+}
+
 /// Как открыть наряд: одна короткая фраза и сколько уже набрано.
 pub fn need(n: Need, have: usize) -> Line {
     let so_far = |s: Line| if have > 0 { both!(line!, "{s}, есть {have}", "{s}, {have} so far") } else { s };
@@ -180,7 +202,7 @@ pub mod tests {
     pub fn report() -> quest::Report {
         let mut goals = core3d::actors::List::default();
         LevelId::BearForest.info().goals.iter().enumerate().for_each(|(i, g)| goals.push(quest::Aim { goal: *g, have: 6.0, of: 9.0, done: i != 1 }));
-        quest::Report { level: LevelId::BearForest, character: Character::Skier, mode: Mode::Usual, time: 112.0, lights: 14, lights_total: 23, goals, falls: 1, returns: 0, air: 1.4, rail: 0.0, combo: 2, best_time: Some(112.0), pace: Some(-1.4), fresh: Default::default() }
+        quest::Report { level: LevelId::BearForest, character: Character::Skier, mode: Mode::Usual, time: 112.0, lights: 14, lights_total: 23, goals, today: None, falls: 1, returns: 0, air: 1.4, rail: 0.0, combo: 2, best_time: Some(112.0), pace: Some(-1.4), fresh: Default::default() }
     }
     #[test]
     fn words() {

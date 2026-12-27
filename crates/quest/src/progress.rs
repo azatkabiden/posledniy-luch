@@ -4,6 +4,7 @@
 //! версии, новое поле, новая строка), переживает чтение и запись нетронутым.
 use crate::journal::{ENTRIES, Entry, Page};
 use crate::{Carry, Fresh, Report};
+use core3d::daily::{Daily, Day, Sky};
 use core3d::level::{Character, LEVELS, LevelId, STORY};
 use core3d::outfits::{Need, OUTFITS, Outfit};
 use std::borrow::Cow;
@@ -45,6 +46,8 @@ pub struct Progress {
     outfits: [Option<String>; HEROES],
     /// Прерванный долгий спуск каждого героя: участок, с которого ехать дальше, и счёт до него.
     trips: [Option<(LevelId, Carry)>; HEROES],
+    /// Проеханные спуски дня. Уровень и небо записаны вместе с датой, поэтому новый уровень в игре их не меняет.
+    days: Vec<(Day, LevelId, &'static Sky)>,
     /// Незнакомые пары в строках уровней и рекордов: хвост пишется обратно как был.
     tails: [String; LEVELS.len()],
     record_tails: [[String; HEROES]; LEVELS.len()],
@@ -57,7 +60,7 @@ pub struct Progress {
 const MAGIC: &str = "luch-progress";
 const VERSION: u32 = 2;
 /// Файл, в котором строк больше, писали не мы.
-const MAX_LINES: usize = 4096;
+const MAX_LINES: usize = 1 << 16;
 
 fn hero(c: Character) -> usize {
     Character::ALL.iter().position(|h| *h == c).unwrap_or(0)
@@ -147,6 +150,22 @@ impl Progress {
     /// Открытые наряды битами, по номерам в `OUTFITS`.
     pub fn closet(&self) -> u8 {
         (0..OUTFITS.len()).fold(0, |b, i| b | (self.has_outfit(i) as u8) << i)
+    }
+
+    /// Спуск этого дня: проеханный остаётся, каким был, остальные выбирает дата из того, что открыто.
+    pub fn daily(&self, day: Day) -> Daily {
+        match self.days.iter().find(|d| d.0 == day) {
+            Some((day, level, sky)) => Daily::of(*day, *level, sky),
+            None => Daily::pick(day, |l| self.is_open(l), self.best(LevelId::Village).done),
+        }
+    }
+    pub fn has_ridden(&self, day: Day) -> bool {
+        self.days.iter().any(|d| d.0 == day)
+    }
+    pub fn ridden(&mut self, d: &Daily) {
+        if !self.has_ridden(d.day) {
+            self.days.push((d.day, d.level, d.sky));
+        }
     }
 
     /// Уровень открыт, если его никто не открывает или открывающий пройден. Раз пройден он сам или дальний уровень
@@ -249,6 +268,10 @@ impl Progress {
                 c.combo
             );
         }
+        for (day, level, sky) in &self.days {
+            let (y, m, d) = day.date();
+            let _ = writeln!(s, "day {y:04}-{m:02}-{d:02} {} {}", level.info().key, sky.key);
+        }
         for l in &self.rest {
             let _ = writeln!(s, "{l}");
         }
@@ -296,6 +319,11 @@ impl Progress {
                     }
                 }
                 self.trips[w] = Some((part, c));
+            }
+            // Уровень или небо из новой версии: строка ждёт её нетронутой.
+            ("day", [d, l, s]) => {
+                let (Some(day), Some(level), Some(sky)) = (Day::parse(d), LevelId::from_key(l), Sky::find(s)) else { return false };
+                self.ridden(&Daily::of(day, level, sky));
             }
             ("record", [l, w, pairs @ ..]) => {
                 let (Some(l), Some(w)) = (LevelId::from_key(l), who(w)) else { return false };

@@ -395,7 +395,6 @@ impl Fx {
     /// Условия спуска: погода и сияние.
     pub fn set_ride(&mut self, r: &Ride) {
         self.ride = *r;
-        self.snowfall = r.conditions.snowfall();
     }
     /// Предметы уровня: маяки контрольных точек и снежные пушки. Звать после `new` и при смене уровня.
     pub fn level(&mut self, l: &LevelData) {
@@ -441,6 +440,7 @@ impl Fx {
         self.ground += wind * 2.2 * dt;
         // Хребет сухой и ветреный, к деревне снегопад густеет.
         let fall = if s.tod < 0.36 { 0.24 + 0.06 * s.tod / 0.36 } else { 0.28 + 0.22 * smooth((s.tod - 0.36) / 0.5) };
+        let snowfall = self.ride.now(s.storm).snowfall();
         let ridge = (1.0 - smooth((s.tod - 0.12) / 0.16)) * (wind.length() / 3.5).clamp(0.0, 1.2);
         // В метель позёмка идёт везде и густеет с порывом.
         let ridge = ridge.max(self.storm.x * (0.45 + 0.75 * self.storm.y));
@@ -452,7 +452,7 @@ impl Fx {
         u.grid_prev = old;
         u.grid_cur = self.grid_org;
         u.wind = wind.extend(self.clock);
-        u.drift = self.drift.extend(fall * self.snowfall);
+        u.drift = self.drift.extend(fall * self.snowfall * snowfall);
         u.drift_prev = prev.extend(own);
         u.ground = self.ground.extend(ridge);
         u.board = [Bone::BoardTail, Bone::BoardNose].map(|b| s.pose.pos(b).extend(0.0));

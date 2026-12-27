@@ -21,6 +21,21 @@ pub enum Rate {
     Fps120,
 }
 
+/// Как далеко едет камера.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Reach {
+    Near,
+    Usual,
+    Far,
+}
+/// Угол обзора.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum View {
+    Narrow,
+    Usual,
+    Wide,
+}
+
 /// Надписи во время езды.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Captions {
@@ -41,6 +56,8 @@ pub struct Settings {
     pub music: u8,
     pub effects: u8,
     pub invert: bool,
+    pub reach: Reach,
+    pub view: View,
     /// Размытие на скорости 0..=10 и тряска камеры. Пока игрок их не трогал, решает система:
     /// при «уменьшить движение» выключены.
     pub blur: Option<u8>,
@@ -57,17 +74,21 @@ pub struct Settings {
     pub weather: Weather,
     /// В прошлый раз катались на уровне вне истории: «Продолжить» ведёт туда.
     pub aside: Option<LevelId>,
+    /// Рядом едет лучший спуск.
+    pub ghost: bool,
     /// Уже показанные подсказки, по биту на каждую (`hud::Hint`).
     pub seen: u16,
 }
 impl Default for Settings {
     fn default() -> Self {
-        Self { lang: Lang::Ru, quality: Quality::Balanced, rate: Rate::Auto, fullscreen: true, master: 8, music: 7, effects: 8, invert: false, blur: None, shake: None, still: None, captions: Captions::All, large: false, mode: Mode::Usual, night: false, weather: Weather::Clear, aside: None, seen: 0 }
+        Self { lang: Lang::Ru, quality: Quality::Balanced, rate: Rate::Auto, fullscreen: true, master: 8, music: 7, effects: 8, invert: false, reach: Reach::Usual, view: View::Usual, blur: None, shake: None, still: None, captions: Captions::All, large: false, mode: Mode::Usual, night: false, weather: Weather::Clear, aside: None, ghost: false, seen: 0 }
     }
 }
 
 const QUALITY: [&str; 3] = ["quiet", "balanced", "beautiful"];
 const RATE: [&str; 3] = ["auto", "60", "120"];
+const REACH: [&str; 3] = ["near", "usual", "far"];
+const VIEW: [&str; 3] = ["narrow", "usual", "wide"];
 const CAPTIONS: [&str; 3] = ["all", "important", "none"];
 
 impl Settings {
@@ -107,6 +128,8 @@ impl Settings {
             "music" => s.music = level(s.music),
             "effects" => s.effects = level(s.effects),
             "invert_look" => s.invert = flag(s.invert),
+            "camera_distance" => s.reach = REACH.iter().position(|q| *q == v).map_or(s.reach, |i| Reach::ALL[i]),
+            "field_of_view" => s.view = VIEW.iter().position(|q| *q == v).map_or(s.view, |i| View::ALL[i]),
             "speed_blur" => s.blur = v.parse().ok().map(|n: u8| n.min(10)).or(s.blur),
             "camera_shake" => s.shake = Some(flag(s.shake.unwrap_or(true))),
             "reduce_motion" => s.still = Some(flag(s.still.unwrap_or(false))),
@@ -115,6 +138,7 @@ impl Settings {
             "mode" => s.mode = Mode::from_key(v).unwrap_or(s.mode),
             "night" => s.night = flag(s.night),
             "weather" => s.weather = Weather::from_key(v).unwrap_or(s.weather),
+            "ghost" => s.ghost = flag(s.ghost),
             "last_ride" => s.aside = LevelId::from_key(v).filter(|l| !l.info().story),
             // Так это писалось, пока уровень вне истории был один.
             "free_ride" => s.aside = flag(false).then_some(LevelId::Free),
@@ -137,6 +161,8 @@ impl Settings {
         let _ = writeln!(t, "music = {}", self.music);
         let _ = writeln!(t, "effects = {}", self.effects);
         let _ = writeln!(t, "invert_look = {}", yes(self.invert));
+        let _ = writeln!(t, "camera_distance = {}   # near, usual, far", REACH[self.reach as usize]);
+        let _ = writeln!(t, "field_of_view = {}   # narrow, usual, wide", VIEW[self.view as usize]);
         if let Some(b) = self.blur {
             let _ = writeln!(t, "speed_blur = {b}   # 0..10");
         }
@@ -151,6 +177,7 @@ impl Settings {
         let _ = writeln!(t, "mode = {}   # {}", self.mode.info().key, MODES.iter().map(|m| m.key).collect::<Vec<_>>().join(", "));
         let _ = writeln!(t, "night = {}", yes(self.night));
         let _ = writeln!(t, "weather = {}   # {}", self.weather.key(), Weather::ALL.map(Weather::key).join(", "));
+        let _ = writeln!(t, "ghost = {}", yes(self.ghost));
         if let Some(l) = self.aside {
             let _ = writeln!(t, "last_ride = {}", l.info().key);
         }
@@ -160,6 +187,12 @@ impl Settings {
 }
 impl Quality {
     pub const ALL: [Self; 3] = [Self::Quiet, Self::Balanced, Self::Beautiful];
+}
+impl Reach {
+    pub const ALL: [Self; 3] = [Self::Near, Self::Usual, Self::Far];
+}
+impl View {
+    pub const ALL: [Self; 3] = [Self::Narrow, Self::Usual, Self::Wide];
 }
 impl Captions {
     pub const ALL: [Self; 3] = [Self::All, Self::Important, Self::None];
@@ -173,7 +206,7 @@ mod tests {
     use super::*;
     #[test]
     fn roundtrip_and_tolerance() {
-        let s = Settings { lang: Lang::En, quality: Quality::Beautiful, rate: Rate::Fps60, fullscreen: false, master: 3, music: 0, effects: 10, invert: true, blur: Some(4), shake: Some(false), still: Some(true), captions: Captions::Important, large: true, mode: Mode::Zen, night: true, weather: Weather::Fog, aside: Some(LevelId::Free), seen: 517 };
+        let s = Settings { lang: Lang::En, quality: Quality::Beautiful, rate: Rate::Fps60, fullscreen: false, master: 3, music: 0, effects: 10, invert: true, reach: Reach::Far, view: View::Narrow, blur: Some(4), shake: Some(false), still: Some(true), captions: Captions::Important, large: true, mode: Mode::Zen, night: true, weather: Weather::Fog, aside: Some(LevelId::Free), ghost: true, seen: 517 };
         assert_eq!(Settings::parse(&s.to_text()), s);
         assert_eq!(Settings::parse(""), Settings::default());
         // Нетронутое зависит от системы, выбранное игроком уже нет.

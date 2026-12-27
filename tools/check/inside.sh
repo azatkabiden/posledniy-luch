@@ -2,7 +2,7 @@
 # Работает внутри контейнера, запускает его tools/check.sh. Исходники в /src только для чтения, сборка в томе /work.
 set -euo pipefail
 mkdir -p /frames
-rsync -a --delete --exclude={/.git,/.cargo-home,/.xwin,/.wine,/target,'/target-*',/cache,/shots,/dist} /src/ /work/
+rsync -a --delete --exclude={/.git,/.cargo-home,/.xwin,/.wine,/.fxc,/target,'/target-*',/cache,/shots,/dist} /src/ /work/
 cd /work
 rm -rf shots/ci
 export CARGO_HOME=/work/.cargo-home CARGO_TERM_COLOR=never CI=1
@@ -46,13 +46,28 @@ windows)
 	export WINEPREFIX=/work/.wine WINEDEBUG=-all XDG_RUNTIME_DIR=/tmp
 	step "Сборка" cargo xwin build --locked --profile "$PROFILE" -p app --target $target
 	step "Сборка тестов" cargo xwin test --locked --workspace --no-run --target $target
+	# Шейдерам нужен настоящий компилятор, у них своя проверка (shaders).
 	# Пропущенный тест одновременно подменяет один файл: Wine так не умеет, на Windows он проходит.
-	step "Короткие тесты в Wine" screen cargo xwin test --locked --workspace --lib --bins --no-fail-fast --target $target -- --skip parallel_writers
+	step "Короткие тесты в Wine" screen cargo xwin test --locked --workspace --lib --bins --no-fail-fast --target $target -- --skip parallel_writers --skip every_shader_compiles
 	# Wine превращает DirectX 12 в Vulkan, поэтому здесь проверяется программа, а не видеодрайвер Windows.
 	printf '#!/bin/sh\nexec wine /work/target/%s/%s/luch.exe "$@"\n' "$target" "$PROFILE" >/tmp/luch
 	chmod +x /tmp/luch
 	export LUCH_BIN=/tmp/luch
 	step "Кадры в Wine" screen tools/smoke.sh windows
+	;;
+shaders)
+	# Свой компилятор шейдеров у Wine прощает то, на чём падает настоящий, поэтому рядом с тестом кладётся DLL от Microsoft.
+	target=x86_64-pc-windows-msvc
+	export RUSTFLAGS="-C target-feature=+crt-static" XWIN_ARCH=x86_64 XWIN_CACHE_DIR=/work/.xwin
+	export WINEPREFIX=/work/.wine WINEDEBUG=-all XDG_RUNTIME_DIR=/tmp WINEDLLOVERRIDES=d3dcompiler_47=n LUCH_SHADER=${2:-}
+	dll=/work/.fxc/d3dcompiler_47.dll
+	mkdir -p "${dll%/*}"
+	[ -s "$dll" ] || curl -fsSL -o "$dll" https://raw.githubusercontent.com/mozilla/fxc2/master/dll/d3dcompiler_47.dll
+	step "Сборка" cargo xwin test --locked -p gpu --features portable --lib --no-run --target $target
+	# Windows ищет библиотеку сначала рядом с программой.
+	for exe in $(find target/$target/debug -name 'gpu-*.exe'); do cp "$dll" "${exe%/*}"; done
+	step "Шейдеры в компиляторе DirectX" screen cargo xwin test --locked -p gpu --features portable --lib --target $target -- --nocapture every_shader_compiles
+	exit $bad
 	;;
 esac
 cp shots/ci/*.png /frames/ || bad=1

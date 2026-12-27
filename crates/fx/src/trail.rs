@@ -356,6 +356,7 @@ mod tests {
                 contact: BoardContact { grounded: true, tail: pos - axis * 0.6, nose: pos + axis * 0.6, edge: 0.5, speed: v, depth: 0.12, load: 1.2, powder: 0.5, ..Default::default() },
                 tumbling: false,
                 wind: Vec3::ZERO,
+                storm: 0.0,
             };
             let cb = gpu.queue.commandBuffer().unwrap();
             let e = cb.computeCommandEncoder().unwrap();

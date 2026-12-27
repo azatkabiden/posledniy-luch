@@ -26,6 +26,8 @@ pub enum Pass {
     Main,
     /// Основной проход, только цвет с подмешиванием; true = прибавление.
     Blend { add: bool, motion: bool },
+    /// Основной проход, одна глубина.
+    Cover,
     /// Полноэкранная дымка: сама читает и пишет цвет.
     Fog,
     /// Читает уже нарисованный цвет прямо из тайла и пишет только его.
@@ -61,7 +63,7 @@ pub fn render(gpu: &Gpu, libs: &Libraries, lib: usize, vs: &str, fs: Option<&str
     }
     let ca = |i: usize| unsafe { d.colorAttachments().objectAtIndexedSubscript(i) };
     match pass {
-        Pass::Main | Pass::Blend { .. } | Pass::Fog | Pass::Glass => {
+        Pass::Main | Pass::Cover | Pass::Blend { .. } | Pass::Fog | Pass::Glass => {
             ca(0).setPixelFormat(targets::COLOR);
             ca(1).setPixelFormat(targets::MOTION);
             ca(2).setPixelFormat(targets::LINEAR_DEPTH);
@@ -69,6 +71,9 @@ pub fn render(gpu: &Gpu, libs: &Libraries, lib: usize, vs: &str, fs: Option<&str
             if matches!(pass, Pass::Fog | Pass::Glass) {
                 ca(1).setWriteMask(MTLColorWriteMask::None);
                 ca(2).setWriteMask(MTLColorWriteMask::None);
+            }
+            if matches!(pass, Pass::Cover) {
+                (0..3).for_each(|i| ca(i).setWriteMask(MTLColorWriteMask::None));
             }
             if let Pass::Blend { add, motion } = pass {
                 let c = ca(0);
@@ -133,6 +138,8 @@ pub struct Pipelines {
     pub shadow_rail: RenderPso,
     pub shadow_actor: [RenderPso; 2],
     pub orb: RenderPso,
+    /// Призрак: глубина без цвета, сама фигура, отсвет на снегу.
+    pub ghost: [RenderPso; 3],
     /// Стекло неподвижных и подвижных предметов.
     pub glass: [RenderPso; 2],
     /// [кадр из собственного апскейла]
@@ -223,6 +230,9 @@ impl Pipelines {
         add(MESH, "actor_shadow_vs", None, &[false; 5], Pass::Shadow);
         add(MESH, "actor_shadow_vs", Some("shadow_alpha_fs"), &[false; 5], Pass::Shadow);
         add(SKY, "orb_vs", Some("orb_fs"), &[false], Pass::Blend { add: true, motion: false });
+        add(MESH, "ghost_vs", Some("ghost_fs"), &[false; 5], Pass::Cover);
+        add(MESH, "ghost_vs", Some("ghost_fs"), &[false; 5], Pass::Blend { add: false, motion: true });
+        add(MESH, "ghost_glow_vs", Some("ghost_glow_fs"), &[false; 5], Pass::Blend { add: true, motion: false });
         for (vs, actor) in [("mesh_vs", false), ("actor_vs", true)] {
             add(MESH, vs, Some("glass_fs"), &[false, false, false, true, false, actor], Pass::Glass);
         }
@@ -264,6 +274,7 @@ impl Pipelines {
             shadow_rail: n(),
             shadow_actor: [n(), n()],
             orb: n(),
+            ghost: [n(), n(), n()],
             glass: [n(), n()],
             output: [n(), n()],
             vol_scatter: c(),

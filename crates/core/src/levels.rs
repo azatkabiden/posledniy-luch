@@ -19,6 +19,8 @@ pub enum LevelId {
     Sawmill,
     Village,
     Glacier,
+    Pass,
+    Park,
     /// Все участки горы истории одной поездкой.
     Long,
     Torchlight,
@@ -71,6 +73,8 @@ pub struct LevelInfo {
     pub mates: u8,
     /// Долгий спуск: из каких участков он сложен, сверху вниз. Своего мира у такой строки нет.
     pub parts: &'static [LevelId],
+    /// Своя метель уровня: (доля пути, сила 0..1). Где она задана, погоду ведёт уровень, а не меню.
+    pub storm: &'static [(f32, f32)],
 }
 /// Заготовка строки: в таблице пишут только то, чем уровень отличается.
 const PLAIN: LevelInfo = LevelInfo {
@@ -93,6 +97,7 @@ const PLAIN: LevelInfo = LevelInfo {
     fireworks: false,
     mates: 0,
     parts: &[],
+    storm: &[],
 };
 
 /// Все уровни. Порядок строк это порядок истории и порядок на карте.
@@ -149,9 +154,25 @@ pub const LEVELS: &[LevelInfo] = &[
         finish: t("Снова тихо", "Quiet again"),
         tod: (0.44, 0.62),
         goals: &[Goal::Lights(9), Goal::Air(9.0), Goal::Lead(30.0)],
-        opens: &[LevelId::Sawmill],
+        // Лесопилка открыта вместе с перевалом: кто прошёл лавину раньше, чем он появился, не потерял ничего.
+        opens: &[LevelId::Pass, LevelId::Sawmill],
         theme: Theme::Dusk,
         gully: true,
+        ..PLAIN
+    },
+    LevelInfo {
+        id: LevelId::Pass,
+        key: "pass",
+        title: t("Перевал", "The Pass"),
+        hour: t("метель и фонари", "snowstorm and lanterns"),
+        intro: t("От фонаря к фонарю, к чистому небу", "Lantern to lantern, to a clear sky"),
+        finish: t("Метель позади", "The storm is behind"),
+        // Час стоит: небо, которое закрыла метель в начале, открывается в конце тем же.
+        tod: (0.62, 0.62),
+        goals: &[Goal::Lights(12), Goal::Air(8.0), Goal::Clean],
+        theme: Theme::Dusk,
+        // Разгорается на первых поворотах, у хижины тише, потом последний заряд, и всё стихает.
+        storm: &[(0.0, 0.35), (0.09, 0.90), (0.22, 1.0), (0.42, 1.0), (0.49, 0.60), (0.53, 0.60), (0.61, 1.0), (0.69, 0.90), (0.83, 0.0)],
         ..PLAIN
     },
     LevelInfo {
@@ -193,6 +214,21 @@ pub const LEVELS: &[LevelInfo] = &[
         rolling: false,
         theme: Theme::Lanterns,
         mates: 10,
+        ..PLAIN
+    },
+    // Вне истории: сюда приходят покататься, поэтому парк открыт сразу и никого не задерживает.
+    LevelInfo {
+        id: LevelId::Park,
+        key: "park",
+        title: t("Вечерний парк", "The Evening Park"),
+        hour: t("тёплые лампы", "warm lamps"),
+        intro: t("Прыжки, перила и спокойная линия", "Jumps, rails and an easy line"),
+        finish: t("Ещё разок?", "One more?"),
+        tod: (0.86, 1.0),
+        goals: &[Goal::Lights(12), Goal::Grind(120.0), Goal::Air(12.0)],
+        story: false,
+        rolling: false,
+        theme: Theme::Lanterns,
         ..PLAIN
     },
     LevelInfo {
@@ -286,6 +322,7 @@ mod tests {
             assert_eq!(l.id.row(), i, "{:?} встречается дважды", l.id);
             assert_eq!(LevelId::from_key(l.key), Some(l.id));
             assert!(!l.key.is_empty() && l.key.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'), "{}", l.key);
+            assert!(l.storm.windows(2).all(|w| w[0].0 < w[1].0) && l.storm.iter().all(|k| (0.0..=1.0).contains(&k.0) && (0.0..=1.0).contains(&k.1)));
             assert!(l.goals.len() <= 8 && l.tod.0 <= l.tod.1);
             assert!([l.title, l.hour, l.intro, l.finish].iter().all(|t| !t.ru.is_empty() && !t.en.is_empty()));
         }

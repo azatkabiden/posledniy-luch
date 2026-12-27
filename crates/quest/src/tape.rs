@@ -34,7 +34,7 @@ core3d::moment! {
         rumble: f32,
     } but {
         // Устройство уровня.
-        character, rules, trip, onward, chase, before, route, field, lanes, slab, crew, lights, lights_total, start,
+        character, today, rules, trip, onward, chase, before, route, field, lanes, slab, crew, lights, lights_total, start,
         // Живёт один кадр.
         orders, flash, bear_steps, bear_roar,
         // Перемотке не подчиняется.

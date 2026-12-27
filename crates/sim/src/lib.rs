@@ -15,6 +15,7 @@ mod ragdoll;
 mod ride;
 mod rider;
 mod route;
+mod scout;
 mod shapes;
 mod skel;
 mod skier;
@@ -22,6 +23,7 @@ mod tape;
 
 pub use autopilot::{Autopilot, Pilot};
 pub use tape::Moment;
+pub use camera::Framing;
 
 use camera::{Chase, Subject, View};
 use cloth::Cloth;
@@ -50,6 +52,8 @@ const MAX_FRAME: f32 = 0.1;
 const TUMBLE_MIN: f32 = 0.75;
 const TUMBLE_MAX: f32 = 1.25;
 const RISE: f32 = 0.92;
+/// Раз в сколько шагов камера заново смотрит, что впереди.
+const LOOK_EVERY: u64 = 12;
 
 /// Намерение игрока на этот кадр. Сглаживать не нужно: этим занимается физика.
 #[derive(Clone, Copy, Debug, Default)]
@@ -205,6 +209,7 @@ pub struct Sim {
     rider: Hero,
     cloth: Cloth,
     chase: Chase,
+    framing: Framing,
     mode: Mode,
     /// Память под кувырок, чтобы не выделять её посреди спуска.
     spare: (Option<Box<Ragdoll>>, Option<Box<Past>>),
@@ -277,6 +282,7 @@ impl Sim {
             ride,
             rider,
             chase,
+            framing: Framing::default(),
         };
         out.settle(world);
         out
@@ -299,6 +305,10 @@ impl Sim {
         self.set_character(world, ride.hero);
         self.conditions = ride.conditions;
         self.tod = self.hour(world, self.at);
+    }
+    /// Как держать камеру: выбор игрока. На ходу меняется плавно.
+    pub fn set_framing(&mut self, f: Framing) {
+        self.framing = f;
     }
     /// Время суток в точке пути: у каждого места своё, если условия его не остановили.
     fn hour(&self, world: &World, at: f32) -> f32 {
@@ -410,7 +420,7 @@ impl Sim {
             let still = Subject { vel: s.vel * Vec3::new(1.0, 0.0, 1.0), ..s };
             let (solid, sight) = (Hazards { fixed: &self.solid, live: &self.live }, Hazards { fixed: &self.sight, live: &self.live });
             for _ in 0..720 {
-                self.now.view = self.chase.step(world, &solid, &sight, &still, STEP);
+                self.now.view = self.chase.step(world, &solid, &sight, &still, self.framing, STEP);
             }
         }
         self.prev = self.now;
@@ -528,9 +538,12 @@ impl Sim {
         self.hush -= self.hush * ease(0.5, STEP);
 
         let calm = if self.ride.parked && !tumbling { 1.0 + self.rider.sit().clamp(0.0, 1.0) } else { 0.0 };
+        if self.steps.is_multiple_of(LOOK_EVERY) {
+            self.chase.ahead = if tumbling { Default::default() } else { scout::look(world, &self.rails, &self.ride, self.at) };
+        }
         let subj = Subject { fallen: tumbling, ..subject(&self.ride, &skel, self.route_dir, calm) };
         let (solid, sight) = (Hazards { fixed: &self.solid, live: &self.live }, Hazards { fixed: &self.sight, live: &self.live });
-        let view = self.chase.step(world, &solid, &sight, &subj, STEP);
+        let view = self.chase.step(world, &solid, &sight, &subj, self.framing, STEP);
         let edge = edges(&self.ride, &skel);
         self.now = Snapshot { skel, view, vel, edge, sole: self.ride.pos };
         self.recover(world, &input);
@@ -692,6 +705,7 @@ impl Sim {
             contact,
             tumbling,
             wind: self.wind(),
+            storm: 0.0,
         }
     }
 
@@ -789,6 +803,7 @@ fn subject(ride: &Ride, skel: &Skel, route: Vec3, calm: f32) -> Subject {
         path_rate: ride.path_rate,
         lean: ride.up.dot(norm_or(ride.heading.cross(Vec3::Y), Vec3::X)),
         airborne: ride.flight.is_some(),
+        landing: ride.flight.map(|f| (f.left, f.spot)),
         long: if ride.ski { 0.3 } else { 0.0 },
         fallen: false,
         calm,

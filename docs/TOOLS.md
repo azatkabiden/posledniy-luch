@@ -8,6 +8,7 @@
 ./play --shot shots/меню.png --ui pause --at 0.3 --scale 2 --size 3024x1964
 ./play --film shots/film --from 0.20 --to 0.24 --fps 30   # последовательность кадров
 ./play --film shots/film --ui ride --level bear-forest --from 20s --to 40s   # вся игра: надписи, погоня, камера
+./play --shot shots/ghost.png --at 0.45 --ghost 0.5       # рядом призрак того же спуска, на полсекунды впереди
 ./play --bench 30 --size 3024x1964                        # время кадра и память по всей трассе
 ./play --bench all --size 3024x1964                       # таблица по всем уровням
 ./play --bench check --size 3024x1964                     # минутная проверка на ухудшение
@@ -51,12 +52,15 @@ brew install colima docker     # один раз, нужна и Rosetta
 tools/check.sh linux           # сборка, три кадра, короткие тесты
 tools/check.sh linux all       # и долгие тесты, минут пятнадцать
 tools/check.sh windows         # сборка игры и тестов, короткие тесты и три кадра в Wine
+tools/check.sh shaders         # все шейдеры через настоящий компилятор DirectX, полминуты
 tools/check.sh clean           # удалить машину и всё скачанное
 ```
 
 Кадры ложатся в `shots/check-linux` и `shots/check-windows`. `PROFILE=release` собирает точно так, как для раздачи, но дольше.
 
 Работает виртуальная машина colima с именем `luch`: 4 ядра и 5 ГБ памяти, после проверки она выключается. Она, её образ и настройки лежат в `cache/cross` главной рабочей копии, в домашнюю папку ничего не попадает. Собирается x86_64, как для игроков, исполняет его Rosetta.
+
+`shaders` скачивает `d3dcompiler_47.dll` от Microsoft и прогоняет через неё все шейдеры: компилятор Wine прощает то, на чём падает настоящий. Запускайте после каждой правки шейдеров. Имя вторым словом оставляет только подходящие: `tools/check.sh shaders tile_ice`.
 
 Чего эта проверка не доказывает:
 

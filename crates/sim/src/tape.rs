@@ -47,7 +47,7 @@ core3d::moment! {
         finish_left: bool,
         rested: bool,
         hush: f32,
-    } but { solid, sight, live, rails, mode, spare, conditions, through, }
+    } but { solid, sight, live, rails, mode, spare, conditions, through, framing, }
 }
 
 impl Sim {
@@ -97,5 +97,6 @@ impl Sim {
         self.tod = self.hour(world, place.at);
         self.hush = calm + from.hush - self.tod;
         (self.finishing, self.finish_left, self.rested, self.stuck) = (false, false, false, 0.0);
+        self.framing = from.framing;
     }
 }

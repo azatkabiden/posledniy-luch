@@ -10,6 +10,7 @@ use crate::{
 };
 use core3d::{
     both,
+    daily::Day,
     frame::{Camera, FrameState},
     glam::{Vec2, vec2},
     lang::t,
@@ -93,6 +94,10 @@ pub struct Session {
     pub auto: bool,
     /// Погода, сияние и время суток спуска.
     pub conditions: Conditions,
+    /// Дата, названная при запуске, вместо сегодняшней (`--day`).
+    pub date: Option<Day>,
+    /// Когда в последний раз смотрели на календарь.
+    looked: f32,
     /// Ночью над этим спуском сияние. Случается редко, поэтому решается заново в каждой темноте между спусками.
     aurora: bool,
 }
@@ -141,6 +146,8 @@ impl Session {
             shutter: None,
             auto: false,
             conditions: Conditions::default(),
+            date: None,
+            looked: f32::MIN,
             aurora: false,
         }
     }
@@ -265,11 +272,15 @@ impl Session {
 
     /// Спуск, каким его сейчас выбрал игрок. Уровень игра знает сама.
     fn choice(&self) -> Ride {
-        Ride { hero: self.ui.menu.story.character, mode: self.ui.menu.settings.mode, conditions: self.sky(), ..Ride::default() }
+        Ride { hero: self.ui.menu.story.character, mode: self.ui.menu.settings.mode, conditions: self.sky(), goal: self.ui.menu.daily.map(|d| d.goal), ..Ride::default() }
     }
     /// Время, погода и сияние: названное при запуске важнее выбранного в меню.
     fn sky(&self) -> Conditions {
         let (asked, menu) = (self.conditions, &self.ui.menu);
+        if let Some(d) = &menu.daily {
+            let c = d.conditions();
+            return if asked == Conditions::default() { c } else { asked };
+        }
         let mut c = asked;
         if menu.settings.night && menu.night_open() {
             c.tod = asked.tod.or(Some(NIGHT));
@@ -291,6 +302,14 @@ impl Session {
     fn part(&self, id: LevelId) -> Option<(LevelId, Carry)> {
         let story = &self.ui.menu.story;
         id.is_trip().then(|| story.trip(story.character).unwrap_or((id.info().parts[0], Carry::default())))
+    }
+    /// День сменяется в полночь, даже если меню открыто с вечера.
+    fn look_at_calendar(&mut self) {
+        self.looked = self.time;
+        let (y, m, d) = crate::system::today();
+        if let Some(today) = self.date.or_else(|| Day::new(y, m, d)) {
+            self.ui.menu.today = today;
+        }
     }
     fn enter_photo(&mut self) {
         self.ui.menu.open(Screen::Photo);
@@ -336,16 +355,19 @@ impl Session {
         }
         match a {
             Action::Play(id) => {
-                let aside = (!id.info().story).then_some(id);
+                // Спуск дня это прогулка в сторону: «Продолжить» ведёт туда же, куда вело.
+                let daily = self.ui.menu.daily.is_some();
+                let aside = if daily { self.ui.menu.settings.aside } else { (!id.info().story).then_some(id) };
                 if self.ui.menu.settings.aside != aside {
                     self.ui.menu.settings.aside = aside;
                     self.save();
                 }
-                let from = self.part(id);
+                let (from, ride) = (self.part(id), self.choice());
                 match &mut self.game {
-                    // Уже стоит на этом старте: просто поехали.
-                    Some(g) if g.fresh(id) && g.stands(id, from) && !self.veil.busy() => {
+                    // Уже стоит на этом старте и под тем же небом: просто поехали. Другое небо меняется в темноте.
+                    Some(g) if g.fresh(id) && g.stands(id, from) && !self.veil.busy() && g.ride_info().conditions == ride.conditions => {
                         g.forget();
+                        g.set_ride(ride);
                         self.begin(true);
                     }
                     Some(g) if g.stands(id, from) => self.veil.start(Swap::Restart),
@@ -427,6 +449,7 @@ impl Session {
         let Ok(mut g) = rx.try_recv() else { return };
         *p = 1.0;
         g.resize(self.size.x as usize, self.size.y as usize);
+        g.ghost.home = Some(self.paths.cache());
         self.game = Some(g);
         self.loading = None;
         self.settle();
@@ -463,6 +486,10 @@ impl Session {
     /// Поехали с места старта.
     pub fn begin(&mut self, soft: bool) {
         self.ui.hud.restart();
+        if let Some(d) = &self.ui.menu.daily {
+            self.ui.set_goal(d.goal);
+            while self.ui.warm() {}
+        }
         // О новых нарядах говорит финиш. Не доехал до него: скажет следующий.
         if self.ui.menu.report.take().is_some() {
             self.ui.menu.closet = self.ui.menu.story.closet();
@@ -593,6 +620,9 @@ impl Session {
                         menu.story.set_trip(r.character, None);
                     }
                     let record = menu.story.record(&mut r);
+                    if let Some(d) = menu.daily.filter(|d| course && d.level == r.level) {
+                        menu.story.ridden(&d);
+                    }
                     (menu.report, menu.asked) = (Some((r, record)), None);
                     self.finished = course.then_some(0.0);
                     self.unsaved = false;
@@ -642,6 +672,9 @@ impl Session {
         if let Some(saved) = crate::photo::outcome() {
             self.ui.hud.say(if saved { self.paths.saved_to() } else { t("Снимок не записался. Проверь место на диске", "The photo wasn’t saved. Check your disk space") });
             self.dirty = true;
+        }
+        if self.time - self.looked > 1.0 {
+            self.look_at_calendar();
         }
         let screen = self.ui.menu.screen();
         if screen != Screen::Ride {
@@ -880,7 +913,7 @@ impl Session {
 
 /// Широкие списки: райдер отходит из-под них вправо.
 fn menu_over(s: Screen) -> bool {
-    matches!(s, Screen::Pause | Screen::Settings | Screen::Controls | Screen::Levels | Screen::Modes | Screen::Journal)
+    matches!(s, Screen::Pause | Screen::Settings | Screen::Camera | Screen::Controls | Screen::Levels | Screen::Modes | Screen::Journal)
 }
 
 /// Пока мира нет, интерфейс рисуется сам, поверх пустого кадра.

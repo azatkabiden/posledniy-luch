@@ -18,7 +18,7 @@ const fn p(key: &'static str, name: Text, level: LevelId, about: Text) -> Place 
     Place { key, name, level, about }
 }
 
-pub const PLACES: [Place; 35] = [
+pub const PLACES: [Place; 43] = [
     p("place-top", GAME, Free, t("Самый верх. Вся гора внизу", "The very top. The whole mountain below")),
     p("place-sunset-cornice", t("Закатный карниз", "Sunset Cornice"), Free, t("Снег держит последнее солнце", "The snow holds the last of the sun")),
     p("place-warm-bowl", t("Тёплая чаша", "The Warm Bowl"), Free, t("Круглая, тихая, вся в золоте", "Round, quiet and full of gold")),
@@ -52,6 +52,14 @@ pub const PLACES: [Place; 35] = [
     p("place-crevasses", t("Трещины", "The Crevasses"), Glacier, t("Через каждую есть снежный мост", "Each has a bridge of snow")),
     p("place-ice-grotto", t("Ледяной грот", "The Ice Grotto"), Glacier, t("Солнце светит прямо сквозь стены", "The sun shines through its walls")),
     p("place-great-lake", t("Большое озеро", "The Great Lake"), Glacier, t("Лёд гудит, но держит", "The ice hums, but it holds")),
+    p("place-saddle", t("Седловина", "The Saddle"), Pass, t("Две долины, и ветер между ними", "Two valleys and the wind between")),
+    p("place-lantern-chain", t("Цепочка фонарей", "The Lantern Chain"), Pass, t("Кто-то зажигает их каждый вечер", "Someone lights them every evening")),
+    p("place-pass-hut", t("Хижина на перевале", "The Pass Hut"), Pass, t("Дверь не заперта, печь ещё тёплая", "The door is open, the stove still warm")),
+    p("place-clearing", t("Просвет", "The Clearing"), Pass, t("Здесь метель остаётся позади", "Here the storm stays behind")),
+    p("place-three-lines", t("Три линии", "Three Lines"), Park, t("Прыжки, перила и просто дорога", "Jumps, rails and a plain easy road")),
+    p("place-park-glade", t("Поляна под гирляндами", "The Garland Glade"), Park, t("Все линии сходятся здесь", "Every line meets here")),
+    p("place-last-jump", t("Последний прыжок", "The Last Jump"), Park, t("Самый большой в парке. Огни внизу", "The biggest in the park, lights below")),
+    p("place-park-fire", t("Костёр в парке", "The Park Fire"), Park, t("Лавка, огонь и снег на варежках", "A bench, a fire and snowy mittens")),
     p("place-torch-glade", t("Поляна сбора", "The Gathering Glade"), Torchlight, t("Здесь зажигают факелы", "This is where the torches are lit")),
     p("place-white-meadow", t("Белая поляна", "The White Meadow"), Torchlight, t("Отсюда видно всю цепочку огней", "The whole line of lights in view")),
     p("place-last-bonfire", t("Общий костёр", "The Shared Fire"), Torchlight, t("Последнего ждут дольше всех", "They wait longest for the last one")),

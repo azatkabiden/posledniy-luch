@@ -3,6 +3,7 @@
 pub mod actors;
 pub mod atmosphere;
 pub mod crew;
+pub mod daily;
 pub mod frame;
 pub mod grid;
 pub mod ice;

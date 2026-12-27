@@ -44,6 +44,8 @@ pub struct Sketch<'a> {
     pub items: Vec<Item>,
     pub houses: Vec<House>,
     pub checkpoints: &'a [f32],
+    /// Отступ костра контрольной точки от середины трассы, м.
+    pub fire: f32,
     /// Огоньки на смелых линиях: метры, смещение, высота.
     pub lights: &'a [(f32, f32, f32)],
     pub hints: &'static [(f32, Phrase)],
@@ -60,6 +62,7 @@ pub struct Course {
     pub rails: Vec<RailSpec>,
     pub items: Vec<Item>,
     checkpoints: Vec<f32>,
+    fire: f32,
     lights: Vec<(f32, f32, f32)>,
     hints: &'static [(f32, Phrase)],
     places: Vec<(f32, f32, usize)>,
@@ -130,7 +133,7 @@ impl Course {
         }
         Self {
             id: s.id, z0, len, l, bumps, rails, items,
-            checkpoints: s.checkpoints.to_vec(), lights: s.lights.to_vec(), hints: s.hints, places: s.places.to_vec(),
+            checkpoints: s.checkpoints.to_vec(), fire: s.fire, lights: s.lights.to_vec(), hints: s.hints, places: s.places.to_vec(),
         }
     }
     /// Точка со смещением от оси; `d` метры от старта.
@@ -276,7 +279,7 @@ fn stage(c: &Course, near: &Grid<f32>, route: &[Vec3]) -> Built {
     for (i, &d) in c.checkpoints.iter().enumerate() {
         let pos = ground(near, c.at(d, 0.0));
         data.checkpoints.push(Checkpoint { pos, yaw: c.yaw(c.z0 + d), progress: progress(d) });
-        items.push(Item { kind: Beacon, z: c.z0 + d + 2.0, off: if i % 2 == 0 { 5.4 } else { -5.4 }, turn: 0.0, scale: 1.0 });
+        items.push(Item { kind: Beacon, z: c.z0 + d + 2.0, off: if i % 2 == 0 { c.fire } else { -c.fire }, turn: 0.0, scale: 1.0 });
     }
     let mut lamp = |pos: Vec3, color: Vec3, intensity: f32| data.stage_lamps.push(Lamp { pos, color, intensity, on_at: ALWAYS });
     for i in &items {

@@ -21,7 +21,7 @@ use glam::Vec2;
 use gpu::{Gpu, RenderEncoder};
 pub use hud::{Hint, Hud, Notice, RideInfo, Threat};
 pub use menu::{Action, Item, Menu, Nav, Pointer, Screen};
-pub use settings::{Captions, Quality, Rate, Settings};
+pub use settings::{Captions, Quality, Rate, Reach, Settings, View};
 
 pub struct Ui {
     pub menu: Menu,
@@ -93,7 +93,7 @@ impl Ui {
 
     /// На паузе надписи замирают вместе с миром и доигрывают после возвращения.
     fn hud_runs(&self) -> bool {
-        !matches!(self.menu.screen(), Screen::Pause | Screen::Settings | Screen::Controls)
+        !matches!(self.menu.screen(), Screen::Pause | Screen::Settings | Screen::Camera | Screen::Controls)
     }
 
     /// Что может прозвучать на этом уровне: названия мест и находок, фразы и цели.
@@ -114,6 +114,13 @@ impl Ui {
             }));
         }
         self.warmed = 0;
+    }
+    /// Цель спуска дня: узнаётся на старте, а не вместе с уровнем.
+    pub fn set_goal(&mut self, g: Goal) {
+        if !self.words.iter().any(|w| matches!(w, Word::Goal(o) if *o == g)) {
+            self.words.push(Word::Goal(g));
+            self.warmed = 0;
+        }
     }
     /// Первая встреча со шрифтом стоит миллисекунды и памяти, поэтому всё, что может прозвучать в пути, готовится
     /// заранее, по одной строке за кадр. Возвращает false, когда готово.

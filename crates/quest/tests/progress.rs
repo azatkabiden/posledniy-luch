@@ -1,4 +1,5 @@
 //! Файл прогресса: запись, чтение, порча.
+use core3d::daily::{Daily, Day};
 use core3d::level::{Character, LevelId, STORY};
 use core3d::outfits::{Need, OUTFITS};
 use core3d::ride::Mode;
@@ -39,7 +40,7 @@ fn survives_round_trip_and_garbage() {
 }
 
 fn report(level: LevelId, character: Character, mode: Mode, time: f32, lights: u8) -> Report {
-    Report { level, character, mode, time, lights, lights_total: 12, goals: Default::default(), falls: 0, returns: 0, air: 0.0, rail: 0.0, combo: 0, best_time: None, pace: None, fresh: Default::default() }
+    Report { level, character, mode, time, lights, lights_total: 12, goals: Default::default(), today: None, falls: 0, returns: 0, air: 0.0, rail: 0.0, combo: 0, best_time: None, pace: None, fresh: Default::default() }
 }
 
 #[test]
@@ -94,7 +95,7 @@ fn records_are_per_hero_and_zen_only_opens_the_way() {
     // Пройден дальний уровень: всё до него открыто, даже если строки о нём пропали.
     let mut b = Progress::default();
     b.record(&mut report(LevelId::Avalanche, board, Mode::Usual, 90.0, 5));
-    assert!(b.is_open(LevelId::BearForest) && b.current() == LevelId::Sawmill && !b.is_open(LevelId::Village));
+    assert!(b.is_open(LevelId::BearForest) && b.current() == LevelId::Pass && !b.is_open(LevelId::Village));
 }
 
 /// Файл первой версии, какой лежит у игроков: общий рекорд цел, а «Продолжить» ведёт туда, где до целей ближе всего.
@@ -102,7 +103,7 @@ fn records_are_per_hero_and_zen_only_opens_the_way() {
 fn finished_story_leads_to_what_is_left() {
     let p = path("left");
     std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-    let text = "luch-progress 1\ncharacter skier\nsummit time=137.330 lights=4 goals=6\nglacier time=141.000 lights=5 goals=1\nbear-forest time=117.843 lights=8 goals=0\navalanche time=97.690 lights=6 goals=2\n\
+    let text = "luch-progress 1\ncharacter skier\nsummit time=137.330 lights=4 goals=6\nglacier time=141.000 lights=5 goals=1\nbear-forest time=117.843 lights=8 goals=0\navalanche time=97.690 lights=6 goals=2\npass time=126.400 lights=9 goals=1\n\
                 sawmill time=130.365 lights=14 goals=3\nvillage time=114.319 lights=8 goals=4\n";
     std::fs::write(&p, text).unwrap();
     let mut a = Progress::load(&p);
@@ -166,6 +167,12 @@ fn a_level_in_the_middle_locks_nobody() {
     assert_eq!(old.current(), LevelId::Torchlight, "сначала дальше, потом к пропущенному");
     old.record(&mut report(LevelId::Torchlight, Character::Skier, Mode::Usual, 150.0, 0));
     assert_eq!(old.current(), LevelId::Glacier);
+    // С перевалом так же: лесопилку лавина открывает сама, а перевал ждёт своей очереди.
+    old.record(&mut report(LevelId::Glacier, Character::Skier, Mode::Usual, 90.0, 5));
+    assert!(old.current() == LevelId::Pass && old.is_open(LevelId::Pass) && !old.best(LevelId::Pass).done);
+    let mut old = Progress::default();
+    [LevelId::Summit, LevelId::Glacier, LevelId::BearForest, LevelId::Avalanche].iter().for_each(|l| _ = old.record(&mut report(*l, Character::Skier, Mode::Usual, 90.0, 5)));
+    assert!(old.is_open(LevelId::Pass) && old.is_open(LevelId::Sawmill) && !old.is_open(LevelId::Village));
 }
 
 /// Наряды считаются по тому, что уже найдено: старый файл открывает их сразу, без отдельной записи.
@@ -213,4 +220,38 @@ fn broken_off_trip_is_kept_for_each_rider() {
     Progress::load(&path).save(&path).unwrap();
     assert!(std::fs::read_to_string(&path).unwrap().contains("trip ski moon time=5"));
     let _ = std::fs::remove_file(path);
+}
+
+/// Проеханный день помнит свой уровень и небо, прежние файлы читаются, а строка из новой версии ждёт её.
+#[test]
+fn ridden_days() {
+    let p = path("days");
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    let day = |s: &str| Day::parse(s).unwrap();
+    std::fs::write(&p, "luch-progress 2\ncharacter board\nsummit time=80.000 lights=4 goals=1\n").unwrap();
+    let mut a = Progress::load(&p);
+    let d = a.daily(day("2026-12-24"));
+    assert!(!a.has_ridden(d.day) && a.is_open(d.level) && !d.conditions().is_night());
+    a.ridden(&d);
+    a.ridden(&d);
+    a.save(&p).unwrap();
+    // Открылась вся гора и ночь: другие дни могли поменяться, этот нет.
+    STORY.iter().for_each(|id| _ = a.record(&mut report(*id, Character::Skier, Mode::Zen, 90.0, 1)));
+    assert_eq!((a.daily(d.day), a.has_ridden(d.day)), (d, true));
+    let line = format!("day 2026-12-24 {} {}\n", d.level.info().key, d.sky.key);
+    let text = std::fs::read_to_string(&p).unwrap();
+    assert_eq!(text.matches(&line).count(), 1);
+    let odd = "day 2027-01-02 moon-base own\nday 2027-01-03 summit green-rain\nday 2027-02-30 summit own\nday\n";
+    std::fs::write(&p, format!("{text}{odd}")).unwrap();
+    let b = Progress::load(&p);
+    assert!(b.has_ridden(d.day) && !b.has_ridden(day("2027-01-02")) && !b.has_ridden(day("2027-01-03")));
+    b.save(&p).unwrap();
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), format!("{text}{odd}"));
+    // Десять лет без пропусков помещаются в файл.
+    let mut c = b.clone();
+    (0..3650).for_each(|i| c.ridden(&Daily::of(Day(i), LevelId::Summit, d.sky)));
+    c.save(&p).unwrap();
+    let c = Progress::load(&p);
+    assert!((0..3650).all(|i| c.has_ridden(Day(i))) && c.has_ridden(d.day));
+    std::fs::remove_dir_all(p.parent().unwrap()).unwrap();
 }

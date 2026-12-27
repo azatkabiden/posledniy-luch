@@ -1,6 +1,7 @@
 //! Разбор командной строки.
 use core3d::{
     both,
+    daily::Day,
     lang::{Lang, Text, t},
     level::{Character, LEVELS, LevelId, STORY},
     outfits::{OUTFITS, Outfit},
@@ -40,6 +41,8 @@ pub struct Args {
     pub conditions: Conditions,
     /// Режим спуска: обычный или дзен.
     pub way: Option<ride::Mode>,
+    /// Считать, что сегодня этот день: спуск дня в меню берёт дату отсюда.
+    pub day: Option<Day>,
     pub level: Option<LevelId>,
     pub rider: Option<Character>,
     /// Наряд на снимке, номер в `OUTFITS`: и тот, что ещё не открыт.
@@ -50,6 +53,8 @@ pub struct Args {
     pub large: bool,
     pub still: bool,
     pub known: bool,
+    /// Рядом едет призрак того же автопилота, впереди на столько секунд.
+    pub ghost: Option<f32>,
     /// Держать на экране один образец надписи (`ui::Notice::samples`).
     pub say: Option<ui::Notice>,
     pub windowed: Option<(usize, usize)>,
@@ -88,6 +93,8 @@ pub const HELP: Text = t(
   --mode usual|zen                      как обычно или без погони, целей и надписей
   --weather clear|snow|clouds|fog|storm погода; сила после двоеточия: snow:0.5
   --aurora 0..1                         полярное сияние
+  --ghost 1                             рядом едет призрак, впереди на 1 с (только для проверки)
+  --day 2026-12-24                      какой день считать сегодняшним для спуска дня
   --tod 0..1.5                          застывшее время суток: 0 закат, 1 вечер, 1.5 ночь
 Для всех трёх: --size 1920x1080, --quality quiet|balanced|beautiful.
 Для --shot ещё: --scale 2, --script с --ui,
@@ -122,6 +129,8 @@ The run (for playing and for checks):
   --mode usual|zen                      as usual, or no chase, goals or words
   --weather clear|snow|clouds|fog|storm weather, with its strength after a colon: snow:0.5
   --aurora 0..1                         northern lights
+  --ghost 1                             a ghost rides beside, 1 s ahead (checks only)
+  --day 2026-12-24                      the date to treat as today for the run of the day
   --tod 0..1.5                          time of day held still: 0 sunset, 1 evening, 1.5 night
 For all three: --size 1920x1080, --quality quiet|balanced|beautiful.
 For --shot also: --scale 2, --script with --ui,
@@ -164,6 +173,7 @@ fn screen(s: &str) -> Result<ui::Screen, String> {
         "ride" => Ride,
         "pause" => Pause,
         "settings" => Settings,
+        "camera" => Camera,
         "controls" => Controls,
         "photo" => Photo,
         "finish" => Finish,
@@ -210,7 +220,7 @@ fn script(s: &str) -> Result<Vec<(f32, u16, bool)>, String> {
 
 impl Args {
     pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Self, String> {
-        let mut a = Self { mode: Mode::Play, size: (1920, 1080), scale: 1.0, conditions: Conditions::default(), way: None, level: None, rider: None, outfit: 0, quality: None, captions: ui::Captions::All, large: false, still: false, known: false, say: None, windowed: None, mute: false, auto: false, exit_after: None, script: vec![] };
+        let mut a = Self { mode: Mode::Play, size: (1920, 1080), scale: 1.0, conditions: Conditions::default(), way: None, day: None, level: None, rider: None, outfit: 0, quality: None, captions: ui::Captions::All, large: false, still: false, known: false, ghost: None, say: None, windowed: None, mute: false, auto: false, exit_after: None, script: vec![] };
         let (mut from, mut to, mut point, mut fps, mut over) = (At::Progress(0.0), At::Progress(1.0), None, 30.0, None);
         let mut it = args.into_iter();
         while let Some(k) = it.next() {
@@ -237,6 +247,7 @@ impl Args {
                 "--large" => a.large = true,
                 "--still" => a.still = true,
                 "--known" => a.known = true,
+                "--ghost" => a.ghost = Some(number(&v()?)?.clamp(-10.0, 10.0)),
                 "--say" => {
                     let s = v()?;
                     let all = ui::Notice::samples();
@@ -244,6 +255,10 @@ impl Args {
                         let names = all.map(|n| n.0).join(", ");
                         both!(format!, "нет надписи «{s}»: {names}", "there is no caption {s:?}: {names}")
                     })?);
+                }
+                "--day" => {
+                    let d = v()?;
+                    a.day = Some(Day::parse(&d).ok_or_else(|| both!(format!, "«{d}»: дата нужна в виде 2026-12-24", "{d:?} should look like 2026-12-24"))?);
                 }
                 "--level" => a.level = Some(level(&v()?)?),
                 "--rider" => {
@@ -341,13 +356,14 @@ mod tests {
         assert_eq!((a.conditions, a.way), (Conditions { tod: None, weather: Weather::Snow, power: 0.5, aurora: 0.8 }, Some(ride::Mode::Zen)));
         assert_eq!(p("--weather storm").unwrap().conditions.power, 1.0);
         assert_eq!(Args::parse(["--script".into(), "1:+left 2:-left 3:esc".into()]).unwrap().script.len(), 4);
+        assert_eq!(p("--day 2026-12-24").unwrap().day, Day::new(2026, 12, 24));
         assert!(p("--lang en").is_ok());
         assert_eq!(p("--windowed 1440x900").unwrap().windowed, Some((1440, 900)));
     }
 
     #[test]
     fn mistakes_are_explained() {
-        for bad in ["--shot", "--size 10", "--size axb", "--size 0x0", "--at -1", "--wat", "--at x", "--ui x", "--tod nan", "--level 0", "--level 8", "--rider cat", "--outfit tuxedo", "--weather rain", "--weather snow:x", "--aurora", "--mode race", "--say x", "--captions few", "--bench x", "--lang de"] {
+        for bad in ["--shot", "--size 10", "--size axb", "--size 0x0", "--at -1", "--wat", "--at x", "--ui x", "--tod nan", "--level 0", "--level 99", "--rider cat", "--outfit tuxedo", "--weather rain", "--weather snow:x", "--aurora", "--mode race", "--say x", "--captions few", "--bench x", "--lang de", "--day 2026-02-30"] {
             assert!(p(bad).is_err(), "{bad}");
         }
         assert!(p("-psn_0_12345").is_ok());

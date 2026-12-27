@@ -122,6 +122,13 @@ fn main() {
         jump(&mut m, s, 37.0, 1.8);
         Shot { actors: a, ..shot(m, 1200.0) }
     });
+    // Огоньки с неровными промежутками, как на лесной тропе: две цепочки и одиночный.
+    let lights = [2.0f32, 3.05, 3.8, 4.9, 5.6, 6.5, 7.6, 12.0, 12.7, 13.4, 14.5, 15.1];
+    roll(&w, "v4-lights", 19.0, LevelId::BearForest, layer::ALL, 1.0, |s| {
+        let mut a = nobody();
+        a.light_picked = lights.iter().any(|t| at(s, *t)).then_some(Vec3::ZERO);
+        Shot { actors: a, ..shot(cruise(s, 14.0), 1200.0 + 14.0 * s) }
+    });
     roll(&w, "v2-ride", 45.0, LevelId::BearForest, layer::ALL, 1.0, |s| {
         let z = 1150.0 + 16.0 * s;
         let mut m = cruise(s, 17.0);

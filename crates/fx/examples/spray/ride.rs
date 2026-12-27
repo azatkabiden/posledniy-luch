@@ -161,6 +161,7 @@ impl Ride {
             contact: c,
             tumbling,
             wind: Vec3::new(-2.6, 0.0, 1.4) * if tod < 0.2 { 1.3 } else { 0.55 },
+            storm: 0.0,
         }
     }
 }

@@ -91,6 +91,7 @@ impl Torchlight {
                 house(CabinSmall, 0.0, LEN + 60.0, 0.05),
             ],
             checkpoints: &[430.0, 860.0, 1300.0],
+            fire: 5.4,
             lights: &[],
             hints: HINTS,
             places: &[(60.0, 50.0, 32), (780.0, 70.0, 33), (LEN - 4.0, 26.0, 34)],

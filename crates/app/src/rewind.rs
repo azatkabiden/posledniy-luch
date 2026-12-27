@@ -304,6 +304,7 @@ fn blend(a: &FrameState, b: &FrameState, t: f32, dt: f32) -> FrameState {
         velocity: a.velocity.lerp(b.velocity, t),
         contact: contact(&a.contact, &b.contact, t),
         wind: a.wind.lerp(b.wind, t),
+        storm: mix(a.storm, b.storm, t),
         ..*near
     };
     for ((o, x), y) in out.pose.bones.iter_mut().zip(&a.pose.bones).zip(&b.pose.bones) {

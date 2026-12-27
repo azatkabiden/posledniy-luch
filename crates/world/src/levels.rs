@@ -5,6 +5,8 @@
 //! ни модули уровней в общий отпечаток не входят.
 mod course;
 mod glacier;
+mod park;
+mod pass;
 mod torchlight;
 
 use crate::{Jump, cache, story};
@@ -33,6 +35,8 @@ pub const OWN: &[Own] = &[
         data: glacier::data,
         jumps: glacier::jumps,
     },
+    Own { id: LevelId::Pass, sources: &[include_str!("levels/course.rs"), include_str!("levels/pass.rs")], build: pass::build, data: pass::data, jumps: pass::jumps },
+    Own { id: LevelId::Park, sources: &[include_str!("levels/course.rs"), include_str!("levels/park.rs")], build: park::build, data: park::data, jumps: park::jumps },
     Own {
         id: LevelId::Torchlight,
         sources: &[include_str!("levels/course.rs"), include_str!("levels/torchlight.rs")],

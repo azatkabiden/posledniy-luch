@@ -124,6 +124,10 @@ impl Aim {
 }
 
 pub const MAX_GOALS: usize = 8;
+/// Бит цели дня в `Quest::done`: сразу за целями уровня.
+fn today(level: &Level) -> usize {
+    level.data.goals.len().min(MAX_GOALS - 1)
+}
 #[derive(Clone, Copy, Debug)]
 pub struct Report {
     pub level: LevelId,
@@ -133,6 +137,8 @@ pub struct Report {
     pub lights: u8,
     pub lights_total: u8,
     pub goals: List<Aim, MAX_GOALS>,
+    /// Цель спуска дня. Говорят только о ней, но цели уровня считаются как всегда.
+    pub today: Option<Aim>,
     pub falls: u16,
     /// Сколько раз возвращали к контрольной точке.
     pub returns: u16,
@@ -226,6 +232,7 @@ type Flash = [(bool, f32, Vec3); MAX_FALLING];
 
 pub struct Quest {
     character: Character,
+    today: Option<Goal>,
     /// Что в этом режиме есть: погоня, цели, надписи.
     rules: &'static ModeInfo,
     /// Долгий спуск, и есть ли за воротами следующий участок. Погони в нём нет: медведь и лавина торопят, а он про
@@ -314,6 +321,7 @@ impl Quest {
         lights[..n].copy_from_slice(&level.data.lights[..n]);
         let mut out = Self {
             character: ride.hero,
+            today: ride.goal.filter(|_| rules.goals),
             rules,
             trip: ride.trip,
             onward: ride.onward().is_some(),
@@ -776,7 +784,7 @@ impl Quest {
     /// Цели уровня и сколько по ним набрано; пусто, если в этом режиме целей нет.
     pub fn aims(&self, level: &Level) -> List<Aim, MAX_GOALS> {
         let mut out = List::default();
-        for (i, g) in self.asked(level).iter().take(MAX_GOALS).enumerate() {
+        for (i, g) in self.asked(level).iter().take(MAX_GOALS - 1).enumerate() {
             out.push(self.aim(*g, self.done >> i & 1 == 1));
         }
         out
@@ -791,6 +799,7 @@ impl Quest {
             lights: self.tally.lights,
             lights_total: self.before.lights_total.saturating_add(self.lights_total),
             goals: self.aims(level),
+            today: self.today.map(|g| self.aim(g, self.done >> today(level) & 1 == 1)),
             falls: self.tally.falls,
             returns: self.tally.returns,
             air: self.tally.longest_air,
@@ -803,7 +812,13 @@ impl Quest {
     }
     /// Накопительные цели засчитываем сразу, остальные только на финише.
     fn goals(&mut self, level: &Level, end: bool) {
-        for (i, g) in self.asked(level).iter().take(MAX_GOALS).enumerate() {
+        if !self.rules.goals {
+            return;
+        }
+        let (own, today) = (today(level), self.today);
+        for (i, g) in self.asked(level).iter().take(own).enumerate().chain(today.iter().map(|g| (own, g))) {
+            // В спуск дня вслух идёт одна его цель, иначе одно и то же прозвучало бы дважды.
+            let aloud = today.is_none() || i == own;
             if self.done >> i & 1 == 1 {
                 continue;
             }
@@ -811,8 +826,10 @@ impl Quest {
             let reached = if matches!(g, Goal::Time(_)) { aim.have <= aim.of } else { aim.have >= aim.of };
             if reached && (end || aim.grows()) {
                 self.done |= 1 << i;
-                self.orders.push(Order::GoalDone(*g));
-            } else if aim.grows() && !end {
+                if aloud {
+                    self.orders.push(Order::GoalDone(*g));
+                }
+            } else if aloud && aim.grows() && !end {
                 let (half, last) = aim.marks();
                 let new = ((half as u16) << i | (last as u16) << (i + 8)) & !self.told;
                 self.told |= new;
