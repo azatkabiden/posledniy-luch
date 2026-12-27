@@ -1,11 +1,11 @@
-//! Снимки и замеры рендера без остальной игры.
+//! Render snapshots and measurements without the rest of the game.
 //!
-//! scene shot <вид|все> [w h]        снимок в shots/gfx/<вид>.png
-//! scene bench <вид> [кадров] [w h]  время GPU по проходам, камера едет вниз
-//! story=1..5 настоящий уровень истории, p=0.3 место на нём; level=1 предметы и события истории на стенде: bear=1 slide=12 (м до лавины) taken=маска огоньков
-//! scene tour                        смена всех уровней подряд: время и память
-//! near=SawmillHall встать у ближайшего к трассе такого предмета на ходу, ahead=-3 (м вдоль трассы от него)
-//! Общие ключи: tod=0.9 at=x,z yaw=0.3 eye=.. q=quiet|balanced|beautiful scale=0.6 fx=0 metalfx=1 run=14 name=..
+//! scene shot <view|all> [w h]         a snapshot in shots/gfx/<view>.png
+//! scene bench <view> [frames] [w h]   GPU time per pass, the camera travels downhill
+//! story=1..5 a real story level, p=0.3 the place on it; level=1 story props and events on a stand: bear=1 slide=12 (m to the avalanche) taken=light mask
+//! scene tour                          switch through all levels in a row: time and memory
+//! near=SawmillHall stop on the move at such a prop, the one closest to the course, ahead=-3 (m along the course from it)
+//! Common keys: tod=0.9 at=x,z yaw=0.3 eye=.. q=quiet|balanced|beautiful scale=0.6 fx=0 metalfx=1 run=14 name=..
 #[path = "scene/stand.rs"]
 mod stand;
 
@@ -21,11 +21,12 @@ use std::{collections::VecDeque, path::Path, time::Instant};
 
 struct View {
     name: &'static str,
-    /// Точка маршрута по z и сдвиг вбок.
+    /// Point on the route by z and the sideways offset.
     z: f32,
     side: f32,
     tod: f32,
-    /// Смещение глаза и цели относительно райдера: композиции референсов (ось X отражена).
+    /// Offset of the eye and the target relative to the rider: compositions of the references (X axis
+    /// mirrored).
     eye: Vec3,
     look: Vec3,
     f: f32,
@@ -56,11 +57,11 @@ fn main() {
     let core3d::level::Level { world, data: real } = world::load_level(Path::new("cache"), id);
     let place = key("p").and_then(|v| v.parse::<f32>().ok()).map(|p| world.route[((world.route.len() - 1) as f32 * p) as usize].z);
     let tod_at = |v: &View| num("tod", place.map_or(v.tod, |_| id.tod().0 + (id.tod().1 - id.tod().0) * num("p", 0.0)));
-    println!("мир {:.2} с: деревьев {}, предметов {}, ламп {}", t.elapsed().as_secs_f32(), world.trees.len(), world.props.len(), world.lamps.len());
+    println!("world {:.2} s: {} trees, {} props, {} lamps", t.elapsed().as_secs_f32(), world.trees.len(), world.props.len(), world.lamps.len());
     let gpu = Gpu::new();
     let t = Instant::now();
     let assets = stand::assets();
-    println!("модели {:.2} с", t.elapsed().as_secs_f32());
+    println!("models {:.2} s", t.elapsed().as_secs_f32());
     let mut cfg = RenderConfig::preset(match key("q").as_deref() {
         Some("quiet") => Quality::Quiet,
         Some("beautiful") => Quality::Beautiful,
@@ -73,7 +74,7 @@ fn main() {
     cfg.metalfx = key("metalfx").map_or(cfg.metalfx, |v| v == "1");
     let t = Instant::now();
     let mut r = Renderer::new(&gpu, &world, assets, cfg);
-    println!("рендер {:.2} с, MetalFX: {}", t.elapsed().as_secs_f32(), r.uses_metalfx());
+    println!("render {:.2} s, MetalFX: {}", t.elapsed().as_secs_f32(), r.uses_metalfx());
     let story = num("level", 0.0) > 0.0;
     let mut fx = fx::Fx::new(&gpu, &world);
     let use_fx = num("fx", 1.0) > 0.0;
@@ -86,7 +87,7 @@ fn main() {
         drop((world, real, fx));
         let out = gpu.texture(MTLPixelFormat::BGRA8Unorm, 3024, 1964, MTLTextureUsage::RenderTarget, MTLStorageMode::Private, false);
         for id in STORY.into_iter().chain([LevelId::Free]) {
-            // Как в игре: память старого уровня отпускается до загрузки нового.
+            // As in the game: the old level's memory is released before the new one loads.
             r.clear_level();
             let low = gpu.device.currentAllocatedSize() >> 20;
             let core3d::level::Level { world, data } = world::load_level(Path::new("cache"), id);
@@ -105,7 +106,7 @@ fn main() {
                 worst = worst.max(t.elapsed().as_secs_f32() * 1000.0);
                 cb.waitUntilCompleted();
             }
-            println!("{id:?}: смена {ms:.0} мс, худший кадр CPU {worst:.1} мс, видеопамять без уровня {low} МБ, с уровнем {} МБ", gpu.device.currentAllocatedSize() >> 20);
+            println!("{id:?}: switch {ms:.0} ms, worst CPU frame {worst:.1} ms, GPU memory without a level {low} MB, with it {} MB", gpu.device.currentAllocatedSize() >> 20);
         }
         std::thread::sleep(std::time::Duration::from_secs(num("hold", 0.0) as u64));
         return;
@@ -137,7 +138,7 @@ fn main() {
             let k = world.route.partition_point(|p| p.z < i.pos.z).min(world.route.len() - 1);
             spot = (i.pos.z + num("ahead", 0.0), i.pos.x - world.route[k].x);
             let part = (i.pos.z - world.route[0].z) / (world.route[world.route.len() - 1].z - world.route[0].z);
-            println!("{:?} в {:?}, доля пути {part:.2}, ближняя лампа (включение, м) {:?}", i.kind, i.pos, world.lamps.iter().min_by(|a, b| a.pos.distance(i.pos).total_cmp(&b.pos.distance(i.pos))).map(|l| (l.on_at, l.pos.distance(i.pos))));
+            println!("{:?} at {:?}, share of the way {part:.2}, nearest lamp (on at, m) {:?}", i.kind, i.pos, world.lamps.iter().min_by(|a, b| a.pos.distance(i.pos).total_cmp(&b.pos.distance(i.pos))).map(|l| (l.on_at, l.pos.distance(i.pos))));
         }
         let (z0, side) = spot;
         let mut s = state(&world, v, z0, side, tod, 0.0);
@@ -153,15 +154,16 @@ fn main() {
         if story || id != LevelId::Free {
             let t = Instant::now();
             r.set_level(&world, &data);
-            println!("смена уровня {:.0} мс", t.elapsed().as_secs_f32() * 1000.0);
+            println!("level switch {:.0} ms", t.elapsed().as_secs_f32() * 1000.0);
         }
         let out = gpu.texture(MTLPixelFormat::BGRA8Unorm, w, h, MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead, MTLStorageMode::Shared, false);
-        // Камера немного едет: так видно, что история и векторы движения согласованы.
+        // The camera moves slightly: this shows that the history and the motion vectors agree.
         let drift = num("drift", 0.0);
         let run = num("run", 13.0);
         let mut queue = VecDeque::new();
         for i in 0..warm {
-            // Кадры сняты на ходу, последний приходится на исходную точку: так виден и след, и работа сглаживания.
+            // The frames are taken on the move, and the last one lands on the starting point: this shows both
+            // the trail and the smoothing at work.
             let mut q = if run > 0.0 { state(&world, v, z0 - run * (warm - 1 - i) as f32 / 60.0, side, tod, 0.0) } else { s };
             q.time = i as f32 / 60.0;
             q.dt = 1.0 / 60.0;
@@ -185,7 +187,7 @@ fn main() {
         let name = key("name").unwrap_or(v.name.into());
         core3d::image::save_rgba8(format!("shots/gfx/{name}.png"), w as u32, h as u32, &gpu.read_rgba8(&out)).unwrap();
         let st = r.stats();
-        println!("{name}: gpu {:.2} мс, треугольников {}, вызовов {}, рендер {:?}, z={} y={:.1}", st.gpu_ms, st.triangles, st.draws, st.render_size, v.z, s.camera.eye.y);
+        println!("{name}: gpu {:.2} ms, triangles {}, draws {}, render {:?}, z={} y={:.1}", st.gpu_ms, st.triangles, st.draws, st.render_size, v.z, s.camera.eye.y);
     }
 }
 
@@ -195,13 +197,13 @@ fn state(world: &World, v: &View, z: f32, side: f32, tod: f32, time: f32) -> Fra
     let x = a.x + (b.x - a.x) * ((z - a.z) / (b.z - a.z).max(0.01)) + side;
     let p = vec3(x, world.height(x, z), z);
     let n = world.normal(x, z);
-    // Доска идёт под углом к склону и чуть закантована, как в референсе.
+    // The board runs at an angle to the slope and slightly on edge, as in the reference.
     let fwd = Quat::from_rotation_y(-0.56) * Vec3::Z;
     let right = n.cross(fwd).normalize();
     let fwd = right.cross(n).normalize();
     let root = Mat4::from_cols(right.extend(0.0), n.extend(0.0), fwd.extend(0.0), (p + n * 0.02).extend(1.0));
     let mut eye = p + v.eye;
-    // Склон мира местами круче, чем в референсе: камера не должна уходить под снег.
+    // The world's slope is steeper than the reference in places: the camera must not go under the snow.
     eye.y = eye.y.max(world.height(eye.x, eye.z) + 0.75);
     let look = p + v.look;
     FrameState {
@@ -218,7 +220,7 @@ fn state(world: &World, v: &View, z: f32, side: f32, tod: f32, time: f32) -> Fra
     }
 }
 
-/// Доска скребёт снег пяточным кантом, как в референсах.
+/// The board scrapes the snow with its heel edge, as in the references.
 fn contact(root: &Mat4) -> BoardContact {
     let at = |z: f32| root.transform_point3(vec3(0.10, 0.0, z));
     BoardContact { grounded: true, tail: at(-0.70), nose: at(0.70), edge: 0.45, skid: 5.0, speed: 14.0, depth: 0.10, load: 1.3, impact: 0.0, groomed: 0.0, powder: 0.7, crash: 0.0, ice: 0.0 }
@@ -259,17 +261,17 @@ fn bench(gpu: &Gpu, world: &World, r: &mut Renderer, fx: &mut fx::Fx, v: &View, 
     };
     let g = stat(&|s| s.gpu_ms);
     println!("== {}: {}x{} -> {}x{}", v.name, all[0].render_size.0, all[0].render_size.1, w, h);
-    println!("GPU мс: мин {:.2}  10% {:.2}  медиана {:.2}  95% {:.2}", g.0, g.1, g.2, g.3);
+    println!("GPU ms: min {:.2}  10% {:.2}  median {:.2}  95% {:.2}", g.0, g.1, g.2, g.3);
     for (i, n) in PASS_NAMES.iter().enumerate() {
         let on: Vec<f32> = all.iter().map(|s| s.passes[i]).filter(|v| *v > 0.0).collect();
         if !on.is_empty() {
             let q = stat(&|s| if s.passes[i] > 0.0 { s.passes[i] } else { f32::MAX });
-            println!("  {n:<16} мин {:.2}  медиана {:.2}  ({}% кадров)", q.0, on.iter().copied().sum::<f32>() / on.len() as f32, on.len() * 100 / all.len());
+            println!("  {n:<16} min {:.2}  median {:.2}  ({}% of frames)", q.0, on.iter().copied().sum::<f32>() / on.len() as f32, on.len() * 100 / all.len());
         }
     }
     let q = stat(&|s| s.main_vertex_ms);
-    println!("  вершины основного: мин {:.2} медиана {:.2}", q.0, q.2);
+    println!("  main pass vertices: min {:.2} median {:.2}", q.0, q.2);
     cpu.drain(..20);
     cpu.sort_unstable_by(f32::total_cmp);
-    println!("CPU мс: медиана {:.2}  95% {:.2}; треугольников {:.0}k, вызовов {}", cpu[cpu.len() / 2], cpu[cpu.len() * 95 / 100], stat(&|s| s.triangles as f32).2 / 1000.0, all[all.len() / 2].draws);
+    println!("CPU ms: median {:.2}  95% {:.2}; triangles {:.0}k, draws {}", cpu[cpu.len() / 2], cpu[cpu.len() * 95 / 100], stat(&|s| s.triangles as f32).2 / 1000.0, all[all.len() / 2].draws);
 }

@@ -1,9 +1,9 @@
-//! Данные рендера, общие для его шейдеров. Раскладка повторяет `struct Scene` в scene.metal.
+//! Render data shared by its shaders. The layout mirrors `struct Scene` in scene.metal.
 use bytemuck::{Pod, Zeroable};
 use core3d::atmosphere::Atmosphere;
 use glam::{Mat4, Vec2, Vec3, Vec4};
 
-/// Под сколькими ближайшими перилами темнеет снег.
+/// How many of the nearest rails darken the snow below them.
 pub const SHADED_RAILS: usize = 3;
 
 #[repr(C)]
@@ -35,13 +35,14 @@ pub struct Scene {
     pub near_half: Vec4,
     pub far_half: Vec4,
     pub far_range: Vec4,
-    /// Море облаков: высота верха, сила, размах волн, толщина края.
+    /// Sea of clouds: top height, strength, wave span, edge thickness.
     pub clouds: Vec4,
-    /// Медведь: место на снегу, w = есть ли он.
+    /// The bear: place on the snow, w = whether it is there.
     pub bear: Vec4,
-    /// Лавина: фронт и полуширина; направление и высота; сила.
+    /// Avalanche: front and half-width; direction and height; strength.
     pub slide: [Vec4; 3],
-    /// Ближайшие перила для затенения снега под ними: концы в плане; прогиб дуги вбок, полуширина, сила.
+    /// Nearest rails, to shade the snow below them: ends in plan; sideways bow of the arc, half-width,
+    /// strength.
     pub rails: [Vec4; 2 * SHADED_RAILS],
 }
 
@@ -54,11 +55,11 @@ pub struct PostU {
     pub grain: f32,
     pub size: Vec2,
     pub uv_scale: Vec2,
-    /// Цвет лучей сквозь деревья, уже с силой; w номер кадра.
+    /// Colour of the rays through the trees, strength included; w is the frame number.
     pub rays: Vec4,
-    /// Размытие скорости: xy точка схода, z сила, w отношение сторон.
+    /// Motion blur: xy vanishing point, z strength, w aspect ratio.
     pub blur: Vec4,
-    /// Райдер на экране: xy середина, zw обратные полуоси. Он всегда резкий.
+    /// The rider on screen: xy centre, zw inverse half-axes. Always sharp.
     pub hero: Vec4,
 }
 
@@ -80,7 +81,7 @@ fn sstep(a: f32, b: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// `sky_base` из common.metal вместе со средним вкладом облаков.
+/// `sky_base` from common.metal together with the average contribution of the clouds.
 fn sky(a: &Atmosphere, tod: f32, rd: Vec3) -> Vec3 {
     let e = rd.y.max(0.0);
     let sun = a.sun_dir();
@@ -96,8 +97,9 @@ fn sky(a: &Atmosphere, tod: f32, rd: Vec3) -> Vec3 {
     c.lerp(a.cloud_dark.lerp(a.cloud_lit, s * s * s), 0.22 * sstep(0.015, 0.12, e))
 }
 
-/// Свет неба и снега снизу в сферических гармониках (полосы 0..2), уже свёрнутый с косинусом и делённый на пи.
-/// Умножать прямо на альбедо. Нижняя полусфера это снег, освещённый солнцем и небом.
+/// Light from the sky, and from the snow below, in spherical harmonics (bands 0..2), already convolved with
+/// the cosine and divided by pi. Multiply straight by the albedo. The lower hemisphere is snow lit by the sun
+/// and the sky.
 pub fn sky_sh(a: &Atmosphere, tod: f32) -> [Vec4; 9] {
     const N: usize = 96;
     let sun = a.sun_dir();
@@ -115,7 +117,7 @@ pub fn sky_sh(a: &Atmosphere, tod: f32) -> [Vec4; 9] {
             r[k] += c * b;
         }
     }
-    // Нормировка базиса, 4*pi/N и косинусная свёртка / pi: 1, 2/3, 1/4.
+    // Basis normalisation, 4*pi/N and cosine convolution / pi: 1, 2/3, 1/4.
     let w = 4.0 * std::f32::consts::PI / N as f32;
     const K: [f32; 9] = [0.079_577_5, 0.238_732_4, 0.238_732_4, 0.238_732_4, 1.193_662, 1.193_662, 0.099_471_8, 1.193_662, 0.298_415_5];
     std::array::from_fn(|k| {
@@ -127,8 +129,8 @@ fn basis(n: Vec3) -> [f32; 9] {
     [1.0, n.y, n.z, n.x, n.x * n.y, n.y * n.z, 3.0 * n.z * n.z - 1.0, n.x * n.z, n.x * n.x - n.y * n.y]
 }
 
-/// Дальний свет с одной стороны (луна, сияние) в тех же гармониках: теней нет, зато и видеокарте он ничего не стоит.
-/// `c`: сколько света отдаёт белая поверхность, повёрнутая прямо к нему.
+/// Distant light from one side (moon, aurora) in the same harmonics: no shadows, but it costs the GPU
+/// nothing. `c`: how much light a white surface facing it reflects.
 pub fn add_light(sh: &mut [Vec4; 9], d: Vec3, c: Vec3) {
     const K: [f32; 9] = [0.25, 0.5, 0.5, 0.5, 0.9375, 0.9375, 0.078_125, 0.9375, 0.234_375];
     for ((s, b), k) in sh.iter_mut().zip(basis(d)).zip(K) {
@@ -136,7 +138,7 @@ pub fn add_light(sh: &mut [Vec4; 9], d: Vec3, c: Vec3) {
     }
 }
 
-/// Послесвечение на вершинах: тёплый свет, который гаснет заметно позже, чем в долине.
+/// Afterglow on the peaks: warm light that fades noticeably later than in the valley.
 pub fn alpenglow(tod: f32) -> Vec3 {
     let k = sstep(0.42, 0.60, tod) * (1.0 - sstep(0.70, 0.90, tod));
     Vec3::new(1.35, 0.46, 0.30) * k * 0.55
@@ -147,12 +149,12 @@ mod tests {
     use super::*;
     #[test]
     fn sh_of_constant_sky_is_constant() {
-        // Для постоянного окружения облучённость/pi равна самому окружению.
+        // For a constant environment, irradiance/pi equals the environment itself.
         let w = 4.0 * std::f32::consts::PI * 0.079_577_5;
         assert!((w - 1.0).abs() < 1e-3);
         let sh = sky_sh(&Atmosphere::at(0.0), 0.0);
         let up: f32 = basis(Vec3::Y).iter().zip(&sh).map(|(b, c)| b * c.z).sum();
-        assert!(up > 0.2 && up < 1.2, "синий свет сверху {up}");
+        assert!(up > 0.2 && up < 1.2, "blue light from above {up}");
     }
     #[test]
     fn far_light_is_a_cosine() {
@@ -164,22 +166,23 @@ mod tests {
     }
 }
 
-/// Поток воздуха вокруг райдера для трепета одежды (Cloth в mesh.metal).
+/// Air flow around the rider for cloth flutter (Cloth in mesh.metal).
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct ClothU {
-    /// Куда дует относительно райдера, w сила 0..1.
+    /// Where it blows relative to the rider, w is strength 0..1.
     pub flow: Vec4,
-    /// Таз, w фаза волны в периодах основной частоты.
+    /// Pelvis, w is the wave phase in periods of the base frequency.
     pub root: Vec4,
 }
 impl ClothU {
-    /// Фаза копится по кадрам: частота зависит от скорости, и умножение на время давало бы скачки при каждом её изменении.
+    /// The phase accumulates over frames: the frequency depends on speed, and multiplying by time would jump
+    /// whenever it changed.
     pub fn next(prev: Option<&Self>, air: Vec3, pelvis: Vec3, dt: f32) -> Self {
         let v = air.length();
         let force = ((v - 0.8) / 14.2).clamp(0.0, 1.0).powf(1.3);
         let phase = prev.map_or(0.0, |p| p.root.w) + dt.clamp(0.0, 0.1) * (1.6 + 2.6 * (v / 15.0).min(1.2));
-        // На месте направление ветра ничего не значит, а делить на ноль нельзя.
+        // At a standstill the wind direction means nothing, and dividing by zero is not allowed.
         let dir = if v > 0.05 { air / v } else { Vec3::Z };
         Self { flow: dir.extend(force), root: pelvis.extend(phase % 8.0) }
     }

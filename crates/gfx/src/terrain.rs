@@ -1,13 +1,13 @@
-//! Рельеф: текстуры из `World` и выбор узлов квадродерева (CDLOD).
+//! Terrain: textures from `World` and quadtree node selection (CDLOD).
 use crate::cull::Frustum;
 use core3d::{grid::Grid, noise, scene::*};
 use glam::{Vec2, Vec3, Vec4, vec2, vec3};
 use gpu::{mtl::*, *};
 use rayon::prelude::*;
 
-/// Клеток в стороне одного куска сетки.
+/// Cells along the side of one mesh patch.
 pub const PATCH: usize = 32;
-/// Клетка самого подробного уровня рядом с райдером, м.
+/// Cell of the finest level next to the rider, m.
 pub const NEAR_CELL: f32 = 0.0625;
 pub const FAR_CELL: f32 = 8.0;
 
@@ -20,14 +20,15 @@ fn half(v: f32) -> u16 {
 fn r32(gpu: &Gpu, g: &Grid<f32>) -> Texture {
     gpu.texture_from(MTLPixelFormat::R32Float, g.w, g.h, 4, bytemuck::cast_slice(&g.data), false)
 }
-/// Высота дальних гор: 16 бит на всю их высоту дают шаг в пару сантиметров при ячейке в 16 метров. Возвращает низ и размах.
+/// Height of the far mountains: 16 bits over their full range give a step of a couple of centimetres with a
+/// 16 metre cell. Returns the bottom and the span.
 fn r16_height(gpu: &Gpu, g: &Grid<f32>) -> (Texture, Vec2) {
     let (lo, hi) = g.data.iter().fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
     let k = 65535.0 / (hi - lo).max(1.0);
     let d: Vec<u16> = g.data.par_iter().map(|v| ((v - lo) * k + 0.5) as u16).collect();
     (gpu.texture_from(MTLPixelFormat::R16Unorm, g.w, g.h, 2, bytemuck::cast_slice(&d), false), vec2(lo, (hi - lo).max(1.0)))
 }
-/// Каждый `k`-й узел сетки. Узлы остаются на своих местах, меняется только шаг.
+/// Every `k`-th grid node. The nodes stay where they are, only the step changes.
 pub fn thin<T: Copy + Send + Sync>(g: &Grid<T>, k: usize) -> Grid<T> {
     let (w, h) = (g.w.div_ceil(k), g.h.div_ceil(k));
     Grid { origin: g.origin, cell: g.cell * k as f32, w, h, data: (0..w * h).into_par_iter().map(|i| g.data[i / w * k * g.w + i % w * k]).collect() }
@@ -36,8 +37,9 @@ fn r16(gpu: &Gpu, g: &Grid<f32>) -> Texture {
     let d: Vec<u16> = g.data.par_iter().map(|v| half(*v)).collect();
     gpu.texture_from(MTLPixelFormat::R16Float, g.w, g.h, 2, bytemuck::cast_slice(&d), false)
 }
-/// Копия в памяти видеокарты с аппаратным сжатием вдвое. На M1 его нет, там остаётся исходная текстура.
-/// Исходная отпускается сразу: у долгого спуска новый участок собирается, пока старый ещё в памяти.
+/// A copy in GPU memory with lossless hardware compression, about half the size. The M1 lacks it and keeps
+/// the source texture. The source is released at once: on the long way down a new section is built while the
+/// old one is still in memory.
 fn compact(gpu: &Gpu, t: Texture) -> Texture {
     if !gpu.device.supportsFamily(MTLGPUFamily::Apple8) {
         return t;
@@ -47,7 +49,7 @@ fn compact(gpu: &Gpu, t: Texture) -> Texture {
     d.setStorageMode(MTLStorageMode::Private);
     d.setCompressionType(MTLTextureCompressionType::Lossy);
     let Some(out) = gpu.device.newTextureWithDescriptor(&d) else { return t };
-    // Полосами: вся сразу слишком велика, чтобы дописать её к кадру.
+    // In strips: the whole thing is too large to finish uploading within a frame.
     const ROWS: usize = 256;
     for level in 0..t.mipmapLevelCount() {
         let h = (t.height() >> level).max(1);
@@ -62,18 +64,18 @@ fn compact(gpu: &Gpu, t: Texture) -> Texture {
     }
     out
 }
-/// Градиент поверхности B-сплайна в каждом `s`-м узле, с мипами.
+/// Gradient of the B-spline surface at every `s`-th node, with mips.
 fn gradient(gpu: &Gpu, g: &Grid<f32>, s: usize) -> Texture {
     let (w, h) = (g.w.div_ceil(s), g.h.div_ceil(s));
     let t = gpu.texture(MTLPixelFormat::RG16Float, w, h, MTLTextureUsage::ShaderRead, MTLStorageMode::Shared, true);
-    // Полосами: целиком у дальних гор это ещё пятнадцать мегабайт на пике.
+    // In strips: for the far mountains the whole grid would add another fifteen megabytes at the peak.
     for y in (0..h).step_by(256) {
         let rows = (h - y).min(256);
         let d: Vec<[u16; 2]> = (y * w..(y + rows) * w)
             .into_par_iter()
             .map(|k| {
                 let (i, j) = ((k % w * s) as i32, (k / w * s) as i32);
-                // Производная кубического B-сплайна ровно в узле.
+                // Derivative of a cubic B-spline exactly at a node.
                 let row = |b: i32| (g.at(i + 1, j + b) - g.at(i - 1, j + b)) * 0.5;
                 let col = |a: i32| (g.at(i + a, j + 1) - g.at(i + a, j - 1)) * 0.5;
                 let f = |x: &dyn Fn(i32) -> f32| (x(-1) + 4.0 * x(0) + x(1)) / (6.0 * g.cell);
@@ -87,7 +89,7 @@ fn gradient(gpu: &Gpu, g: &Grid<f32>, s: usize) -> Texture {
     t
 }
 
-/// Наименьшие и наибольшие высоты блоками, пирамидой: рамки узлов без обхода сетки в кадре.
+/// Minimum and maximum heights in blocks, as a pyramid: node bounds without walking the grid during a frame.
 struct Bounds {
     origin: Vec2,
     block: f32,
@@ -130,7 +132,7 @@ impl Bounds {
         let g = &self.levels[l];
         let c = ((p + 0.01 - self.origin) / (self.block * (1u32 << l) as f32)).floor();
         let (i, j) = (c.x as i32, c.y as i32);
-        // Узел может лежать на границе блоков.
+        // A node may lie on a block boundary.
         [(0, 0), (1, 0), (0, 1), (1, 1)].iter().fold(vec2(f32::MAX, f32::MIN), |m, (a, b)| {
             let v = g.at(i + a, j + b);
             vec2(m.x.min(v.x), m.y.max(v.y))
@@ -142,7 +144,7 @@ struct Tree {
     origin: Vec2,
     lo: Vec2,
     hi: Vec2,
-    /// Дырка: здесь рисует ближняя сетка.
+    /// A hole: the near mesh draws here.
     skip: Option<(Vec2, Vec2)>,
     cell: f32,
     levels: u32,
@@ -175,9 +177,9 @@ impl Tree {
         if !fr.aabb(vec3(a.x, y.x - self.pad, a.y), vec3(b.x, y.y + self.pad, b.y)) {
             return;
         }
-        // Та же мера расстояния, что в terrain_vs.
+        // The same distance measure as in terrain_vs.
         let near = |c: Vec2| (c - c.clamp(p, p + size)).length();
-        // За пределом видимости тумана рисовать нечего.
+        // Nothing to draw beyond the visibility range of the fog.
         if near(eye) > reach {
             return;
         }
@@ -194,7 +196,7 @@ impl Tree {
 
 pub struct FarTrees {
     pub buffer: Buffer,
-    /// Ячейки: рамка, первый экземпляр, число.
+    /// Cells: bounds, first instance, count.
     cells: Vec<(Vec3, Vec3, u32, u32)>,
 }
 
@@ -215,14 +217,14 @@ pub struct Terrain {
     pub indices: Buffer,
     pub index_count: usize,
     pub forest: FarTrees,
-    /// Огоньки в долине.
+    /// Small lights in the valley.
     pub sparks: Buffer,
     pub spark_count: usize,
     pub valley_y: f32,
-    /// Низ и размах высот в `far_h`.
+    /// Bottom and span of the heights in `far_h`.
     pub far_range: Vec2,
     pub lamp_color: Vec4,
-    /// В мире есть лёд: ближний рельеф рисуется вариантом, который умеет его показывать.
+    /// The world has ice: the near terrain is drawn with the variant that can show it.
     pub ice: bool,
     near: Tree,
     far: Tree,
@@ -230,11 +232,12 @@ pub struct Terrain {
     pub near_count: usize,
 }
 
-/// Граница леса на дальних горах: дальше карточек нет, только узор на склоне.
+/// Forest limit on the far mountains: no cards beyond it, only a pattern on the slope.
 pub const FOREST_RANGE: f32 = 2200.0;
 
-/// Всё, что берётся из дальних гор. Отдельно от остального рельефа, чтобы сетку гор можно было отпустить раньше, чем
-/// займут память ближние текстуры: у долгого спуска в это время жив и прошлый участок.
+/// Everything derived from the far mountains. Kept apart from the rest of the terrain so that the mountain
+/// grid can be released before the near textures take their memory: on the long way down the previous section
+/// is still alive at that point.
 pub struct Far {
     height: Texture,
     range: Vec2,
@@ -247,7 +250,7 @@ pub struct Far {
     bounds: Bounds,
     pub(crate) clouds: Vec4,
 }
-// Объекты Metal можно передавать между потоками; objc2 просто не объявляет этого для ресурсов.
+// Metal objects may be moved between threads; objc2 just does not declare it for resources.
 unsafe impl Send for Far {}
 unsafe impl Sync for Far {}
 impl Far {
@@ -271,7 +274,8 @@ impl Far {
         let grad = compact(gpu, gradient(gpu, &w.far, 1));
         let (height, range) = r16_height(gpu, &w.far);
 
-        // Плотность леса дальних склонов: та же формула, что farTrees() референса, привязанная к дну этой долины.
+        // Forest density of the far slopes: the reference's farTrees() formula, tied to the floor of this
+        // valley.
         let (lo, hi) = (w.near.origin, w.near.origin + w.near.size());
         let cover: Vec<u8> = (0..w.far.data.len())
             .into_par_iter()
@@ -292,7 +296,8 @@ impl Far {
         let sparks = if homes.is_empty() {
             sparks(w, vec2(w.finish.x, w.finish.z), valley_y, lo, hi)
         } else {
-            // Склон, по которому поедут потом, уже свободен от огней: иначе они гасли бы, когда до него доедут.
+            // The slope that will be ridden later is already clear of lights: otherwise they would go out on
+            // arrival.
             let (lo, hi) = homes.iter().fold((lo, hi), |(a, b), h| (a.min(vec2(lo.x, h.y - 2160.0)), b.max(vec2(hi.x, h.y + 384.0))));
             homes[homes.len() - 2..].iter().flat_map(|h| sparks(w, *h, valley(h.y - 1000.0), lo, hi)).collect()
         };
@@ -304,11 +309,12 @@ impl Terrain {
     pub fn new(gpu: &Gpu, w: &World, far: Far) -> Self {
         let Far { height: far_h, range: far_range, grad: far_grad, cover, sun: far_sun, forest, sparks, valley_y, bounds: far_bounds, .. } = far;
         let (lo, hi) = (w.near.origin, w.near.origin + w.near.size());
-        // Уклон и поверхность берутся через узел: вблизи нормаль даёт сама сетка рельефа, а память нужна вчетверо меньшая.
+        // Slope and surface take every other node: up close the terrain mesh itself gives the normal, and
+        // this needs a quarter of the memory.
         let sf = thin(&w.surface, 2);
         let (near_h, near_grad, surface) = (r32(gpu, &w.near), gradient(gpu, &w.near, 2), gpu.texture_from(MTLPixelFormat::RGBA8Unorm, sf.w, sf.h, 4, &surface_bytes(&sf), true));
 
-        // Направление вельвета: сглаженная осевая трассы x(z) и её наклон.
+        // Corduroy direction: the smoothed course centre line x(z) and its slope.
         let gz0 = w.near.origin.y;
         let n = (w.near.size().y / 4.0) as usize + 2;
         let xs: Vec<f32> = (0..n)
@@ -392,8 +398,7 @@ impl Terrain {
         }
     }
 
-    /// Собрать видимые узлы: сначала near, потом far.
-    /// Дальше `reach` метров ничего не видно.
+    /// Collect the visible nodes: near first, then far. Nothing is visible beyond `reach` metres.
     #[allow(clippy::too_many_arguments)]
     pub fn select(&mut self, fr: &Frustum, eye: Vec3, focus: Vec3, eye_h: f32, near_range: f32, far_range: f32, reach: f32) {
         let (e, f) = (vec2(eye.x, eye.z), vec2(focus.x, focus.z));
@@ -405,7 +410,7 @@ impl Terrain {
 }
 
 impl FarTrees {
-    /// Видимые промежутки экземпляров; соседние ячейки сливаются в один вызов.
+    /// Visible instance ranges; adjacent cells merge into one call.
     pub fn visible(&self, out: &mut Vec<(u32, u32)>, fr: &Frustum, eye: Vec3, range: f32) {
         out.clear();
         for (a, b, first, n) in &self.cells {
@@ -413,7 +418,7 @@ impl FarTrees {
             if d > range || !fr.aabb(*a, *b) {
                 continue;
             }
-            // Вдали рисуется только часть деревьев: пороги отсортированы внутри ячейки.
+            // Only some of the trees are drawn far away: thresholds are sorted within a cell.
             match out.last_mut() {
                 Some((f, c)) if *f + *c == *first => *c += n,
                 _ => out.push((*first, *n)),
@@ -427,7 +432,7 @@ fn step(a: f32, b: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 fn surface_bytes(g: &Grid<Surface>) -> Vec<u8> {
-    // Рыхлость снега шейдеру не нужна, на её месте едет лёд.
+    // The shader does not need snow softness, so ice travels in its place.
     g.data.iter().map(|s| s.split()).flat_map(|(s, ice)| [s.groomed, ice, s.rock, s.sky]).collect()
 }
 
@@ -480,7 +485,7 @@ fn forest(gpu: &Gpu, w: &World, cover: &[u8], lo: Vec2, hi: Vec2) -> FarTrees {
     FarTrees { buffer: gpu.buffer(&all), cells: out }
 }
 
-/// Среднее направление на лампы и момент, когда они загораются: карта освещённости мира хранит только сумму.
+/// Average direction to the lamps and the moment they come on: the world's light map stores only the sum.
 fn lamp_dir(gpu: &Gpu, w: &World) -> Texture {
     if w.lamps.is_empty() || w.lamp_map.data.is_empty() {
         return gpu.texture_from(MTLPixelFormat::RGBA16Float, 1, 1, 8, &[0; 8], false);
@@ -500,7 +505,7 @@ fn lamp_dir(gpu: &Gpu, w: &World) -> Texture {
                 for l in &hot {
                     let v = l.pos - p;
                     let r2 = v.length_squared().max(0.05);
-                    // Квадрат веса: момент включения определяет самая заметная лампа.
+                    // Weight squared: the most noticeable lamp decides when the light comes on.
                     let e = l.intensity / r2;
                     d += v / r2.sqrt() * e;
                     on += l.on_at * e * e;
@@ -515,13 +520,13 @@ fn lamp_dir(gpu: &Gpu, w: &World) -> Texture {
     gpu.texture_from(MTLPixelFormat::RGBA16Float, nx, ny, 8, bytemuck::cast_slice(&data), false)
 }
 
-/// r высота снега, g «низина» леса: там копится туман.
+/// r is snow height, g is the forest "hollow" where fog gathers.
 fn hollow(gpu: &Gpu, w: &World) -> Texture {
     let k = 4usize;
     let (nx, ny) = (w.near.w.div_ceil(k), w.near.h.div_ceil(k));
     let h: Vec<f32> = (0..nx * ny).into_par_iter().map(|i| w.near.at((i % nx * k) as i32, (i / nx * k) as i32)).collect();
     let g = Grid { origin: Vec2::ZERO, cell: 1.0, w: nx, h: ny, data: h };
-    // Среднее по поперечной полосе: склон вдоль Z падает, поэтому сравнивать надо поперёк.
+    // Average over a strip across the slope: it falls along Z, so heights must be compared crosswise.
     let mut wood = Grid::filled(Vec2::ZERO, 1.0, nx, ny, 0.0f32);
     for t in &w.trees {
         let c = (vec2(t.pos.x, t.pos.z) - w.near.origin) / (w.near.cell * k as f32);
@@ -543,7 +548,7 @@ fn hollow(gpu: &Gpu, w: &World) -> Texture {
     gpu.texture_from(MTLPixelFormat::RG16Float, nx, ny, 4, bytemuck::cast_slice(&data), false)
 }
 
-/// Огоньки деревень на дне долины: кучки по шуму, как в референсе.
+/// Village lights on the valley floor: clusters from noise, as in the reference.
 fn sparks(w: &World, home: Vec2, valley: f32, lo: Vec2, hi: Vec2) -> Vec<f32> {
     let mut v = vec![];
     for j in -160..260 {

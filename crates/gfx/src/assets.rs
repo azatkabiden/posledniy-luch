@@ -1,4 +1,4 @@
-//! Меши, которые рендеру дают снаружи, и их общий буфер на видеокарте.
+//! Meshes given to the renderer from outside, and their shared buffer on the GPU.
 use core3d::{
     level::{Rail, StageProp},
     mesh::{FLAG_ALPHA_TEST, FLAG_GLASS, MeshData, SkinnedMesh, Vertex},
@@ -7,14 +7,14 @@ use core3d::{
 use gpu::{Buffer, Gpu, Texture, mtl::*, region};
 use std::{ffi::c_void, ptr::NonNull};
 
-/// Картинка RGBA8 (атлас хвои: rgb множитель цвета вершины, a покрытие с порогом 0.5).
+/// An RGBA8 image (needle atlas: rgb multiplies the vertex colour, a is coverage with a threshold of 0.5).
 #[derive(Clone, Default)]
 pub struct Image {
     pub w: usize,
     pub h: usize,
-    /// Число уровней в `rgba`; 1 = мипы построит видеокарта.
+    /// Number of levels in `rgba`; 1 = the GPU builds the mips.
     pub mips: usize,
-    /// Все уровни подряд, начиная с полного.
+    /// All levels in a row, starting with the full one.
     pub rgba: Vec<u8>,
 }
 impl Image {
@@ -30,7 +30,7 @@ impl Image {
         unsafe { d.setMipmapLevelCount(self.mips) };
         d.setUsage(MTLTextureUsage::ShaderRead);
         d.setStorageMode(MTLStorageMode::Shared);
-        let t = gpu.device.newTextureWithDescriptor(&d).expect("атлас");
+        let t = gpu.device.newTextureWithDescriptor(&d).expect("atlas");
         let mut at = 0;
         for l in 0..self.mips {
             let (w, h) = ((self.w >> l).max(1), (self.h >> l).max(1));
@@ -42,45 +42,47 @@ impl Image {
     }
 }
 
-/// Всё, что рендер рисует, но не умеет создавать сам. Провода гирлянд и кабели строятся в шейдере из `World`.
+/// Everything the renderer draws but cannot create itself. Fairy light wires and cables are built in a shader
+/// from `World`.
 #[derive(Default)]
 pub struct RendererAssets {
     pub rider: SkinnedMesh,
-    /// Упрощённый райдер для карты теней.
+    /// A simplified rider for the shadow map.
     pub rider_shadow: SkinnedMesh,
-    /// [вариант][уровень], высота модели 1 м.
+    /// [variant][level], model height 1 m.
     pub trees: Vec<Vec<MeshData>>,
     pub needles: Image,
-    /// [вид][уровень]
+    /// [kind][level]
     pub props: Vec<(PropKind, Vec<MeshData>)>,
-    /// Лампочка гирлянды, начало координат в центре стекла.
+    /// A fairy light bulb, origin at the centre of the glass.
     pub bulb: MeshData,
 }
 
 impl RendererAssets {
-    /// Добавить модели истории: `RendererAssets { .. }.with(StoryAssets { .. })`.
+    /// Add the story models: `RendererAssets { .. }.with(StoryAssets { .. })`.
     pub fn with(self, story: StoryAssets) -> Assets {
         Assets { base: self, story }
     }
 }
 
-/// Модели уровней истории. Чего нет, то просто не рисуется.
+/// Models of the story levels. Whatever is missing is simply not drawn.
 #[derive(Default)]
 pub struct StoryAssets {
     pub skier: SkinnedMesh,
     pub skier_shadow: SkinnedMesh,
-    /// Скелет `BEAR_BIND`; карточки ворсинок с `FLAG_ALPHA_TEST` берут форму из атласа хвои.
+    /// `BEAR_BIND` skeleton; fur cards with `FLAG_ALPHA_TEST` take their shape from the needle atlas.
     pub bear: SkinnedMesh,
     pub bear_shadow: SkinnedMesh,
-    /// [вид][уровень], начало координат на снегу.
+    /// [kind][level], origin on the snow.
     pub stage: Vec<(StageProp, Vec<MeshData>)>,
-    /// Огонёк для сбора, начало координат в центре. Ореол рисует сам рендер.
+    /// A light to collect, origin at the centre. The renderer draws the halo itself.
     pub light_orb: MeshData,
-    /// Меш перил в мировых координатах: рендер вызывает это сам при загрузке уровня. `RailKind::Edge` должен вернуть пустой.
+    /// Rail mesh in world coordinates: the renderer calls this itself when loading a level. `RailKind::Edge`
+    /// must return an empty one.
     pub rail: Option<fn(&Rail) -> MeshData>,
 }
 
-/// Полный набор. Свободному спуску хватает `RendererAssets`.
+/// The full set. `RendererAssets` is enough for Free Ride.
 #[derive(Default)]
 pub struct Assets {
     pub base: RendererAssets,
@@ -92,7 +94,7 @@ impl From<RendererAssets> for Assets {
     }
 }
 
-/// Меш со скелетом на видеокарте.
+/// A skinned mesh on the GPU.
 pub struct Skinned {
     pub vertices: Buffer,
     pub skin: Buffer,
@@ -117,15 +119,15 @@ pub struct Span {
     pub count: usize,
 }
 
-/// Одна модель в общем буфере: непрозрачные треугольники, карточки с альфа-тестом и стекло отдельно.
+/// One model in the shared buffer: opaque triangles, alpha-tested cards and glass, separately.
 #[derive(Clone, Copy, Default, Debug)]
 pub struct MeshRef {
     pub solid: Span,
     pub alpha: Span,
-    /// Прозрачное стекло: рисуется последним, в тени и импостеры не попадает.
+    /// Transparent glass: drawn last, left out of shadows and impostors.
     pub glass: Span,
     pub radius: f32,
-    /// Центр по высоте.
+    /// Centre by height.
     pub mid: f32,
 }
 impl MeshRef {
