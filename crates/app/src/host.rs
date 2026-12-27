@@ -460,7 +460,6 @@ impl Host {
             unsafe { drawable.addPresentedHandler(RcBlock::as_ptr(b).cast()) };
         }
         cb.presentDrawable(ProtocolObject::from_ref(&*drawable));
-        gpu::begun();
         unsafe { cb.addCompletedHandler(RcBlock::as_ptr(&self.on_done).cast()) };
         if let Some(p) = self.session.shutter.take() {
             crate::photo::save_when_ready(&self.gpu, &cb, p);
@@ -756,7 +755,6 @@ pub fn run(gpu: Gpu, session: Session, args: &Args) {
     let c = clock.clone();
     let on_done = RcBlock::new(move |cb: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
         let cb = unsafe { cb.as_ref() };
-        gpu::ended();
         c.finished(((cb.GPUEndTime() - cb.GPUStartTime()) * 1e3) as f32);
     });
     let shown = Arc::new(Mutex::new(Vec::with_capacity(100_000)));

@@ -47,14 +47,19 @@ fn compact(gpu: &Gpu, t: Texture) -> Texture {
     d.setStorageMode(MTLStorageMode::Private);
     d.setCompressionType(MTLTextureCompressionType::Lossy);
     let Some(out) = gpu.device.newTextureWithDescriptor(&d) else { return t };
-    gpu::pool(|| {
-        let cb = gpu.queue.commandBuffer().unwrap();
-        let e = cb.blitCommandEncoder().unwrap();
-        unsafe { e.copyFromTexture_toTexture(&t, &out) };
-        e.endEncoding();
-        gpu::send(&cb);
-        cb.waitUntilCompleted();
-    });
+    // Полосами: вся сразу слишком велика, чтобы дописать её к кадру.
+    const ROWS: usize = 256;
+    for level in 0..t.mipmapLevelCount() {
+        let h = (t.height() >> level).max(1);
+        for y in (0..h).step_by(ROWS) {
+            let (t, out) = (t.clone(), out.clone());
+            gpu.run(move |cb| {
+                let e = cb.blitCommandEncoder().unwrap();
+                gpu::copy_rows(&e, &t, &out, level, y, (h - y).min(ROWS));
+                e.endEncoding();
+            });
+        }
+    }
     out
 }
 /// Градиент поверхности B-сплайна в каждом `s`-м узле, с мипами.
@@ -78,11 +83,7 @@ fn gradient(gpu: &Gpu, g: &Grid<f32>, s: usize) -> Texture {
         let part = MTLRegion { origin: MTLOrigin { x: 0, y, z: 0 }, size: MTLSize { width: w, height: rows, depth: 1 } };
         unsafe { t.replaceRegion_mipmapLevel_withBytes_bytesPerRow(part, 0, std::ptr::NonNull::new(d.as_ptr() as *mut _).unwrap(), w * 4) };
     }
-    let cb = gpu.queue.commandBuffer().unwrap();
-    let e = cb.blitCommandEncoder().unwrap();
-    e.generateMipmapsForTexture(&t);
-    e.endEncoding();
-    gpu::send(&cb);
+    gpu.mips(&t);
     t
 }
 

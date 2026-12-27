@@ -116,7 +116,7 @@ impl LevelBuilder {
         let clouds = far.clouds;
         let terrain = Terrain::new(gpu, world, far);
         lap("рельеф");
-        let (tree_h, tg, ts) = bake::tree_horizon(gpu, &self.horizon, world, &terrain.near_h);
+        let (tree_h, tg, ts) = bake::tree_horizon(gpu, &self.horizon, &world.near, &world.trees, &terrain.near_h);
         let mut raw: Vec<(u16, GpuInst)> = vec![];
         let mut fallers = vec![];
         if kit.trees > 0 {

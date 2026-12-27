@@ -4,9 +4,10 @@ use crate::{
     pipelines::{self, BAKE, Libraries, Pass},
     terrain::grid_u,
 };
-use core3d::scene::World;
-use glam::{Vec4, vec4};
+use core3d::{grid::Grid, scene::TreeInstance};
+use glam::{Vec4, vec2, vec4};
 use gpu::{mtl::*, *};
+use rayon::prelude::*;
 
 const RW: MTLTextureUsage = MTLTextureUsage(MTLTextureUsage::ShaderRead.0 | MTLTextureUsage::ShaderWrite.0);
 
@@ -213,41 +214,114 @@ pub fn horizon_pso(gpu: &Gpu, libs: &Libraries) -> RenderPso {
 }
 /// Карта теней деревьев для снега за каскадами: tan угла места крон в сторону солнца.
 /// Азимут солнца в игре постоянен, поэтому карта верна для всего заката сразу.
-pub fn tree_horizon(gpu: &Gpu, pso: &RenderPso, w: &World, near_h: &Texture) -> (Texture, Vec4, Vec4) {
-    let g = &w.near;
+pub fn tree_horizon(gpu: &Gpu, pso: &RenderPso, g: &Grid<f32>, trees: &[TreeInstance], near_h: &Texture) -> (Texture, Vec4, Vec4) {
+    if gpu::is_aside() {
+        let map: Vec<u16> = tree_shadows(g, trees).into_par_iter().map(core3d::mesh::f16).collect();
+        let (gu, su) = grid_u(g);
+        return (gpu.texture_from(MTLPixelFormat::R16Float, g.w, g.h, 2, bytemuck::cast_slice(&map), false), gu, su);
+    }
     let (tw, th) = (g.w, g.h);
     let t = gpu.texture(MTLPixelFormat::R16Float, tw, th, MTLTextureUsage::ShaderRead | MTLTextureUsage::RenderTarget, MTLStorageMode::Private, false);
-    let trees: Vec<Vec4> = w.trees.iter().map(|t| t.pos.extend(t.height)).collect();
+    let trees: Vec<Vec4> = trees.iter().map(|t| t.pos.extend(t.height)).collect();
     let (gu, su) = grid_u(g);
     let az = core3d::atmosphere::sun_azimuth();
     let u = [vec4(gu.x, gu.y, gu.z, su.z), vec4(az.x, az.z, tw as f32 / th as f32, 0.0)];
-    // По частям: весь лес одним проходом заставляет драйвер держать под длинные тени десятки мегабайт ещё несколько
-    // секунд. Берётся наибольшее, поэтому от разбиения картинка не меняется.
-    let parts = trees.chunks(2048).map(Some).chain(trees.is_empty().then_some(None));
-    for (k, trees) in parts.enumerate() {
-        let rp = MTLRenderPassDescriptor::new();
-        let a = unsafe { rp.colorAttachments().objectAtIndexedSubscript(0) };
-        a.setTexture(Some(&t));
-        a.setLoadAction(if k == 0 { MTLLoadAction::Clear } else { MTLLoadAction::Load });
-        a.setClearColor(MTLClearColor { red: -1.0, green: 0.0, blue: 0.0, alpha: 0.0 });
-        a.setStoreAction(MTLStoreAction::Store);
-        let cb = gpu.queue.commandBuffer().unwrap();
-        let e = cb.renderCommandEncoderWithDescriptor(&rp).unwrap();
-        if let Some(trees) = trees {
-            let tb = gpu.buffer(trees);
-            e.setRenderPipelineState(pso);
-            crate::set_vertex_bytes(&e, &u, 1);
-            crate::set_vertex_bytes(&e, &0.20f32, 2);
-            crate::set_fragment_bytes(&e, &u, 1);
-            crate::set_fragment_bytes(&e, &gu, 2);
-            unsafe {
-                e.setVertexBuffer_offset_atIndex(Some(&tb), 0, 0);
-                e.setFragmentTexture_atIndex(Some(near_h), 0);
-                e.drawPrimitives_vertexStart_vertexCount_instanceCount(MTLPrimitiveType::TriangleStrip, 0, 4, trees.len());
+    let rp = MTLRenderPassDescriptor::new();
+    let a = unsafe { rp.colorAttachments().objectAtIndexedSubscript(0) };
+    a.setTexture(Some(&t));
+    a.setLoadAction(MTLLoadAction::Clear);
+    a.setClearColor(MTLClearColor { red: -1.0, green: 0.0, blue: 0.0, alpha: 0.0 });
+    a.setStoreAction(MTLStoreAction::Store);
+    let cb = gpu.queue.commandBuffer().unwrap();
+    let e = cb.renderCommandEncoderWithDescriptor(&rp).unwrap();
+    if !trees.is_empty() {
+        let tb = gpu.buffer(&trees);
+        e.setRenderPipelineState(pso);
+        crate::set_vertex_bytes(&e, &u, 1);
+        crate::set_vertex_bytes(&e, &0.20f32, 2);
+        crate::set_fragment_bytes(&e, &u, 1);
+        crate::set_fragment_bytes(&e, &gu, 2);
+        unsafe {
+            e.setVertexBuffer_offset_atIndex(Some(&tb), 0, 0);
+            e.setFragmentTexture_atIndex(Some(near_h), 0);
+            e.drawPrimitives_vertexStart_vertexCount_instanceCount(MTLPrimitiveType::TriangleStrip, 0, 4, trees.len());
+        }
+    }
+    e.endEncoding();
+    cb.commit();
+    (t, gu, su)
+}
+
+/// То же на процессоре, для участка, который собирают на ходу. Формулы из `treeshadow_vs` и `treeshadow_fs`.
+fn tree_shadows(g: &Grid<f32>, trees: &[TreeInstance]) -> Vec<f32> {
+    /// Строк на одно задание.
+    const BAND: usize = 32;
+    let az = core3d::atmosphere::sun_azimuth();
+    let (az, side) = (vec2(az.x, az.z), vec2(-az.z, az.x));
+    let mut out = vec![-1.0f32; g.w * g.h];
+    out.par_chunks_mut(g.w * BAND).enumerate().for_each(|(band, map)| {
+        let (top, rows) = (band * BAND, map.len() / g.w);
+        for t in trees {
+            let (high, wide) = (t.height, t.height * 0.20);
+            let long = (high / 0.05).min(170.0);
+            // Тень это прямоугольник от кроны прочь от солнца. Место узла: `x` поперёк него, `y` вдоль.
+            let base = (vec2(t.pos.x, t.pos.z) - g.origin) / g.cell;
+            let (reach, far) = ((side.y.abs() * wide) / g.cell, -az.y * long / g.cell);
+            let (a, b) = (base.y + far.min(0.0) - reach - wide / g.cell, base.y + far.max(0.0) + reach + wide / g.cell);
+            for j in (a.ceil().max(top as f32) as usize)..(b.floor().min((top + rows) as f32 - 1.0) + 1.0).max(0.0) as usize {
+                let y = (j as f32 - base.y) * g.cell;
+                // На строке: |x * side.x + y * side.y| <= wide и -wide <= -(x * az.x + y * az.y) <= long.
+                let cut = |k: f32, lo: f32, hi: f32| if k > 0.0 { (lo / k, hi / k) } else { (hi / k, lo / k) };
+                let (p, q) = (cut(side.x, -wide - y * side.y, wide - y * side.y), cut(-az.x, -wide + y * az.y, long + y * az.y));
+                let (from, to) = (base.x + p.0.max(q.0) / g.cell, base.x + p.1.min(q.1) / g.cell);
+                let row = &mut map[(j - top) * g.w..][..g.w];
+                for i in from.ceil().max(0.0) as usize..(to.floor() + 1.0).clamp(0.0, g.w as f32) as usize {
+                    let d = vec2((i as f32 - base.x) * g.cell, y);
+                    let crown = t.pos.y + high * (1.0 - d.dot(side).abs() / wide) * 0.97;
+                    let v = (crown - g.data[j * g.w + i]) / (-d.dot(az)).max(wide * 0.35);
+                    row[i] = row[i].max(v);
+                }
             }
         }
+    });
+    out
+}
+
+#[cfg(all(test, metal))]
+mod tests {
+    use super::*;
+    use glam::{Vec3, vec3};
+
+    /// Участок, собранный на ходу, не должен отличаться от собранного видеокартой: у ворот их видно подряд.
+    #[test]
+    fn shadows_baked_on_the_processor_are_the_same() {
+        let gpu = Gpu::new();
+        let g = Grid { origin: vec2(-150.0, 40.0), cell: 1.0, w: 300, h: 500, data: (0..300 * 500).map(|k| (k / 300) as f32 * -0.3 + ((k % 300) as f32 * 0.07).sin() * 3.0).collect() };
+        let mut trees = vec![];
+        for n in 0..400u32 {
+            let h = |k: u32| core3d::noise::hash2i(n as i32, 7, k);
+            let p = vec2(-150.0 + 300.0 * h(1), 40.0 + 500.0 * h(2));
+            trees.push(TreeInstance { pos: vec3(p.x, g.bilinear(p), p.y), yaw: 0.0, height: 3.0 + 12.0 * h(3), variant: 0, snow: 1.0, lamp_dir: Vec3::Y, lamp: 0.0 });
+        }
+        let libs = pipelines::libraries(&gpu);
+        let near_h = gpu.texture_from(MTLPixelFormat::R32Float, 300, 500, 4, bytemuck::cast_slice(&g.data), false);
+        let (t, ..) = tree_horizon(&gpu, &horizon_pso(&gpu, &libs), &g, &trees, &near_h);
+        let own = tree_shadows(&g, &trees);
+        let copy = gpu.texture(MTLPixelFormat::R16Float, 300, 500, MTLTextureUsage::ShaderRead, MTLStorageMode::Shared, false);
+        let cb = gpu.queue.commandBuffer().unwrap();
+        let e = cb.blitCommandEncoder().unwrap();
+        unsafe { e.copyFromTexture_toTexture(&t, &copy) };
         e.endEncoding();
-        gpu::send(&cb);
+        gpu::finish(&cb);
+        let mut seen = vec![0u16; 300 * 500];
+        let all = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: size(300, 500, 1) };
+        unsafe { copy.getBytes_bytesPerRow_fromRegion_mipmapLevel(std::ptr::NonNull::new(seen.as_mut_ptr().cast()).unwrap(), 600, all, 0) };
+        let number = |h: u16| (1.0 + (h & 1023) as f32 / 1024.0) * 2f32.powi((h >> 10 & 31) as i32 - 15) * if h >> 15 == 1 { -1.0 } else { 1.0 };
+        // Тень размыта на 0.018, сотая доля незаметна.
+        let off = own.iter().zip(&seen).filter(|(a, b)| (*a - number(**b)).abs() > 0.01 * a.abs().max(1.0)).count();
+        // Край тени проходит между узлами: на нём видеокарта и процессор вправе решить по-разному.
+        assert!(off < own.len() / 1000, "отличаются {off} из {}", own.len());
+        let shade = own.iter().filter(|v| **v > 0.0).count();
+        assert!(shade > own.len() / 20, "в тени всего {shade}");
     }
-    (t, gu, su)
 }

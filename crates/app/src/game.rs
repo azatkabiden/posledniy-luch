@@ -68,19 +68,18 @@ struct Stage {
 impl Stage {
     fn new(gpu: &Gpu, builder: Option<&LevelBuilder>, kit: Arc<fx::Kit>, shared: Option<fx::Shared>, mut level: Level, ride: &Ride) -> (Self, Option<LevelScene>) {
         let homes = homes(&level.world, ride);
-        // Следующий участок собирается при живом прошлом: дальние горы первыми и сразу из памяти, остальное после них.
-        let far = builder.filter(|_| shared.is_some()).map(|b| b.far(&level.world, &level.data, &homes));
-        if far.is_some() {
+        // Следующий участок собирается при живом прошлом, поэтому по очереди: дальние горы, потом сцена, и всё, что
+        // уже в видеопамяти, сразу уходит из обычной. Физике и эффектам от карт света нужны только их размеры.
+        let mut ready = None;
+        if let Some(b) = builder.filter(|_| shared.is_some()) {
+            let far = b.far(&level.world, &level.data, &homes);
             (level.world.far.data, level.world.far_sun_horizon.data) = Default::default();
+            ready = Some(b.build_on(far, &level.world, &level.data));
+            (level.world.sun_horizon.data, level.world.lamp_map.data) = Default::default();
         }
         // Потоки набора, а не свои: участок в пути собирается в наборе фоновых, и быстрые ядра остаются езде.
         let (scene, (sim, fx)) = rayon::join(
-            || {
-                builder.map(|b| match far {
-                    Some(f) => b.build_on(f, &level.world, &level.data),
-                    None => b.build_part(&level.world, &level.data, &homes),
-                })
-            },
+            || ready.or_else(|| builder.map(|b| b.build_part(&level.world, &level.data, &homes))),
             || {
                 rayon::join(
                     || Moved((Sim::with(&level.world, ride.hero), Autopilot::new(&level.world))),
@@ -130,12 +129,12 @@ impl Arrival {
         if ride.trip.is_some() {
             crate::forks::mark(&mut level);
         }
-        let ear = audio::Ear::new(&level.world, &level.data);
         let id = level.data.id;
         let (made, crew) = rayon::join(|| Moved(Stage::new(gpu, Some(builder), kit, shared, level, &ride)), || crew(id));
         let (mut stage, scene) = made.take();
         // Сразу, а не на въезде: следующий участок ждёт у ворот до минуты, и всё это время в памяти их два.
         stage.release();
+        let ear = audio::Ear::new(&stage.level.world, &stage.level.data);
         Self { ride, stage, scene: scene.expect("сцена"), ear, crew }
     }
 }
@@ -435,10 +434,10 @@ impl Game {
                 system::background();
                 let behind = |_| {
                     system::background();
-                    gpu::aside();
+                    gpu::set_aside();
                 };
                 let pool = rayon::ThreadPoolBuilder::new().num_threads(2).start_handler(behind).build();
-                let build = || Arrival::build(&gpu, &builder, kit, Some(shared), world::load_level(&cache, id), ride);
+                    let build = || Arrival::build(&gpu, &builder, kit, Some(shared), world::load_level(&cache, id), ride);
                 let _ = tx.send(match pool {
                     Ok(p) => p.install(build),
                     Err(_) => build(),

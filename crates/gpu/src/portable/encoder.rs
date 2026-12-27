@@ -702,6 +702,14 @@ impl BlitEncoder<'_> {
     pub fn generateMipmapsForTexture(&self, t: &Texture) {
         self.0.with(|e| self.0.core.blit.mips(&self.0.core.device, e, t));
     }
+    pub(super) fn rows(&self, a: &Texture, b: &Texture, level: usize, y: usize, rows: usize) {
+        let size = wgpu::Extent3d { width: (a.width() >> level).max(1) as u32, height: rows as u32, depth_or_array_layers: 1 };
+        let (mut from, mut to) = (a.tex.as_image_copy(), b.tex.as_image_copy());
+        for c in [&mut from, &mut to] {
+            (c.mip_level, c.origin.y) = (level as u32, y as u32);
+        }
+        self.0.with(|e| e.copy_texture_to_texture(from, to, size));
+    }
     pub unsafe fn copyFromTexture_toTexture(&self, a: &Texture, b: &Texture) {
         self.0.with(|e| e.copy_texture_to_texture(a.tex.as_image_copy(), b.tex.as_image_copy(), a.full()));
     }

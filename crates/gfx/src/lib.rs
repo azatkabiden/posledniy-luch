@@ -479,6 +479,7 @@ impl Renderer {
         self.resize(target.width(), target.height());
         let Some(mut lv) = self.lv.take() else { return self.blackout(cb, overlay, target) };
         self.adapt();
+        gpu::errands(cb);
         let cfg = self.config;
         let n = self.index as usize;
         let slot = n % FRAMES_IN_FLIGHT;

@@ -1,6 +1,7 @@
 //! Metal: Mac с Apple Silicon.
 use crate::COMMON_METAL;
 use block2::RcBlock;
+use objc2::Message;
 pub use objc2::{rc::Retained, runtime::ProtocolObject};
 use objc2_foundation::NSRange;
 pub use objc2_foundation::NSString;
@@ -9,8 +10,12 @@ use std::{
     cell::Cell,
     ffi::c_void,
     ptr::NonNull,
-    sync::atomic::{AtomicUsize, Ordering::SeqCst},
-    time::{Duration, Instant},
+    sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering::Relaxed},
+        mpsc::{SyncSender, sync_channel},
+    },
+    time::Duration,
 };
 
 pub use objc2_metal as mtl;
@@ -116,13 +121,21 @@ impl Gpu {
         let t = self.texture(format, w, h, MTLTextureUsage::ShaderRead, MTLStorageMode::Shared, mips);
         upload(&t, w, h, texel, data);
         if mips {
-            let cb = self.queue.commandBuffer().unwrap();
-            let e = cb.blitCommandEncoder().unwrap();
-            e.generateMipmapsForTexture(&t);
-            e.endEncoding();
-            send(&cb);
+            self.mips(&t);
         }
         t
+    }
+
+    /// Мипы по нулевому уровню.
+    pub fn mips(&self, t: &Texture) {
+        if is_aside() {
+            return crate::mips::fill(t);
+        }
+        let cb = self.queue.commandBuffer().unwrap();
+        let e = cb.blitCommandEncoder().unwrap();
+        e.generateMipmapsForTexture(t);
+        e.endEncoding();
+        cb.commit();
     }
 
     /// Прочитать BGRA8/RGBA8 текстуру (Shared) в RGBA.
@@ -147,6 +160,11 @@ pub fn upload(t: &Texture, w: usize, h: usize, texel: usize, data: &[u8]) {
         t.replaceRegion_mipmapLevel_withBytes_bytesPerRow(region(w, h), 0, NonNull::new(data.as_ptr() as *mut c_void).unwrap(), w * texel);
     }
 }
+/// Скопировать `rows` строк уровня `level` начиная с `y` в такую же текстуру.
+pub fn copy_rows(e: &ProtocolObject<dyn MTLBlitCommandEncoder>, from: &Texture, to: &Texture, level: usize, y: usize, rows: usize) {
+    let (at, all) = (MTLOrigin { x: 0, y, z: 0 }, size((from.width() >> level).max(1), rows, 1));
+    unsafe { e.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(from, 0, level, at, all, to, 0, level, at) };
+}
 pub fn size(w: usize, h: usize, d: usize) -> MTLSize {
     MTLSize { width: w, height: h, depth: d }
 }
@@ -166,44 +184,76 @@ pub fn pool<R>(f: impl FnOnce() -> R) -> R {
 }
 /// Позвать, когда видеокарта закончит кадр. Аргумент: сколько миллисекунд он занял. Звать до `commit`.
 pub fn on_done(cb: &CommandBuffer, f: impl Fn(f32) + Send + 'static) {
-    begun();
     let block = RcBlock::new(move |cb: NonNull<CommandBuffer>| {
-        ended();
         let cb = unsafe { cb.as_ref() };
         f(((cb.GPUEndTime() - cb.GPUStartTime()) * 1000.0) as f32);
     });
     unsafe { cb.addCompletedHandler(RcBlock::as_ptr(&block).cast()) };
 }
-/// Кадры, которые видеокарта ещё рисует, и сколько она их уже закончила.
-static FRAMES: AtomicUsize = AtomicUsize::new(0);
-static DRAWN: AtomicUsize = AtomicUsize::new(0);
-/// Кадр отправлен и кадр готов. `on_done` считает сам; это для окна, у которого свой обработчик на все кадры.
-pub fn begun() {
-    FRAMES.fetch_add(1, SeqCst);
+/// Поручение кадру: что дописать в его команды и кому сказать, что это сделано.
+struct Errand {
+    id: usize,
+    work: Box<dyn FnOnce(&CommandBuffer)>,
+    done: SyncSender<Taken>,
 }
-pub fn ended() {
-    DRAWN.fetch_add(1, SeqCst);
-    FRAMES.fetch_sub(1, SeqCst);
-}
+struct Taken(Retained<CommandBuffer>);
+// Объекты Metal можно передавать между потоками; objc2 просто не объявляет этого для ресурсов.
+unsafe impl Send for Errand {}
+unsafe impl Send for Taken {}
+static ERRANDS: Mutex<Vec<Errand>> = Mutex::new(Vec::new());
 thread_local! {
     static ASIDE: Cell<bool> = const { Cell::new(false) };
 }
-/// Этот поток готовит что-то впрок, пока идёт игра: его работа для видеокарты ждёт промежутка между кадрами.
-pub fn aside() {
+/// Этот поток готовит что-то впрок, пока идёт игра. Проходов рисования и мипов он видеокарте не поручает, они считаются
+/// на процессоре: драйвер завёл бы под них ещё восемьдесят мегабайт и держал бы их несколько секунд. Остаются
+/// маленькие копирования, их дописывает к себе кадр (`run`).
+pub fn set_aside() {
     ASIDE.set(true);
 }
-/// Отправить работу не из кадра. Поверх идущего кадра она задержала бы его, а драйвер завёл бы под неё ещё десятки
-/// мегабайт и держал бы их несколько секунд. Если кадры идут без промежутков, ждать дольше тридцати миллисекунд незачем.
-pub fn send(cb: &CommandBuffer) {
-    if !ASIDE.get() {
-        return cb.commit();
+pub fn is_aside() -> bool {
+    ASIDE.get()
+}
+/// Одно поручение в этот кадр. Звать, пока в нём ещё ничего нет.
+pub fn errands(cb: &CommandBuffer) {
+    let Some(e) = ERRANDS.try_lock().ok().and_then(|mut l| if l.is_empty() { None } else { Some(l.remove(0)) }) else { return };
+    (e.work)(cb);
+    let _ = e.done.try_send(Taken(cb.retain()));
+}
+impl Gpu {
+    /// Маленькая работа не из кадра. Фоновый поток отдаёт её ближайшему кадру и ждёт, а если кадров нет, делает сам.
+    pub fn run(&self, work: impl FnOnce(&CommandBuffer) + 'static) {
+        pool(|| {
+            let alone = |work: Box<dyn FnOnce(&CommandBuffer)>| {
+                let cb = self.queue.commandBuffer().unwrap();
+                work(&cb);
+                cb.commit();
+            };
+            if !is_aside() {
+                return alone(Box::new(work));
+            }
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let (id, (tx, rx)) = (NEXT.fetch_add(1, Relaxed), sync_channel(1));
+            ERRANDS.lock().unwrap().push(Errand { id, work: Box::new(work), done: tx });
+            let taken = rx.recv_timeout(Duration::from_millis(100)).ok().or_else(|| {
+                let mut l = ERRANDS.lock().unwrap();
+                match l.iter().position(|e| e.id == id) {
+                    Some(at) => {
+                        let e = l.remove(at);
+                        drop(l);
+                        alone(e.work);
+                        None
+                    }
+                    None => {
+                        drop(l);
+                        rx.recv().ok()
+                    }
+                }
+            });
+            if let Some(Taken(cb)) = taken {
+                cb.waitUntilCompleted();
+            }
+        })
     }
-    let (from, seen) = (Instant::now(), DRAWN.load(SeqCst));
-    while from.elapsed() < Duration::from_millis(30) && (DRAWN.load(SeqCst) == seen || FRAMES.load(SeqCst) > 0) {
-        std::thread::sleep(Duration::from_micros(20));
-    }
-    cb.commit();
-    cb.waitUntilCompleted();
 }
 /// Дождаться кадра и упасть с понятным текстом, если видеокарта его не осилила.
 pub fn finish(cb: &CommandBuffer) {

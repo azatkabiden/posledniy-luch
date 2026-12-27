@@ -4,6 +4,8 @@
 //! вызовы исполняет `portable` поверх wgpu, поэтому `gfx`, `fx` и `ui` написаны один раз.
 #![cfg_attr(not(metal), allow(unused_unsafe))]
 #[cfg(metal)]
+mod mips;
+#[cfg(metal)]
 mod native;
 #[cfg(not(metal))]
 mod portable;
