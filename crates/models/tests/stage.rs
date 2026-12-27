@@ -47,7 +47,7 @@ fn stage_props_fit_budget_and_place() {
         assert!((a - c).abs().max((b - d).abs()).max_element() < 0.75, "{k:?}: уровни разного размера {a} {b} / {c} {d}");
         for m in [&near, &far] {
             let glows = m.vertices.iter().any(|v| v.params[1] > 0);
-            assert_eq!(glows, matches!(k, Gate | Groomer | Sleigh | SawmillHall | SawmillShed | Beacon), "{k:?}");
+            assert_eq!(glows, matches!(k, Gate | Groomer | Sleigh | SawmillHall | SawmillShed | Beacon | IceHole), "{k:?}");
         }
         let top = match k {
             Gate => 5.2..5.6,
@@ -59,6 +59,8 @@ fn stage_props_fit_budget_and_place() {
             RollingLog => 0.2..0.45,
             Den => 2.6..3.8,
             RopeBridge => 1.4..1.7,
+            Serac => 4.9..5.8,
+            IceArch => 8.0..11.0,
             _ => 1.1..2.8,
         };
         assert!(top.contains(&b.y), "{k:?}: верх {}", b.y);
@@ -68,7 +70,7 @@ fn stage_props_fit_budget_and_place() {
 /// Сквозь цех и ворота едут: в проёме не должно быть ни одной вершины.
 #[test]
 fn passages_are_clear() {
-    for (k, half, top) in [(SawmillHall, 2.4, 4.0), (Gate, 4.0, 3.2)] {
+    for (k, half, top) in [(SawmillHall, 2.4, 4.0), (Gate, 4.0, 3.2), (IceArch, 5.0, 3.0)] {
         for lod in 0..2 {
             let m = stage_prop(k, lod);
             let hit = m.vertices.iter().find(|v| v.pos[0].abs() < half && v.pos[1] > 0.12 && v.pos[1] < top && !(k == Gate && v.pos[0].abs() > 3.0));

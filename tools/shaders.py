@@ -25,7 +25,7 @@ BUFFER, TEXTURE, GRID, FRAGMENT, FETCH = 0, 16, 60, 64, 112
 # Запись в текстуру требует формата в самом шейдере. Подмена форматов: portable/format.rs.
 STORAGE = {
     "tile_detail:0": "rg32float", "tile_mount:0": "rg32float", "tile_grad:1": "rgba16float", "tile_noise:0": "rgba16float",
-    "bake_puff:0": "rgba8unorm", "bake_light:1": "rgba8unorm", "bake_light:2": "rgba8unorm", "bake_curl:0": "rgba16float", "bake_noise:0": "rgba8unorm",
+    "tile_ice:0": "rgba8unorm", "bake_puff:0": "rgba8unorm", "bake_light:1": "rgba8unorm", "bake_light:2": "rgba8unorm", "bake_curl:0": "rgba16float", "bake_noise:0": "rgba8unorm",
     "trail_clear:0": "rgba8unorm", "trail_stroke:0": "rgba8unorm",
 }
 GROUPS = {"uint": (64, 1, 1), "uint2": (8, 8, 1), "uint3": (4, 4, 4)}

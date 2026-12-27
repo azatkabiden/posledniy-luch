@@ -4,6 +4,7 @@ pub mod actors;
 pub mod atmosphere;
 pub mod frame;
 pub mod grid;
+pub mod ice;
 pub mod image;
 pub mod lang;
 pub mod level;

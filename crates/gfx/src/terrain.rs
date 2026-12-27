@@ -201,6 +201,8 @@ pub struct Terrain {
     /// Низ и размах высот в `far_h`.
     pub far_range: Vec2,
     pub lamp_color: Vec4,
+    /// В мире есть лёд: ближний рельеф рисуется вариантом, который умеет его показывать.
+    pub ice: bool,
     near: Tree,
     far: Tree,
     pub nodes: Vec<Vec4>,
@@ -310,6 +312,7 @@ impl Terrain {
             sparks: gpu.buffer(&sparks),
             valley_y,
             lamp_color,
+            ice: w.surface.data.iter().any(|s| s.ice() > 0.0),
             near: Tree { origin: lo, lo, hi, skip: None, cell: NEAR_CELL, levels: near_levels, bounds: Bounds::new(&w.near, 8), pad: 0.6 },
             far: Tree {
                 origin: w.far.origin,
@@ -359,7 +362,8 @@ fn step(a: f32, b: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 fn surface_bytes(g: &Grid<Surface>) -> Vec<u8> {
-    g.data.iter().flat_map(|s| [s.groomed, s.powder, s.rock, s.sky]).collect()
+    // Рыхлость снега шейдеру не нужна, на её месте едет лёд.
+    g.data.iter().map(|s| s.split()).flat_map(|(s, ice)| [s.groomed, ice, s.rock, s.sky]).collect()
 }
 
 fn forest(gpu: &Gpu, w: &World, cover: &[u8], lo: Vec2, hi: Vec2) -> FarTrees {

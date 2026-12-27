@@ -99,9 +99,12 @@ impl Progress {
         let later = STORY.iter().skip_while(|l| **l != id).any(|l| done(*l));
         id.opener().is_none_or(done) || done(id) || later
     }
-    /// Самый дальний открытый уровень истории: с него предлагаем продолжить.
+    /// Самый дальний открытый уровень истории: с него предлагаем продолжить. Если уровень прямо перед ним тоже ждёт,
+    /// предлагаем его: одно прохождение может открыть сразу два соседних, и ехать их лучше по порядку.
     pub fn current(&self) -> LevelId {
-        STORY.iter().rev().copied().find(|l| self.is_open(*l)).unwrap_or_default()
+        let far = STORY.iter().rposition(|l| self.is_open(*l)).unwrap_or(0);
+        let waits = |k: usize| self.is_open(STORY[k]) && !self.best(STORY[k]).done;
+        STORY[if far > 0 && waits(far) && waits(far - 1) { far - 1 } else { far }]
     }
     /// Записать прохождение. Заполняет `report.best_time`, возвращает true при новом рекорде времени.
     /// Спуск без счёта (дзен) только открывает дорогу дальше.

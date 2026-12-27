@@ -18,6 +18,7 @@ pub enum LevelId {
     Avalanche,
     Sawmill,
     Village,
+    Glacier,
 }
 
 /// Музыка уровня.
@@ -96,11 +97,25 @@ pub const LEVELS: &[LevelInfo] = &[
         finish: t("Вершина позади", "The summit is behind"),
         tod: (0.0, 0.20),
         goals: &[Goal::Lights(12), Goal::Flips(1), Goal::Air(9.0)],
-        opens: &[LevelId::BearForest],
+        // Лес открыт вместе с ледником: кто прошёл вершину раньше, чем он появился, не потерял ничего.
+        opens: &[LevelId::Glacier, LevelId::BearForest],
         lessons: true,
         rolling: false,
         theme: Theme::Ridge,
         cloud_sea: true,
+        ..PLAIN
+    },
+    LevelInfo {
+        id: LevelId::Glacier,
+        key: "glacier",
+        title: t("Ледник", "The Glacier"),
+        hour: t("солнце внутри льда", "sun inside the ice"),
+        intro: t("Трещины, грот и большое озеро", "Crevasses, a grotto, a great lake"),
+        finish: t("Хижина у озера", "The cabin by the lake"),
+        // Солнце стоит там же, где зашла за плечо вершина и начнётся лес: ниже оно уже не достаёт до дна жёлоба.
+        tod: (0.20, 0.20),
+        goals: &[Goal::Lights(10), Goal::Air(6.0), Goal::Clean],
+        theme: Theme::Ridge,
         ..PLAIN
     },
     LevelInfo {

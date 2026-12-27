@@ -220,7 +220,7 @@ fn state(world: &World, v: &View, z: f32, side: f32, tod: f32, time: f32) -> Fra
 /// Доска скребёт снег пяточным кантом, как в референсах.
 fn contact(root: &Mat4) -> BoardContact {
     let at = |z: f32| root.transform_point3(vec3(0.10, 0.0, z));
-    BoardContact { grounded: true, tail: at(-0.70), nose: at(0.70), edge: 0.45, skid: 5.0, speed: 14.0, depth: 0.10, load: 1.3, impact: 0.0, groomed: 0.0, powder: 0.7, crash: 0.0 }
+    BoardContact { grounded: true, tail: at(-0.70), nose: at(0.70), edge: 0.45, skid: 5.0, speed: 14.0, depth: 0.10, load: 1.3, impact: 0.0, groomed: 0.0, powder: 0.7, crash: 0.0, ice: 0.0 }
 }
 
 #[allow(clippy::too_many_arguments)]

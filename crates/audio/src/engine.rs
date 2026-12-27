@@ -1,6 +1,7 @@
 //! Вся обработка звука. Один и тот же код работает в устройстве и в офлайн-проверке.
 use crate::dsp::*;
 use crate::hits::Hits;
+use crate::ice::Ice;
 use crate::link::*;
 use crate::master::Master;
 use crate::music::Music;
@@ -31,6 +32,7 @@ pub struct Engine {
     ctl: Controls,
     pub layers: u32,
     snow: Snow,
+    ice: Ice,
     wind: Wind,
     hits: Hits,
     pub village: Village,
@@ -60,6 +62,7 @@ impl Engine {
             ctl: Controls::default(),
             layers: layer::ALL,
             snow: Snow::new(),
+            ice: Ice::new(),
             wind: Wind::new(),
             hits: Hits::new(),
             village: Village::new(),
@@ -137,7 +140,14 @@ impl Engine {
         // Эффекты заглушены: считать их незачем.
         if !g_fx.silent() {
             if on(layer::SNOW) {
-                self.snow.run(c, [&mut l, &mut r], [&mut sl, &mut sr]);
+                if c.ice > 0.0 {
+                    // На льду снега почти нет: от него остаётся крошка из-под канта.
+                    let crumbs = Controls { ground: c.ground * (1.0 - 0.86 * c.ice), ..*c };
+                    self.snow.run(&crumbs, [&mut l, &mut r], [&mut sl, &mut sr]);
+                } else {
+                    self.snow.run(c, [&mut l, &mut r], [&mut sl, &mut sr]);
+                }
+                self.ice.run(c, [&mut l, &mut r], [&mut sl, &mut sr]);
             }
             if on(layer::WIND) {
                 self.wind.run(c, [&mut l, &mut r], [&mut sl, &mut sr]);

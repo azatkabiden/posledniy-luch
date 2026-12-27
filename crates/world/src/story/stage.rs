@@ -12,22 +12,22 @@ use core3d::noise::{Rng, hu};
 use core3d::scene::{Collider, Lamp, World};
 use glam::{Vec2, Vec3, vec2, vec3};
 
-const FIRE: Vec3 = Vec3::new(1.0, 0.42, 0.12);
-const LANTERN: Vec3 = Vec3::new(1.0, 0.50, 0.17);
+pub(crate) const FIRE: Vec3 = Vec3::new(1.0, 0.42, 0.12);
+pub(crate) const LANTERN: Vec3 = Vec3::new(1.0, 0.50, 0.17);
 /// Эти огни горят всегда: чуть меньше нуля, чтобы и в начале суток лампа была полной.
-const ALWAYS: f32 = -0.1;
+pub(crate) const ALWAYS: f32 = -0.1;
 
 pub struct Built {
     pub data: LevelData,
     pub colliders: Vec<Collider>,
 }
 
-fn ground(near: &Grid<f32>, p: Vec2) -> Vec3 {
+pub(crate) fn ground(near: &Grid<f32>, p: Vec2) -> Vec3 {
     vec3(p.x, near.bspline(p).0, p.y)
 }
 
 /// Перила вдоль трассы: верх идёт за сглаженным снегом на заданной высоте, поэтому не бывает ни ступенек, ни провалов.
-fn rail(spec: &RailSpec, axis: &Trail, near: &Grid<f32>) -> (Rail, Vec<Collider>) {
+pub(crate) fn rail(spec: &RailSpec, axis: &Trail, near: &Grid<f32>) -> (Rail, Vec<Collider>) {
     let n = (spec.len / 1.1).ceil() as usize;
     let step = spec.len / n as f32;
     let mut z = spec.z;

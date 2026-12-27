@@ -651,6 +651,7 @@ impl Sim {
             crash,
             groomed: r.snow.groomed,
             powder: r.snow.powder,
+            ice: r.snow.ice,
         };
         FrameState {
             time: self.time + self.rest - STEP,

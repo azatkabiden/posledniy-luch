@@ -57,7 +57,7 @@ fn unknown_keys_survive() {
     std::fs::create_dir_all(p.parent().unwrap()).unwrap();
     // Файл из будущего: чужая версия, уровень, поле, герой и целая строка.
     let text = "luch-progress 7\ncharacter skier\nsummit time=80.000 lights=4 goals=1 medal=gold\nrecord summit skier time=80.000 lights=4 wind=3\nfind thermos\nfind red-kite\noutfit skier yellow-parka\n\
-                glacier time=50.000 lights=1 goals=0\nrecord glacier skier time=50.000 lights=1\noutfit sledger blue\nghost summit 1,2,3\n";
+                moonwalk time=50.000 lights=1 goals=0\nrecord moonwalk skier time=50.000 lights=1\noutfit sledger blue\nghost summit 1,2,3\n";
     std::fs::write(&p, text).unwrap();
     let mut a = Progress::load(&p);
     assert_eq!(a.record_of(LevelId::Summit, Character::Skier), Record { time: Some(80.0), lights: 4 });
@@ -90,4 +90,19 @@ fn records_are_per_hero_and_zen_only_opens_the_way() {
     let mut b = Progress::default();
     b.record(&mut report(LevelId::Avalanche, board, Mode::Usual, 90.0, 5));
     assert!(b.is_open(LevelId::BearForest) && b.current() == LevelId::Sawmill && !b.is_open(LevelId::Village));
+}
+
+/// Ледник вставлен посреди истории: старые сохранения едут дальше как ехали, а новичку он предложен по порядку.
+#[test]
+fn a_level_in_the_middle_locks_nobody() {
+    let mut a = Progress::default();
+    a.record(&mut report(LevelId::Summit, Character::Snowboarder, Mode::Usual, 90.0, 5));
+    assert!(a.is_open(LevelId::Glacier) && a.is_open(LevelId::BearForest) && a.current() == LevelId::Glacier);
+    a.record(&mut report(LevelId::Glacier, Character::Snowboarder, Mode::Usual, 120.0, 5));
+    assert_eq!(a.current(), LevelId::BearForest);
+    // Сохранение прошлой сборки: лес пройден, о леднике ни слова.
+    let mut old = Progress::default();
+    old.record(&mut report(LevelId::Summit, Character::Skier, Mode::Usual, 90.0, 5));
+    old.record(&mut report(LevelId::BearForest, Character::Skier, Mode::Usual, 90.0, 5));
+    assert!(old.current() == LevelId::Avalanche && old.is_open(LevelId::Glacier) && !old.is_open(LevelId::Sawmill));
 }

@@ -12,6 +12,7 @@ mod device;
 mod dsp;
 mod engine;
 mod hits;
+mod ice;
 mod kit;
 mod link;
 mod machines;

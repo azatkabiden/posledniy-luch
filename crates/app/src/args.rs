@@ -276,8 +276,9 @@ mod tests {
         assert_eq!(p("--fps 60 --from 10s --film d --to 0.3").unwrap().mode, Mode::Film { dir: "d".into(), from: At::Seconds(10.0), to: At::Progress(0.3), fps: 60.0, ui: false });
         assert_eq!(p("--bench 30").unwrap().mode, Mode::Bench { seconds: 30.0, all: false });
         assert!(matches!(p("--bench all").unwrap().mode, Mode::Bench { all: true, .. }));
-        let a = p("--shot a.png --level 3 --rider ski").unwrap();
+        let a = p("--shot a.png --level 4 --rider ski").unwrap();
         assert_eq!((a.level, a.rider), (Some(LevelId::Avalanche), Some(Character::Skier)));
+        assert_eq!(p("--level 2").unwrap().level, Some(LevelId::Glacier));
         assert_eq!(p("--level free").unwrap().level, Some(LevelId::Free));
         assert_eq!(p("--level bear-forest").unwrap().level, Some(LevelId::BearForest));
         let a = p("--weather snow:0.5 --aurora 0.8 --mode zen").unwrap();
@@ -290,7 +291,7 @@ mod tests {
 
     #[test]
     fn mistakes_are_explained() {
-        for bad in ["--shot", "--size 10", "--size axb", "--size 0x0", "--at -1", "--wat", "--at x", "--ui x", "--tod nan", "--level 0", "--level 6", "--rider cat", "--weather rain", "--weather snow:x", "--aurora", "--mode race", "--bench x", "--lang de"] {
+        for bad in ["--shot", "--size 10", "--size axb", "--size 0x0", "--at -1", "--wat", "--at x", "--ui x", "--tod nan", "--level 0", "--level 7", "--rider cat", "--weather rain", "--weather snow:x", "--aurora", "--mode race", "--bench x", "--lang de"] {
             assert!(p(bad).is_err(), "{bad}");
         }
         assert!(p("-psn_0_12345").is_ok());

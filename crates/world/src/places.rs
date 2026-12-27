@@ -2,7 +2,7 @@
 //! этот файл не входит в отпечаток генератора. Номера не переставлять, новые места дописывать в конец.
 use core3d::lang::{GAME, Text, t};
 
-pub const NAMES: [Text; 27] = [
+pub const NAMES: [Text; 32] = [
     GAME,
     t("Закатный карниз", "Sunset Cornice"),
     t("Тёплая чаша", "The Warm Bowl"),
@@ -31,4 +31,9 @@ pub const NAMES: [Text; 27] = [
     t("Верёвочный мост", "The Rope Bridge"),
     t("Раскат", "The Log Run"),
     t("Перила вдоль улицы", "The Street Rails"),
+    t("Синие стены", "The Blue Walls"),
+    t("Синий жёлоб", "The Blue Chute"),
+    t("Трещины", "The Crevasses"),
+    t("Ледяной грот", "The Ice Grotto"),
+    t("Большое озеро", "The Great Lake"),
 ];

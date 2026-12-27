@@ -41,6 +41,9 @@ pub fn stage_prop(kind: StageProp, lod: u8) -> MeshData {
         StageProp::Den => den(k),
         StageProp::Snowgun => snowgun(k),
         StageProp::RopeBridge => rope_bridge(k),
+        StageProp::Serac => crate::icy::serac(k),
+        StageProp::IceArch => crate::icy::arch(k),
+        StageProp::IceHole => crate::icy::hole(k),
     }
 }
 
@@ -312,7 +315,7 @@ fn sun(k: &mut Kit, c: Vec3, r: f32, r2: f32, rays: usize, m: Material) {
 
 // ---------- общие детали ----------
 /// Подвесной фонарь: центр стекла в `c`, `s` масштаб (1: стекло 16 × 32 см).
-fn lantern(k: &mut Kit, c: Vec3, s: f32) {
+pub(crate) fn lantern(k: &mut Kit, c: Vec3, s: f32) {
     let old = k.g.x;
     k.g.x = old * glam::Affine3A::from_scale_rotation_translation(Vec3::splat(s), Quat::IDENTITY, c);
     k.slat(Vec3::ZERO, v(0.080, 0.150, 0.080), WARM);

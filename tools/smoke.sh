@@ -26,6 +26,6 @@ run() {
 	[ "$size" -gt 60000 ] || bad=1
 }
 run title --size 960x540 --ui title
-run bear --size 480x270 --quality quiet --level 2 --at 34s --ui ride
-run village --size 480x270 --level 5 --at 0.9 --rider ski
+run bear --size 480x270 --quality quiet --level bear-forest --at 34s --ui ride
+run village --size 480x270 --level village --at 0.9 --rider ski
 exit $bad

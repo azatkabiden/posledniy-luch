@@ -1,9 +1,12 @@
 //! Уровни со своим генератором, каждый в своём модуле. Участки одной горы строит `story`, вольную гору `generate`.
 //!
 //! Новый уровень: строка в таблице `core3d::level::LEVELS`, модуль здесь (`mod night;`, файл `levels/night.rs`) и строка
-//! в `OWN`. У такого уровня свой файл кеша и свой отпечаток, поэтому миры остальных он не сбрасывает: ни этот список,
+//! в `OWN`. Общая часть таких гор (ось, профиль, трамплины, ворота, свет, сборка) в `levels/course.rs`, образец `levels/glacier.rs`. У такого уровня свой файл кеша и свой отпечаток, поэтому миры остальных он не сбрасывает: ни этот список,
 //! ни модули уровней в общий отпечаток не входят.
-use crate::{cache, story};
+mod course;
+mod glacier;
+
+use crate::{Jump, cache, story};
 use core3d::level::{Level, LevelData, LevelId};
 use core3d::scene::World;
 use std::path::{Path, PathBuf};
@@ -17,9 +20,17 @@ pub struct Own {
     /// Предметы и события заново по готовому миру: в кеше их нет, поэтому тексты и события правят, не пересобирая гору.
     /// Свет ламп на подвижных предметах и соснах подставится сам, если их столько же и в том же порядке.
     pub data: fn(&World) -> LevelData,
+    /// Трамплины по готовому миру.
+    pub jumps: fn(&World) -> Vec<Jump>,
 }
 
-pub const OWN: &[Own] = &[];
+pub const OWN: &[Own] = &[Own {
+    id: LevelId::Glacier,
+    sources: &[include_str!("levels/course.rs"), include_str!("levels/glacier.rs"), include_str!("../../core/src/ice.rs")],
+    build: glacier::build,
+    data: glacier::data,
+    jumps: glacier::jumps,
+}];
 
 pub fn find(id: LevelId) -> Option<&'static Own> {
     OWN.iter().find(|o| o.id == id)
@@ -94,7 +105,7 @@ mod tests {
     fn own_level_keeps_its_own_cache() {
         let dir = std::env::temp_dir().join("luch-test-own");
         let _ = std::fs::remove_dir_all(&dir);
-        let own = Own { id: LevelId::Free, sources: &["первая версия"], build, data };
+        let own = Own { id: LevelId::Free, sources: &["первая версия"], build, data, jumps: |_| vec![] };
         assert!(!own.cached(&dir));
         for turn in 0..2 {
             let l = own.load(&dir);

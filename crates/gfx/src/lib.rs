@@ -815,12 +815,16 @@ impl Renderer {
                 let t = &lv.terrain;
                 set_fragment_bytes(e, &body, 4);
                 unsafe { e.setVertexBuffer_offset_atIndex(Some(nodes), 0, 3) };
-                let parts = [(&p.near[light], 0, t.near_count), (&p.far[(light == 2) as usize], t.near_count, t.nodes.len() - t.near_count)];
+                let parts = [(&p.near[t.ice as usize][light], 0, t.near_count), (&p.far[(light == 2) as usize], t.near_count, t.nodes.len() - t.near_count)];
                 for (pso, first, count) in parts {
                     if count == 0 {
                         continue;
                     }
                     e.setRenderPipelineState(pso);
+                    if t.ice {
+                        // Рельеф гор ближнему рельефу не нужен, на его месте плитка льда.
+                        unsafe { e.setFragmentTexture_atIndex(Some(if first == 0 { &self.tiles.ice } else { &self.tiles.mount }), 19) };
+                    }
                     unsafe {
                         e.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset_instanceCount_baseVertex_baseInstance(tri, t.index_count, MTLIndexType::UInt16, &t.indices, 0, count, 0, first);
                     }

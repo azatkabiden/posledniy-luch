@@ -104,7 +104,7 @@ fn garbage_in_clean_sound_out() {
     for i in 0..120 * 90 {
         let m = Moment {
             speed: d.wild(60.0), edge: d.wild(2.0), skid: d.wild(30.0), load: d.wild(6.0), depth: d.wild(2.0), groomed: d.wild(2.0), powder: d.wild(2.0),
-            air: if d.unit() < 0.3 { d.wild(20.0) } else { 0.0 }, lift: d.wild(10.0), impact: if d.unit() < 0.1 { d.wild(30.0) } else { 0.0 }, crash: if d.unit() < 0.05 { d.wild(30.0) } else { 0.0 }, tumbling: d.unit() < 0.3,
+            air: if d.unit() < 0.3 { d.wild(20.0) } else { 0.0 }, lift: d.wild(10.0), impact: if d.unit() < 0.1 { d.wild(30.0) } else { 0.0 }, crash: if d.unit() < 0.05 { d.wild(30.0) } else { 0.0 }, tumbling: d.unit() < 0.3, ice: d.wild(2.0),
         };
         let mut f = frame(&m, i as f32 * DT, DT, 0.0, d.unit() * 3600.0, d.wild(1.0));
         if d.unit() < 0.02 {
@@ -218,6 +218,23 @@ fn snow_states_differ_and_never_bite() {
     }
     assert!(loud[0] < loud[1] && loud[1] < loud[3] && loud[4] < loud[5]);
     assert!(loud.iter().all(|l| (-42.0..-14.0).contains(l)));
+}
+
+/// Лёд шуршит глухо и тепло, гул озера приходит не сразу, а без льда слой молчит до последнего бита.
+#[test]
+fn ice_is_soft_and_only_on_ice() {
+    let base = Moment { groomed: 0.0, powder: 0.0, ice: 1.0, depth: 0.0, ..Default::default() };
+    for (name, m) in [("прямо", base), ("дуга", Moment { edge: 0.6, skid: 1.5, load: 1.5, ..base }), ("занос", Moment { skid: 5.0, edge: 0.4, load: 1.5, ..base }), ("медленно", Moment { speed: 7.0, ..base })] {
+        let r = report(&play(10.0, layer::SNOW, |_| m));
+        let p = |i: usize| 10f64.powf(r.bands[i].1 / 10.0);
+        let (body, bite) = (p(3) + p(4) + p(5), p(6) + p(7));
+        println!("лёд, {name}: LUFS {:.1}, 2–8 кГц относительно 250–2000 Гц {:.1} дБ", r.lufs, db(bite / body));
+        assert!(db(bite / body) < -12.0, "{name}: лёд звенит резко");
+        assert!((-42.0..-16.0).contains(&r.lufs), "{name}: {:.1}", r.lufs);
+    }
+    let x = play(4.0, layer::SNOW, |t| if t < 2.0 { Moment::default() } else { base });
+    let y = play(4.0, layer::SNOW, |_| Moment::default());
+    assert!(x[..190_000] == y[..190_000], "снег до льда изменился");
 }
 
 /// Высота ноты по автокорреляции с уточнением параболой.

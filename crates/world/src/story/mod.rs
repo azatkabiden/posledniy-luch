@@ -1,8 +1,8 @@
 //! История: участки одной горы (`plan::SITES`). Дальние горы и рельеф общие, уровень это окно в них.
 mod place;
-mod plan;
+pub(crate) mod plan;
 mod relief;
-mod stage;
+pub(crate) mod stage;
 mod words;
 
 use crate::layout::Kicker;
@@ -12,6 +12,7 @@ use core3d::lang::Text;
 use core3d::level::{Level, LevelData, LevelId};
 use core3d::scene::{Landmark, PropInstance, PropKind, World};
 use glam::{Vec2, Vec3, vec2, vec3};
+pub(crate) use place::footprint;
 use plan::{END, LAST, LEN, Plan, SITES, TOP, number, start, window};
 use relief::Slope;
 use std::path::{Path, PathBuf};
@@ -195,9 +196,9 @@ fn landmarks(s: &Slope, id: LevelId, k: usize) -> Vec<(Vec2, f32, Text)> {
     }
 }
 
-/// Трамплины и обрывы уровня. Уровень со своим генератором их пока не отдаёт.
+/// Трамплины и обрывы уровня.
 pub fn level_jumps(id: LevelId, w: &World) -> Vec<Jump> {
-    let Some(k) = number(id) else { return if levels::find(id).is_some() { vec![] } else { crate::jumps(w) } };
+    let Some(k) = number(id) else { return levels::find(id).map_or_else(|| crate::jumps(w), |own| (own.jumps)(w)) };
     let plan = &slope().plan;
     let own: Vec<Kicker> = plan.jumps().filter(|j| j.z > start(k) && j.z < start(k) + LEN).collect();
     crate::lips(&plan.l, &own, w)

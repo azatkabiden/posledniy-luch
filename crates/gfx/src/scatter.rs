@@ -64,6 +64,8 @@ pub const PLAIN: f32 = -1.0;
 /// Свет ламп брать из карты по месту вершины: предмет длинный, одно значение на весь не подходит.
 pub const BY_LAMP_MAP: f32 = -2.0;
 pub const ICE: f32 = -3.0;
+/// Толща ледника: синее и мутнее отдельной глыбы.
+pub const GLACIER: f32 = -4.0;
 
 pub struct Scatter {
     pub inst: Vec<GpuInst>,
@@ -240,6 +242,7 @@ pub fn prop_inst(w: &World, p: &PropInstance) -> GpuInst {
 pub fn stage_inst(w: &World, p: &StageInstance) -> GpuInst {
     let snow = match p.kind {
         StageProp::IceBlock => ICE,
+        StageProp::Serac | StageProp::IceArch => GLACIER,
         // Длинный предмет освещён лампами неравномерно.
         StageProp::RopeBridge => BY_LAMP_MAP,
         _ => PLAIN,

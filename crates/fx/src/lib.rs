@@ -209,7 +209,7 @@ impl Fx {
         let h = &world.near;
         let height_tex = gpu.texture_from(MTLPixelFormat::R32Float, h.w, h.h, 4, bytemuck::cast_slice(&h.data), false);
         let sf = &world.surface;
-        let rock = Grid { origin: sf.origin, cell: sf.cell, w: sf.w, h: sf.h, data: sf.data.iter().map(|s| s.rock).collect::<Vec<u8>>() };
+        let rock = Grid { origin: sf.origin, cell: sf.cell, w: sf.w, h: sf.h, data: sf.data.iter().map(|s| s.split().0.rock).collect::<Vec<u8>>() };
         let rock_tex = gpu.texture_from(MTLPixelFormat::R8Unorm, rock.w, rock.h, 1, &rock.data, false);
         let hz = &world.sun_horizon;
         let half: Vec<u16> = hz.data.iter().map(|v| core3d::mesh::f16(*v)).collect();
