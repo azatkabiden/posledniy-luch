@@ -12,7 +12,7 @@ fn levels() -> &'static [Level] {
     L.get_or_init(|| LEVELS.iter().filter(|l| l.course).map(|l| generate_level(l.id)).collect())
 }
 /// Уровни со своей горой: по высоте и свету они в истории на месте, но встык с соседями не стоят.
-const APART: [LevelId; 2] = [LevelId::Glacier, LevelId::Pass];
+const APART: [LevelId; 3] = [LevelId::Glacier, LevelId::Pass, LevelId::Park];
 fn level(id: LevelId) -> &'static Level {
     levels().iter().find(|l| l.data.id == id).unwrap()
 }
@@ -259,10 +259,11 @@ fn riding_area_has_no_steps() {
 fn slow_riders_cross_the_crevasses() {
     slowly(LevelId::Glacier, 1000.0);
 }
-/// На перевале новичок доезжает до самого низа и ни разу не падает.
+/// На перевале и в парке новичок доезжает до самого низа и ни разу не падает.
 #[test]
-fn slow_riders_come_down_the_pass() {
+fn slow_riders_come_down_the_pass_and_the_park() {
     slowly(LevelId::Pass, 1960.0);
+    slowly(LevelId::Park, 1960.0);
 }
 fn slowly(id: LevelId, end: f32) {
     let Level { world: w, data } = level(id);
@@ -287,11 +288,51 @@ fn slowly(id: LevelId, end: f32) {
     }
 }
 
-/// Широкие дуги у фонарей: размашистая езда по перевалу не цепляет ни столба, ни вешки.
+/// Каждую линию парка проходит и новичок, и быстрый: по прыжкам прямо, мимо перил по любому краю.
+#[test]
+fn every_line_of_the_park_is_rideable() {
+    let Level { world: axis, data } = &level(LevelId::Park);
+    // Автопилот держится маршрута: чтобы он поехал по линии, сдвигаем сам маршрут.
+    let mut w = generate_level(LevelId::Park).world;
+    for (name, side) in [("прыжки", 20.0f32), ("мимо прыжков", 12.5), ("слева от перил", -13.0), ("справа от перил", -20.0)] {
+        w.route = axis.route.iter().enumerate().map(|(i, p)| {
+            let d = xz(axis.route[(i + 1).min(axis.route.len() - 1)]) - xz(axis.route[i.max(1) - 1]);
+            let n = vec2(d.y, -d.x).normalize();
+            let at = p.z - axis.spawn.z;
+            let k = ((at - 60.0) / 120.0).clamp(0.0, 1.0) * ((1950.0 - at) / 150.0).clamp(0.0, 1.0);
+            let q = xz(*p) + n * side * k * k * (3.0 - 2.0 * k);
+            Vec3::new(q.x, axis.height(q.x, q.y), q.y)
+        }).collect();
+        for who in [Character::Snowboarder, Character::Skier] {
+            for cruise in [8.0, 12.0, 15.5] {
+                let mut s = sim::Sim::with(&w, who);
+                s.set_level(data);
+                let mut p = sim::Autopilot::new(&w);
+                (p.cruise, p.sweep) = (cruise, 0.0);
+                let mut f = s.update(&w, &sim::Input::default(), 1.0 / 60.0);
+                let mut air = 0.0f32;
+                for _ in 0..60 * 400 {
+                    let at = f.pose.pos(Bone::Board);
+                    assert!(!f.tumbling, "{name}, {who:?} на {cruise}: упал на {:.0} м", at.z - w.spawn.z);
+                    if s.finished() {
+                        break;
+                    }
+                    air += if f.contact.grounded { 0.0 } else { 1.0 / 60.0 };
+                    let input = p.input(&w, &f);
+                    f = s.update(&w, &input, 1.0 / 60.0);
+                }
+                assert!(s.finished(), "{name}, {who:?} на {cruise}: не доехал");
+                println!("{name}, {who:?} на {cruise}: в воздухе {air:.1} с");
+            }
+        }
+    }
+}
+
+/// Широкие дуги у фонарей: размашистая езда по перевалу и парку не цепляет ни столба, ни вешки.
 #[test]
 fn wide_turns_miss_the_lamps() {
     let mut bad = vec![];
-    for id in [LevelId::Pass] {
+    for id in [LevelId::Pass, LevelId::Park] {
         let Level { world: w, data } = level(id);
         for who in [Character::Snowboarder, Character::Skier] {
             for (cruise, sweep) in [(12.0, 7.0), (14.0, 8.0), (17.0, 7.0), (19.0, 6.0)] {
@@ -440,7 +481,7 @@ fn rails_are_honest() {
         let l = level(id);
         l.data.rails.iter().filter(|r| r.points[0].z > l.world.spawn.z && r.points[0].z < l.world.finish.z).count()
     };
-    assert!(own(LevelId::Sawmill) >= 14 && own(LevelId::Village) >= 10 && own(LevelId::Summit) >= 1 && own(LevelId::BearForest) >= 3 && own(LevelId::Glacier) >= 4 && own(LevelId::Pass) >= 4);
+    assert!(own(LevelId::Sawmill) >= 14 && own(LevelId::Village) >= 10 && own(LevelId::Summit) >= 1 && own(LevelId::BearForest) >= 3 && own(LevelId::Glacier) >= 4 && own(LevelId::Pass) >= 4 && own(LevelId::Park) >= 18);
 }
 
 #[test]

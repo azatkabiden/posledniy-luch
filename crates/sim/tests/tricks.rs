@@ -116,7 +116,9 @@ fn every_rail_is_ridden_from_start_to_end() {
                     let mut check: Option<Smooth> = None;
                     rail(&l, r, (side, speed), mode == 1, |s, f| {
                         check.get_or_insert_with(|| Smooth::new(f)).step(f, DT, &format!("{:?} {:?} #{n}", l.data.id, r.kind));
-                        if let Some(g) = s.grind() {
+                        // В парке с перил долетают сразу до следующих: считаем только свои.
+                        let own = |g: &sim::Grind| line(r, g.pos).distance(g.pos) < 1.0;
+                        if let Some(g) = s.grind().filter(own) {
                             ridden += g.speed * DT;
                             last = g.at;
                             on += DT;

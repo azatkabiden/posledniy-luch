@@ -541,7 +541,7 @@ fn pano(w: &World, level: Option<&LevelData>, eye: Vec3, yaw: f32, pitch: f32, t
 }
 
 fn levels(only: Option<usize>, pano_too: bool) {
-    for (k, id) in STORY.into_iter().enumerate().filter(|(k, _)| only.is_none_or(|o| o == *k + 1)) {
+    for (k, id) in STORY.into_iter().chain([core3d::level::LevelId::Park]).enumerate().filter(|(k, _)| only.is_none_or(|o| o == *k + 1)) {
         let t = std::time::Instant::now();
         let core3d::level::Level { world: w, data } = world::load_level(Path::new("cache"), id);
         let took = t.elapsed().as_secs_f32();

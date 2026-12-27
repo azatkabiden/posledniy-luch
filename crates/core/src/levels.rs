@@ -20,6 +20,7 @@ pub enum LevelId {
     Village,
     Glacier,
     Pass,
+    Park,
 }
 
 /// Музыка уровня.
@@ -189,6 +190,21 @@ pub const LEVELS: &[LevelInfo] = &[
         goals: &[Goal::Lights(10), Goal::Grind(90.0), Goal::Time(150.0)],
         theme: Theme::Lanterns,
         fireworks: true,
+        ..PLAIN
+    },
+    // Вне истории: сюда приходят покататься, поэтому парк открыт сразу и никого не задерживает.
+    LevelInfo {
+        id: LevelId::Park,
+        key: "park",
+        title: t("Вечерний парк", "The Evening Park"),
+        hour: t("тёплые лампы", "warm lamps"),
+        intro: t("Прыжки, перила и спокойная линия", "Jumps, rails and an easy line"),
+        finish: t("Ещё разок?", "One more?"),
+        tod: (0.86, 1.0),
+        goals: &[Goal::Lights(12), Goal::Grind(120.0), Goal::Air(12.0)],
+        story: false,
+        rolling: false,
+        theme: Theme::Lanterns,
         ..PLAIN
     },
     LevelInfo {
