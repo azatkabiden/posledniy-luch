@@ -73,6 +73,8 @@ pub struct Session {
     unwound: bool,
     /// Журнал пополнился, а на диске этого ещё нет.
     unsaved: bool,
+    /// The last write of the progress failed: closing the game tries once more.
+    owed: bool,
     /// Лавина шла и в прошлом кадре.
     chased: bool,
     /// Просьба системы «уменьшить движение»: действует, пока игрок не решил сам.
@@ -134,6 +136,7 @@ impl Session {
             glance: Glance::default(),
             unwound: false,
             unsaved: false,
+            owed: false,
             chased: false,
             calm: false,
             known: false,
@@ -327,10 +330,13 @@ impl Session {
     }
     /// Игра закрывается.
     pub fn close(&mut self) {
+        self.unsaved |= self.owed;
         self.save_finds();
     }
-    fn save_story(&self) {
-        if let Err(e) = self.ui.menu.story.save(&self.paths.progress()) {
+    fn save_story(&mut self) {
+        let done = self.ui.menu.story.save(&self.paths.progress());
+        self.owed = done.is_err();
+        if let Err(e) = done {
             both!(eprintln!, "прогресс не сохранился: {e}", "progress was not saved: {e}");
         }
     }
@@ -376,7 +382,8 @@ impl Session {
             }
             Action::Restart => {
                 // Долгий спуск начинают сначала с самой вершины, где бы ни остановились.
-                let id = self.game.as_ref().and_then(Game::level).filter(|id| id.is_trip());
+                // It may still be loading: then the first part is built instead of the interrupted one.
+                let id = self.game.as_ref().and_then(|g| g.level().or(g.coming().map(|c| c.0))).filter(|id| id.is_trip());
                 if id.is_some() {
                     self.ui.menu.story.set_trip(self.ui.menu.story.character, None);
                     self.save_story();
@@ -1281,5 +1288,143 @@ mod tests {
         assert_eq!(part(&s), Some(LevelId::Summit));
         assert!(s.ui.menu.story.trip(who).is_none() && s.game.as_ref().unwrap().report().unwrap().time < 5.0);
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The disk was full when the progress was saved: nothing is lost, closing the game writes it again.
+    #[test]
+    #[ignore = "собирает мир"]
+    fn failed_save_is_tried_again() {
+        let (mut s, root) = start("luch-test-full-disk", LevelId::Free);
+        let tmp = s.paths.progress().with_extension("tmp");
+        std::fs::create_dir_all(&tmp).unwrap();
+        let e = quest::journal::entry("meet-campfire").unwrap();
+        assert!(s.find(e));
+        run(&mut s, 0.1);
+        assert!(!s.paths.progress().exists(), "the write must fail");
+        std::fs::remove_dir(&tmp).unwrap();
+        s.close();
+        assert!(quest::Progress::load(&s.paths.progress()).has_found("meet-campfire"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// "Start over" while an interrupted long descent is still loading: the run begins at the top anyway.
+    #[test]
+    #[ignore = "собирает мир"]
+    fn trip_starts_over_while_it_loads() {
+        let (mut s, root) = start("luch-test-over", LevelId::Free);
+        s.ui.menu.begun = true;
+        let who = s.ui.menu.story.character;
+        s.ui.menu.story.set_trip(who, Some((LevelId::BearForest, Carry { time: 200.0, ..Carry::default() })));
+        s.ui.menu.open(Screen::Ride);
+        s.act(Some(Action::Play(LevelId::Long)));
+        while !s.veil.hold {
+            s.tick(0.01);
+        }
+        press(&mut s, key::ESC);
+        s.ui.menu.open(Screen::Ride);
+        s.act(Some(Action::Restart));
+        lit(&mut s);
+        run(&mut s, 1.0);
+        let g = s.game.as_ref().unwrap();
+        assert_eq!(g.ride_info().level, LevelId::Summit);
+        assert!(g.report().unwrap().time < 5.0 && s.ui.menu.story.trip(who).is_none());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A player who presses anything at any time: the game does not crash, the rider does not fly off to nowhere,
+    /// and from any place one can go back to the title and ride. `LUCH_SEED` picks one level, `LUCH_SALT` other presses.
+    #[test]
+    #[ignore = "собирает мир"]
+    fn any_buttons_at_any_time() {
+        let ids = [LevelId::Long, LevelId::Avalanche, LevelId::Glacier, LevelId::Torchlight, LevelId::BearForest, LevelId::Free];
+        let only: Option<usize> = std::env::var("LUCH_SEED").ok().and_then(|v| v.parse().ok());
+        for (n, id) in ids.into_iter().enumerate().filter(|(n, _)| only.is_none_or(|o| o == *n)) {
+            let (mut s, root) = start(&format!("luch-test-any-{n}"), id);
+            s.ui.menu.begun = true;
+            STORY.iter().for_each(|l| _ = s.ui.menu.story.record(&mut blank(*l)));
+            s.ui.menu.open(Screen::Ride);
+            s.act(Some(Action::Play(id)));
+            lit(&mut s);
+            let salt: u32 = std::env::var("LUCH_SALT").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+            let mut seed = 0x9e37_79b9u32.wrapping_mul(n as u32 + 1 + salt * 16) | 1;
+            let (mut rode, mut crossed) = (0.0, 0);
+            let mut dice = move |k: u32| {
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                seed % k
+            };
+            let mut log = Vec::new();
+            for step in 0..160 {
+                let what = dice(24);
+                log.push((what, s.ui.menu.screen()));
+                let part = s.game.as_ref().unwrap().ride_info().level;
+                if s.ui.menu.screen() != Screen::Ride && dice(3) == 0 {
+                    // From any menu back to a run: the same level or another one, sometimes before the previous has loaded.
+                    let to = if dice(6) == 0 { ids[dice(ids.len() as u32) as usize] } else { id };
+                    s.ui.menu.open(Screen::Ride);
+                    s.act(Some(Action::Play(to)));
+                    if dice(3) > 0 {
+                        lit(&mut s);
+                    }
+                }
+                match what {
+                    0..=4 => {
+                        s.held.press(key::TAB, true);
+                        run(&mut s, 0.1 + dice(30) as f32 * 0.1);
+                        s.held.press(key::TAB, false);
+                    }
+                    5 => press(&mut s, key::R),
+                    6 => press(&mut s, key::F),
+                    7 => press(&mut s, key::SPACE),
+                    8 => press(&mut s, key::ESC),
+                    9 => press(&mut s, key::ENTER),
+                    10 => press(&mut s, key::DOWN),
+                    11 => press(&mut s, key::RIGHT),
+                    12 => press(&mut s, key::LEFT),
+                    13 => s.blur(),
+                    14 => {
+                        s.pad(Pad { connected: true, a: dice(2) == 0, b: dice(2) == 0, y: dice(3) == 0, menu: dice(4) == 0, left: core3d::glam::vec2(1.0, -1.0), ..Default::default() }, 0.02);
+                        run(&mut s, 0.4);
+                        s.pad(Pad { connected: dice(2) == 0, ..Default::default() }, 0.02);
+                    }
+                    15 => s.resize([64, 640, 3000][dice(3) as usize], [64, 400, 90][dice(3) as usize], 1.0),
+                    16 => {
+                        s.held.press(key::SPACE, true);
+                        run(&mut s, 0.5);
+                        s.held.press(key::SPACE, false);
+                    }
+                    _ => {
+                        s.auto = true;
+                        let secs = dice(if id == LevelId::Long { 40 } else { 12 }) as f32;
+                        rode += if s.ui.menu.screen() == Screen::Ride { secs } else { 0.0 };
+                        run(&mut s, secs);
+                        s.auto = dice(2) == 0;
+                    }
+                }
+                run(&mut s, 0.05);
+                s.commands.clear();
+                crossed += (s.game.as_ref().unwrap().ride_info().level != part) as u32;
+                let v = s.view.unwrap();
+                let p = v.pose.pos(Bone::Pelvis);
+                assert!(p.is_finite() && v.camera.eye.is_finite() && v.velocity.is_finite() && p.length() < 3e4, "{id:?}, step {step}: {p}, {:?}", &log[log.len().saturating_sub(12)..]);
+            }
+            println!("{id:?}: rode {rode} s, parts and levels changed {crossed}, screen {:?}, level {:?}", s.ui.menu.screen(), s.game.as_ref().unwrap().level());
+            lit(&mut s);
+            s.act(Some(Action::Home));
+            s.ui.menu.open(Screen::Title);
+            lit(&mut s);
+            s.ui.menu.open(Screen::Ride);
+            s.act(Some(Action::Play(id)));
+            lit(&mut s);
+            s.auto = true;
+            let from = rider(&s);
+            run(&mut s, 12.0);
+            assert!(rider(&s).distance(from) > 10.0, "{id:?}: rides again after all that");
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+    fn blank(level: LevelId) -> quest::Report {
+        quest::Report { level, character: Character::default(), mode: core3d::ride::Mode::Usual, time: 90.0, lights: 1, lights_total: 12, goals: Default::default(), today: None, falls: 0, returns: 0, air: 0.0, rail: 0.0, combo: 0, best_time: None, pace: None, fresh: Default::default() }
     }
 }
