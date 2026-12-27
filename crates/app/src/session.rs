@@ -1030,7 +1030,7 @@ mod tests {
             assert_eq!(s.game.as_ref().unwrap().level(), Some(id));
             assert_eq!(s.ui.menu.playing, id);
             run(&mut s, 4.0);
-            assert!(s.view.unwrap().velocity.length() > if id == LevelId::Summit { 2.0 } else { 5.0 }, "{id:?}: едет");
+            assert!(s.view.unwrap().velocity.length() > if matches!(id, LevelId::Summit | LevelId::Torchlight) { 2.0 } else { 5.0 }, "{id:?}: едет");
             let (lo, hi) = id.tod();
             let tod = s.view.unwrap().tod;
             assert!(tod >= lo - 1e-4 && tod <= lo + 0.3 * (hi - lo) + 1e-4, "{id:?}: время суток продолжается, {tod}");

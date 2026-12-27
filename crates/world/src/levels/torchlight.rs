@@ -198,7 +198,7 @@ impl Woods for Torchlight {
         if r.f() < 0.18 {
             tall *= r.range(0.25, 0.5);
         }
-        Some(tall.clamp(1.6, 15.0) * mix(1.0, 0.8, smooth(VILLAGE - 30.0, VILLAGE + 40.0, p.y - Z0)))
+        Some((tall * mix(1.0, 0.8, smooth(VILLAGE - 30.0, VILLAGE + 40.0, p.y - Z0))).clamp(1.6, 15.0))
     }
     fn snow(&self, _z: f32) -> f32 {
         0.85

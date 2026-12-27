@@ -237,12 +237,24 @@ pub struct Fx {
 
 const SHADERS: &str = concat!(include_str!("../shaders/trail.metal"), "\n", include_str!("../shaders/bake.metal"), "\n", include_str!("../shaders/particles.metal"), "\n", include_str!("../shaders/air.metal"), "\n", include_str!("../shaders/events.metal"));
 
+/// След и частицы, которые на въезде в следующий участок всё равно переходят к нему. Свои копии стоили бы ему
+/// двадцать пять мегабайт, пока он ждёт у ворот.
+pub struct Shared {
+    trail: [Texture; 2],
+    dust: Buffer,
+    grain: Buffer,
+    grids: [Buffer; 2],
+    shade: Texture,
+}
+// Объекты Metal можно передавать между потоками; objc2 просто не объявляет этого для ресурсов.
+unsafe impl Send for Shared {}
+
 impl Fx {
     pub fn new(gpu: &Gpu, world: &World) -> Self {
-        Self::with(gpu, Kit::new(gpu), world)
+        Self::with(gpu, Kit::new(gpu), world, None)
     }
-    /// Эффекты уровня на готовых конвейерах прошлого.
-    pub fn with(gpu: &Gpu, kit: Arc<Kit>, world: &World) -> Self {
+    /// Эффекты уровня на готовых конвейерах прошлого, а у следующего участка долгого спуска и в его памяти.
+    pub fn with(gpu: &Gpu, kit: Arc<Kit>, world: &World, shared: Option<Shared>) -> Self {
         let (h, hz, sf) = (&world.near, &world.sun_horizon, &world.surface);
         let rock: Vec<u8> = sf.data.iter().map(|s| s.split().0.rock).collect();
         let rock_tex = gpu.texture_from(MTLPixelFormat::R8Unorm, sf.w, sf.h, 1, &rock, false);
@@ -257,6 +269,13 @@ impl Fx {
             cb.commit();
             b
         };
+        let Shared { trail, dust, grain, grids, shade } = shared.unwrap_or_else(|| Shared {
+            trail: Trail::maps(gpu),
+            dust: gpu.private_buffer(DUST as usize * PARTICLE),
+            grain: gpu.private_buffer(GRAINS as usize * PARTICLE),
+            grids: std::array::from_fn(|_| zero(gpu.private_buffer(grid_bytes))),
+            shade: gpu.texture(MTLPixelFormat::R16Float, GRID[0], GRID[2], MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite, MTLStorageMode::Private, false),
+        });
         Self {
             quality: 1.0,
             snowfall: 1.0,
@@ -275,16 +294,16 @@ impl Fx {
             age: 0.0,
             coarse: None,
             avalanche: None,
-            trail: Trail::new(gpu),
+            trail: Trail::on(trail),
             spray: Spray::new(world),
             bursts: Bursts::new(),
             dust: Pool::new(DUST),
             grains: Pool::new(GRAINS),
-            dust_buf: gpu.private_buffer(DUST as usize * PARTICLE),
-            grain_buf: gpu.private_buffer(GRAINS as usize * PARTICLE),
-            grids: std::array::from_fn(|_| zero(gpu.private_buffer(grid_bytes))),
+            dust_buf: dust,
+            grain_buf: grain,
+            grids,
             grid_org: Vec4::new(0.0, 0.0, 0.0, GRID_CELL),
-            shade: gpu.texture(MTLPixelFormat::R16Float, GRID[0], GRID[2], MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite, MTLStorageMode::Private, false),
+            shade,
             flip: 0,
             kit,
             ground_tex: None,
@@ -310,6 +329,10 @@ impl Fx {
         }
     }
 
+    /// Память для следующего участка: до `carry_on` пишет в неё только этот.
+    pub fn share(&self) -> Shared {
+        Shared { trail: self.trail.maps.clone(), dust: self.dust_buf.clone(), grain: self.grain_buf.clone(), grids: self.grids.clone(), shade: self.shade.clone() }
+    }
     /// Конвейеры для следующего уровня.
     pub fn kit(&self) -> Arc<Kit> {
         self.kit.clone()

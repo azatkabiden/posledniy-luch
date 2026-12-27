@@ -221,28 +221,33 @@ pub fn tree_horizon(gpu: &Gpu, pso: &RenderPso, w: &World, near_h: &Texture) -> 
     let (gu, su) = grid_u(g);
     let az = core3d::atmosphere::sun_azimuth();
     let u = [vec4(gu.x, gu.y, gu.z, su.z), vec4(az.x, az.z, tw as f32 / th as f32, 0.0)];
-    let rp = MTLRenderPassDescriptor::new();
-    let a = unsafe { rp.colorAttachments().objectAtIndexedSubscript(0) };
-    a.setTexture(Some(&t));
-    a.setLoadAction(MTLLoadAction::Clear);
-    a.setClearColor(MTLClearColor { red: -1.0, green: 0.0, blue: 0.0, alpha: 0.0 });
-    a.setStoreAction(MTLStoreAction::Store);
-    let cb = gpu.queue.commandBuffer().unwrap();
-    let e = cb.renderCommandEncoderWithDescriptor(&rp).unwrap();
-    if !trees.is_empty() {
-        let tb = gpu.buffer(&trees);
-        e.setRenderPipelineState(pso);
-        crate::set_vertex_bytes(&e, &u, 1);
-        crate::set_vertex_bytes(&e, &0.20f32, 2);
-        crate::set_fragment_bytes(&e, &u, 1);
-        crate::set_fragment_bytes(&e, &gu, 2);
-        unsafe {
-            e.setVertexBuffer_offset_atIndex(Some(&tb), 0, 0);
-            e.setFragmentTexture_atIndex(Some(near_h), 0);
-            e.drawPrimitives_vertexStart_vertexCount_instanceCount(MTLPrimitiveType::TriangleStrip, 0, 4, trees.len());
+    // По частям: весь лес одним проходом заставляет драйвер держать под длинные тени десятки мегабайт ещё несколько
+    // секунд. Берётся наибольшее, поэтому от разбиения картинка не меняется.
+    let parts = trees.chunks(2048).map(Some).chain(trees.is_empty().then_some(None));
+    for (k, trees) in parts.enumerate() {
+        let rp = MTLRenderPassDescriptor::new();
+        let a = unsafe { rp.colorAttachments().objectAtIndexedSubscript(0) };
+        a.setTexture(Some(&t));
+        a.setLoadAction(if k == 0 { MTLLoadAction::Clear } else { MTLLoadAction::Load });
+        a.setClearColor(MTLClearColor { red: -1.0, green: 0.0, blue: 0.0, alpha: 0.0 });
+        a.setStoreAction(MTLStoreAction::Store);
+        let cb = gpu.queue.commandBuffer().unwrap();
+        let e = cb.renderCommandEncoderWithDescriptor(&rp).unwrap();
+        if let Some(trees) = trees {
+            let tb = gpu.buffer(trees);
+            e.setRenderPipelineState(pso);
+            crate::set_vertex_bytes(&e, &u, 1);
+            crate::set_vertex_bytes(&e, &0.20f32, 2);
+            crate::set_fragment_bytes(&e, &u, 1);
+            crate::set_fragment_bytes(&e, &gu, 2);
+            unsafe {
+                e.setVertexBuffer_offset_atIndex(Some(&tb), 0, 0);
+                e.setFragmentTexture_atIndex(Some(near_h), 0);
+                e.drawPrimitives_vertexStart_vertexCount_instanceCount(MTLPrimitiveType::TriangleStrip, 0, 4, trees.len());
+            }
         }
+        e.endEncoding();
+        cb.commit();
     }
-    e.endEncoding();
-    cb.commit();
     (t, gu, su)
 }

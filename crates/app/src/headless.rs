@@ -438,19 +438,18 @@ pub fn bench(gpu: &Gpu, args: &Args, seconds: f32, all: bool, check: bool) {
 /// времени ждать незачем, участки по отдельности меряет обычный замер. (Вся длина, отрезки: начало, с, и кадров.)
 fn seams(g: &mut Game) -> (f32, Vec<(f32, u32)>) {
     again(g);
-    let (mut t, mut out, mut last) = (0.0, vec![], 0.0);
+    let (mut t, mut out, mut last, mut from) = (0.0, vec![], 0.0, 0);
     while !g.at_finish() && t < LIMIT {
         g.demo(DT);
         t += DT;
-        let (part, now) = (g.ride_info().part() as f32, g.journey() * g.ride_info().parts().len() as f32);
-        if g.ride_info().onward().is_some() {
-            // Начало сборки, а перед воротами последние метры и первые секунды за ними.
-            if last < part + 0.695 && now >= part + 0.695 {
-                out.push((t, (8.0 / STEP) as u32));
-            }
-            if last < part + 0.985 && now >= part + 0.985 {
-                out.push((t, (6.0 / STEP) as u32));
-            }
+        let (part, now) = (g.ride_info().part(), g.journey() * g.ride_info().parts().len() as f32);
+        // Начало сборки, а у ворот три секунды до въезда и три после: у каждого участка ворота на своей доле пути.
+        if g.ride_info().onward().is_some() && last < part as f32 + 0.695 && now >= part as f32 + 0.695 {
+            out.push((t, (8.0 / STEP) as u32));
+        }
+        if part != from {
+            out.push((t - 3.0, (6.0 / STEP) as u32));
+            from = part;
         }
         last = now;
     }

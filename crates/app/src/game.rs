@@ -65,15 +65,29 @@ struct Stage {
     fresh: bool,
 }
 impl Stage {
-    fn new(gpu: &Gpu, builder: Option<&LevelBuilder>, kit: Arc<fx::Kit>, level: Level, ride: &Ride) -> (Self, Option<LevelScene>) {
-        let ((scene, mut sim), mut fx) = std::thread::scope(|s| {
-            let level = &level;
-            let homes = homes(&level.world, ride);
-            let scene = s.spawn(move || builder.map(|b| b.build_part(&level.world, &level.data, &homes)));
-            let sim = s.spawn(move || Moved((Sim::with(&level.world, ride.hero), Autopilot::new(&level.world))));
-            let fx = Fx::with(gpu, kit, &level.world);
-            ((scene.join().expect("уровень"), sim.join().expect("физика").take()), fx)
-        });
+    fn new(gpu: &Gpu, builder: Option<&LevelBuilder>, kit: Arc<fx::Kit>, shared: Option<fx::Shared>, mut level: Level, ride: &Ride) -> (Self, Option<LevelScene>) {
+        let homes = homes(&level.world, ride);
+        // Следующий участок собирается при живом прошлом: дальние горы первыми и сразу из памяти, остальное после них.
+        let far = builder.filter(|_| shared.is_some()).map(|b| b.far(&level.world, &level.data, &homes));
+        if far.is_some() {
+            (level.world.far.data, level.world.far_sun_horizon.data) = Default::default();
+        }
+        // Потоки набора, а не свои: участок в пути собирается в наборе фоновых, и быстрые ядра остаются езде.
+        let (scene, (sim, fx)) = rayon::join(
+            || {
+                builder.map(|b| match far {
+                    Some(f) => b.build_on(f, &level.world, &level.data),
+                    None => b.build_part(&level.world, &level.data, &homes),
+                })
+            },
+            || {
+                rayon::join(
+                    || Moved((Sim::with(&level.world, ride.hero), Autopilot::new(&level.world))),
+                    || Moved(Fx::with(gpu, kit, &level.world, shared)),
+                )
+            },
+        );
+        let (mut sim, mut fx) = (sim.take(), fx.take());
         fx.level(&level.data);
         sim.0.set_level(&level.data);
         let quest = Quest::with(&level, ride);
@@ -111,18 +125,16 @@ struct Arrival {
 unsafe impl Send for Arrival {}
 impl Arrival {
     /// Собрать уровень целиком. Зовётся в своём потоке.
-    fn build(gpu: &Gpu, builder: &LevelBuilder, kit: Arc<fx::Kit>, mut level: Level, ride: Ride) -> Self {
+    fn build(gpu: &Gpu, builder: &LevelBuilder, kit: Arc<fx::Kit>, shared: Option<fx::Shared>, mut level: Level, ride: Ride) -> Self {
         if ride.trip.is_some() {
             crate::forks::mark(&mut level);
         }
         let ear = audio::Ear::new(&level.world, &level.data);
-        let ((stage, scene), crew) = std::thread::scope(|s| {
-            let crew = s.spawn({
-                let id = level.data.id;
-                move || crew(id)
-            });
-            (Stage::new(gpu, Some(builder), kit, level, &ride), crew.join().expect("спутники"))
-        });
+        let id = level.data.id;
+        let (made, crew) = rayon::join(|| Moved(Stage::new(gpu, Some(builder), kit, shared, level, &ride)), || crew(id));
+        let (mut stage, scene) = made.take();
+        // Сразу, а не на въезде: следующий участок ждёт у ворот до минуты, и всё это время в памяти их два.
+        stage.release();
         Self { ride, stage, scene: scene.expect("сцена"), ear, crew }
     }
 }
@@ -364,7 +376,7 @@ impl Game {
         let (gpu, builder, kit, cache, ride) = (self.gpu.clone(), self.builder.clone(), self.kit.clone(), self.cache.clone(), self.ride);
         spawn("уровень", move || {
             let level = ready.and_then(|r| r.recv().ok()).unwrap_or_else(|| world::load_level(&cache, id));
-            let _ = tx.send(Arrival::build(&gpu, &builder, kit, level, ride));
+            let _ = tx.send(Arrival::build(&gpu, &builder, kit, None, level, ride));
         });
         self.coming = Some((whole, rx, Instant::now()));
     }
@@ -393,7 +405,6 @@ impl Game {
             a.set_ride(&self.ride);
             a.set_level(&stage.level.world, &stage.level.data);
         }
-        stage.release();
         self.stage = Some(stage);
         self.step(&Input::default(), 1.0 / 60.0);
         true
@@ -407,10 +418,16 @@ impl Game {
         if self.next.is_none() && st.sim.progress(&st.level.world) > AHEAD {
             let (tx, rx) = channel();
             let (gpu, builder, kit, cache, ride) = (self.gpu.clone(), self.builder.clone(), self.kit.clone(), self.cache.clone(), Ride { level: id, ..self.ride });
+            let shared = st.fx.share();
             spawn("участок", move || {
                 // Идёт езда: сборка не должна отнимать у неё быстрые ядра.
                 system::background();
-                let _ = tx.send(Arrival::build(&gpu, &builder, kit, world::load_level(&cache, id), ride));
+                let pool = rayon::ThreadPoolBuilder::new().num_threads(2).start_handler(|_| system::background()).build();
+                let build = || Arrival::build(&gpu, &builder, kit, Some(shared), world::load_level(&cache, id), ride);
+                let _ = tx.send(match pool {
+                    Ok(p) => p.install(build),
+                    Err(_) => build(),
+                });
             });
             self.next = Some((id, rx));
         }
@@ -438,7 +455,6 @@ impl Game {
         stage.fx.carry_on(&mut old.fx);
         (stage.moves, stage.boom) = (std::mem::take(&mut old.moves), std::mem::take(&mut old.boom));
         (stage.fresh, self.carry, self.crossed) = (false, old.quest.carry(), true);
-        stage.release();
         self.renderer.set_ride(&self.ride);
         let scene = self.renderer.relay(scene);
         let ear = self.audio.as_mut().map(|a| {
