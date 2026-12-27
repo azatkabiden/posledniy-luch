@@ -23,27 +23,42 @@ Modes: up to 120 fps on mains power, up to 60 on battery. On pause and in a mini
 
 ### Where we are now
 
-Measured on 27 December 2026: `--bench check --size 3024x1964`, M5, median of three runs, with other builds running alongside. GPU is median / 99th percentile, ms; CPU is the main thread, median / 99th percentile, ms; memory is the value after the level, MB.
+Measured on 28 December 2026: `--bench check --size 3024x1964`, M5, median of three or four runs, with other builds running alongside. GPU is median / 99th percentile, ms; CPU is the main thread, median / 99th percentile, ms; memory is the value after the level, MB.
 
 | Level | Metal, `balanced`: GPU | CPU | Memory | Portable graphics, `balanced`: GPU | CPU | Memory |
 | --- | --- | --- | --- | --- | --- | --- |
-| The Summit | 4.67 / 5.23 | 0.28 / 1.00 | 618 | 6.27 / 6.85 | 0.90 / 1.14 | 830 |
-| Bear Woods | 4.67 / 5.51 | 0.25 / 0.79 | 591 | 6.31 / 6.95 | 0.69 / 1.35 | 842 |
-| Avalanche | 4.77 / 5.54 | 0.22 / 0.56 | 600 | 6.30 / 7.13 | 0.53 / 1.19 | 843 |
-| The Old Sawmill | 4.22 / 5.18 | 0.39 / 1.00 | 593 | 5.24 / 5.90 | 0.42 / 1.10 | 778 |
-| Village Lights | 4.48 / 5.08 | 0.42 / 0.63 | 605 | 5.81 / 6.23 | 0.44 / 0.77 | 834 |
-| Free Ride | 4.53 / 5.19 | 0.35 / 0.69 | 636 | 5.09 / 5.90 | 0.50 / 1.05 | 828 |
+| The Summit | 4.88 / 5.73 | 0.39 / 1.33 | 606 | 5.32 / 5.81 | 0.30 / 0.37 | 770 |
+| The Glacier | 4.61 / 6.21 | 0.73 / 1.42 | 588 | 4.95 / 5.42 | 0.31 / 0.41 | 806 |
+| Bear Woods | 4.91 / 6.17 | 0.29 / 1.12 | 593 | 5.43 / 5.92 | 0.35 / 0.45 | 820 |
+| Avalanche | 5.04 / 5.97 | 0.30 / 1.32 | 600 | 5.51 / 6.02 | 0.32 / 0.40 | 827 |
+| The Pass | 3.96 / 6.11 | 0.93 / 1.33 | 588 | 4.38 / 4.97 | 0.32 / 0.47 | 816 |
+| The Old Sawmill | 4.13 / 5.88 | 1.06 / 1.65 | 597 | 4.64 / 5.14 | 0.34 / 0.52 | 764 |
+| Village Lights | 4.47 / 5.94 | 0.86 / 1.71 | 613 | 4.94 / 5.30 | 0.34 / 0.49 | 784 |
+| Torchlight | 4.58 / 5.96 | 0.77 / 1.48 | 600 | 5.11 / 5.61 | 0.39 / 0.55 | 771 |
+| The Evening Park | 4.38 / 6.06 | 0.94 / 1.40 | 610 | 4.77 / 5.13 | 0.34 / 0.61 | 777 |
+| Free Ride | 4.66 / 6.27 | 0.67 / 1.69 | 641 | 5.11 / 5.80 | 0.38 / 0.61 | 870 |
 
-| The whole run | Metal, `balanced` | Metal, `beautiful` | Portable, `balanced` | Portable, `beautiful` |
+| The whole run | Metal, `balanced` | Metal, `beautiful` (27 December) | Portable, `balanced` | Portable, `beautiful` (27 December) |
 | --- | --- | --- | --- | --- |
-| Worst level, GPU | 4.77 / 5.54 | 11.78 / 13.29 | 6.31 / 7.13 | 7.91 / 8.67 |
-| Peak memory (before) | 661 (717) | 1073 (1115) | 973 (1196) | 1148 (1424) |
-| Spread of the peak | 660–667 | 1038–1094 | 971–981 | 1131–1150 |
-| Allocations per frame (before) | 0 | 0, rarely 1 | up to 639 (1184) | up to 639 (1221) |
+| Worst level, GPU | 5.05 / 5.97 | 11.78 / 13.29 | 5.51 / 6.02 | 7.91 / 8.67 |
+| Peak memory | 666 | 1073 | 973 | 1148 |
+| Spread of the peak | 665–666 | 1038–1094 | 965–985 | 1131–1150 |
+| Allocations per frame | 0 | 0, rarely 1 | up to 592 | up to 639 |
 
-Launch with a cache takes 0.1–0.2 s (`beautiful` 0.3), a level change 0.1–0.4 s, launch without a cache 8.0 s on Metal and 12.0 s on portable graphics.
+Launch with a cache takes 0.1–0.5 s, a level change 0.1–0.5 s (the longest are Torchlight and The Old Sawmill), launch without a cache 8.0 s on Metal and 12.0 s on portable graphics (27 December). A level whose world has not been built yet takes 1.1–2.7 s to enter, behind the dark screen; the game builds the missing worlds in the background during the first run.
 
-**Room for new effects at `balanced`.** Metal: 0.2 ms of GPU by median on the heaviest level (0.8 at the sawmill), 0.6 ms of the main thread and 20–40 MB (one more run peaked at 678). The 99th percentile is already slightly over five milliseconds, so a new effect is better paid for with an old one. On portable graphics the 5 ms budget on an M5 is exceeded by 1.3 ms, with 2 ms left before a 120 Hz frame.
+**Smoothness.** Over the forty levels of these runs one frame was late. The main thread counts 3.9–4.3 million instructions per frame, and what that takes in milliseconds depends on the clock of the core: 0.3 ms on an awake one, 1.0–1.2 ms on one that dozed off between frames, because the frame is short and the system saves power. Both leave over six milliseconds to spare. The 99th percentile of the GPU depends on the pace of the benchmark in the same way: with long sleeps instead of naps the same build shows 5.2–5.8 ms. Captions, trick names and the save at the finish line do not allocate or touch the disk on the main thread.
+
+| Mode (12 s, Metal, `balanced`) | GPU, median / p99 | CPU, median |
+| --- | --- | --- |
+| Free Ride | 4.63 / 5.69 | 0.90–0.93 |
+| with the ghost | 4.70 / 6.06 | 0.81–0.97 |
+| rewinding every third second | 4.48 / 5.21 | 0.57–0.97 |
+| night and aurora | 4.05 / 5.34 | 0.47–1.37 |
+| blizzard | 3.77 / 6.08 | 0.18–0.45 |
+| Torchlight | 4.29 / 5.44 | 0.41–1.02 |
+
+**Room for new effects at `balanced`.** On Metal there is none by the median on the heaviest level (0.9 ms at the sawmill), and 30 MB of memory. A new effect has to be paid for with an old one. On portable graphics the 5 ms budget on an M5 is exceeded by half a millisecond on the heaviest level, with 2.8 ms left before a 120 Hz frame. Its memory on a Mac is a third above Metal's: attachments that Metal keeps in tile memory, a snapshot of the colour, uncompressed textures and the driver's reserve.
 
 **`beautiful` on a Mac is over budget.** It does not hold 120 fps on the first three levels, and the MetalFX scaler alone takes about 250 MB and 4.4 ms. Our own upscaler in its place would save that memory, though the total would still be over 800 MB, but magnified it shows grainier silhouettes and shadow edges, so without a decision about the picture the swap has not been made.
 
