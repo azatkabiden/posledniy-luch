@@ -1,11 +1,11 @@
-//! В кадре нет выделений памяти: ни в езде, ни в падении, ни у автопилота.
+//! No memory is allocated in a frame: not while riding, not in a fall, not by the autopilot.
 mod common;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
 struct Count;
 thread_local! {
-    // Тесты идут параллельно: каждый считает только свой поток.
+    // Tests run in parallel: each counts only its own thread.
     static N: Cell<usize> = const { Cell::new(0) };
 }
 fn count() -> usize {
@@ -29,7 +29,8 @@ fn frames_do_not_allocate() {
     for i in 0..60 {
         common::tree(&mut w, ((i * 37) % 40) as f32 - 20.0, 160.0 + i as f32 * 20.0, 0.4);
     }
-    // Первые десять секунд райдер едет прямо: частокол поперёк склона гарантирует падение.
+    // For the first ten seconds the rider goes straight: a palisade across the slope guarantees a
+    // fall.
     for i in -30..=30 {
         common::tree(&mut w, i as f32, 45.0, 0.4);
     }
@@ -44,10 +45,10 @@ fn frames_do_not_allocate() {
         falls += f.tumbling as u32;
     }
     assert_eq!(count(), before);
-    assert!(falls > 0, "сценарий должен включать падение");
+    assert!(falls > 0, "the scenario must include a fall");
 }
 
-/// Сальто, бочки, перила, лежащий ствол и летящая рядом сосна тоже обходятся без выделений.
+/// Flips, rolls, rails, a lying trunk and a pine flying by also do without allocations.
 #[test]
 fn tricks_rails_and_actors_do_not_allocate() {
     use core3d::actors::{Actors, MovingProp};
@@ -92,9 +93,9 @@ fn tricks_rails_and_actors_do_not_allocate() {
             fell += f.tumbling as u32;
         }
     }
-    // Сначала счётчик: сама печать тоже выделяет память.
+    // The counter first: printing itself allocates memory too.
     let after = count();
-    println!("поворот до {turned:.1}, кадров на перилах {slid}, в падении {fell}");
+    println!("turned up to {turned:.1}, frames on a rail {slid}, in a fall {fell}");
     assert_eq!(after, before);
     assert!(turned > 6.0 && slid > 0 && fell > 0);
 }

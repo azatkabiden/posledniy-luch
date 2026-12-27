@@ -1,5 +1,5 @@
-//! Общие типы и контракты. Правила координат: метры, Y вверх, склон спускается в +Z,
-//! правая система координат (если смотреть вниз по склону, экранное «вправо» = -X).
+//! Shared types and contracts. Coordinate rules: metres, Y up, the slope descends towards +Z, right-handed
+//! (looking down the slope, "right" on the screen is -X).
 pub mod actors;
 pub mod atmosphere;
 pub mod crew;

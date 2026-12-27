@@ -1,4 +1,4 @@
-//! Данные кадра, общие для всех шейдеров. Раскладка повторяет `struct Frame` в common.metal.
+//! Frame data shared by all shaders. The layout mirrors `struct Frame` in common.metal.
 use bytemuck::{Pod, Zeroable};
 use core3d::{
     atmosphere::{Atmosphere, lamp_level},
@@ -11,60 +11,60 @@ use glam::{Mat4, Vec2, Vec3, Vec4};
 pub const NEAR_LAMPS: usize = 12;
 pub const CASCADES: usize = 3;
 
-/// Индексы буферов, занятые во всех конвейерах сцены (gfx, fx).
+/// Buffer indices taken in all scene pipelines (gfx, fx).
 pub mod slots {
-    /// Вершины.
+    /// Vertices.
     pub const VERTICES: usize = 0;
-    /// `Frame` (вершинный, фрагментный, вычислительный этапы).
+    /// `Frame` (vertex, fragment and compute stages).
     pub const FRAME: usize = 1;
-    /// Свободны для конкретного прохода: 2..=9.
+    /// Free for a particular pass: 2..=9.
     pub const FIRST_FREE: usize = 2;
 }
-/// Цветовые вложения основного прохода.
+/// Colour attachments of the main pass.
 pub mod targets {
     use crate::mtl::MTLPixelFormat;
-    /// Линейный HDR до экспозиции.
+    /// Linear HDR before exposure.
     pub const COLOR: MTLPixelFormat = MTLPixelFormat::RG11B10Float;
-    /// Вектор движения в пикселях рендера (prev - cur), для MetalFX.
+    /// Motion vector in render pixels (prev - cur), for MetalFX.
     pub const MOTION: MTLPixelFormat = MTLPixelFormat::RG16Float;
-    /// Линейная глубина вдоль взгляда, м (memoryless; прозрачное читает её через [[color(2)]]).
+    /// Linear depth along the view, m (memoryless; transparent things read it through [[color(2)]]).
     pub const LINEAR_DEPTH: MTLPixelFormat = MTLPixelFormat::R32Float;
-    /// Обратная глубина: 1 у ближней плоскости, 0 в бесконечности; сравнение Greater.
+    /// Reversed depth: 1 at the near plane, 0 at infinity; Greater comparison.
     pub const DEPTH: MTLPixelFormat = MTLPixelFormat::Depth32Float;
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Debug)]
 pub struct GpuLamp {
-    /// xyz позиция, w сила (уже с учётом включения).
+    /// xyz position, w strength (switching on already included).
     pub pos: Vec4,
-    /// rgb цвет.
+    /// rgb colour.
     pub color: Vec4,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Debug)]
 pub struct Frame {
-    /// С субпиксельным сдвигом.
+    /// With the subpixel offset.
     pub view_proj: Mat4,
     pub view_proj_nj: Mat4,
     pub prev_view_proj_nj: Mat4,
     pub inv_view_proj_nj: Mat4,
-    /// xyz глаз, w время (с).
+    /// xyz eye, w time (s).
     pub eye: Vec4,
-    /// xyz ось, w = tan(fov/2) * aspect
+    /// xyz axis, w = tan(fov/2) * aspect
     pub right: Vec4,
-    /// xyz ось, w = tan(fov/2)
+    /// xyz axis, w = tan(fov/2)
     pub up: Vec4,
-    /// xyz взгляд, w ближняя плоскость
+    /// xyz view, w near plane
     pub fwd: Vec4,
-    /// Размер рендера и обратный.
+    /// Render size and its inverse.
     pub viewport: Vec4,
-    /// xy сдвиг в пикселях, z номер кадра, w dt
+    /// xy offset in pixels, z frame number, w dt
     pub jitter: Vec4,
-    /// xyz, w tan угла места
+    /// xyz, w tan of the elevation
     pub sun_dir: Vec4,
-    /// rgb, w плотность тумана для лучей
+    /// rgb, w fog density for the rays
     pub sun_color: Vec4,
     pub zenith: Vec4,
     pub mid: Vec4,
@@ -72,30 +72,30 @@ pub struct Frame {
     pub glow: Vec4,
     pub cloud_lit: Vec4,
     pub cloud_dark: Vec4,
-    /// rgb, w плотность
+    /// rgb, w density
     pub fog: Vec4,
     pub fog_sun: Vec4,
     pub amb_up: Vec4,
     pub amb_down: Vec4,
-    /// x tod, y звёзды, z экспозиция, w общий уровень включения ламп
+    /// x tod, y stars, z exposure, w overall level of the lamps being on
     pub misc: Vec4,
-    /// xyz ветер, w число ламп в near_lamps
+    /// xyz wind, w number of lamps in near_lamps
     pub wind: Vec4,
-    /// xyz центр райдера, w радиус
+    /// xyz the rider's centre, w radius
     pub rider: Vec4,
-    /// Каскады тени солнца: мир -> [0,1]² и глубина.
+    /// Sun shadow cascades: world -> [0,1]² and depth.
     pub shadow: [Mat4; CASCADES],
-    /// Дальние границы каскадов по линейной глубине.
+    /// Far bounds of the cascades in linear depth.
     pub splits: Vec4,
-    /// Ближайшие к камере лампы (первая всегда фонарик на рюкзаке).
+    /// Lamps nearest to the camera (the first is always the torch on the backpack).
     pub near_lamps: [GpuLamp; NEAR_LAMPS],
-    /// x добавка к плотности дымки, y сила метели, z порыв, w полярное сияние.
+    /// x added to haze density, y blizzard strength, z gust, w aurora.
     pub air: Vec4,
-    /// Луч фонаря ночью: откуда и сила (0 = не горит); куда и косинус края.
+    /// The torch beam at night: origin and strength (0 = off); direction and cosine of the edge.
     pub beam: [Vec4; 2],
 }
 
-/// Обратная бесконечная перспектива (правая система, Metal: z 0..1).
+/// Reversed infinite perspective (right-handed, Metal: z 0..1).
 pub fn projection(fov_y: f32, aspect: f32, near: f32) -> Mat4 {
     let f = 1.0 / (fov_y * 0.5).tan();
     Mat4::from_cols(Vec4::new(f / aspect, 0.0, 0.0, 0.0), Vec4::new(0.0, f, 0.0, 0.0), Vec4::new(0.0, 0.0, 0.0, -1.0), Vec4::new(0.0, 0.0, near, 0.0))
@@ -104,12 +104,12 @@ pub fn projection(fov_y: f32, aspect: f32, near: f32) -> Mat4 {
 pub const LANTERN_COLOR: Vec3 = Vec3::new(1.0, 0.55, 0.20);
 
 impl Frame {
-    /// Заполнить всё, кроме каскадов теней (их ставит gfx).
-    /// `jitter` в пикселях рендера, `prev` это `view_proj_nj` прошлого кадра.
+    /// Fill in everything except the shadow cascades (gfx sets those). `jitter` in render pixels, `prev` is
+    /// the previous frame's `view_proj_nj`.
     pub fn new(s: &FrameState, size: Vec2, jitter: Vec2, index: u32, prev: Option<Mat4>, lamps: &[Lamp]) -> Self {
         Self::lit(s, &Atmosphere::at(s.tod), size, jitter, index, prev, lamps)
     }
-    /// То же с готовым небом: погода меняет его, не трогая остального.
+    /// The same with a given sky: the weather changes it and leaves the rest alone.
     pub fn lit(s: &FrameState, a: &Atmosphere, size: Vec2, jitter: Vec2, index: u32, prev: Option<Mat4>, lamps: &[Lamp]) -> Self {
         let c = &s.camera;
         let aspect = size.x / size.y;
@@ -125,7 +125,7 @@ impl Frame {
         let dark = core3d::atmosphere::smooth((s.tod - 0.15) / 0.6);
         let mut near_lamps = [GpuLamp { pos: Vec4::ZERO, color: Vec4::ZERO }; NEAR_LAMPS];
         near_lamps[0] = GpuLamp { pos: lantern.extend(0.35 + 2.85 * dark), color: LANTERN_COLOR.extend(0.0) };
-        // Ближайшие лампы вставками в массив на стеке: в кадре не должно быть выделений памяти.
+        // Nearest lamps by insertion into an array on the stack: no memory may be allocated during a frame.
         let mut dist = [f32::MAX; NEAR_LAMPS];
         let mut n = 1;
         for l in lamps.iter().filter(|l| s.tod > l.on_at) {

@@ -1,10 +1,11 @@
-//! Переносимый движок: Windows, Linux и Mac с Intel. Те же вызовы, что у Metal, исполняет wgpu
-//! (Vulkan, DirectX 12, Metal), а шейдеры получены из тех же .metal (tools/shaders.py).
+//! The portable engine: Windows, Linux and Intel Macs. wgpu (Vulkan, DirectX 12, Metal) runs the same calls
+//! as Metal, and the shaders come from the same .metal files (tools/shaders.py).
 //!
-//! Отличия от Metal, которые здесь спрятаны:
-//! - цвет и глубину из тайла читать нельзя: проход разбивается, а нужное вложение читается как текстура;
-//! - привязки собираются в группы и кешируются, мелкие данные кадра лежат в общих кусках буферов;
-//! - состояние глубины и вид примитива входят в конвейер, поэтому варианты создаются по первому требованию.
+//! Differences from Metal that are hidden here:
+//! - colour and depth cannot be read from a tile: the pass is split, and the attachment in question is read
+//!   as a texture;
+//! - bindings are gathered into groups and cached, small frame data lives in shared chunks of buffers;
+//! - depth state and primitive type are part of the pipeline, so variants are created on first demand.
 #![allow(non_snake_case, non_camel_case_types, clippy::missing_safety_doc, clippy::too_many_arguments)]
 mod bind;
 mod blit;
@@ -17,10 +18,11 @@ mod screen;
 mod shaders;
 mod variants;
 
-/// Имена Metal: `use gpu::mtl::*` работает на всех системах.
+/// Metal names: `use gpu::mtl::*` works on all systems.
 pub mod mtl {
     pub use super::{desc::*, format::*};
-    /// В Metal это трейты объектов, методы которых здесь обычные; имена нужны только строкам `use`.
+    /// In Metal these are traits of objects whose methods are ordinary here; only the `use` lines need the
+    /// names.
     pub use super::{DeviceObj as MTLDevice, TextureObj as MTLTexture};
 }
 pub use self::core::*;
@@ -31,7 +33,7 @@ use format::*;
 
 use std::{ops::Deref, ops::Range, sync::Arc};
 
-/// Владеющая ссылка на объект видеокарты.
+/// An owning reference to a GPU object.
 pub struct Retained<T: ?Sized>(Arc<T>);
 impl<T> Retained<T> {
     pub(crate) fn new(v: T) -> Self {
@@ -70,18 +72,18 @@ pub fn range(a: usize, n: usize) -> Range<usize> {
 pub fn upload(t: &Texture, w: usize, h: usize, texel: usize, data: &[u8]) {
     t.put(region(w, h), 0, texel, data);
 }
-/// Записать данные в буфер по смещению (в байтах).
+/// Write data into a buffer at an offset (in bytes).
 pub fn write<T: bytemuck::NoUninit>(b: &Buffer, offset: usize, data: &[T]) {
     b.put(offset, bytemuck::cast_slice(data));
 }
 pub fn pool<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
-/// Скопировать `rows` строк уровня `level` начиная с `y` в такую же текстуру.
+/// Copy `rows` rows of level `level`, starting at `y`, into an identical texture.
 pub fn copy_rows(e: &BlitEncoder, from: &Texture, to: &Texture, level: usize, y: usize, rows: usize) {
     e.rows(from, to, level, y, rows);
 }
-/// Здесь драйвер лишнего не заводит, и фоновый поток рисует как обычно.
+/// Here the driver allocates nothing extra, and a background thread draws as usual.
 pub fn set_aside() {}
 pub fn is_aside() -> bool {
     false
@@ -101,11 +103,11 @@ impl Gpu {
         cb.commit();
     }
 }
-/// Позвать, когда видеокарта закончит кадр. Аргумент: сколько миллисекунд он занял. Звать до `commit`.
+/// Called when the GPU finishes the frame. Argument: how many milliseconds it took. Set it before `commit`.
 pub fn on_done(cb: &CommandBuffer, f: impl Fn(f32) + Send + 'static) {
     cb.on_done(Box::new(f));
 }
-/// Отправить кадр и дождаться его.
+/// Submit the frame and wait for it.
 pub fn finish(cb: &CommandBuffer) {
     cb.commit();
     cb.waitUntilCompleted();

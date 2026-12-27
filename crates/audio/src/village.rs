@@ -1,4 +1,5 @@
-//! Звуки мира с местом в пространстве: костёр, камины, колокол, фонари, подъёмник, ручей.
+//! Sounds of the world with a place in space: the fire, fireplaces, the bell, lanterns, the lift,
+//! the stream.
 use crate::dsp::*;
 use crate::link::*;
 use crate::spot::Spot;
@@ -10,7 +11,7 @@ struct Fire {
     crack: [(Svf, f32, f32); 4],
     next: usize,
     burst: f32,
-    /// Доля треска: у камина за стеной его почти нет.
+    /// The share of crackle: a fireplace behind a wall has almost none.
     snap: f32,
 }
 impl Fire {
@@ -48,7 +49,7 @@ impl Fire {
     }
 }
 
-/// Скрип металла или дерева: прилипание и срыв через резонансы.
+/// A creak of metal or wood: stick and slip through resonances.
 pub struct Creak {
     rng: Rng,
     wait: f32,
@@ -102,7 +103,7 @@ struct Bell {
     wait: f32,
     left: u32,
 }
-/// Колокол настроен на ля: его малая терция (до) и квинта (ми) принадлежат фа мажору, в котором играет музыка.
+/// The bell is tuned to A: its minor third (C) and fifth (E) belong to F major, the key of the music.
 const BELL_A: f32 = 220.0;
 impl Bell {
     fn new() -> Self {
@@ -110,7 +111,7 @@ impl Bell {
         let part = [(0.5, 9.0), (1.0, 6.5), (1.189, 5.0), (1.498, 3.6), (2.0, 4.2), (2.52, 1.8), (3.0, 1.4), (4.16, 0.8)];
         for (i, (r, t)) in part.into_iter().enumerate() {
             b.m[0].tune(i, BELL_A * r, t);
-            // Неидеальное литьё: у каждой моды близнец, от него медленные биения.
+            // An imperfect casting: every mode has a twin that gives slow beating.
             b.m[1].tune(i, BELL_A * r + 0.35 + 0.12 * i as f32, t * 0.9);
         }
         b
@@ -123,7 +124,7 @@ impl Bell {
     }
 }
 
-/// Ручей: пузырьки, каждый из которых чирикает вверх.
+/// The stream: bubbles, each of which chirps upwards.
 struct Brook {
     rng: Rng,
     bub: [(f32, f32, f32, f32); 10],
@@ -163,7 +164,7 @@ impl Village {
             mask: !0,
         }
     }
-    /// `tonic`: в этот блок музыка начала такт на аккорде, с которым колокол созвучен.
+    /// `tonic`: in this block the music started a bar on a chord the bell agrees with.
     pub fn run(&mut self, c: &Controls, tonic: bool, out: [&mut Buf; 2], send: [&mut Buf; 2]) {
         let [ol, or] = out;
         let [sl, sr] = send;
@@ -183,7 +184,7 @@ impl Village {
             self.fire[1].run(&mut x);
             place!(HEARTH, 0.9, 0.2);
         }
-        // Колокол звонит редко и только в сильную долю подходящего аккорда.
+        // The bell rings rarely and only on the downbeat of a fitting chord.
         self.bell.wait -= DT * evening;
         if self.bell.wait <= 0.0 && (tonic || self.bell.left > 0 || self.bell.wait < -12.0) {
             if self.bell.left == 0 {
@@ -207,7 +208,7 @@ impl Village {
             if on(&self.spots, self.mask, LIFT_A + i) {
                 self.lifts[i].run(&mut x, 62.0);
                 if i == 0 {
-                    // Ролики подъёмника: «тук-тук», когда проходит зажим кресла.
+                    // The lift rollers: a "clack-clack" as a chair's clamp passes.
                     self.clack_t -= DT;
                     if self.clack_t <= 0.0 {
                         let second = self.cable.1 > 0.0;
@@ -227,7 +228,8 @@ impl Village {
             }
         }
         if on(&self.spots, self.mask, HUM) {
-            // Уют издалека: тёплый гул и неразборчивые голоса за окнами, скорее намёк, чем речь.
+            // Cosiness from afar: a warm hum and indistinct voices behind the windows, more a hint
+            // than speech.
             let d: [f32; 3] = std::array::from_fn(|i| self.hum.2[i].next());
             let (a, b) = ((0.8 * d[1] - 0.2).exp(), (0.8 * d[2] - 0.2).exp());
             self.hum.1[1].set(330.0 + 50.0 * d[2], 2.4);

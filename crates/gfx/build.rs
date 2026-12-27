@@ -1,4 +1,5 @@
-// `metal`: прямой путь через Metal. Везде, кроме Mac с Apple Silicon, работает переносимый движок.
+// `metal`: the direct path through Metal. Everywhere except a Mac with Apple Silicon the portable engine
+// runs.
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(metal)");
     let var = |k: &str| std::env::var(k).unwrap_or_default();

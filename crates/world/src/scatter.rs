@@ -1,4 +1,4 @@
-//! Деревья, пропсы, лампы и то, во что можно врезаться.
+//! Trees, props, lamps and everything you can crash into.
 use crate::curve::{bell, mix, smooth};
 use crate::dims::*;
 use crate::layout::Layout;
@@ -27,12 +27,12 @@ pub fn rotate(yaw: f32, q: Vec3) -> Vec3 {
     vec3(c * q.x + s * q.z, q.y, -s * q.x + c * q.z)
 }
 
-/// Правила леса для одной горы.
+/// Forest rules for one mountain.
 pub trait Woods: Sync {
-    /// Метры от края ближайшей просеки, внутри меньше нуля.
+    /// Metres from the edge of the nearest clearing, below zero inside.
     fn corridor(&self, p: Vec2) -> f32;
     fn density(&self, p: Vec2, c: f32) -> f32;
-    /// Высота дерева или отказ от места.
+    /// The height of a tree, or a refusal of the place.
     fn height(&self, near: &Grid<f32>, p: Vec2, c: f32, r: &mut Rng) -> Option<f32>;
     fn snow(&self, z: f32) -> f32;
     fn tree(&self, pos: Vec3, tall: f32, r: &mut Rng) -> TreeInstance {
@@ -43,8 +43,8 @@ pub trait Woods: Sync {
     }
 }
 
-/// Окна в стене леса по азимуту солнца. Солнце низкое и светит вдоль трассы: там, где тень падает на тропу,
-/// просветы пропускают на снег полосы света. Возвращает множитель густоты.
+/// Windows in the forest wall along the sun's azimuth. The sun is low and shines along the course: where
+/// shade falls on the trail, the gaps let bands of light onto the snow. Returns a density multiplier.
 pub fn sun_lanes(p: Vec2, c: f32, corridor: impl Fn(Vec2) -> f32) -> f32 {
     if c < 46.0 {
         let az = sun_azimuth();
@@ -62,22 +62,24 @@ impl Woods for Layout {
     fn corridor(&self, p: Vec2) -> f32 {
         Layout::corridor(self, p)
     }
-    /// Вероятность дерева на ячейку посева. `c` метры от края ближайшей просеки.
+    /// Probability of a tree per seeding cell. `c` is metres from the edge of the nearest clearing.
     fn density(&self, p: Vec2, c: f32) -> f32 {
         let l = self;
         let z = p.y;
         let u = (p.x - l.route.x.at(z)).abs();
         let zn = zones(z);
         let grove = 0.62 * vn(p, 34.0, 221) + 0.38 * vn(p, 92.0, 222);
-        // Верхняя граница: одиночки по гребню, потом рощицы, к опушке стена.
+        // The upper boundary: loners along the crest, then groves, and a wall towards the edge of
+        // the forest.
         let up = z + 70.0 * (vn(p, 120.0, 223) - 0.5);
         let t = mix(0.62, 0.38, smooth(800.0, 1060.0, up));
         let lone = 0.022 * smooth(780.0, 870.0, up) + 0.55 * smooth(t, t + 0.10, grove) * smooth(790.0, 930.0, up);
-        // Стена вдоль просеки: плотные группы и узкие просветы между ними.
+        // The wall along the clearing: dense groups and narrow gaps between them.
         let clump = 0.62 * vn(p, 17.0, 224) + 0.38 * vn(p, 44.0, 225);
         let mut wall = 0.92 * mix(0.12, 1.0, smooth(0.30, 0.40, clump));
         wall *= sun_lanes(p, c, |q| self.corridor(q));
-        // Глубже леса с трасс не видно: там реже, а у бортов остаются отдельные рощи.
+        // Deeper forest cannot be seen from the courses: it is sparser there, while separate groves
+        // remain by the banks.
         let deep = mix(0.08, 0.40, smooth(0.40, 0.54, grove)) * mix(1.0, 0.50, smooth(55.0, 130.0, c)) * mix(1.0, 0.45, smooth(230.0, 390.0, p.x.abs()));
         let forest = mix(wall, deep, smooth(15.0, 34.0, c));
         let out = smooth(140.0, 390.0, p.x.abs());
@@ -92,7 +94,8 @@ impl Woods for Layout {
         if p.y < 60.0 || house < 3.2 || self.lift_distance(p) < 6.5 || (p - self.finish()).length() < 31.0 || near.bspline(p).1.length() > 0.95 {
             return None;
         }
-        // У просеки стоят взрослые ели 9–16 м, под ними подрост; в глубине и у домов лес пониже.
+        // Grown firs of 9–16 m stand by the clearing with saplings under them; deep inside and near
+        // houses the forest is lower.
         let zn = zones(p.y);
         let age = 0.45 * vn(p, 26.0, 231) + 0.55 * r.f();
         let wall = (1.0 - smooth(10.0, 40.0, c)) * (1.0 - zn.village);
@@ -101,7 +104,7 @@ impl Woods for Layout {
         if r.f() < 0.16 {
             tall *= r.range(0.22, 0.5);
         }
-        // На верхней границе ветер держит деревья низкими.
+        // At the upper boundary the wind keeps the trees low.
         tall *= mix(0.50, 1.0, smooth(820.0, 1130.0, p.y));
         Some(tall.clamp(1.6, 15.9))
     }
@@ -144,12 +147,14 @@ impl Build<'_> {
         self.out.colliders.push(Collider::Cylinder { base, radius, height });
     }
     pub fn lamp(&mut self, pos: Vec3, color: Vec3, intensity: f32) {
-        // Лампа загорается, когда до неё ещё метров сто: видно, как свет бежит вниз по улице.
+        // A lamp comes on when it is still about a hundred metres away: you see the light run down
+        // the street.
         let s = &self.l.street;
         let t = ((pos.z - s.lamps.0) / (s.finish + 60.0 - s.lamps.0)).clamp(0.0, 1.0);
         self.out.lamps.push(Lamp { pos, color, intensity, on_at: mix(s.on_at.0, s.on_at.1, t) });
     }
-    /// Свободно ли место для мелкого пропса: не на вельвете, не в доме, не на другом пропсе.
+    /// Whether a place is free for a small prop: not on the corduroy, not in a house, not on
+    /// another prop.
     pub fn free(&self, p: Vec2, rad: f32) -> bool {
         let s = &self.l.street;
         let side = if p.y > s.yard.0 && p.y < s.yard.1 { s.side + 1.2 } else { 4.0 };
@@ -167,7 +172,8 @@ impl Build<'_> {
             while z < road.lamps.1 {
                 let s = l.route.x.slope(z);
                 let k = 1.0 / (1.0 + s * s).sqrt();
-                // Наружная нормаль к оси; столб снаружи, стекло висит над краем вельвета.
+                // The outward normal to the axis; the post is outside, the glass hangs over the
+                // edge of the corduroy.
                 let n = vec2(k, -s * k) * side;
                 let yaw = (-n.y).atan2(n.x);
                 let pole = vec2(l.route.x.at(z), z) + n * road.side;
@@ -197,7 +203,8 @@ impl Build<'_> {
             };
             let tall = if h.kind == PropKind::Chapel { 5.5 } else { half.y - 0.6 };
             self.out.colliders.push(Collider::Box { center: pos + Vec3::Y * tall * 0.5, half: vec3(half.x, tall * 0.5, half.z), yaw: h.yaw });
-            // Свет окон и крыльца: один источник перед фасадом, как в эталонном кадре.
+            // Light from the windows and the porch: one source in front of the facade, as in the
+            // reference frame.
             let porch = rotate(h.yaw, vec3(0.0, 0.0, -half.z - 1.7));
             let at = self.ground(vec2(pos.x + porch.x, pos.z + porch.z));
             let power = match h.kind {
@@ -214,7 +221,8 @@ impl Build<'_> {
             if h.kind == PropKind::Chapel {
                 continue;
             }
-            // Двор: поленница у боковой стены, бочка, скамья, лыжи у входа, кусок забора.
+            // The yard: a woodpile by the side wall, a barrel, a bench, skis by the door, a piece
+            // of fence.
             let put = |b: &mut Self, kind: PropKind, q: Vec2, turn: f32, rad: f32| {
                 let p = h.world(q);
                 if b.free(p, rad) {
@@ -247,7 +255,7 @@ impl Build<'_> {
                 put(self, PropKind::Snowman, vec2(wall * (h.half.x + 2.6), -h.half.y - 2.4), 0.3, 0.6);
             }
             if self.r.f() < 0.6 {
-                // Забор буквой Г вокруг заднего угла двора, столбы через 2.2 м.
+                // An L-shaped fence around the back corner of the yard, a post every 2.2 m.
                 let (cx, cz) = (-wall * (h.half.x + 3.6), h.half.y + 1.5);
                 for k in 0..9 {
                     let q = if k < 5 { vec2(cx, cz - k as f32 * 2.2) } else { vec2(cx + wall * (k - 4) as f32 * 2.2, cz) };
@@ -271,7 +279,7 @@ impl Build<'_> {
             let a = 0.5 + k as f32 * TAU / 5.0;
             let p = fire + vec2(a.sin(), a.cos()) * 3.4;
             if self.free(p, 0.3) {
-                // Скамьи лицом к огню: фасад модели смотрит в −Z.
+                // Benches facing the fire: the front of the model looks towards −Z.
                 let at = self.prop(PropKind::Bench, p, a, 1.0);
                 self.out.colliders.push(Collider::Box { center: at + Vec3::Y * 0.4, half: vec3(0.8, 0.4, 0.25), yaw: a });
             }
@@ -284,7 +292,8 @@ impl Build<'_> {
         }
         let at = self.prop(PropKind::Snowman, fin + vec2(9.5, 19.0), 0.35, 1.15);
         self.cylinder(at, 0.55, 1.8);
-        // Фонари кольцом, стеклом внутрь площади, гирлянда по кругу с просветом для въезда.
+        // Lamps in a ring, the glass facing into the square, fairy lights around the circle with a
+        // gap for the entrance.
         let mut last: Option<Vec3> = None;
         for k in 0..11 {
             let a = -2.55 + k as f32 * 0.51;
@@ -311,7 +320,7 @@ impl Build<'_> {
     pub fn lift(&mut self) {
         let (a, b) = self.l.lift;
         let dir = (b - a).normalize();
-        // Станции по концам: фасад нижней смотрит на площадь, верхней вниз по линии.
+        // Stations at the ends: the lower one faces the square, the upper one faces down the line.
         let yaw = dir.x.atan2(dir.y);
         for (p, turn) in [(a - dir * 1.0, 0.0), (b + dir * 1.0, PI)] {
             let at = self.prop(PropKind::LiftStation, p, yaw + turn, 1.0);
@@ -345,7 +354,7 @@ impl Build<'_> {
                     self.out.props.push(PropInstance {
                         kind: PropKind::LiftChair,
                         pos: grip - Vec3::Y * CHAIR_HANG,
-                        // Встречные ветки едут в разные стороны.
+                        // The two strands move in opposite directions.
                         yaw: if s > 0.0 { yaw } else { yaw + PI },
                         scale: 1.0,
                         lamp_dir: Vec3::Y,
@@ -364,7 +373,7 @@ impl Build<'_> {
         let s = self.l.stream.x.slope(z);
         let across = vec2(1.0, -s).normalize();
         let half = BRIDGE_LEN * 0.5;
-        // Настил лежит на берегах, под ним остаётся проезд по жёлобу.
+        // The deck lies on the banks and leaves a passage along the gully under it.
         let (l, r) = (self.ground(c - across * half).y, self.ground(c + across * half).y);
         let yaw = (-across.y).atan2(across.x);
         let pos = vec3(c.x, l.min(r) - 0.05, c.y);
@@ -381,7 +390,7 @@ impl Build<'_> {
             self.cylinder(at, 0.09, 2.0);
         }
         for (z, side) in [(1640.0, 1.0f32), (2330.0, 1.0), (2965.0, -1.0), (3240.0, 1.0)] {
-            // Скамья с видом: спинкой к лесу, лицом вниз на долину.
+            // A bench with a view: its back to the forest, facing down to the valley.
             let p = vec2(l.route.x.at(z) + side * 11.6, z);
             let at = self.prop(PropKind::Bench, p, PI - side * 0.4, 1.0);
             self.out.colliders.push(Collider::Box { center: at + Vec3::Y * 0.4, half: vec3(0.8, 0.4, 0.25), yaw: PI - side * 0.4 });
@@ -393,7 +402,7 @@ impl Build<'_> {
         let kind = [PropKind::RockA, PropKind::RockB, PropKind::RockC][which];
         let yaw = self.r.f() * TAU;
         let mut at = self.prop(kind, p, yaw, size);
-        // Камень наполовину в снегу, поэтому шар коллайдера сидит ниже поверхности.
+        // A rock is half buried in snow, so its sphere collider sits below the surface.
         at.y -= size * 0.25;
         self.out.colliders.push(Collider::Sphere { center: at, radius: size * ROCK_RADIUS[which] * 0.85 });
     }
@@ -409,7 +418,8 @@ impl Build<'_> {
             let p = vec2(l.route.x.at(z) + u, z);
             let zn = zones(z);
             let g = self.near.bspline(p).1.length();
-            // На хребте камни держатся рёбер и карниза, в лесу лежат редкими гнёздами.
+            // On the ridge rocks keep to the ribs and the cornice, in the forest they lie in rare
+            // clusters.
             let rim = smooth(215.0, 290.0, u.abs()) + 0.8 * bell((u - 92.0) / 16.0) + smooth(0.6, 0.85, g);
             let w = zn.ridge * (0.05 + 0.75 * rim) + zn.forest * 0.22 * smooth(0.56, 0.75, vn(p, 60.0, 201));
             let size = 0.5 + 2.7 * self.r.f().powi(3) * (0.4 + 0.6 * zn.ridge);
@@ -421,7 +431,7 @@ impl Build<'_> {
             }
             self.rock(p, size);
             placed.push((p, size));
-            // Рядом с большим камнем обычно лежат осколки.
+            // Fragments usually lie next to a big rock.
             if size > 1.3 {
                 for _ in 0..2 {
                     let a = self.r.f() * TAU;
@@ -454,7 +464,7 @@ impl Build<'_> {
                 continue;
             }
             if log {
-                // Ствол лежит поперёк склона вдоль локальной X.
+                // The trunk lies across the slope along local X.
                 let yaw = self.r.range(-0.6, 0.6);
                 let at = self.prop(PropKind::FallenLog, p, yaw, 1.0);
                 self.out.colliders.push(Collider::Box { center: at + Vec3::Y * LOG_RADIUS, half: vec3(LOG_HALF_LEN, LOG_RADIUS, LOG_RADIUS), yaw });
@@ -468,14 +478,16 @@ impl Build<'_> {
         }
     }
 
-    /// Посев леса. Ячейки нумеруются от `base`, общего для всей горы, поэтому соседние окна видят одни и те же деревья.
+    /// Seeds the forest. Cells are numbered from `base`, shared by the whole mountain, so neighbouring windows see the
+    /// same trees.
     pub fn trees(&mut self, wood: &dyn Woods, base: Vec2) {
         const STEP: f32 = 4.4;
         let near = self.near;
         let (w, h) = ((near.size().x / STEP) as i32, (near.size().y / STEP) as i32);
         let first = ((near.origin - base) / STEP).round();
         let (i0, j0) = (first.x as i32, first.y as i32);
-        // Отбор места не зависит от соседей, поэтому идёт параллельно; теснота проверяется потом по порядку.
+        // Choosing a place does not depend on neighbours, so it runs in parallel; crowding is checked
+        // afterwards, in order.
         let seeds: Vec<(i32, i32, Vec2, f32, Rng)> = (0..w * h)
             .into_par_iter()
             .filter_map(|k| {
@@ -491,7 +503,7 @@ impl Build<'_> {
                     return None;
                 }
                 let tall = wood.height(near, p, c, &mut r)?;
-                // Крупная крона не должна висеть над колеёй.
+                // A large crown must not hang over the track.
                 (c > 0.075 * tall - 0.3).then_some((i, j, p, tall, r))
             })
             .collect();
@@ -505,7 +517,7 @@ impl Build<'_> {
                     continue;
                 }
                 if let Some((q, s)) = cells[(y * w + x) as usize] {
-                    // Кроны заходят друг в друга, как в живой группе.
+                    // Crowns reach into each other, as in a living group.
                     ok &= (q - p).length() > rad + s + 0.5;
                 }
             }

@@ -1,4 +1,4 @@
-//! Окно на Windows, Linux и Mac с Intel: подача кадров, клавиатура, мышь.
+//! The window on Windows, Linux and Intel Macs: feeding frames, keyboard, mouse.
 use crate::{
     args::Args,
     input::key,
@@ -27,7 +27,7 @@ use winit::{
     window::{CursorGrabMode, Fullscreen, Icon, Window, WindowId},
 };
 
-/// Клавиша по месту на клавиатуре, а не по букве: WASD работает и в русской раскладке.
+/// A key by its place on the keyboard, not by its letter: WASD works in the Russian layout too.
 fn code(k: PhysicalKey) -> Option<u16> {
     let PhysicalKey::Code(k) = k else { return None };
     Some(match k {
@@ -70,10 +70,10 @@ struct Host {
     captured: bool,
     focused: bool,
     hidden: bool,
-    /// Часы кадров и настоящее время прошлого кадра.
+    /// The frame clock and the real time of the previous frame.
     clock_at: f64,
     born: Instant,
-    /// Когда рисовать следующий кадр, если частота ниже частоты экрана.
+    /// When to draw the next frame if the rate is below that of the screen.
     due: Instant,
     mains: bool,
     check_power: f32,
@@ -109,7 +109,7 @@ impl Host {
         #[cfg(target_os = "linux")]
         {
             use winit::platform::{wayland::WindowAttributesExtWayland, x11::WindowAttributesExtX11};
-            // По этому имени рабочий стол находит иконку в .desktop.
+            // The desktop finds the icon in the .desktop file by this name.
             a = WindowAttributesExtWayland::with_name(a, "posledniy-luch", "luch");
             a = WindowAttributesExtX11::with_name(a, "posledniy-luch", "luch");
         }
@@ -147,7 +147,7 @@ impl Host {
         self.captured = want;
         s.window.set_cursor_visible(!want);
         if want {
-            // Не везде курсор можно остановить на месте: тогда он хотя бы не уйдёт из окна.
+            // The cursor cannot be locked in place everywhere: then at least it does not leave the window.
             let _ = s.window.set_cursor_grab(CursorGrabMode::Locked).or_else(|_| s.window.set_cursor_grab(CursorGrabMode::Confined));
         } else {
             let _ = s.window.set_cursor_grab(CursorGrabMode::None);
@@ -156,8 +156,9 @@ impl Host {
         }
     }
 
-    /// Шаг времени. Кадры показываются через ровные промежутки, а просыпается игра чуть раньше или позже:
-    /// если шаг похож на целое число кадров экрана, берётся точное значение, иначе движение дрожало бы.
+    /// The time step. Frames are shown at even intervals, while the game wakes up slightly earlier or later:
+    /// if the step looks like a whole number of screen frames, the exact value is taken, or the motion would
+    /// tremble.
     fn step(&mut self) -> f32 {
         let now = self.born.elapsed().as_secs_f64();
         let raw = now - self.clock_at;
@@ -182,7 +183,11 @@ impl Host {
             let (_, code, down) = self.script.remove(0);
             self.session.key(code, down, false);
         }
-        let pad = self.pad.read(dt);
+        let mut pad = self.pad.read(dt);
+        // Linux and Windows report buttons to a window in the background too: they belong to another program.
+        if !self.focused {
+            pad = crate::input::Pad { connected: pad.connected, ..Default::default() };
+        }
         self.session.pad(pad, step);
         let draw = self.session.tick(step);
         let feel = self.session.game.as_ref().filter(|_| self.session.ui.menu.screen() == ui::Screen::Ride).map(|g| (g.state(), g.actors().rumble));
@@ -252,7 +257,7 @@ impl Host {
         }
     }
 
-    /// Частота кадров под то, что сейчас на экране. `None`: рисовать с каждым обновлением экрана.
+    /// The frame rate that suits what is on the screen now. `None`: draw with every screen refresh.
     fn interval(&mut self, dt: f32) -> Option<Duration> {
         self.check_power -= dt;
         if self.check_power <= 0.0 {
@@ -266,7 +271,7 @@ impl Host {
         }
         .min(self.refresh);
         if let Some(g) = &mut self.session.game {
-            // Запас до конца интервала остаётся системе.
+            // The margin to the end of the interval is left to the system.
             g.budget((700.0 / full).clamp(4.0, 11.0));
         }
         let rate = match self.session.pace() {
@@ -279,7 +284,7 @@ impl Host {
 
     fn finish(&mut self) {
         self.capture_mouse(false);
-        // Дождаться видеокарты, иначе она дочитывает уже освобождённые буферы.
+        // Wait for the graphics card, or it will still be reading buffers that are already freed.
         let since = Instant::now();
         while self.clock.in_flight.load(Acquire) > 0 && since.elapsed().as_secs() < 5 {
             self.gpu.poll();
@@ -378,7 +383,7 @@ impl ApplicationHandler for Host {
                 let before = self.clock_at;
                 self.frame(l);
                 if let Some(d) = self.interval((self.clock_at - before) as f32) {
-                    // Отсчёт от прошлого срока, а не от «сейчас»: иначе опоздания копились бы.
+                    // Counted from the previous deadline, not from "now": otherwise the delays would add up.
                     self.due = (self.due + d).max(Instant::now());
                 }
             }
@@ -396,7 +401,8 @@ impl ApplicationHandler for Host {
 
     fn about_to_wait(&mut self, l: &ActiveEventLoop) {
         let now = Instant::now();
-        // Окно не видно: кадры не нужны, но мир мог ещё не догрузиться, а музыка доигрывает.
+        // The window cannot be seen: frames are not needed, but the world may still be loading and the music
+        // is playing out.
         if self.hidden {
             if self.exit_after.is_some() {
                 self.frame(l);
@@ -415,7 +421,7 @@ impl ApplicationHandler for Host {
     fn exiting(&mut self, _: &ActiveEventLoop) {
         self.session.close();
         self.finish();
-        // Звук закрывается в `Drop`, а окно должно пережить всё, что в него рисует.
+        // The sound closes in `Drop`, while the window has to outlive everything that draws into it.
         self.session.game = None;
     }
 }

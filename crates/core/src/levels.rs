@@ -1,7 +1,9 @@
-//! Таблица уровней: всё, что игра знает об уровне до его загрузки. Карта, история, музыка, цели, сохранения и ключ
-//! `--level` читают её. Сам мир строит генератор в `world` (`world/src/levels.rs`).
+//! The level table: everything the game knows about a level before it is loaded. The map, story, music,
+//! goals, saves and the `--level` option read it. The world itself is built by a generator in `world`
+//! (`world/src/levels.rs`).
 //!
-//! Лежит отдельно от `level.rs`, потому что тот входит в отпечаток кеша моделей: новый уровень его не сбрасывает.
+//! It lives apart from `level.rs` because that file is part of the model cache fingerprint: a new level does
+//! not reset it.
 use crate::{
     lang::{Text, same, t},
     level::Goal,
@@ -10,7 +12,7 @@ use crate::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 #[repr(u8)]
 pub enum LevelId {
-    /// Свободный спуск: первоначальная гора целиком, без событий.
+    /// Free Ride: the original mountain as a whole, without events.
     #[default]
     Free,
     Summit,
@@ -21,15 +23,15 @@ pub enum LevelId {
     Glacier,
     Pass,
     Park,
-    /// Все участки горы истории одной поездкой.
+    /// All the sections of the story mountain in one ride.
     Long,
     Torchlight,
 }
 
-/// Музыка уровня.
+/// The music of a level.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Theme {
-    /// По времени суток, как в свободном спуске.
+    /// By time of day, as in Free Ride.
     ByHour,
     Ridge,
     Glade,
@@ -38,45 +40,47 @@ pub enum Theme {
     Lanterns,
 }
 
-/// Всё, что игра знает об уровне до его загрузки. Остальное строит генератор в `world`.
+/// Everything the game knows about a level before it is loaded. The rest is built by a generator in `world`.
 #[derive(Debug)]
 pub struct LevelInfo {
     pub id: LevelId,
-    /// Имя в сохранениях, в файлах кеша и в `--level`. После выпуска не меняется.
+    /// The name in saves, in cache files and in `--level`. It does not change after a release.
     pub key: &'static str,
     pub title: Text,
-    /// Строка под названием на карте, строка рядом с картой и заголовок финиша.
+    /// The line under the title on the map, the line next to the map and the heading of the finish.
     pub hour: Text,
     pub intro: Text,
     pub finish: Text,
-    /// Время суток в начале и в конце. Уровни истории продолжают друг друга.
+    /// Time of day at the start and at the end. The story levels continue each other.
     pub tod: (f32, f32),
     pub goals: &'static [Goal],
-    /// Часть истории: стоит на склоне карты, и за финишем идёт следующий такой уровень.
+    /// Part of the story: it stands on the slope of the map, and the next such level follows its finish.
     pub story: bool,
-    /// Трасса с контрольными точками, финишем и записью прохождения. Иначе это вольная гора: едут, пока не остановятся.
+    /// A course with checkpoints, a finish and a record of completion. Otherwise it is an open mountain: you
+    /// ride until you stop.
     pub course: bool,
-    /// Что открывает прохождение. Уровень, которого никто не открывает, доступен сразу.
+    /// What finishing it opens. A level that nothing opens is available from the start.
     pub opens: &'static [LevelId],
-    /// Спокойное место, где уместны уроки управления.
+    /// A quiet place where lessons in the controls fit in.
     pub lessons: bool,
-    /// Спуск продолжает прошлый уровень: из темноты выезжают уже на ходу.
+    /// The run continues the previous level: you come out of the dark already moving.
     pub rolling: bool,
     pub theme: Theme,
-    /// Море облаков внизу.
+    /// A sea of clouds below.
     pub cloud_sea: bool,
-    /// Ветер поёт в ледяных рёбрах кулуара.
+    /// The wind sings in the icy ribs of the couloir.
     pub gully: bool,
-    /// Салют на финише.
+    /// Fireworks at the finish.
     pub fireworks: bool,
-    /// Сколько спутников с факелами едет вместе с игроком.
+    /// How many companions with torches ride along with the player.
     pub mates: u8,
-    /// Долгий спуск: из каких участков он сложен, сверху вниз. Своего мира у такой строки нет.
+    /// The long way down: the sections it is made of, from top to bottom. Such a row has no world of its own.
     pub parts: &'static [LevelId],
-    /// Своя метель уровня: (доля пути, сила 0..1). Где она задана, погоду ведёт уровень, а не меню.
+    /// The level's own storm: (share of the route, strength 0..1). Where it is given, the level drives the
+    /// weather, not the menu.
     pub storm: &'static [(f32, f32)],
 }
-/// Заготовка строки: в таблице пишут только то, чем уровень отличается.
+/// A blank row: the table states only what sets a level apart.
 const PLAIN: LevelInfo = LevelInfo {
     id: LevelId::Free,
     key: "",
@@ -100,7 +104,7 @@ const PLAIN: LevelInfo = LevelInfo {
     storm: &[],
 };
 
-/// Все уровни. Порядок строк это порядок истории и порядок на карте.
+/// All the levels. The order of the rows is the order of the story and the order on the map.
 pub const LEVELS: &[LevelInfo] = &[
     LevelInfo {
         id: LevelId::Summit,
@@ -111,7 +115,8 @@ pub const LEVELS: &[LevelInfo] = &[
         finish: t("Вершина позади", "The summit is behind you"),
         tod: (0.0, 0.20),
         goals: &[Goal::Lights(12), Goal::Flips(1), Goal::Air(9.0), Goal::Spins(1)],
-        // Лес открыт вместе с ледником: кто прошёл вершину раньше, чем он появился, не потерял ничего.
+        // The forest opens together with the glacier: whoever finished the summit before the glacier appeared
+        // has lost nothing.
         opens: &[LevelId::Glacier, LevelId::BearForest],
         lessons: true,
         rolling: false,
@@ -126,7 +131,8 @@ pub const LEVELS: &[LevelInfo] = &[
         hour: t("солнце внутри льда", "sun inside the ice"),
         intro: t("Трещины, грот и большое озеро", "Crevasses, a grotto, a great lake"),
         finish: t("Хижина у озера", "The cabin by the lake"),
-        // Солнце стоит там же, где зашла за плечо вершина и начнётся лес: ниже оно уже не достаёт до дна жёлоба.
+        // The sun stands where it went behind the shoulder of the summit and where the forest will begin: any
+        // lower and it no longer reaches the bottom of the chute.
         tod: (0.20, 0.20),
         goals: &[Goal::Lights(10), Goal::Air(6.0), Goal::Clean],
         theme: Theme::Ridge,
@@ -154,7 +160,8 @@ pub const LEVELS: &[LevelInfo] = &[
         finish: t("Снова тихо", "Quiet again"),
         tod: (0.44, 0.62),
         goals: &[Goal::Lights(9), Goal::Air(9.0), Goal::Lead(30.0)],
-        // Лесопилка открыта вместе с перевалом: кто прошёл лавину раньше, чем он появился, не потерял ничего.
+        // The sawmill opens together with the pass: whoever finished the avalanche before the pass appeared
+        // has lost nothing.
         opens: &[LevelId::Pass, LevelId::Sawmill],
         theme: Theme::Dusk,
         gully: true,
@@ -167,11 +174,12 @@ pub const LEVELS: &[LevelInfo] = &[
         hour: t("метель и фонари", "snowstorm and lanterns"),
         intro: t("От фонаря к фонарю, к чистому небу", "Lantern to lantern, to a clear sky"),
         finish: t("Метель позади", "The storm is behind"),
-        // Час стоит: небо, которое закрыла метель в начале, открывается в конце тем же.
+        // The hour stands still: the sky the storm hid at the start is the same when it clears at the end.
         tod: (0.62, 0.62),
         goals: &[Goal::Lights(12), Goal::Air(8.0), Goal::Clean],
         theme: Theme::Dusk,
-        // Разгорается на первых поворотах, у хижины тише, потом последний заряд, и всё стихает.
+        // It flares up in the first turns, eases off at the hut, then comes the last squall, and everything
+        // falls quiet.
         storm: &[(0.0, 0.35), (0.09, 0.90), (0.22, 1.0), (0.42, 1.0), (0.49, 0.60), (0.53, 0.60), (0.61, 1.0), (0.69, 0.90), (0.83, 0.0)],
         ..PLAIN
     },
@@ -209,14 +217,14 @@ pub const LEVELS: &[LevelInfo] = &[
         hour: t("ночь, огни цепочкой", "night, a line of lights"),
         intro: t("Ехать вместе. Спешить некуда", "Ride along. There is no hurry"),
         finish: t("Все у костра", "Everyone by the fire"),
-        // Глубокая ночь: светят луна и факелы.
+        // Deep night: the light comes from the moon and the torches.
         tod: (1.5, 1.5),
         rolling: false,
         theme: Theme::Lanterns,
         mates: 10,
         ..PLAIN
     },
-    // Вне истории: сюда приходят покататься, поэтому парк открыт сразу и никого не задерживает.
+    // Outside the story: people come here just to ride, so the park is open at once and holds nobody up.
     LevelInfo {
         id: LevelId::Park,
         key: "park",
@@ -266,7 +274,7 @@ const fn chapters() -> usize {
     }
     n
 }
-/// Уровни истории по порядку. Выводятся из таблицы.
+/// The story levels in order. Derived from the table.
 pub const STORY: [LevelId; chapters()] = {
     let mut out = [LevelId::Free; chapters()];
     let (mut n, mut i) = (0, 0);
@@ -281,7 +289,7 @@ pub const STORY: [LevelId; chapters()] = {
 };
 
 impl LevelId {
-    /// Номер строки в `LEVELS`.
+    /// The number of the row in `LEVELS`.
     pub fn row(self) -> usize {
         LEVELS.iter().position(|l| l.id == self).unwrap_or(0)
     }
@@ -297,15 +305,15 @@ impl LevelId {
     pub fn tod(self) -> (f32, f32) {
         self.info().tod
     }
-    /// Долгий спуск из нескольких участков.
+    /// A long way down made of several sections.
     pub fn is_trip(self) -> bool {
         !self.info().parts.is_empty()
     }
-    /// Кто открывает этот уровень.
+    /// Which level opens this one.
     pub fn opener(self) -> Option<Self> {
         LEVELS.iter().find(|l| l.opens.contains(&self)).map(|l| l.id)
     }
-    /// Следующий уровень истории.
+    /// The next level of the story.
     pub fn next(self) -> Option<Self> {
         let i = STORY.iter().position(|l| *l == self)?;
         STORY.get(i + 1).copied()
@@ -319,7 +327,7 @@ mod tests {
     #[test]
     fn table_is_whole() {
         for (i, l) in LEVELS.iter().enumerate() {
-            assert_eq!(l.id.row(), i, "{:?} встречается дважды", l.id);
+            assert_eq!(l.id.row(), i, "{:?} appears twice", l.id);
             assert_eq!(LevelId::from_key(l.key), Some(l.id));
             assert!(!l.key.is_empty() && l.key.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'), "{}", l.key);
             assert!(l.storm.windows(2).all(|w| w[0].0 < w[1].0) && l.storm.iter().all(|k| (0.0..=1.0).contains(&k.0) && (0.0..=1.0).contains(&k.1)));
@@ -327,11 +335,11 @@ mod tests {
             assert!([l.title, l.hour, l.intro, l.finish].iter().all(|t| !t.ru.is_empty() && !t.en.is_empty()));
         }
         assert!(LEVELS.iter().any(|l| l.opens.is_empty()));
-        assert!(STORY[0].opener().is_none(), "историю есть с чего начать");
+        assert!(STORY[0].opener().is_none(), "the story has a beginning");
         assert_eq!((STORY[0].next(), STORY[STORY.len() - 1].next()), (Some(STORY[1]), None));
         assert_eq!(LevelId::Free.next(), None);
         for l in LEVELS.iter().filter(|l| l.id.is_trip()) {
-            // Солнце садится ровно: каждый участок начинается с того часа, на котором кончился прошлый.
+            // The sun sets evenly: each section starts at the hour the previous one ended on.
             assert!(!l.story && l.parts.windows(2).all(|p| p[0].tod().1 == p[1].tod().0));
             assert!(l.parts.iter().all(|p| p.info().course && !p.is_trip()));
             assert_eq!((l.parts[0].tod().0, l.parts[l.parts.len() - 1].tod().1), l.tod);

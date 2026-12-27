@@ -1,7 +1,7 @@
-//! Физика доски и лыж, райдера, процедурная анимация, камера и автопилот.
+//! Physics of the board and skis, the rider, procedural animation, the camera and the autopilot.
 //!
-//! Внутри фиксированный шаг 240 Гц, наружу кадр интерполируется между двумя последними шагами,
-//! поэтому движение одинаковое при любой частоте кадров. В `update` нет выделений памяти.
+//! A fixed step of 240 Hz inside; the frame outside is interpolated between the last two steps, so
+//! motion is the same at any frame rate. `update` allocates no memory.
 mod air;
 mod autopilot;
 mod camera;
@@ -44,52 +44,53 @@ use rider::Rider;
 use skel::{Rig, Skel};
 use skier::Skier;
 
-/// Шаг физики.
+/// The physics step.
 pub const STEP: f32 = 1.0 / 240.0;
-/// Дольше этого кадр не навёрстывается: игра замедлится, а не сорвётся в спираль.
+/// A frame longer than this is not caught up: the game slows down instead of falling into a spiral.
 const MAX_FRAME: f32 = 0.1;
-/// Кувырок и подъём вместе не дольше 2.2 с: падение не должно выбивать из спуска.
+/// The tumble and getting up take at most 2.2 s together: a fall must not break the run.
 const TUMBLE_MIN: f32 = 0.75;
 const TUMBLE_MAX: f32 = 1.25;
 const RISE: f32 = 0.92;
-/// Раз в сколько шагов камера заново смотрит, что впереди.
+/// Every how many steps the camera looks ahead again.
 const LOOK_EVERY: u64 = 12;
 
-/// Намерение игрока на этот кадр. Сглаживать не нужно: этим занимается физика.
+/// The player's intent for this frame. No smoothing needed: the physics takes care of it.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Input {
-    /// -1..1, + вправо по экрану. В воздухе доворачивает корпус.
+    /// -1..1, + right on the screen. In the air it twists the torso.
     pub steer: f32,
-    /// -1 тормоз .. +1 присесть и разогнаться. При зажатом прыжке: сальто назад / вперёд.
+    /// -1 brake .. +1 crouch and speed up. With the jump held: back flip / front flip.
     pub pitch: f32,
-    /// Бочка в полёте, + вправо. На перилах разворачивает доску на четверть.
+    /// A roll in flight, + right. On a rail it turns the board by a quarter.
     pub roll: f32,
-    /// Удержание приседает, отпускание толкает.
+    /// Holding crouches, releasing pops.
     pub jump: bool,
-    /// Схватить доску в полёте.
+    /// Grab the board in flight.
     pub grab: bool,
-    /// Поворот обзора за этот кадр, рад: x вправо, y вверх. Сам возвращается за спину примерно через секунду.
+    /// The turn of the view in this frame, rad: x right, y up. It returns behind the back by itself in about
+    /// a second.
     pub look: Vec2,
 }
 
-/// Скольжение по перилам.
+/// A slide along a rail.
 #[derive(Clone, Copy, Debug)]
 pub struct Grind {
     pub kind: RailKind,
-    /// Точка касания под доской и направление хода.
+    /// The contact point under the board and the direction of travel.
     pub pos: Vec3,
     pub tangent: Vec3,
     pub speed: f32,
-    /// Длина перил, м, и пройденная доля 0..1.
+    /// The length of the rail, m, and the share covered, 0..1.
     pub length: f32,
     pub at: f32,
-    /// 0 доска вдоль перил .. 1 поперёк.
+    /// 0 board along the rail .. 1 sideways.
     pub side: f32,
-    /// Наклон тела вправо, рад: равновесие.
+    /// The tilt of the body to the right, rad: balance.
     pub lean: f32,
 }
 
-/// Поза в конце кувырка и стороны поворотов для плавного выхода из неё.
+/// The pose at the end of the tumble and the sides of the rotations, for a smooth way out of it.
 #[derive(Clone)]
 struct Past {
     rig: Rig,
@@ -101,7 +102,7 @@ impl Past {
     }
 }
 
-/// Виды грэбов. Первые два чередуются у сноубордиста, `Safety` есть только у лыжника.
+/// Kinds of grabs. The snowboarder alternates the first two, only the skier has `Safety`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Grab {
     Indy,
@@ -111,7 +112,7 @@ pub enum Grab {
     Safety,
 }
 
-/// Кого анимируем. Размеры у них близкие, а лишнего указателя в кадре не нужно.
+/// Who is animated. They are close in size, and an extra pointer in the frame is not needed.
 #[derive(Clone)]
 #[allow(clippy::large_enum_variant)]
 enum Hero {
@@ -134,7 +135,7 @@ impl Hero {
             Hero::Ski(r) => r.grab_weight(),
         }
     }
-    /// Насколько сидит на снегу. Лыжник не садится: с лыжами на ногах это неудобно.
+    /// How far the hero sits on the snow. The skier does not sit down: it is awkward with skis on.
     fn sit(&self) -> f32 {
         match self {
             Hero::Board(r) => r.sit.x,
@@ -158,7 +159,7 @@ impl Hero {
             Hero::Ski(r) => r.next_grab(),
         }
     }
-    /// Начинает подъём с самого низа.
+    /// Starts getting up from the very bottom.
     fn from_the_ground(&mut self) {
         match self {
             Hero::Board(r) => r.sit = S1::at(0.85),
@@ -183,8 +184,8 @@ impl Hero {
 enum Mode {
     Ride,
     Tumble(Box<Ragdoll>),
-    /// Встаёт: поза кувырка перетекает в стойку.
-    /// `over` на сколько поднимается, перебираясь через ствол, под которым лежал.
+    /// Getting up: the pose of the tumble flows into the stance. `over` is how far to rise when
+    /// climbing over the trunk the rider was lying under.
     Rise { from: Box<Past>, origin: Vec3, over: f32, t: f32 },
 }
 
@@ -193,16 +194,16 @@ struct Snapshot {
     skel: Skel,
     view: View,
     vel: Vec3,
-    /// Рабочие канты (хвост, нос): доска или левая лыжа, и правая лыжа.
+    /// The working edges (tail, nose): the board or the left ski, and the right ski.
     edge: [(Vec3, Vec3); 2],
-    /// Точка под доской.
+    /// The point under the board.
     sole: Vec3,
 }
 
 pub struct Sim {
     solid: Obstacles,
     sight: Obstacles,
-    /// Подвижные препятствия рядом и их скорости. Память выделена заранее.
+    /// Moving obstacles nearby and their velocities. The memory is allocated in advance.
     live: Vec<(Collider, Vec3)>,
     rails: Rails,
     ride: Ride,
@@ -211,7 +212,7 @@ pub struct Sim {
     chase: Chase,
     framing: Framing,
     mode: Mode,
-    /// Память под кувырок, чтобы не выделять её посреди спуска.
+    /// Memory for a tumble, so as not to allocate it in the middle of a run.
     spare: (Option<Box<Ragdoll>>, Option<Box<Past>>),
     prev: Snapshot,
     now: Snapshot,
@@ -226,11 +227,12 @@ pub struct Sim {
     cut: bool,
     finishing: bool,
     finish_left: bool,
-    /// Отпускал ли игрок управление после остановки на площади.
+    /// Whether the player has let go of the controls after stopping in the square.
     rested: bool,
-    /// За финишем этого мира едут дальше: у ворот не тормозить.
+    /// The ride goes on beyond the finish of this world: do not brake at the gate.
     through: bool,
-    /// На сколько ветер ещё тише, чем положено этому месту: остаток прошлого участка.
+    /// How much quieter the wind still is than this place calls for: a remainder of the previous
+    /// stretch.
     hush: f32,
 }
 
@@ -239,14 +241,14 @@ impl Sim {
         Self::with(world, Character::Snowboarder)
     }
 
-    /// То же для выбранного героя.
+    /// The same for the chosen hero.
     pub fn with(world: &World, who: Character) -> Self {
         let ski = who == Character::Skier;
         let dir = Quat::from_rotation_y(world.spawn_yaw) * Vec3::Z;
         let ride = Ride::new(world, world.spawn, dir, 0.0, ski);
         let mut rider = Hero::new(&ride);
         let mut rig = rider.step(world, &ride, &Input::default(), false, STEP);
-        // Пружины доходят до покоя заранее, чтобы первый кадр не «усаживался».
+        // The springs come to rest in advance so that the first frame does not "settle".
         for _ in 0..240 {
             rig = rider.step(world, &ride, &Input::default(), false, STEP);
         }
@@ -288,7 +290,7 @@ impl Sim {
         out
     }
 
-    /// Сменить героя: место, ход и маршрут остаются.
+    /// Changes the hero: place, speed and route stay.
     pub fn set_character(&mut self, world: &World, who: Character) {
         let ski = who == Character::Skier;
         if ski == self.ride.ski {
@@ -300,17 +302,18 @@ impl Sim {
         self.place(world, self.ride.pos, self.ride.heading, speed);
         (self.at, self.tod, self.finish_left) = (at, tod, left);
     }
-    /// Герой и условия спуска. Место, ход и маршрут остаются.
+    /// The hero and the conditions of the run. Place, speed and route stay.
     pub fn set_ride(&mut self, world: &World, ride: &core3d::ride::Ride) {
         self.set_character(world, ride.hero);
         self.conditions = ride.conditions;
         self.tod = self.hour(world, self.at);
     }
-    /// Как держать камеру: выбор игрока. На ходу меняется плавно.
+    /// How to hold the camera: the player's choice. On the move it changes smoothly.
     pub fn set_framing(&mut self, f: Framing) {
         self.framing = f;
     }
-    /// Время суток в точке пути: у каждого места своё, если условия его не остановили.
+    /// The time of day at a point of the way: each place has its own unless the conditions have
+    /// stopped it.
     fn hour(&self, world: &World, at: f32) -> f32 {
         self.conditions.tod.unwrap_or_else(|| route::tod(world, at))
     }
@@ -318,13 +321,13 @@ impl Sim {
         if self.ride.ski { Character::Skier } else { Character::Snowboarder }
     }
 
-    /// Перила уровня. Звать один раз после создания.
+    /// The rails of the level. Call once after creation.
     pub fn set_level(&mut self, data: &LevelData) {
         self.rails = Rails::new(data);
         self.ride.slide = None;
     }
 
-    /// Падающие сосны, брёвна, техника и медведь этого кадра. Дальние отбрасываются.
+    /// The falling pines, logs, machines and bear of this frame. Distant ones are dropped.
     pub fn set_actors(&mut self, a: &Actors) {
         let near = self.ride.pos;
         self.live.clear();
@@ -339,14 +342,15 @@ impl Sim {
             };
             let mut v = Vec3::ZERO;
             for m in a.moving.iter() {
-                // Ратрак длиннее бревна: отвал в трёх с лишним метрах от середины едет вместе со всем корпусом.
+                // A snowcat is longer than a log: the blade, over three metres from the middle, moves with the
+                // whole body.
                 let far = if m.prop == StageProp::Groomer { 4.6f32 } else { 3.0 };
                 if m.transform.w_axis.truncate().distance_squared(at) < far * far {
                     v = m.vel;
                 }
             }
             for t in a.trees.iter().filter(|t| t.spin.abs() > 0.02) {
-                // Точка ствола идёт по дуге вокруг корня.
+                // A point of the trunk moves along an arc around the root.
                 let (up, arm) = (t.transform.y_axis.truncate(), at - t.transform.w_axis.truncate());
                 let up = norm_or(up, Vec3::Y);
                 if (arm - up * arm.dot(up)).length_squared() < 0.09 && arm.dot(up) > 0.0 {
@@ -362,7 +366,7 @@ impl Sim {
         }
     }
 
-    /// Начать спуск заново.
+    /// Starts the run again.
     pub fn respawn(&mut self, world: &World) {
         let dir = Quat::from_rotation_y(world.spawn_yaw) * Vec3::Z;
         self.place(world, world.spawn, dir, 0.0);
@@ -371,7 +375,8 @@ impl Sim {
         self.finish_left = false;
     }
 
-    /// Перенести райдера на долю маршрута `progress` (для снимков, замеров и отладки).
+    /// Moves the rider to the share `progress` of the route (for shots, measurements and
+    /// debugging).
     pub fn teleport(&mut self, world: &World, progress: f32, speed: f32) {
         let at = progress.clamp(0.0, 1.0) * world.route.len().saturating_sub(1) as f32;
         let p = route::point(&world.route, at);
@@ -382,7 +387,7 @@ impl Sim {
         self.finish_left = false;
     }
 
-    /// Поставить в точку с направлением и скоростью (для съёмок и проверок).
+    /// Puts the rider at a point with a direction and speed (for filming and checks).
     pub fn place_at(&mut self, world: &World, p: Vec3, dir: Vec3, speed: f32) {
         self.place(world, p, norm_or(dir, Vec3::Z), speed);
         let place = route::locate(&world.route, p, None);
@@ -408,14 +413,14 @@ impl Sim {
         self.settle(world);
     }
 
-    /// Прогреть камеру и ткань на месте.
+    /// Warms up the camera and the cloth on the spot.
     fn settle(&mut self, world: &World) {
         let still = self.ride.parked;
         for _ in 0..if still { 720 } else { 1 } {
             self.advance(world, &Input::default());
         }
         if !still {
-            // На ходу прогреваем только камеру: райдер не должен уехать.
+            // On the move only the camera is warmed up: the rider must not ride away.
             let s = subject(&self.ride, &self.now.skel, self.route_dir, 0.0);
             let still = Subject { vel: s.vel * Vec3::new(1.0, 0.0, 1.0), ..s };
             let (solid, sight) = (Hazards { fixed: &self.solid, live: &self.live }, Hazards { fixed: &self.sight, live: &self.live });
@@ -449,7 +454,7 @@ impl Sim {
             ..*input
         };
         self.finish(world, &mut input);
-        // Сидя не поехать: сначала встаёт.
+        // No riding while sitting: first the rider stands up.
         if self.rider.sit() > 0.25 && self.ride.parked {
             let wants = input.steer.abs() > 0.12 || input.pitch > 0.15 || input.jump;
             if wants {
@@ -482,7 +487,7 @@ impl Sim {
                 if let Mode::Rise { t, .. } = &mut self.mode {
                     *t += STEP;
                     risen = *t / RISE;
-                    // Пока встаёт, управление возвращается постепенно.
+                    // While getting up, control returns gradually.
                     let k = smooth((risen - 0.35) / 0.5);
                     input = Input { steer: input.steer * k, pitch: input.pitch.max(0.0) * k, jump: input.jump && risen > 0.9, grab: false, roll: 0.0, ..input };
                 }
@@ -493,13 +498,14 @@ impl Sim {
                     let shift = self.ride.pos - *origin;
                     a.shift(shift);
                     a.pelvis += shift;
-                    // Отталкивается от снега: дуга вверх, чтобы голова и руки не прошли сквозь него.
+                    // Pushing off the snow: an arc upwards so that the head and hands do not pass
+                    // through it.
                     let arc = self.ride.base * (smooth(risen) * std::f32::consts::PI).sin();
                     a.pelvis += arc * (0.20 + *over);
                     a.shift(arc * *over);
                     rig = a.blend(&rig, smooth(risen), &mut from.sides);
                 }
-                // На крутом склоне в глубокой дуге райдер садится почти на снег, но не в него.
+                // On a steep slope in a deep arc the rider sits almost on the snow, but not in it.
                 let (p, n) = ride::surface(world, rig.pelvis.x, rig.pelvis.z);
                 let gap = (rig.pelvis - p).dot(n);
                 let near = (0.30 - gap).clamp(0.0, 0.30);
@@ -529,7 +535,7 @@ impl Sim {
         let aims = if tumbling { Default::default() } else { self.rider.aims() };
         self.cloth.step(world, &mut skel, self.rider.bend(), self.rider.grab_weight().max(self.rider.sit()).clamp(0.0, 1.0), &aims, vel, self.wind(), STEP);
 
-        // --- маршрут, время суток, застревание ---
+        // --- route, time of day, getting stuck ---
         let place = route::locate(&world.route, self.ride.pos, Some(self.at));
         self.at = place.at;
         self.route_dir = norm_or(self.route_dir + (place.dir - self.route_dir) * ease(1.5, STEP), place.dir);
@@ -549,7 +555,7 @@ impl Sim {
         self.recover(world, &input);
     }
 
-    /// На площади райдер сам тормозит и отдыхает; любое движение отпускает его дальше.
+    /// In the square the rider brakes and rests unaided; any input lets them go on.
     fn finish(&mut self, world: &World, input: &mut Input) {
         if self.through {
             return;
@@ -567,7 +573,7 @@ impl Sim {
         }
         if self.finishing {
             let wants = input.steer.abs() > 0.3 || input.pitch > 0.3 || input.jump;
-            // Зажатая с ходу клавиша не считается желанием ехать дальше: нужно новое нажатие.
+            // A key held since the ride does not count as a wish to go on: a new press is needed.
             self.rested = self.ride.parked && (self.rested || !wants);
             if self.ride.parked && !self.rested {
                 *input = Input { look: input.look, ..Input::default() };
@@ -587,7 +593,8 @@ impl Sim {
     }
 
     fn stand_up(&mut self, world: &World, rig: Rig, v: Vec3) {
-        // Под стволом или у борта ратрака не встать: сперва перебирается на свободное место, лучше вниз по склону.
+        // There is no standing up under a trunk or beside a snowcat: first the rider climbs to a free spot,
+        // preferably downhill.
         let hazards = Hazards { fixed: &self.solid, live: &self.live };
         let blocked = |at: Vec3| {
             let mut out = Vec3::ZERO;
@@ -634,7 +641,7 @@ impl Sim {
         }
     }
 
-    /// Застрял или уехал за край карты: вернуть на маршрут с ходом.
+    /// Stuck or beyond the edge of the map: return to the route with some speed.
     fn recover(&mut self, world: &World, input: &Input) {
         let p = xz(self.ride.pos) - world.near.origin;
         let s = world.near.size();
@@ -645,7 +652,7 @@ impl Sim {
         if edge < 6.0 || self.stuck > 4.0 || !self.ride.pos.is_finite() {
             let last = world.route.len().saturating_sub(1) as f32;
             let mut at = (self.at + 1.0).min(last);
-            // Ищем рядом место без препятствий.
+            // Look nearby for a place without obstacles.
             for k in 0..8 {
                 let p = route::point(&world.route, at);
                 let p = Vec3::new(p.x, world.height(p.x, p.z), p.z) + Vec3::Y * 0.7;
@@ -661,12 +668,12 @@ impl Sim {
         }
     }
 
-    /// Ветер с порывами: на хребте сильнее, в деревне почти тихо.
+    /// Gusty wind: stronger on the ridge, almost still in the village.
     fn wind(&self) -> Vec3 {
         let t = self.time;
         let base = lerp(3.4, 0.9, smooth((self.tod + self.hush) / 0.8));
         let gust = 1.0 + 0.45 * wobble(t * 0.35, 1.0) + 0.2 * wobble(t * 1.1, 4.0);
-        // Дует из долины, навстречу и чуть справа.
+        // It blows from the valley, head-on and slightly from the right.
         let a = 3.9 + 0.35 * wobble(t * 0.08, 8.0);
         Vec3::new(a.sin(), 0.05 * wobble(t * 0.5, 6.0), a.cos()) * (base * gust)
     }
@@ -675,12 +682,12 @@ impl Sim {
         let t = (self.rest / STEP).clamp(0.0, 1.0);
         let (a, b) = (&self.prev, &self.now);
         let tumbling = matches!(self.mode, Mode::Tumble(_));
-        // Копятся между кадрами и отдаются один раз. Слабые касания событием не считаются.
+        // Accumulated between frames and handed over once. Weak touches do not count as an event.
         let mut event = |v: fn(&mut Ride) -> &mut f32| if stepped > 0.0 { Some(std::mem::take(v(&mut self.ride))).filter(|&v| v > 0.8).unwrap_or(0.0) } else { 0.0 };
         let (impact, crash) = (event(|r| &mut r.impact), event(|r| &mut r.crash));
         let r = &self.ride;
         let contact = BoardContact {
-            // Под доской металл или дерево: ни следа, ни снежных брызг.
+            // Metal or wood under the board: no track and no spray of snow.
             grounded: r.flight.is_none() && r.slide.is_none() && !tumbling,
             tail: a.edge[0].0.lerp(b.edge[0].0, t),
             nose: a.edge[0].1.lerp(b.edge[0].1, t),
@@ -709,53 +716,54 @@ impl Sim {
         }
     }
 
-    /// Контакт правой лыжи; у доски его нет. Левая лежит в `FrameState::contact`.
+    /// The contact of the right ski; the board has none. The left one is in `FrameState::contact`.
     pub fn ski_contact(&self, f: &FrameState) -> Option<BoardContact> {
         let t = (self.rest / STEP).clamp(0.0, 1.0);
         let (a, b) = (self.prev.edge[1], self.now.edge[1]);
         self.ride.ski.then(|| BoardContact { tail: a.0.lerp(b.0, t), nose: a.1.lerp(b.1, t), ..f.contact })
     }
 
-    /// Доля маршрута 0..1.
+    /// The share of the route, 0..1.
     pub fn progress(&self, world: &World) -> f32 {
         self.at / (world.route.len().max(2) - 1) as f32
     }
-    /// Доехал до площади и остановился.
+    /// Reached the square and stopped.
     pub fn finished(&self) -> bool {
         self.finishing && self.ride.parked
     }
-    /// Стоит на канте и ждёт.
+    /// Standing on the edge and waiting.
     pub fn parked(&self) -> bool {
         self.ride.parked
     }
-    /// Упал и ещё не вернулся на доску: кувыркается или встаёт.
+    /// Fallen and not back on the board yet: tumbling or getting up.
     pub fn down(&self) -> bool {
         !matches!(self.mode, Mode::Ride)
     }
-    /// Время в полёте, с (0 на снегу).
+    /// Time in flight, s (0 on the snow).
     pub fn air_time(&self) -> f32 {
         self.ride.flight.map_or(0.0, |f| f.time)
     }
-    /// Едет хвостом вперёд.
+    /// Riding tail first.
     pub fn switch(&self) -> bool {
         self.ride.dir < 0.0
     }
-    /// Набранное вращение и сальто текущего полёта, рад.
+    /// The spin and flip gathered in the current flight, rad.
     pub fn trick(&self) -> (f32, f32) {
         let (spin, flip, _) = self.turns();
         (spin, flip)
     }
-    /// То же с бочкой, рад: вокруг оси тела, сальто (+ вперёд), бочка (+ вправо).
+    /// The same with the roll, rad: around the body axis, flip (+ forward), roll (+ right).
     pub fn turns(&self) -> (f32, f32, f32) {
         self.ride.flight.map_or((0.0, 0.0, 0.0), |f| (f.spin, f.flip, f.roll))
     }
-    /// Скользит ли по перилам.
+    /// Whether the rider is sliding on a rail.
     pub fn grind(&self) -> Option<Grind> {
         let s = self.ride.slide.filter(|_| matches!(self.mode, Mode::Ride))?;
         let t = (self.rest / STEP).clamp(0.0, 1.0);
         Some(Grind { kind: s.kind, pos: self.prev.sole.lerp(self.now.sole, t), tangent: s.tangent, speed: s.v, length: s.length, at: (s.s / s.length).clamp(0.0, 1.0), side: s.across(), lean: s.tilt.x })
     }
-    /// Дрожь от скорости и жёсткого снега, 0..1. Складывается с дрожью земли там, где камеру трясёт игра.
+    /// The tremble from speed and hard snow, 0..1. It adds to the shaking of the ground where the game
+    /// shakes the camera.
     pub fn rattle(&self) -> f32 {
         let r = &self.ride;
         if self.down() || r.flight.is_some() {
@@ -764,27 +772,27 @@ impl Sim {
         let hard = if r.slide.is_some() { 0.8 } else { lerp(0.6, 1.0, r.snow.groomed) };
         smooth((r.speed() - 17.0) / 11.0) * hard * 0.22 + smooth((r.load - 1.6) / 3.0) * 0.12
     }
-    /// Сменить очередь грэбов indy / melon (для съёмок).
+    /// Switches the turn between the indy / melon grabs (for filming).
     pub fn next_grab(&mut self) {
         self.rider.next_grab();
     }
-    /// Держит ли рука доску, 0..1.
+    /// Whether the hand is holding the board, 0..1.
     pub fn grab(&self) -> f32 {
         self.rider.grab_weight()
     }
-    /// За что держится. Имеет смысл, пока `grab()` больше нуля.
+    /// What the hand holds. Makes sense while `grab()` is above zero.
     pub fn grab_kind(&self) -> Grab {
         self.rider.grab_kind()
     }
 }
 
-/// Рабочие канты: у доски один, у лыж свой у каждой, на той стороне, куда она закантована.
+/// The working edges: the board has one, each ski has its own, on the side it is edged to.
 fn edges(ride: &Ride, skel: &Skel) -> [(Vec3, Vec3); 2] {
     if !ride.ski {
         return [ride.edge_line(); 2];
     }
     SKIS.map(|(ski, ..)| {
-        // Носок лыжи смотрит в -X кости, левая сторона в +Z.
+        // The ski tip points along the bone's -X, the left side along +Z.
         let side = if (skel.q(ski) * Vec3::Z).y > (ride.base.cross(ride.fwd)).y { -1.0 } else { 1.0 };
         let p = |x: f32| skel.p(ski) + skel.q(ski) * Vec3::new(x, -0.015, 0.045 * side);
         (p(0.62), p(-0.72))

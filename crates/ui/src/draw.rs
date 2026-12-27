@@ -1,4 +1,4 @@
-//! Рисование экранов. Мотив один: гирлянда. Она показывает загрузку, фокус и громкость.
+//! Drawing the screens. There is one motif: fairy lights. They show loading, focus and volume.
 use crate::{
     ending,
     hud::{Hud, Notice, Seg, fall_segments},
@@ -36,12 +36,13 @@ fn bulb(p: &mut Paint, at: Vec2, r: f32, lit: f32) {
     p.dot(at, r, DARK_BULB.mix(BULB, lit));
 }
 
-/// Заставка загрузки: вечернее небо игры и отсвет ушедшего солнца.
+/// The loading screen: the evening sky of the game and the afterglow of a sun that has set.
 pub fn backdrop(p: &mut Paint, size: Vec2, alpha: f32) {
     let a = p.alpha;
     p.alpha = alpha;
     const STOPS: [Color; 5] = [Color::rgb(27, 24, 52), Color::rgb(48, 37, 74), Color::rgb(84, 55, 90), Color::rgb(128, 74, 92), Color::rgb(160, 94, 92)];
-    // Полосы край в край по целым пикселям: иначе на стыке видна нить. Плавный ход между ключами прячет изломы.
+    // Bands edge to edge on whole pixels: otherwise a thread is visible at the seam. A smooth course between
+    // the keys hides the kinks.
     const N: usize = 32;
     let at = |i: usize| {
         let t = i as f32 / N as f32 * (STOPS.len() - 1) as f32;
@@ -58,12 +59,13 @@ pub fn backdrop(p: &mut Paint, size: Vec2, alpha: f32) {
     p.alpha = a;
 }
 
-/// Название и гирлянда под ним: общие для загрузки и старта, поэтому не мигают между ними.
+/// The title and the fairy lights below it: shared by loading and the start, so they do not blink
+/// between the two.
 pub fn title(p: &mut Paint, l: &Layout, lights: f32, backing: f32, time: f32) {
     let st = Styles { u: l.u };
     let u = l.u;
     let w = p.text.width(GAME.get(), st.title());
-    // Вечер сгущается из левого верхнего угла; снег внизу и правая половина остаются светлыми.
+    // The evening gathers from the top left corner; the snow below and the right half stay light.
     let (right, bottom) = (l.heading.x + w - 30.0 * u, l.rows.last().map_or(l.heading.y + 50.0 * u, |r| r.hit.bottom() - 50.0 * u));
     p.scrim(Rect::new(-400.0 * u, -400.0 * u, right + 400.0 * u, bottom + 400.0 * u), 160.0 * u, 460.0 * u, backing);
     p.text(GAME.get(), l.heading, st.title(), CREAM);
@@ -73,7 +75,8 @@ pub fn title(p: &mut Paint, l: &Layout, lights: f32, backing: f32, time: f32) {
     const N: usize = 13;
     for i in 0..N {
         let t = (i as f32 + 0.5) / N as f32;
-        // Лампочки чуть живут, каждая в своём ритме; размах мал, чтобы не отвлекать.
+        // The bulbs are slightly alive, each in its own rhythm; the swing is small so as not to
+        // distract.
         let breath = 1.0 - 0.10 * (0.5 + 0.5 * (time * 0.9 + i as f32 * 2.4).sin());
         bulb(p, cord_at(a, b, sag, t) + vec2(0.0, 3.2 * u), 3.4 * u, ((lights * N as f32 - i as f32).clamp(0.0, 1.0)) * breath);
     }
@@ -83,12 +86,13 @@ pub fn menu(p: &mut Paint, l: &Layout, m: &Menu, current: bool) {
     let (st, u) = (Styles { u: l.u }, l.u);
     let title = l.screen == Screen::Title;
     if !title {
-        // Плотная колонка слева на всю высоту, картинка остаётся видна справа.
+        // A dense column on the left at full height, the picture stays visible on the right.
         let solid = l.column.right() + 16.0 * u;
         p.side_scrim(l.size, solid, (l.size.x - solid).max(l.size.x * 0.3) * 0.8, 1.0);
         p.text(layout::heading(m, l.screen), l.heading, st.heading(), CREAM);
         if let Some(last) = l.rows.last() {
-            // На карте провод заменяет сам спуск, а к последним пунктам он уходит из его конца.
+            // On the map the slope itself replaces the wire, which leaves its end for the last
+            // items.
             let from = if l.screen == Screen::Levels { l.rows[l.lamps].bulb } else { vec2(last.bulb.x, -4.0 * u) };
             p.line(from, last.bulb, 1.6 * u, WIRE);
         }
@@ -105,16 +109,16 @@ pub fn menu(p: &mut Paint, l: &Layout, m: &Menu, current: bool) {
         _ => {}
     }
     for (i, r) in l.rows.iter().enumerate() {
-        // Уровни и герои рисуются по-своему.
+        // Levels and heroes are drawn in their own way.
         if i < l.lamps || r.item == Item::Who {
             continue;
         }
         let lit = if current { m.lit(r.index) } else { (l.rows.len() == 1) as u8 as f32 };
         let entry = matches!(r.item, Item::Entry(_));
-        // Журнал продолжается за краем: крайняя видимая строка бледнее.
+        // The journal continues past the edge: the outermost visible row is paler.
         let edge = entry && (r.index == l.first && l.first > 0 || i + 2 == l.rows.len() && r.index + 1 < l.total);
         let color = MUTED.mix(AMBER, lit).alpha(if edge { 0.4 } else { 1.0 });
-        // Найденное горит и без фокуса.
+        // What has been found glows even without focus.
         let ridden = r.item == Item::Today && m.story.has_ridden(m.day());
         bulb(p, r.bulb, (3.2 + 1.6 * lit) * u, if ridden { 0.7 + 0.3 * lit } else if entry { if edge { 0.3 } else { 0.7 + 0.3 * lit } } else { lit });
         let style = match r.item {
@@ -163,7 +167,7 @@ pub fn menu(p: &mut Paint, l: &Layout, m: &Menu, current: bool) {
     }
 }
 
-/// Спуск дня: какой он, рядом, а под ним стрелки и цель.
+/// The Daily Run: what it is like, beside it, and below it the arrows and the goal.
 fn days(p: &mut Paint, r: &Row, m: &Menu, st: Styles, w: f32, lit: f32) {
     let u = st.u;
     let d = m.story.daily(m.day());
@@ -180,7 +184,7 @@ fn days(p: &mut Paint, r: &Row, m: &Menu, st: Styles, w: f32, lit: f32) {
         p.text(&story::goal(d.goal), at, st.note(), MUTED.alpha(0.8));
     }
 }
-/// Громкость: десять лампочек на провисающем проводе, горит столько, сколько выбрано.
+/// Volume: ten bulbs on a sagging wire, as many lit as chosen.
 fn level(p: &mut Paint, c: Rect, mid: f32, value: usize, lit: f32, u: f32) {
     let (a, b, sag) = (vec2(c.x, mid - 5.0 * u), vec2(c.right(), mid - 5.0 * u), 9.0 * u);
     p.cord(a, b, sag, 1.4 * u, WIRE.mix(AMBER, 0.25 * lit));
@@ -193,7 +197,7 @@ fn level(p: &mut Paint, c: Rect, mid: f32, value: usize, lit: f32, u: f32) {
 fn key_width(p: &mut Paint, st: Styles, k: &str) -> f32 {
     (p.text.width(k, st.key()) + 18.0 * st.u).max(28.0 * st.u)
 }
-/// Клавиша: светлая рамка, чуть толще снизу. `mid` это середина строки.
+/// A key: a light frame, slightly thicker at the bottom. `mid` is the middle of the row.
 fn key(p: &mut Paint, st: Styles, k: &str, x: f32, mid: f32) -> f32 {
     let (u, w) = (st.u, key_width(p, st, k));
     let r = Rect::new(x, mid - 14.0 * u, w, 28.0 * u);
@@ -204,7 +208,7 @@ fn key(p: &mut Paint, st: Styles, k: &str, x: f32, mid: f32) -> f32 {
     w
 }
 
-/// «Кто едет?»: два имени, под выбранным висит гирлянда.
+/// "Who's riding?": two names, with fairy lights hanging under the chosen one.
 fn hero(p: &mut Paint, l: &Layout, m: &Menu, st: Styles) {
     let u = st.u;
     let r = &l.rows[0];
@@ -225,12 +229,13 @@ fn hero(p: &mut Paint, l: &Layout, m: &Menu, st: Styles) {
         }
     }
 }
-/// Наряды: кружок на каждый, вокруг выбранного кольцо, рядом его имя. Закрытый это тёмная точка, и вместо имени сказано,
-/// как его открыть.
+/// Outfits: a circle for each, a ring around the chosen one and its name beside it. A locked one is a dark dot, and
+/// instead of the name it says how to unlock it.
 fn outfits(p: &mut Paint, r: &Row, m: &Menu, st: Styles, lit: f32) {
     let (u, who, now) = (st.u, m.story.character, m.value(r.item));
     let (radius, ring, _) = layout::SWATCH;
-    // Краски моделей линейные, а интерфейс рисует в гамме экрана; на закате одежда чуть светлее своей краски.
+    // The paints of the models are linear while the interface draws in screen gamma; at sunset clothes are
+    // slightly lighter than their paint.
     let paint = |c: Vec3| {
         let [r, g, b] = (c * 1.25).to_array().map(|v| (v.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0) as u8);
         Color::rgb(r, g, b)
@@ -238,7 +243,7 @@ fn outfits(p: &mut Paint, r: &Row, m: &Menu, st: Styles, lit: f32) {
     for (k, (o, q)) in OUTFITS.iter().zip(&r.options).enumerate() {
         let (at, open) = (vec2(q.x + q.w * 0.5, r.bulb.y), m.story.has_outfit(k));
         if open {
-            // Кокетка только подсвечивает верх: узнают наряд по куртке.
+            // The yoke only lights up the top: an outfit is recognised by the jacket.
             let [jacket, yoke] = o.swatch(who);
             let [jacket, yoke] = [jacket, yoke.lerp(jacket, 0.45)].map(paint);
             p.gradient(Rect::new(at.x - radius * u, at.y - radius * u, 2.0 * radius * u, 2.0 * radius * u), radius * u, yoke, jacket);
@@ -256,7 +261,7 @@ fn outfits(p: &mut Paint, r: &Row, m: &Menu, st: Styles, lit: f32) {
         p.text(&story::need(OUTFITS[now].need, m.story.toward(OUTFITS[now].need).0), at, st.note(), MUTED);
     }
 }
-/// Гирлянда под выбранным.
+/// Fairy lights under the chosen one.
 fn chosen(p: &mut Paint, at: Vec2, w: f32, u: f32) {
     let (a, b, sag) = (at + vec2(0.0, 13.0 * u), at + vec2(w, 13.0 * u), 6.0 * u);
     p.cord(a, b, sag, 1.4 * u, WIRE);
@@ -265,7 +270,8 @@ fn chosen(p: &mut Paint, at: Vec2, w: f32, u: f32) {
     }
 }
 
-/// «Как едем?»: под заголовком пара слов о строке в фокусе, под нынешним режимом висит гирлянда.
+/// "How do we ride?": under the heading a few words about the row in focus, with fairy lights
+/// hanging under the current mode.
 fn modes(p: &mut Paint, l: &Layout, m: &Menu, st: Styles) {
     let u = st.u;
     let now = m.settings.mode;
@@ -281,7 +287,7 @@ fn modes(p: &mut Paint, l: &Layout, m: &Menu, st: Styles) {
     }
 }
 
-/// Что значит выбранное время или погода.
+/// What the chosen time or weather means.
 pub fn about_ride(m: &Menu, item: Item) -> Text {
     match (item, m.value(item)) {
         (Item::Hour, _) if !m.night_open() => t("Ночь откроется, когда доедешь до деревни", "Night opens once you reach the village"),
@@ -298,7 +304,7 @@ pub fn about_ride(m: &Menu, item: Item) -> Text {
     }
 }
 
-/// Плавная ломаная через точки.
+/// A smooth polyline through points.
 fn trace(p: &mut Paint, points: &[Vec2], width: f32, c: Color) {
     let n = points.len();
     let mut from = points[0];
@@ -316,17 +322,18 @@ fn trace(p: &mut Paint, points: &[Vec2], width: f32, c: Color) {
     }
 }
 
-/// Закрытый уровень едва виден.
+/// A locked level is barely visible.
 const SHUT: f32 = 0.72;
-/// Контур горы в единицах от левого края и от первого фонаря, для склона высотой `HILL_HEIGHT`.
+/// The outline of the mountain in units from the left edge and from the first lamp, for a slope
+/// `HILL_HEIGHT` high.
 const LEFT: [(f32, f32); 9] = [(60.0, -40.0), (47.0, -20.0), (42.0, -16.0), (31.0, 18.0), (33.0, 30.0), (20.0, 82.0), (14.0, 104.0), (8.0, 176.0), (-4.0, 262.0)];
 const RIGHT: [(f32, f32); 9] = [(60.0, -40.0), (71.0, -21.0), (77.0, -19.0), (87.0, 12.0), (86.0, 26.0), (98.0, 74.0), (103.0, 92.0), (112.0, 170.0), (HILL + 4.0, 262.0)];
 
-/// Склон с фонарями: пройденный горит, открытый ждёт, закрытый едва виден.
+/// The slope with lamps: a completed one is lit, an open one waits, a locked one is barely visible.
 fn hill(p: &mut Paint, l: &Layout, m: &Menu, st: Styles, current: bool) {
     let u = st.u;
     let (left, top) = (l.rows[0].hit.x, l.rows[0].bulb.y);
-    // Контур тянется вместе со склоном, вершина над первым фонарём остаётся как есть.
+    // The outline stretches with the slope, the peak above the first lamp stays as it is.
     let tall = (l.rows[l.lamps - 1].bulb.y - top) / (layout::HILL_HEIGHT * u);
     for side in [LEFT, RIGHT] {
         let at = |i: usize| vec2(left + side[i].0 * u, top + side[i].1 * if side[i].1 > 0.0 { tall } else { 1.0 } * u);
@@ -367,7 +374,7 @@ fn goal(p: &mut Paint, at: Vec2, st: Styles, g: Goal, done: bool) {
     p.text(&story::goal(g), at + vec2(22.0 * u, 0.0), st.note(), if done { CREAM } else { MUTED });
 }
 
-/// Рядом с картой: что ждёт на выбранном уровне и что уже получилось.
+/// Beside the map: what awaits on the chosen level and what has already been achieved.
 fn card(p: &mut Paint, l: &Layout, m: &Menu, st: Styles) {
     let u = st.u;
     let id = match m.focused() {
@@ -414,10 +421,11 @@ fn card(p: &mut Paint, l: &Layout, m: &Menu, st: Styles) {
     }
 }
 
-/// Больше лампочек в гирлянде финиша сливаются в сплошную полосу.
+/// More bulbs than this in the finish's fairy lights merge into a solid strip.
 const BULBS: u8 = 26;
 
-/// Спуск словами: гирлянда всех огоньков уровня, что собрано, цели, время, находки.
+/// The run in words: fairy lights for all the lights of the level, what was gathered, goals, time,
+/// finds.
 fn result(p: &mut Paint, l: &Layout, m: &Menu, st: Styles, current: bool) {
     let u = st.u;
     let (garland, rows) = layout::told(m, l.screen, l.roomy);
@@ -425,9 +433,10 @@ fn result(p: &mut Paint, l: &Layout, m: &Menu, st: Styles, current: bool) {
     if let Some((r, _)) = m.report.as_ref().filter(|_| garland) {
         let (a, b, sag) = (at, at + vec2(ending::GARLAND.0.min(l.details.w / u), 0.0) * u, ending::GARLAND.1 * u);
         p.cord(a, b, sag, 1.5 * u, WIRE);
-        // Собранные загораются по очереди слева направо.
+        // The gathered ones light up in turn from left to right.
         let run = if m.reduce_motion || !current { 1.0 } else { (m.age() - 0.2) / 0.6 };
-        // На долгом спуске огоньков больше, чем лампочек помещается в ряд: тогда гирлянда показывает долю.
+        // On the long run there are more lights than bulbs that fit in a row: then the fairy lights show
+        // the share.
         let bulbs = r.lights_total.min(BULBS);
         let (n, got) = (bulbs as f32, (r.lights as u32 * bulbs as u32).div_ceil(r.lights_total.max(1) as u32) as u8);
         for i in 0..bulbs {
@@ -451,7 +460,7 @@ fn result(p: &mut Paint, l: &Layout, m: &Menu, st: Styles, current: bool) {
     }
 }
 
-/// Журнал: вкладки, строка о ненайденном и рассказ о записи в фокусе.
+/// The journal: tabs, a line about what has not been found and the story of the entry in focus.
 fn journal(p: &mut Paint, l: &Layout, m: &Menu, st: Styles) {
     let u = st.u;
     for (tab, page) in l.tabs.iter().zip(Page::ALL) {
@@ -477,7 +486,7 @@ fn journal(p: &mut Paint, l: &Layout, m: &Menu, st: Styles) {
     }
 }
 
-/// Уровень грузится дольше, чем длится затемнение: в темноте его имя и гирлянда.
+/// A level takes longer to load than the fade lasts: in the dark, its name and the fairy lights.
 pub fn wait(p: &mut Paint, size: Vec2, scale: f32, name: &str, progress: f32, alpha: f32) {
     let st = Styles { u: layout::unit(size, scale) };
     let (u, c) = (st.u, size * 0.5);
@@ -514,25 +523,25 @@ fn controls(p: &mut Paint, l: &Layout, st: Styles) {
     }
 }
 
-/// Чернила вокруг букв: цвет тени на снегу.
+/// The ink around the letters: the colour of a shadow on snow.
 const INK: Color = Color::rgb(40, 30, 74);
 
-/// Кусок строки в пути, уже на текущем языке.
+/// A piece of an on-the-way line, already in the current language.
 #[derive(Clone, Copy)]
 enum Piece<'a> {
     Key(&'a str),
     Stick(&'a str),
     Text(&'a str, Style),
-    /// Название трюка: набирается по словам, готовым заранее.
+    /// The name of a trick: set word by word, from words prepared beforehand.
     Words(&'a str, Style),
-    /// Лампочки в ряд: выполненная цель или трюки комбо.
+    /// Bulbs in a row: a completed goal or the tricks of a combo.
     Bulbs(u8),
-    /// Гирлянда: горит первых столько из стольких.
+    /// Fairy lights: the first so many of so many are lit.
     Garland(f32, u8),
 }
 const PIECES: usize = 8;
 
-/// Строка в пути: одна, внизу по центру, без подложки.
+/// The line on the way: a single one, at the bottom centre, without a backing.
 pub fn hud(p: &mut Paint, h: &Hud, size: Vec2, scale: f32, large: bool, photo: bool) {
     let st = RideStyles { v: layout::ride_unit(size, scale, large) };
     let segs = |segs: &'static [Seg]| {
@@ -596,7 +605,7 @@ impl Piece<'_> {
         }
     }
 }
-/// Пройти строку по словам: слово и его сдвиг от начала. Возвращает ширину строки.
+/// Goes through a line by words: the word and its offset from the start. Returns the width of the line.
 fn words(p: &mut Paint, s: &str, style: Style, mut each: impl FnMut(&mut Paint, &str, f32)) -> f32 {
     let (space, mut x) = (p.text.width(" ", style), 0.0);
     for w in s.split(' ') {
@@ -605,7 +614,7 @@ fn words(p: &mut Paint, s: &str, style: Style, mut each: impl FnMut(&mut Paint, 
     }
     x - space
 }
-/// Высота клавиши.
+/// The height of a key.
 const CAP: f32 = 23.0;
 
 fn quiet_line(p: &mut Paint, st: RideStyles, row: &List<Piece, PIECES>, size: Vec2, alpha: f32) {
@@ -613,7 +622,7 @@ fn quiet_line(p: &mut Paint, st: RideStyles, row: &List<Piece, PIECES>, size: Ve
     let gap = 7.0 * v;
     let width = row.iter().map(|s| s.width(p, st) + gap).sum::<f32>() - gap;
     let (mut x, y) = ((size.x * 0.5 - width * 0.5).round(), (size.y - 34.0 * v).round());
-    // Середина строчных букв: по ней стоят лампочки и клавиши.
+    // The middle of the lowercase letters: bulbs and keys are aligned to it.
     let mid = y - st.line().px * 0.34;
     p.alpha = alpha;
     for s in row.iter() {
@@ -621,7 +630,7 @@ fn quiet_line(p: &mut Paint, st: RideStyles, row: &List<Piece, PIECES>, size: Ve
         match s {
             Piece::Text(t, style) => _ = p.inked(t, vec2(x, y), *style, CREAM, INK, v),
             Piece::Words(t, style) => {
-                // Сначала тень всей строки, потом буквы: тень слова не должна лечь на соседнее.
+                // First the shadow of the whole line, then the letters: a word's shadow must not fall on its neighbour.
                 words(p, t, *style, |p, w, dx| p.shade_text(w, vec2(x + dx, y), *style, INK, v));
                 words(p, t, *style, |p, w, dx| _ = p.text(w, vec2(x + dx, y), *style, CREAM));
             }
@@ -635,7 +644,7 @@ fn quiet_line(p: &mut Paint, st: RideStyles, row: &List<Piece, PIECES>, size: Ve
     p.alpha = 1.0;
 }
 
-/// Клавиша или стик: тёмная, как на экране «Управление», со светлой кромкой.
+/// A key or a stick: dark, as on the Controls screen, with a light edge.
 fn cap(p: &mut Paint, st: RideStyles, k: &str, r: Rect, radius: f32) {
     let v = st.v;
     p.rect(r.grow(1.2 * v), radius + 1.2 * v, INK.alpha(0.30));
@@ -644,7 +653,7 @@ fn cap(p: &mut Paint, st: RideStyles, k: &str, r: Rect, radius: f32) {
     p.text_centered(k, r.x + r.w * 0.5, r.y + r.h * 0.5 + st.key().px * 0.35, st.key(), CREAM);
 }
 
-/// Лампочка на снегу: чернила под ней держат край, свет поверх.
+/// A bulb on snow: the ink under it holds the edge, the light is on top.
 fn lamp(p: &mut Paint, at: Vec2, r: f32, lit: f32, v: f32) {
     for (d, a) in [(3.6, 0.12), (2.2, 0.18), (1.0, 0.30)] {
         p.dot(at, r + d * v, INK.alpha(a));
@@ -665,13 +674,14 @@ fn garland(p: &mut Paint, at: Vec2, w: f32, lit: f32, n: u8, v: f32) {
     }
 }
 
-/// Погоня за спиной. Не шкала: самую кромку кадра накрывает тень с той стороны, откуда догоняют.
-/// Не дышит и слов не добавляет: погоню держат зверь, снег, камера и звук.
+/// A chase from behind. Not a gauge: a shadow covers the very edge of the frame on the side the
+/// pursuer comes from. It does not pulse and adds no words: the chase is carried by the beast, the
+/// snow, the camera and the sound.
 fn chase(p: &mut Paint, (k, side, snow, tod): (f32, f32, bool, f32), size: Vec2, v: f32) {
     const SHADE: Color = Color([54, 44, 138, 28]);
     let big = 0.2 * size.y;
     if snow {
-        // Лавина идёт во всю ширину, над тенью белеет пыль.
+        // The avalanche comes across the full width, with dust showing white above the shadow.
         p.shade(Rect::new(-0.1 * size.x, size.y - 2.0 * v, 1.2 * size.x, big), 0.0, 0.027 * size.y * (0.7 + 0.5 * k), SHADE, 0.8 * k);
         for i in 0..9 {
             p.glow(vec2(size.x * (i as f32 + 0.5) / 9.0, size.y + 14.0 * v), 0.075 * size.x, Color::rgb(196, 190, 255).alpha(0.3 * k));
@@ -679,9 +689,9 @@ fn chase(p: &mut Paint, (k, side, snow, tod): (f32, f32, bool, f32), size: Vec2,
         return;
     }
     let (x, half) = (size.x * (0.5 + 0.40 * side.clamp(-1.0, 1.0)), 0.065 * size.x);
-    // В сумерках тень на тёмном снегу не видна: там тлеют угли.
+    // At dusk a shadow on dark snow is not visible: embers smoulder there.
     let dusk = core3d::atmosphere::smooth((tod - 0.5) / 0.2);
-    // Три слоя, чем уже, тем выше: холм с мягкими боками, а не плашка.
+    // Three layers, the narrower the higher: a mound with soft sides, not a plate.
     for (w, up) in [(1.0, 0.0), (0.7, 0.5), (0.4, 1.0)] {
         let soft = 0.03 * size.y * (1.0 + 0.4 * k);
         p.shade(Rect::new(x - half * w, size.y + (4.0 - 6.0 * up) * v, 2.0 * half * w, big), half * w, soft * 1.5, SHADE, (0.55 - 0.3 * dusk) * k);
@@ -693,7 +703,7 @@ fn chase(p: &mut Paint, (k, side, snow, tod): (f32, f32, bool, f32), size: Vec2,
     }
 }
 
-/// Короткое затемнение на весь экран (возвращение на маршрут).
+/// A short fade over the whole screen (the return to the route).
 pub fn veil(p: &mut Paint, size: Vec2, c: Color, a: f32) {
     p.rect(Rect::new(0.0, 0.0, size.x, size.y), 0.0, c.alpha(a));
 }

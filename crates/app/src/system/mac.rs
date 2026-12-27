@@ -5,7 +5,7 @@ use std::ffi::{CStr, c_char, c_void};
 
 #[link(name = "IOKit", kind = "framework")]
 unsafe extern "C" {
-    /// -2 от сети, -1 пока неизвестно, иначе секунды до разрядки.
+    /// -2 on mains, -1 not known yet, otherwise seconds until the battery runs out.
     fn IOPSGetTimeRemainingEstimate() -> f64;
 }
 pub fn on_mains() -> bool {
@@ -20,11 +20,12 @@ unsafe extern "C" {
     fn CFStringGetCString(s: *const c_void, to: *mut c_char, size: isize, encoding: u32) -> u8;
     fn CFRelease(o: *const c_void);
 }
-/// Языки человека по порядку.
+/// The user's languages in order.
 pub fn languages() -> Vec<String> {
     const UTF8: u32 = 0x0800_0100;
     let mut out = vec![];
-    // SAFETY: массив строк по документации; читаем до освобождения, длина буфера передана.
+    // SAFETY: an array of strings according to the documentation; it is read before it is released, and the
+    // buffer length is passed.
     unsafe {
         let list = CFLocaleCopyPreferredLanguages();
         if list.is_null() {
@@ -41,7 +42,7 @@ pub fn languages() -> Vec<String> {
     out
 }
 
-/// Пик и текущая «память» процесса, как её показывает Мониторинг системы, МБ.
+/// Peak and current "memory" of the process as Activity Monitor shows it, MB.
 pub fn memory_mb() -> (f64, f64) {
     unsafe {
         let mut r: libc::rusage_info_v4 = std::mem::zeroed();
@@ -49,7 +50,7 @@ pub fn memory_mb() -> (f64, f64) {
         (r.ri_lifetime_max_phys_footprint as f64 / 1048576.0, r.ri_phys_footprint as f64 / 1048576.0)
     }
 }
-/// Процессорное время всех потоков, секунды.
+/// Processor time of all threads, seconds.
 pub fn cpu_seconds() -> f64 {
     unsafe {
         let mut r: libc::rusage = std::mem::zeroed();
@@ -59,7 +60,7 @@ pub fn cpu_seconds() -> f64 {
     }
 }
 
-/// `rusage_info_v6` из <sys/resource.h>: в libc есть только четвёртая версия.
+/// `rusage_info_v6` from <sys/resource.h>: libc has only the fourth version.
 #[repr(C)]
 struct RusageV6 {
     uuid: [u8; 16],
@@ -71,14 +72,15 @@ pub fn work() -> Work {
     let at = |i: usize| r.v[i] as f64;
     Work { instructions: at(29), cycles: at(30), fast_cycles: at(39) }
 }
-/// Приоритет главного потока приложения с окном: без него замер из терминала шёл бы на медленных ядрах.
+/// The priority of the main thread of an app with a window: without it a benchmark from the terminal would
+/// run on the slow cores.
 pub fn interactive() {
     unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0) };
 }
 
-/// Сегодняшняя дата по местному времени: год, месяц, день.
+/// Today's date in local time: year, month, day.
 pub fn today() -> (i32, u32, u32) {
-    // SAFETY: обе структуры на стеке, отказ оставляет нули.
+    // SAFETY: both structures are on the stack, a failure leaves zeros.
     let t = unsafe {
         let mut t: libc::tm = std::mem::zeroed();
         libc::localtime_r(&libc::time(std::ptr::null_mut()), &mut t);
@@ -86,7 +88,7 @@ pub fn today() -> (i32, u32, u32) {
     };
     (t.tm_year + 1900, t.tm_mon as u32 + 1, t.tm_mday as u32)
 }
-/// Работа впрок: система отдаёт такому потоку медленные ядра и только свободное время.
+/// Work done in advance: the system gives such a thread the slow cores and only spare time.
 pub fn background() {
     unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_BACKGROUND, 0) };
 }
@@ -97,28 +99,30 @@ pub fn reduce_motion() -> bool {
     false
 }
 
-/// Блоки от этого размера берутся у системы напрямую. Куча macOS после освобождения держит их в кеше,
-/// и буферы загрузки (больше 100 МБ) до конца игры числились бы за процессом. Порог низкий: куски в десятки
-/// и сотни килобайт оставляли в куче тридцать мегабайт дыр. В кадре ничего не выделяется, поэтому цена вызова не важна.
+/// Blocks from this size up are taken from the system directly. The macOS heap keeps them in its cache after
+/// they are freed, and the loading buffers (over 100 MB) would be charged to the process until the end of the
+/// game. The threshold is low: pieces of tens and hundreds of kilobytes left thirty megabytes of holes in the
+/// heap. Nothing is allocated in a frame, so the cost of the call does not matter.
 const BIG: usize = 1 << 15;
 
-/// Страницы mmap выровнены по 16 КБ: большего выравнивания в игре никто не просит, а если попросит, отдаст куча.
+/// mmap pages are aligned to 16 KB: nothing in the game asks for a larger alignment, and if something does,
+/// the heap will provide it.
 pub fn big(l: &Layout) -> bool {
     l.size() >= BIG && l.align() <= 16384
 }
 
 pub fn map(size: usize) -> *mut u8 {
-    // SAFETY: новая анонимная область, чужой памяти вызов не касается.
+    // SAFETY: a new anonymous region, the call touches no one else's memory.
     let p = unsafe { libc::mmap(std::ptr::null_mut(), size, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANON, -1, 0) };
     if p == libc::MAP_FAILED { std::ptr::null_mut() } else { p.cast() }
 }
 pub fn unmap(p: *mut u8, size: usize) {
-    // SAFETY: область получена от `map` с тем же размером.
+    // SAFETY: the region was obtained from `map` with the same size.
     unsafe { libc::munmap(p.cast(), size) };
 }
-/// Сколько секунд этот поток правда считал. Кадр дольше этого времени значит, что поток ждал или его вытеснили.
+/// How many seconds this thread really ran. A frame longer than that means the thread waited or was pushed aside.
 pub fn thread_seconds() -> Option<f64> {
-    // SAFETY: система только заполняет переданную структуру.
+    // SAFETY: the system only fills in the structure it is given.
     unsafe {
         let mut t: libc::timespec = std::mem::zeroed();
         libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut t);

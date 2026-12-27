@@ -1,10 +1,12 @@
-//! Лёд: шорох гладкого скольжения, приглушённый звон трещин под доской и далёкий гул большого озера.
+//! Ice: the rustle of a smooth glide, the muffled ring of cracks under the board and the distant hum
+//! of a big lake.
 //!
-//! Всё живёт ниже 2.5 кГц: лёд слышен сквозь толщу, а не стеклом у самого уха.
+//! Everything lives below 2.5 kHz: the ice is heard through its depth, not as glass right by the
+//! ear.
 use crate::dsp::*;
 use crate::link::Controls;
 
-/// Моды ледяной плиты: негармонические, коротко гаснут. (Гц, спад с)
+/// Modes of an ice plate: inharmonic, short-lived. (Hz, decay s)
 const PLATE: [(f32, f32); 5] = [(262.0, 0.50), (417.0, 0.42), (643.0, 0.32), (921.0, 0.22), (1310.0, 0.14)];
 
 struct Ear {
@@ -22,12 +24,12 @@ pub struct Ice {
     path: [Drift; 3],
     slow: [Drift; 3],
     on: Glide,
-    /// Насколько лёд вокруг большой: гул приходит только после нескольких секунд на льду.
+    /// How big the ice around is: the hum comes only after a few seconds on the ice.
     lake: Glide,
     g_hush: Glide,
     g_bite: Glide,
     g_hum: Glide,
-    /// Озеро «поёт»: редкий низкий возглас, который быстро съезжает вниз.
+    /// The lake "sings": a rare low call that quickly slides down.
     wait: f32,
     song: f32,
     hz: f32,
@@ -77,7 +79,8 @@ impl Ice {
         let slip = (c.skid / 4.0).clamp(0.0, 1.4);
         let edge = (c.edge / 0.9).min(1.1);
         let ds = c.speed * DT;
-        // Гладкий лёд почти не меняется под доской, поэтому шорох дышит медленно, а не хрустит.
+        // Smooth ice hardly changes under the board, so the rustle breathes slowly instead of
+        // crunching.
         let grain = 0.30 * self.path[0].advance(ds / 5.0) + 0.22 * self.path[1].advance(ds / 1.4) + 0.14 * self.path[2].advance(ds / 0.4);
         let slow: [f32; 3] = std::array::from_fn(|i| self.slow[i].next());
         let calm = if c.tumble > 0.5 { 0.4 } else { 1.0 };
@@ -91,7 +94,7 @@ impl Ice {
         self.drone[0].set(74.0 * (1.0 + 0.05 * slow[1]), 5.0);
         self.drone[1].set(111.0 * (1.0 + 0.04 * slow[2]), 6.0);
 
-        // Кант переезжает трещину: глухой «дзынь» плиты, чаще на скорости и в дуге.
+        // The edge crosses a crack: a dull "dzing" of the plate, more often at speed and in an arc.
         if self.rng.chance(c.ice * c.ground * (0.35 * v + 1.3 * slip * v.min(1.0)) * DT * 2.0) {
             let a = 0.0040 + 0.0085 * self.rng.unit().powi(2);
             let p = self.rng.white() * 0.6;
@@ -109,7 +112,7 @@ impl Ice {
             self.side = self.rng.white() * 0.7;
             self.song = 1.0;
         }
-        // Волна в толстом льду: высокие частоты приходят первыми, поэтому звук съезжает вниз.
+        // A wave in thick ice: high frequencies arrive first, so the sound slides down.
         let fall = pole(0.55, 1.0 / SR);
         let fade = pole(0.75, 1.0 / SR);
         let (pl, pr) = pan(self.side);

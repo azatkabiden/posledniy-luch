@@ -1,31 +1,33 @@
-//! Честная погоня: насколько близко подпускать и когда хватать. Одно правило для медведя и лавины.
+//! A fair chase: how close to let the pursuer come and when it may grab. One rule for the bear and the
+//! avalanche.
 use crate::math::*;
 
-/// Что погоня знает о райдере.
+/// What a chase knows about the rider.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Prey {
     pub pos: core3d::glam::Vec3,
     pub vel: core3d::glam::Vec3,
-    /// Скорость, сглаженная за ~1 с, и то же вдоль маршрута.
+    /// Speed smoothed over ~1 s, and the same along the route.
     pub pace: f32,
     pub along: f32,
-    /// Метры по маршруту.
+    /// Metres along the route.
     pub s: f32,
-    /// Смещение вбок от оси трассы и сглаженное направление хода: так смотрит камера, если её не трогать.
+    /// Offset sideways from the axis of the course and the smoothed heading: that is where the camera looks
+    /// if left alone.
     pub off: f32,
     pub axis: core3d::glam::Vec2,
-    /// Упал и ещё не на доске.
+    /// Has fallen and is not on the board yet.
     pub down: bool,
 }
 
-/// Голод растёт, пока райдер стоит, лежит или еле едет, и спадает на нормальном ходу.
-/// Только он разрешает схватить, поэтому хорошая езда уходит от погони всегда, а стоящий попадается за 2-3 с.
+/// Hunger grows while the rider stands, lies or barely moves, and drops at a normal pace. Only hunger allows
+/// a grab, so good riding always gets away from the chase, while someone standing is caught in 2-3 s.
 #[derive(Clone, Copy, Debug)]
 pub struct Hunger(pub f32);
-/// Ниже этой скорости голод растёт, выше второй спадает.
+/// Below this speed hunger grows, above the second it drops.
 const SLOW: f32 = 8.0;
 const FAST: f32 = 9.5;
-/// С таким запасом начинается погоня после возврата: этого хватает разогнаться с места.
+/// The margin a chase starts with after a return: enough to gather speed from a standstill.
 pub const MERCY: f32 = -1.6;
 
 impl Hunger {
@@ -43,7 +45,7 @@ impl Hunger {
         let floor = self.0.min(0.0);
         self.0 = (self.0 + rate * dt).clamp(floor, 1.0);
     }
-    /// 0 держит дистанцию .. 1 идёт хватать.
+    /// 0 keeps its distance .. 1 goes in for the grab.
     pub fn urge(&self) -> f32 {
         smooth(self.0)
     }

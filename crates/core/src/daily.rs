@@ -1,8 +1,9 @@
-//! Спуск дня: из одной даты уровень, небо над ним и маленькая цель. Сети и случая здесь нет, счёт только целый,
-//! поэтому у одной даты на всех системах один и тот же спуск.
+//! Run of the day: from the date alone, a level, the sky over it and a small goal. There is no network and no
+//! chance here, and the arithmetic is all integer, so one date gives the same run on every system.
 //!
-//! Каждый уровень и каждое небо тянут на день своё число, выигрывает большее. Так новый уровень забирает себе лишь
-//! часть дней, а остальные остаются, какими были. Проеханный день хранит выбор в прогрессе и уже не меняется.
+//! Every level and every sky draw a number for the day, and the largest wins. This way a new level takes only
+//! some of the days, and the rest stay as they were. A finished day keeps its choice in the progress and
+//! never changes again.
 use crate::{
     lang::{Text, t},
     level::{Goal, LEVELS, LevelId},
@@ -10,11 +11,11 @@ use crate::{
     ride::{Conditions, NIGHT, Weather},
 };
 
-/// Номер дня, считая от 1 января 1970 года.
+/// The number of the day, counted from 1 January 1970.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Day(pub i32);
 impl Day {
-    /// Григорианский календарь; год начинается с марта, чтобы високосный день стоял последним.
+    /// The Gregorian calendar; the year starts in March so that the leap day comes last.
     pub fn new(year: i32, month: u32, day: u32) -> Option<Self> {
         if !(1970..=9999).contains(&year) || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
             return None;
@@ -23,7 +24,7 @@ impl Day {
         let (era, of_era) = (y / 400, y % 400);
         let of_year = (153 * ((month as i32 + 9) % 12) + 2) / 5 + day as i32 - 1;
         let out = Self(era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468);
-        // 31 апреля и 29 февраля обычного года посчитались бы соседним днём.
+        // 31 April, or 29 February of an ordinary year, would come out as a neighbouring day.
         (out.date() == (year, month, day)).then_some(out)
     }
     pub fn date(self) -> (i32, u32, u32) {
@@ -35,23 +36,24 @@ impl Day {
         let month = if m < 10 { m + 3 } else { m - 9 };
         (y + era * 400 + (month <= 2) as i32, month as u32, (of_year - (153 * m + 2) / 5 + 1) as u32)
     }
-    /// 2026-12-24, как в прогрессе и в `--day`.
+    /// 2026-12-24, as in the progress and in `--day`.
     pub fn parse(s: &str) -> Option<Self> {
         let mut p = s.splitn(3, '-').map(|v| v.parse::<u32>().ok().filter(|_| v.bytes().all(|b| b.is_ascii_digit())));
         Self::new(p.next()?? as i32, p.next()??, p.next()??)
     }
 }
 
-/// С этого часа горят окна и гирлянды, а уровень, который начинается вечером, ради них и едут.
+/// From this hour the windows and fairy lights are on, and a level that starts in the evening is ridden for
+/// their sake.
 const LIT: f32 = 0.86;
 const EVENING: f32 = 0.8;
 
-/// Небо дня: час, погода и как это назвать рядом с именем уровня.
+/// The sky of the day: hour, weather and what to call it next to the name of the level.
 #[derive(Debug, PartialEq)]
 pub struct Sky {
-    /// Имя в прогрессе. После выпуска не меняется.
+    /// The name in the progress. It does not change after a release.
     pub key: &'static str,
-    /// Пусто у своего часа уровня: его называет таблица уровней.
+    /// Empty for the level's own hour: the level table names that one.
     pub name: Option<Text>,
     pub tod: Option<f32>,
     pub weather: Weather,
@@ -61,7 +63,8 @@ pub struct Sky {
 const fn sky(key: &'static str, name: Text, tod: f32, weather: Weather, power: f32) -> Sky {
     Sky { key, name: Some(name), tod: Some(tod), weather, power, aurora: 0.0 }
 }
-/// Каждая строка просмотрена на каждом уровне, куда её пускает `suits`. Погода слабее, чем из меню: день выпадает сам, и дорогу должно быть видно.
+/// Every row has been looked at on every level `suits` lets it onto. The weather is weaker than from the
+/// menu: the day comes up by itself, and the way has to stay visible.
 pub const SKIES: &[Sky] = &[
     Sky { key: "own", name: None, tod: None, weather: Weather::Clear, power: 0.0, aurora: 0.0 },
     sky("sunset-snow", t("снег на закате", "snow at sunset"), 0.2, Weather::Snow, 0.7),
@@ -80,12 +83,12 @@ impl Sky {
     pub fn find(key: &str) -> Option<&'static Self> {
         SKIES.iter().find(|s| s.key == key)
     }
-    /// Идёт ли это небо уровню. Правило смотрит в таблицу уровней, поэтому годится и для новых.
+    /// Whether this sky suits the level. The rule looks at the level table, so it works for new levels too.
     pub fn suits(&self, level: LevelId) -> bool {
         let info = level.info();
-        // Облака хороши сверху. Кто едет ниже, видел бы весь спуск только серое.
+        // Clouds are good from above. Riding below them, you would see nothing but grey all the way down.
         (self.weather != Weather::Clouds || info.cloud_sea)
-            // Вечерний уровень держится на огнях, а засветло они не горят.
+            // An evening level lives by its lights, and in daylight they are off.
             && (info.tod.0 < EVENING || self.tod.is_none_or(|t| t >= LIT))
     }
     fn conditions(&self) -> Conditions {
@@ -100,11 +103,12 @@ pub struct Daily {
     pub sky: &'static Sky,
     pub goal: Goal,
 }
-/// Число, которое имя тянет на этот день.
+/// The number a name draws for this day.
 fn lot(day: Day, key: &str) -> u32 {
     key.bytes().fold(hu(day.0 as u32 ^ 0x5bd1_e995), |h, b| hu(h ^ b as u32).wrapping_mul(0x0100_0193))
 }
-/// Маленькая цель из цели уровня: вполовину меньше или один трюк. Погоня и время торопят, они в день не идут.
+/// A small goal out of a level goal: half as much, or a single trick. A chase and a time limit hurry you, so
+/// they stay out of the day.
 fn small(g: Goal) -> Option<(&'static str, Goal)> {
     Some(match g {
         Goal::Lights(n) => ("lights", Goal::Lights(n.div_ceil(2))),
@@ -117,9 +121,10 @@ fn small(g: Goal) -> Option<(&'static str, Goal)> {
     })
 }
 impl Daily {
-    /// Спуск этого дня. `open`: уровни, до которых игрок уже доехал, `night`: ночь открыта.
-    /// Берутся только трассы с финишем: по нему день и отмечается. И только с целями: из них он выбирает свою, а
-    /// долгий спуск и факелы ничего не просят, их едут не между делом.
+    /// The run of this day. `open`: the levels the player has already reached, `night`: the night is open.
+    /// Only courses with a finish are taken: that is what marks the day as done. And only those with goals:
+    /// the day picks its own from them, while the long way down and the torches ask for nothing and are not
+    /// something to ride in passing.
     pub fn pick(day: Day, open: impl Fn(LevelId) -> bool, night: bool) -> Self {
         let level = LEVELS.iter().filter(|l| l.course && !l.goals.is_empty() && open(l.id)).max_by_key(|l| lot(day, l.key)).map_or(LevelId::Summit, |l| l.id);
         let sky = SKIES.iter().filter(|s| s.suits(level) && (night || !s.conditions().is_night())).max_by_key(|s| lot(day, s.key)).unwrap_or(&SKIES[0]);
@@ -132,7 +137,7 @@ impl Daily {
     pub fn conditions(&self) -> Conditions {
         self.sky.conditions()
     }
-    /// Слова после имени уровня: «снег на закате».
+    /// The words after the name of the level: "snow at sunset".
     pub fn hour(&self) -> Text {
         self.sky.name.unwrap_or(self.level.info().hour)
     }
@@ -147,7 +152,7 @@ mod tests {
         assert_eq!(Day::new(1970, 1, 1), Some(Day(0)));
         assert_eq!(Day::new(2000, 3, 1), Some(Day(11_017)));
         assert_eq!(Day::parse("2026-12-24"), Some(Day(20_811)));
-        // Полтора века подряд: ни дня не пропало и не повторилось.
+        // A century and a half in a row: no day was lost or repeated.
         let mut was = Day(0).date();
         for d in 1..55_000 {
             let now = Day(d).date();
@@ -161,7 +166,7 @@ mod tests {
         assert!(Day::parse("2028-02-29").is_some());
     }
 
-    /// Числа записаны: если выбор поедет, прошлые дни у игроков станут другими.
+    /// The numbers are written down: if the choice shifts, the players' past days become different.
     #[test]
     fn one_date_is_one_run_everywhere() {
         let pick = |d: &str| {
@@ -182,7 +187,7 @@ mod tests {
             *seen.entry(a.level.info().key).or_insert(0) += 1;
             assert!(a.sky.suits(a.level));
             *seen.entry(a.sky.key).or_insert(0) += 1;
-            // Закрыли уровень: меняются только его дни. Ночь закрыта: меняются только ночи.
+            // A level is locked: only its own days change. The night is locked: only the nights change.
             let b = Daily::pick(d, |l| l != LevelId::Glacier, true);
             assert!(b.level != LevelId::Glacier && (a.level == LevelId::Glacier || a == b));
             let c = Daily::pick(d, |_| true, false);
@@ -190,7 +195,7 @@ mod tests {
             assert!(!matches!(a.goal, Goal::Time(_) | Goal::Lead(_)));
         }
         let courses = LEVELS.iter().filter(|l| l.course && !l.goals.is_empty()).count();
-        assert_eq!(seen.len(), courses + SKIES.len(), "выпадает каждый уровень и каждое небо");
+        assert_eq!(seen.len(), courses + SKIES.len(), "every level and every sky comes up");
         for (k, n) in &seen {
             let fair = days.len() / courses;
             assert!(if Sky::find(k).is_some() { *n > 20 } else { (fair * 2 / 3..fair * 3 / 2).contains(n) }, "{k}: {n}");

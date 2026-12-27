@@ -1,4 +1,5 @@
-//! Сборка шейдеров и состояний конвейера. Всё собирается параллельно: это самая долгая часть запуска.
+//! Building shaders and pipeline states. Everything is built in parallel: this is the longest part of the
+//! startup.
 use core3d::{actors::BEAR_BONES, rig::BONES};
 use gpu::{mtl::*, *};
 use rayon::prelude::*;
@@ -19,18 +20,18 @@ const VOLUME: usize = 3;
 const POST: usize = 4;
 pub const BAKE: usize = 5;
 
-/// Куда рисует конвейер.
+/// Where the pipeline draws.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Pass {
-    /// Основной проход, непрозрачное.
+    /// Main pass, opaque.
     Main,
-    /// Основной проход, только цвет с подмешиванием; true = прибавление.
+    /// Main pass, colour only, with blending; true = additive.
     Blend { add: bool, motion: bool },
-    /// Основной проход, одна глубина.
+    /// Main pass, depth only.
     Cover,
-    /// Полноэкранная дымка: сама читает и пишет цвет.
+    /// Full-screen haze: reads and writes the colour itself.
     Fog,
-    /// Читает уже нарисованный цвет прямо из тайла и пишет только его.
+    /// Reads the colour already drawn straight from the tile and writes only that.
     Glass,
     Shadow,
     Impostor,
@@ -106,43 +107,43 @@ pub fn render(gpu: &Gpu, libs: &Libraries, lib: usize, vs: &str, fs: Option<&str
     gpu.render_pipeline(&d)
 }
 
-/// Варианты по освещению: солнце, солнце с лампами, только лампы, лампы и луч фонаря райдера.
+/// Lighting variants: sun, sun with lamps, lamps only, lamps and the rider's torch beam.
 pub const LIGHTS: [(bool, bool, bool); 4] = [(true, false, false), (true, true, false), (false, true, false), (false, true, true)];
 
 pub struct Pipelines {
-    /// [мир со льдом][свет]
+    /// [world with ice][light]
     pub near: [[RenderPso; 4]; 2],
     pub far: [RenderPso; 2],
-    /// [карточки хвои][переход][свет]
+    /// [needle cards][transition][light]
     pub mesh: [[[RenderPso; 4]; 2]; 2],
     pub rider: [RenderPso; 4],
-    /// [карточки][свет]
+    /// [cards][light]
     pub bear: [[RenderPso; 4]; 2],
     pub actor: [[RenderPso; 4]; 2],
     pub rail: [RenderPso; 4],
     pub impostor: [[RenderPso; 4]; 2],
     pub fartree: [RenderPso; 2],
     pub bulb: RenderPso,
-    /// Последнее: ночное, с луной и сиянием.
+    /// The last one is for the night, with the moon and the aurora.
     pub sky: [RenderPso; 3],
     pub fog: [RenderPso; 2],
-    /// [туман или сияние]
+    /// [fog or aurora]
     pub halo: [RenderPso; 2],
     pub cable: RenderPso,
     pub spark: RenderPso,
     pub shadow: RenderPso,
     pub shadow_alpha: RenderPso,
     pub shadow_rider: RenderPso,
-    /// [альфа-тест]
+    /// [alpha test]
     pub shadow_bear: [RenderPso; 2],
     pub shadow_rail: RenderPso,
     pub shadow_actor: [RenderPso; 2],
     pub orb: RenderPso,
-    /// Призрак: глубина без цвета, сама фигура, отсвет на снегу.
+    /// The ghost: depth without colour, the figure itself, the glow on the snow.
     pub ghost: [RenderPso; 3],
-    /// Стекло неподвижных и подвижных предметов.
+    /// Glass of static and moving props.
     pub glass: [RenderPso; 2],
-    /// [кадр из собственного апскейла]
+    /// [frame from our own upscaler]
     pub output: [RenderPso; 2],
     pub vol_scatter: ComputePso,
     pub vol_integrate: ComputePso,
@@ -193,7 +194,7 @@ impl Pipelines {
         for (vs, skin) in [("bear_vs", true), ("actor_vs", false)] {
             for alpha in [false, true] {
                 for (sun, lamps, beam) in LIGHTS {
-                    // Упавшая сосна у камеры тает так же, как стоящая.
+                    // A fallen pine at the camera melts away just like a standing one.
                     add(MESH, vs, Some("mesh_fs"), &[alpha, !skin, lamps, sun, skin, true, beam], Pass::Main);
                 }
             }

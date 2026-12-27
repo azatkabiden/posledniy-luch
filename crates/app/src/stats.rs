@@ -1,4 +1,4 @@
-//! Замеры времени кадра: кольцо фиксированного размера, в кадре память не выделяется.
+//! Frame time measurements: a ring of a fixed size, so no memory is allocated in a frame.
 use core3d::lang::{Text, same, t};
 use std::sync::{
     Arc,
@@ -45,27 +45,27 @@ impl Series {
     }
 }
 
-/// На что уходит главный поток в кадре.
+/// What the main thread spends a frame on.
 #[derive(Clone, Copy)]
 pub enum Part {
-    /// Физика, поза, камера, автопилот.
+    /// Physics, pose, camera, autopilot.
     Sim,
-    /// События уровня: погоня, сосны, огоньки.
+    /// Level events: the chase, pines, lights.
     Quest,
     Audio,
-    /// Вёрстка и сборка фигур интерфейса.
+    /// Layout and assembly of the interface shapes.
     Ui,
-    /// Отбор видимого и кодирование проходов, без эффектов и интерфейса.
+    /// Culling and encoding of the passes, without effects and the interface.
     Render,
     Fx,
     UiDraw,
-    /// Ожидание кадра у слоя.
+    /// Waiting for a frame from the layer.
     Drawable,
-    /// Создание, показ и отправка командного буфера.
+    /// Creating, presenting and committing the command buffer.
     Commit,
-    /// Автопилот. В обычной игре его нет, поэтому во время кадра он не входит.
+    /// The autopilot. The normal game has none, so it does not count towards frame time.
     Auto,
-    /// Ввод, настройки окна, события: всё, что не попало в остальные части.
+    /// Input, window settings, events: everything that did not fall into the other parts.
     Rest,
 }
 pub const PARTS: usize = 11;
@@ -73,21 +73,21 @@ pub const PART_NAMES: [Text; PARTS] = [
     t("физика и камера", "physics and camera"), t("события уровня", "level events"), t("звук", "sound"), t("сборка интерфейса", "interface build"), t("рендер", "render"), t("эффекты", "effects"), t("вывод интерфейса", "interface draw"),
     t("ожидание кадра слоя", "waiting for layer"), t("отправка в GPU", "GPU submit"), t("(автопилот)", "(autopilot)"), t("остальное", "the rest"),
 ];
-/// Ряды проверочного запуска в окне.
+/// The rows of a check run in a window.
 pub const TIMES: [Text; 3] = [MAIN, same("GPU"), t("между кадрами", "between frames")];
 pub const MAIN: Text = t("CPU, главный поток", "CPU, main thread");
-/// Миллисекунды по частям за один кадр.
+/// Milliseconds by parts over one frame.
 #[derive(Clone, Copy, Default)]
 pub struct Cost(pub [f32; PARTS]);
 impl Cost {
-    /// Выполнить и записать время на счёт части.
+    /// Runs it and books the time to a part.
     pub fn time<R>(&mut self, p: Part, f: impl FnOnce() -> R) -> R {
         let t = Instant::now();
         let r = f();
         self.add(p, t);
         r
     }
-    /// Самая долгая часть, без автопилота.
+    /// The longest part, without the autopilot.
     pub fn heaviest(&self) -> (&'static str, f32) {
         let auto = Part::Auto as usize;
         let i = (0..PARTS).filter(|&i| i != auto).max_by(|&a, &b| self.0[a].total_cmp(&self.0[b])).unwrap_or(0);
@@ -97,13 +97,13 @@ impl Cost {
         self.0[p as usize] += since.elapsed().as_secs_f32() * 1e3;
     }
 }
-/// Ряды по частям: одинаково для замера без окна и для проверочного запуска.
+/// Rows by parts: the same for the benchmark without a window and for a check run.
 pub struct Costs([Series; PARTS]);
 impl Costs {
     pub fn new(cap: usize) -> Self {
         Self(std::array::from_fn(|_| Series::new(cap)))
     }
-    /// `total` это всё время кадра на главном потоке, мс. Возвращает его же без автопилота.
+    /// `total` is all the time of the frame on the main thread, ms. Returns the same without the autopilot.
     pub fn push(&mut self, c: &Cost, total: f32) -> f32 {
         let mut c = *c;
         c.0[Part::Rest as usize] = (total - c.0.iter().sum::<f32>()).max(0.0);
@@ -120,13 +120,13 @@ impl Costs {
     }
 }
 
-/// Общее с обработчиком завершения командного буфера: он приходит с чужого потока.
+/// Shared with the completion handler of the command buffer: it comes from another thread.
 #[derive(Default)]
 pub struct GpuClock {
     pub in_flight: AtomicUsize,
-    /// Время последнего кадра, мс (биты f32).
+    /// Time of the last frame, ms (f32 bits).
     last: AtomicU32,
-    /// Всё время работы GPU, мкс.
+    /// All the time the GPU has worked, µs.
     total: AtomicUsize,
     pub done: AtomicUsize,
 }
@@ -151,7 +151,7 @@ impl GpuClock {
 pub fn row(name: &str, s: &Summary) -> String {
     format!("{name:<22}{:>8}{:>10.2}{:>10.2}{:>10.2}{:>10.2}", s.count, s.median, s.p95, s.p99, s.max)
 }
-/// То же с тысячными: части кадра короче сотой миллисекунды.
+/// The same with thousandths: some parts of a frame are shorter than a hundredth of a millisecond.
 pub fn row3(name: &str, s: &Summary) -> String {
     format!("{name:<22}{:>8}{:>10.3}{:>10.3}{:>10.3}{:>10.3}", s.count, s.median, s.p95, s.p99, s.max)
 }

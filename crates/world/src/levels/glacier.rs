@@ -1,4 +1,5 @@
-//! Ледник: плечо горы под вершиной. Синие стены, ледяной жёлоб, трещины, грот и большое озеро с хижиной на берегу.
+//! The Glacier: a shoulder of the mountain below the summit. Blue walls, an ice chute, crevasses, a grotto and a
+//! big lake with a hut on the shore.
 use super::course::{self, Course, Mountain, Sketch, kick};
 use crate::Jump;
 use crate::curve::{Table, bell, mix, smax, smooth};
@@ -16,17 +17,18 @@ use glam::{Vec2, vec2};
 use std::sync::OnceLock;
 
 const LEN: f32 = 2000.0;
-/// Там же, где у вершины истории: плечо стоит под тем же небом и смотрит на те же пики.
+/// In the same place as the story's summit: the shoulder stands under the same sky and looks at the
+/// same peaks.
 const Z0: f32 = -6400.0;
-/// Озеро лежит на высоте, где начинается лес.
+/// The lake lies at the height where the forest begins.
 const LAKE: f32 = 2456.0;
-/// Откуда начинается лёд озера, где его дальний берег и где грот.
+/// Where the lake ice begins, where its far shore is and where the grotto is.
 const SHORE: (f32, f32) = (1525.0, 2052.0);
 const GROTTO: (f32, f32) = (1046.0, 1118.0);
 
 pub struct Glacier {
     c: Course,
-    /// Ледяные стены у трассы: высота, половина дна, ширина склона.
+    /// Ice walls along the course: height, half the floor, width of the slope.
     wall: Table,
     half: Table,
     face: Table,
@@ -57,7 +59,7 @@ const HINTS: &[(f32, Phrase)] = &[
     (1470.0, say(t("Озеро. Просто скользи", "The lake. Just glide"))),
 ];
 
-/// Трещины: место и высота трамплина перед ними.
+/// Crevasses: the place and the height of the jump before them.
 const CRACKS: [(f32, f32); 3] = [(752.0, 1.2), (850.0, 1.4), (945.0, 1.3)];
 
 impl Glacier {
@@ -73,7 +75,7 @@ impl Glacier {
         for k in 0..6 {
             put(IceArch, GROTTO.0 + ARCH_LEN * k as f32 + 6.0, 0.0, 0.0, 1.0);
         }
-        // Башни на краю стен и осыпь льда под ними.
+        // Towers on the edge of the walls and a scatter of ice below them.
         for (d, off, turn, k) in [
             (46.0, 19.0, 0.4, 1.0), (72.0, -20.5, 1.9, 1.25), (98.0, 22.0, 2.7, 1.35), (124.0, -19.0, 4.0, 0.9), (150.0, 19.5, 5.1, 1.1), (178.0, -21.5, 0.9, 1.4), (205.0, 21.0, 3.3, 1.0),
             (236.0, -19.5, 2.2, 1.1), (268.0, 22.0, 1.2, 1.3), (700.0, -24.0, 0.3, 1.2), (716.0, 26.0, 2.4, 1.35), (800.0, -27.0, 5.5, 1.1), (806.0, 33.0, 1.0, 1.0), (900.0, 30.0, 3.8, 1.3), (906.0, -25.0, 2.0, 1.25),
@@ -84,7 +86,7 @@ impl Glacier {
         for (d, off, k) in [(60.0, 11.5, 0.8), (112.0, -11.5, 1.1), (190.0, 11.5, 1.0), (222.0, -11.5, 0.8), (724.0, 17.0, 1.2), (822.0, -18.5, 1.3), (884.0, 25.0, 1.1), (986.0, -15.0, 1.2), (1174.0, 13.0, 1.2), (1190.0, -12.5, 0.9), (1236.0, 17.0, 1.0), (1312.0, -19.0, 1.3)] {
             put(IceBlock, d, off, d * 0.7, k);
         }
-        // Рыбаки ушли греться, фонари оставили гореть.
+        // The fishermen went off to warm up and left their lanterns burning.
         for (d, off) in [(1612.0, 27.0), (1690.0, -21.0), (1738.0, 44.0), (1822.0, 19.0), (1858.0, -38.0), (1938.0, -17.0)] {
             put(IceHole, d, off, d * 0.37, 1.0);
         }
@@ -98,7 +100,8 @@ impl Glacier {
                 (0.0, 0.0), (120.0, 9.0), (250.0, -10.0), (360.0, 12.0), (480.0, -14.0), (600.0, 10.0), (700.0, 0.0), (850.0, -3.0), (960.0, 0.0), (1040.0, 0.0), (1120.0, 0.0), (1170.0, 0.0), (1215.0, 4.0),
                 (1310.0, -10.0), (1420.0, -4.0), (1560.0, 8.0), (1700.0, -10.0), (1850.0, 9.0), (2000.0, 0.0), (2400.0, 0.0),
             ],
-            // Назад гора уходит круче вверх. За озером берег, а дальше склон падает к лесу.
+            // Behind, the mountain climbs away more steeply. Past the lake is the shore, and then
+            // the slope falls to the forest.
             slope: &[
                 (-6000.0, -0.20), (-2600.0, -0.45), (-1500.0, 0.10), (-900.0, 0.55), (-160.0, 0.42), (-40.0, 0.16), (28.0, 0.19), (90.0, 0.27), (260.0, 0.29), (330.0, 0.27), (480.0, 0.33), (640.0, 0.29), (738.0, 0.27),
                 (775.0, 0.35), (836.0, 0.27), (872.0, 0.35), (932.0, 0.27), (970.0, 0.33), (1026.0, ARCH_SLOPE), (1136.0, ARCH_SLOPE), (1230.0, 0.38), (1300.0, 0.36), (1345.0, 0.30), (1400.0, 0.44), (1440.0, 0.36),
@@ -131,18 +134,18 @@ impl Glacier {
         }
     }
 
-    /// Метры за береговой линией озера, внутри меньше нуля. Мысы и заливы, а не овал.
+    /// Metres beyond the lake shoreline, below zero inside. Capes and bays rather than an oval.
     fn shore(&self, p: Vec2) -> f32 {
         let d = p.y - Z0;
         let u = p.x - self.c.l.route.x.at(p.y);
         let cape = 34.0 * (vn(p, 120.0, 601) - 0.5) + 11.0 * (vn(p, 37.0, 602) - 0.5);
         let r = vec2((u - 12.0) / 172.0, (d - 1.0 - 0.5 * (SHORE.0 + SHORE.1)) / (0.5 * (SHORE.1 - SHORE.0))).abs();
-        // Скруглённый прямоугольник: перед трассой и за ней берег почти прямой.
+        // A rounded rectangle: the shore is almost straight before the course and after it.
         let e = (r.x.powi(4) + r.y.powi(4)).powf(0.25) - 1.0;
         let trail = smooth(14.0, 40.0, u.abs());
         e * mix(263.0, 150.0, smooth(60.0, 170.0, u.abs())) + cape * trail
     }
-    /// Доля озера и его окрестностей в форме горы.
+    /// The share of the lake and its surroundings in the shape of the mountain.
     fn basin(d: f32) -> f32 {
         smooth(1330.0, 1560.0, d)
     }
@@ -157,7 +160,8 @@ impl Glacier {
         let lake = Self::basin(d);
         let mut h = 0.0;
         if lake < 1.0 {
-            // Слева ледник упирается в хребет, справа, к солнцу, край низкий: свет ложится на лёд до самой трассы.
+            // On the left the glacier leans against the ridge, on the right, towards the sun, its edge is low:
+            // light falls on the ice right up to the course.
             let e = a + 40.0 * (n - 0.5);
             let ridge = if u > 0.0 { 118.0 * smooth(120.0, 400.0, e) + 40.0 * n2 * smooth(150.0, 300.0, e) } else { (20.0 + 14.0 * n2) * smooth(130.0, 280.0, e) - 0.34 * smax(a - 330.0, 0.0, 90.0) };
             h += (1.0 - lake) * (ridge + 3.5 * smooth(20.0, 120.0, a));
@@ -166,18 +170,20 @@ impl Glacier {
             let e = self.shore(p);
             let left = 105.0 * smooth(10.0, 330.0, e) + 36.0 * n2 * smooth(60.0, 220.0, e);
             let right = 9.0 * smooth(4.0, 60.0, e) + 8.0 * n2 * smooth(30.0, 120.0, e) - 0.36 * smax(e - 130.0, 0.0, 90.0);
-            // Берега поднимаются в стороне от трассы: сама она выкатывается на лёд без порога.
+            // The shores rise away from the course: the course itself rolls out onto the ice
+            // without a step.
             let rise = mix(right, left, smooth(-70.0, 70.0, u));
             let apart = mix(smooth(16.0, 110.0, a), 1.0, smooth(SHORE.0, SHORE.0 + 120.0, d));
-            // Дальний берег низкий: за ним открывается долина, поэтому озеро кончается небом.
+            // The far shore is low: the valley opens beyond it, so the lake ends in sky.
             let end = 1.0 - 0.94 * smooth(SHORE.1 - 60.0, SHORE.1 + 60.0, d) * (1.0 - smooth(60.0, 260.0, a));
             h += lake * end * apart * (rise + 1.6 * smooth(-1.0, 9.0, e));
         }
         h
     }
 
-    /// Глубина трещины. Она рвёт ледник поперёк, петляет и сходит на нет в стороне от трассы, цел только снежный мост слева.
-    /// Дальняя стенка поднимается так полого, что под прыгуном всегда остаётся склон: и тихий нырок с края кончается мягко.
+    /// Depth of the crevasse. It tears the glacier across, winds and fades out away from the course; only the snow
+    /// bridge on the left is intact. The far wall rises so gently that there is always a slope under the jumper: even a
+    /// slow dip off the edge ends softly.
     fn crack(dx: f32, d: f32) -> f32 {
         let mut deep = 0.0f32;
         for (i, (at, _)) in CRACKS.into_iter().enumerate() {
@@ -195,25 +201,28 @@ impl Glacier {
         deep
     }
 
-    /// Подъезд к гроту, 0..1: здесь стены заметены, и из снега встаёт одна ледяная арка.
+    /// The approach to the grotto, 0..1: the walls are snowed over here, and a single ice arch
+    /// rises from the snow.
     fn porch(d: f32) -> f32 {
         smooth(966.0, 990.0, d) * (1.0 - smooth(1036.0, 1046.0, d))
     }
 
-    /// Сколько здесь льда, 0..1.
+    /// How much ice there is here, 0..1.
     fn ice(&self, p: Vec2, slope: f32, (a, zc): (f32, f32)) -> f32 {
         let d = zc - Z0;
         let n = 0.6 * vn(p, 11.0, 621) + 0.4 * vn(p, 4.3, 622);
         if d > SHORE.0 - 60.0 {
-            // Озеро: ветер намёл на лёд редкие косы, вытянутые вдоль спуска. На линии езды их почти нет.
+            // The lake: the wind has laid a few snow spits on the ice, stretched along the run. There
+            // are almost none on the riding line.
             let q = vec2(0.94 * p.x + 0.34 * p.y, -0.34 * p.x + 0.94 * p.y);
             let drift = 0.7 * vn(vec2(q.x / 13.0, q.y / 74.0), 1.0, 623) + 0.3 * vn(p, 9.0, 624);
             let edge = smooth(0.62, 0.74, drift + 0.10 * smooth(-26.0, -3.0, self.shore(p)) - 0.10 * (1.0 - smooth(6.0, 22.0, a)));
             return smooth(1.5, -2.5, self.shore(p) + 4.0 * (n - 0.5)) * (1.0 - edge);
         }
-        // Стены: везде, где склон слишком крут для снега. Не только у трассы: дальние сбросы ледника тоже синие.
+        // The walls: wherever the slope is too steep for snow. Not only by the course: the glacier's distant
+        // drops are blue too.
         let steep = smooth(0.62, 0.92, slope + 0.35 * (n - 0.5)) * (1.0 - smooth(1290.0, 1400.0, d)) * smooth(-150.0, -90.0, d) * (1.0 - Self::porch(d) * smooth(6.0, 9.0, a) * (1.0 - smooth(60.0, 90.0, a)));
-        // Дно жёлоба и грота чистое, между стенами снег лежит заплатами.
+        // The floor of the chute and the grotto is clean; between the walls snow lies in patches.
         let chute = smooth(292.0, 330.0, d + 26.0 * (n - 0.5)) * (1.0 - smooth(664.0, 700.0, d + 30.0 * (n - 0.5))) * (1.0 - smooth(7.0, 10.5, a + 3.0 * (n - 0.5)));
         let cave = smooth(1030.0, 1050.0, d + 14.0 * (n - 0.5)) * (1.0 - smooth(1124.0, 1150.0, d + 20.0 * (n - 0.5))) * (1.0 - smooth(6.0, 9.0, a));
         let patch = 0.9 * smooth(0.60, 0.68, n) * smooth(40.0, 90.0, d) * (1.0 - smooth(230.0, 280.0, d)) * (1.0 - smooth(7.0, 10.0, a));
@@ -240,7 +249,8 @@ impl Mountain for Glacier {
         let warp = vec2(vn(p, 1500.0, 171), vn(p, 1500.0, 172)) - 0.5;
         let q = p + warp * vec2(900.0, 1500.0) * far + vec2(0.0, 0.45 * (p.x.abs() - hi.x).max(0.0) * far);
         let rib = 1.0 - (2.0 * vn(vec2(q.y + 0.6 * q.x.abs(), q.x.signum() * 700.0 + 0.25 * q.x), 1050.0, 173) - 1.0).abs();
-        // Хребет слева выше трассы, справа склон сразу уходит вниз и не закрывает солнце.
+        // The ridge on the left is above the course, on the right the slope drops away at once and
+        // does not block the sun.
         let side = if p.x > 0.0 { 0.16 } else { 0.34 };
         self.shape(vec2(q.x.clamp(-900.0, 900.0), q.y)) + far * (380.0 * (rib - 0.60)) - side * smax(p.x.abs() - 900.0, 0.0, 400.0)
     }
@@ -252,24 +262,26 @@ impl Mountain for Glacier {
         let mut h = self.shape(p);
         let lake = Self::basin(d);
         let flat = smooth(9.0, 30.0, a);
-        // Застывшие волны ледника. На озере ровно, у берега снег.
+        // Frozen waves of the glacier. The lake is flat, and there is snow by the shore.
         let land = mix(1.0, smooth(2.0, 26.0, self.shore(p)), lake);
         h += flat * land * (3.0 * (vn(p, 42.0, 51) - 0.5) + 0.8 * (vn(p, 13.0, 52) - 0.5) + 0.25 * (vn(p, 5.6, 53) - 0.5));
 
-        // Стены: ледник лежит выше трассы, она прорезана в нём. Лёд откалывается столбами, поэтому край изрезан.
+        // The walls: the glacier lies above the course, which is cut into it. Ice breaks off in columns, so the
+        // edge is jagged.
         let (w, half, face) = (self.wall.at(zc), self.half.at(zc), self.face.at(zc));
         if w > 0.01 {
             let rough = smooth(3.5, 7.0, w);
-            // У входа в грот края ровные, со средним вылетом: ряд сколов издалека читался как кольца огромного червя.
+            // At the grotto entrance the edges are even, with an average overhang: from afar a row of chips looked
+            // like the rings of a giant worm.
             let calm = Self::porch(d);
             let block = mix(vn(vec2(zc, dx.signum() * 60.0), 13.0, 631), 0.55, calm);
             let e = a - half - rough * (3.4 * (block - 0.35).max(0.0) + 1.1 * (vn(p, 5.0, 632) - 0.5));
             let step = 1.0 - rough * (0.30 * mix(vn(vec2(zc, dx.signum() * 60.0), 8.5, 633), 0.5, calm) + 0.12 * vn(p, 6.0, 634));
             let up = smooth(0.0, face, e);
-            // Дальше от трассы ледник снова опускается к своей обычной высоте.
+            // Further from the course the glacier sinks back to its usual height.
             h += w * mix(step, 0.75, smooth(16.0, 48.0, a)) * up * (1.0 - smooth(28.0, 150.0, a));
         }
-        // Ледопад на левом склоне: ступени и сбросы, которые видно со старта.
+        // An icefall on the left slope: steps and drops that can be seen from the start.
         let fall = smooth(70.0, 130.0, dx) * (1.0 - smooth(250.0, 330.0, dx)) * smooth(-40.0, 60.0, d) * (1.0 - smooth(1180.0, 1300.0, d));
         if fall > 0.0 {
             let q = p + 16.0 * vec2(vn(p, 33.0, 641) - 0.5, vn(p, 33.0, 642) - 0.5);
@@ -285,9 +297,10 @@ impl Mountain for Glacier {
         let (a, d) = (dx.abs(), zc - Z0);
         let slope = near.bspline(p).1.length();
         let ice = self.ice(p, slope, (a, zc));
-        // Скала только высоко на хребте слева: внизу ледник, на нём камней нет.
+        // Rock only high on the ridge to the left: below is the glacier, and there are no rocks on
+        // it.
         let high = smooth(210.0, 300.0, dx + 60.0 * (vn(p, 80.0, 651) - 0.5));
-        // Там, где кончается лёд сбросов, скала проступает постепенно.
+        // Where the ice of the drops ends, rock shows through gradually.
         let high = high * smooth(1300.0, 1450.0, d + 70.0 * (vn(p, 60.0, 652) - 0.5));
         let rock = high * smooth(0.80, 1.15, slope + 0.42 * (vn(p, 9.0, 301) - 0.5) + 0.30 * (vn(p, 3.1, 302) - 0.5));
         let rest = (1.0 - smooth(11.0, 28.0, d.min((LEN - d).abs()).abs())) * (1.0 - smooth(7.0, 12.0, a));
@@ -295,14 +308,14 @@ impl Mountain for Glacier {
         let bump = near.bilinear(p + vec2(6.0, 0.0)) + near.bilinear(p - vec2(6.0, 0.0)) + near.bilinear(p + vec2(0.0, 6.0)) + near.bilinear(p - vec2(0.0, 6.0)) - 4.0 * near.bilinear(p);
         let deep = (0.50 + 0.10 * bump.clamp(-3.0, 3.0) + 0.30 * (vn(p, 27.0, 303) - 0.5)).clamp(0.10, 1.0);
         let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-        // Лёд пишется кодом поверх скалы, поэтому сама скала никогда не бывает сплошной вместе со снегом.
+        // Ice is written as a code over the rock, so rock itself is never solid together with snow.
         let powder = deep * (1.0 - 0.75 * packed) * (1.0 - rock);
         Surface { groomed: q(packed), powder: q(powder), rock: q(rock).min(254), sky: q(sky) }.iced(if ice > 0.02 { ice } else { 0.0 })
     }
 
     fn dress(&self, b: &mut Build) {
         let c = &self.c;
-        // Морена: камни, которые ледник принёс к озеру.
+        // The moraine: rocks the glacier has carried to the lake.
         for k in 0..900u32 {
             let mut r = Rng(hu(0x91ac + k));
             let (d, off) = (r.range(1215.0, 2210.0), r.range(-230.0, 230.0));
@@ -318,8 +331,9 @@ impl Mountain for Glacier {
         b.trees(self, vec2(-448.0, Z0 - 160.0));
     }
 
-    /// Стены у грота горизонт уже учёл, а свод стоит отдельным предметом и тень бросает сам. Солнце сквозь лёд здесь
-    /// впускаем намеренно: иначе грот был бы чёрной трубой, а в нём главное, как светятся стены.
+    /// The horizon already accounts for the walls by the grotto, while the vault is a separate prop and casts its
+    /// own shadow. Sunlight through the ice is let in on purpose: otherwise the grotto would be a black pipe, and
+    /// the point of it is how the walls glow.
     fn shade(&self, p: Vec2, sun: f32, sky: f32) -> (f32, f32) {
         let (dx, zc, _) = self.trail(p);
         let d = zc - Z0;
@@ -330,7 +344,7 @@ impl Mountain for Glacier {
     }
 }
 
-/// Лес сюда почти не поднимается: низкие ели держатся за береговые камни.
+/// The forest barely climbs this far: low firs cling to the rocks on the shore.
 impl Woods for Glacier {
     fn corridor(&self, p: Vec2) -> f32 {
         let d = p.y - Z0;
@@ -357,18 +371,20 @@ impl Woods for Glacier {
 mod tests {
     use super::*;
 
-    /// Звенья грота стоят на прямой с тем уклоном, под который скошена модель, иначе свод пошёл бы ступенями.
+    /// The grotto sections stand on a straight with the slope the model is sheared to, otherwise the vault
+    /// would run in steps.
     #[test]
     fn grotto_is_straight() {
         let l = &glacier().c.l;
         for d in (GROTTO.0 as i32..=GROTTO.1 as i32).step_by(3) {
             let z = Z0 + d as f32;
-            assert!(l.route.x.slope(z).abs() < 0.03, "{d}: ось гнётся {}", l.route.x.slope(z));
-            assert!((-l.profile.slope(z) - ARCH_SLOPE).abs() < 0.012, "{d}: уклон {}", -l.profile.slope(z));
+            assert!(l.route.x.slope(z).abs() < 0.03, "{d}: the axis bends by {}", l.route.x.slope(z));
+            assert!((-l.profile.slope(z) - ARCH_SLOPE).abs() < 0.012, "{d}: slope {}", -l.profile.slope(z));
         }
     }
 
-    /// Вдоль оси нет ни порогов, ни ям, кроме губ трамплинов и дальних стенок трещин.
+    /// There are no steps or pits along the axis apart from the lips of jumps and the far walls of
+    /// crevasses.
     #[test]
     fn trail_is_smooth() {
         let g = glacier();
@@ -383,7 +399,7 @@ mod tests {
             let h = Mountain::height(g, g.c.at(d, 0.0));
             if let Some(was) = last {
                 let drop: f32 = was - h;
-                assert!((-0.02..0.62).contains(&drop), "{d}: за метр {drop:.2} м");
+                assert!((-0.02..0.62).contains(&drop), "{d}: {drop:.2} m over a metre");
             }
             last = Some(h);
         }

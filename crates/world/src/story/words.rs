@@ -1,5 +1,6 @@
-//! Что говорит уровень: (метры от старта, фраза). На рельеф и свет слова не влияют, поэтому этот файл
-//! не входит в отпечаток генератора: тексты правят, не пересобирая гору.
+//! What a level says: (metres from the start, phrase). Words affect neither terrain nor light, so
+//! this file is not part of the generator's fingerprint: texts can be edited without rebuilding the
+//! mountain.
 use core3d::{
     lang::{Text, t},
     level::{LevelId, Phrase},
@@ -8,15 +9,16 @@ use core3d::{
 pub fn hints(id: LevelId) -> &'static [(f32, Phrase)] {
     HINTS.iter().find(|h| h.0 == id).map_or(&[], |h| h.1)
 }
-/// Совет: его дают один раз и только тому, кто здесь впервые.
+/// A tip: given once, and only to someone who is here for the first time.
 const fn tip(text: Text) -> Phrase {
     Phrase { text, short: None }
 }
-/// Опасность: полная фраза и одно слово.
+/// A danger: a full phrase and a single word.
 const fn danger(text: Text, short: Text) -> Phrase {
     Phrase { text, short: Some(short) }
 }
-// Одна строка до 34 знаков. Что видно и так, здесь не пишут: деревне хватает её огней.
+// One line of up to 34 characters. What can be seen anyway is not written here: the village's
+// lights speak for it.
 #[rustfmt::skip]
 const HINTS: &[(LevelId, &[(f32, Phrase)])] = &[
     (LevelId::Summit, &[

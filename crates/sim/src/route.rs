@@ -1,20 +1,21 @@
-//! Маршрут: прогресс, направление и время суток вдоль осевой линии.
+//! The route: progress, direction and time of day along the centre line.
 use crate::math::*;
 use core3d::glam::{Vec2, Vec3};
 use core3d::scene::World;
 
-/// Доли длины спуска, где меняются зоны, и tod на их границах (docs/DESIGN.md).
+/// The shares of the run's length where the zones change, and tod at their borders
+/// (docs/DESIGN.md).
 const ZONES: [(f32, f32); 4] = [(0.0, 0.0), (1100.0 / 3600.0, 0.25), (2500.0 / 3600.0, 0.65), (1.0, 1.0)];
 
 #[derive(Clone, Copy, Debug)]
 pub struct Place {
-    /// Номер отрезка с дробной частью.
+    /// The segment number with a fractional part.
     pub at: f32,
-    /// Касательная (горизонтальная).
+    /// The tangent (horizontal).
     pub dir: Vec3,
 }
 
-/// Ближайшая точка маршрута. `hint` ограничивает поиск соседними отрезками.
+/// The nearest point of the route. `hint` limits the search to neighbouring segments.
 pub fn locate(route: &[Vec3], p: Vec3, hint: Option<f32>) -> Place {
     let n = route.len().saturating_sub(1);
     if n == 0 {
@@ -39,7 +40,7 @@ pub fn locate(route: &[Vec3], p: Vec3, hint: Option<f32>) -> Place {
     out
 }
 
-/// Точка маршрута по дробному номеру отрезка.
+/// A point of the route by its fractional segment number.
 pub fn point(route: &[Vec3], at: f32) -> Vec3 {
     match route.len() {
         0 => Vec3::ZERO,
@@ -52,7 +53,7 @@ pub fn point(route: &[Vec3], at: f32) -> Vec3 {
     }
 }
 
-/// Направление маршрута на `far` метров впереди.
+/// The direction of the route `far` metres ahead.
 pub fn ahead(route: &[Vec3], at: f32, far: f32) -> Vec3 {
     let n = route.len();
     if n < 3 {
@@ -65,7 +66,7 @@ pub fn ahead(route: &[Vec3], at: f32, far: f32) -> Vec3 {
     norm_or(Vec3::new(d.x, 0.0, d.z), Vec3::Z)
 }
 
-/// Время суток в точке маршрута: по пройденной доле спуска вдоль Z.
+/// The time of day at a point of the route: by the share of the run covered along Z.
 pub fn tod(world: &World, at: f32) -> f32 {
     let (Some(a), Some(b)) = (world.route.first(), world.route.last()) else { return 0.0 };
     let span = b.z - a.z;

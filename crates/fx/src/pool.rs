@@ -1,12 +1,13 @@
-//! Кольцевой пул частиц: процессор знает только номера живых, сами частицы живут в памяти GPU.
+//! A ring pool of particles: the processor knows only the numbers of the living ones, the particles
+//! themselves live in GPU memory.
 
-/// Живые частицы занимают номера `tail..head`; ячейка буфера это `номер & (cap - 1)`.
-/// Рождение только в голове, поэтому не нужны ни счётчики на GPU, ни чтение обратно.
+/// Living particles take the numbers `tail..head`; a cell of the buffer is `number & (cap - 1)`. Births
+/// happen only at the head, so neither counters on the GPU nor reading back is needed.
 pub struct Pool {
     cap: u32,
     head: u32,
     tail: u32,
-    /// Пачки одного кадра: (номер за последней частицей, когда умрёт последняя).
+    /// The batches of one frame: (the number after the last particle, when the last one dies).
     batches: [(u32, f32); BATCHES],
     b_head: usize,
     b_len: usize,
@@ -34,7 +35,7 @@ impl Pool {
     pub fn tail(&self) -> u32 {
         self.tail
     }
-    /// Забыть пачки, которые точно умерли к моменту `now`.
+    /// Forgets the batches that are certainly dead by the moment `now`.
     pub fn expire(&mut self, now: f32) {
         while self.b_len > 0 {
             let (end, dies) = self.batches[self.b_head];
@@ -46,8 +47,8 @@ impl Pool {
             self.b_len -= 1;
         }
     }
-    /// Занять до `want` частиц. Чем полнее пул, тем скупее: поток редеет плавно, а не обрывается.
-    /// Возвращает первый номер и сколько дали.
+    /// Takes up to `want` particles. The fuller the pool, the stingier it is: the stream thins out smoothly
+    /// instead of breaking off. Returns the first number and how many were given.
     pub fn alloc(&mut self, want: u32, now: f32, life: f32) -> (u32, u32) {
         let free = self.cap - self.live();
         let room = free as f32 / self.cap as f32;
@@ -60,7 +61,8 @@ impl Pool {
             if self.b_len > 0 && (self.b_len == BATCHES || self.batches[last].1 == dies) {
                 self.batches[last] = (self.head, self.batches[last].1.max(dies));
             } else {
-                // Время смерти в очереди не убывает: иначе короткая пачка ждала бы длинную, но не наоборот.
+                // The time of death never decreases along the queue: otherwise a short batch would wait for a
+                // long one, but not the other way round.
                 let dies = if self.b_len > 0 { dies.max(self.batches[last].1) } else { dies };
                 self.batches[(self.b_head + self.b_len) % BATCHES] = (self.head, dies);
                 self.b_len += 1;
@@ -89,7 +91,7 @@ mod tests {
         p.head = u32::MAX - 10;
         p.tail = p.head;
         p.alloc(100, 0.0, 1.0);
-        assert_eq!(p.live(), 100, "номера переживают переполнение u32");
+        assert_eq!(p.live(), 100, "the numbers survive an overflow of u32");
         p.clear();
         assert_eq!(p.live(), 0);
     }

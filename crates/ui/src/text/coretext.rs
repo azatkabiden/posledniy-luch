@@ -1,4 +1,4 @@
-//! Шрифты системы через CoreText.
+//! System fonts through CoreText.
 use super::{Face, Placed, Shaped, Style};
 use objc2::rc::Retained;
 use objc2_app_kit::{NSFont, NSFontDescriptorSystemDesignSerif, NSFontWeightLight, NSFontWeightMedium, NSFontWeightRegular};
@@ -8,10 +8,10 @@ use objc2_core_text::*;
 use objc2_foundation::NSString;
 use std::{collections::HashMap, ptr::NonNull};
 
-/// NSFont и CTFont это один и тот же объект (toll-free bridging).
+/// NSFont and CTFont are one and the same object (toll-free bridging).
 fn bridge(f: Retained<NSFont>) -> CFRetained<CTFont> {
     let p = Retained::into_raw(f).cast::<CTFont>();
-    // Владение переходит целиком: счётчик ссылок общий.
+    // Ownership passes over entirely: the reference count is shared.
     unsafe { CFRetained::from_raw(NonNull::new(p).unwrap()) }
 }
 
@@ -53,7 +53,7 @@ impl Engine {
         let mut width = 0.0;
         unsafe {
             let attrs = CFDictionary::<CFString, CFType>::from_slices(&[kCTFontAttributeName, kCTTrackingAttributeName], &[font.as_ref(), tracking.as_ref()]);
-            let s = CFAttributedString::new(None, Some(&CFString::from_str(text)), Some(attrs.as_opaque())).expect("строка");
+            let s = CFAttributedString::new(None, Some(&CFString::from_str(text)), Some(attrs.as_opaque())).expect("a line");
             let line = CTLine::with_attributed_string(&s);
             let runs = line.glyph_runs();
             for i in 0..runs.count() {
@@ -72,7 +72,7 @@ impl Engine {
             }
             width += line.typographic_bounds(std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) as f32;
         }
-        // Разрядка добавляется и после последней буквы: для выравнивания она лишняя.
+        // Tracking is added after the last letter too: it is unwanted for alignment.
         Shaped { glyphs, width: width - style.tracking * style.px }
     }
 
@@ -84,7 +84,8 @@ impl Engine {
         i as u16
     }
 
-    /// Нарисовать глиф в `out` (серый, байт на пиксель). Возвращает сдвиг угла от точки на базовой линии и размер.
+    /// Draws a glyph into `out` (grey, a byte per pixel). Returns the shift of the corner from the point on the
+    /// baseline and the size.
     pub fn draw(&mut self, g: Placed, sub: u8, out: &mut Vec<u8>) -> Option<([f32; 2], [usize; 2])> {
         let font = self.fonts[g.font as usize].clone();
         let id = NonNull::from(&g.glyph);
@@ -99,9 +100,9 @@ impl Engine {
         out.clear();
         out.resize(w * h, 0);
         unsafe {
-            let c = CGBitmapContextCreate(out.as_mut_ptr().cast(), w, h, 8, w, None, CGImageAlphaInfo::Only.0).expect("контекст глифа");
+            let c = CGBitmapContextCreate(out.as_mut_ptr().cast(), w, h, 8, w, None, CGImageAlphaInfo::Only.0).expect("glyph context");
             let c = Some(&*c);
-            // Системное «сглаживание» утолщает штрихи: на тёмной подложке это лишнее.
+            // The system "smoothing" thickens the strokes: unwanted on a dark backing.
             CGContext::set_allows_font_smoothing(c, false);
             CGContext::set_allows_font_subpixel_positioning(c, true);
             CGContext::set_should_subpixel_position_fonts(c, true);

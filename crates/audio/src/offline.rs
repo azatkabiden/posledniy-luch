@@ -1,4 +1,4 @@
-//! Тот же движок без устройства: для рендера в файл, замеров и тестов.
+//! The same engine without a device: for rendering to a file, measurements and tests.
 use crate::engine::Engine;
 pub use crate::engine::layer;
 use crate::cast::Grind;
@@ -19,7 +19,7 @@ pub struct Offline {
     shared: Arc<Shared>,
     tracker: Tracker,
     engine: Box<Engine>,
-    /// Журнал разовых событий (время игры, что случилось); ведётся, если положить сюда пустой список.
+    /// A log of one-off events (game time, what happened); it is kept if an empty list is put here.
     pub events: Option<Vec<(f32, String)>>,
 }
 impl Offline {
@@ -40,7 +40,7 @@ impl Offline {
         self.tracker.cast.rail = grind;
     }
     pub fn cue(&mut self, cue: Cue) {
-        // SAFETY: владелец один, поток один.
+        // SAFETY: one owner, one thread.
         unsafe { self.shared.ring.push(Event::Cue(cue)) };
     }
     pub fn update(&mut self, fs: &FrameState, actors: &Actors, world: &World) {
@@ -51,14 +51,14 @@ impl Offline {
             }
         });
     }
-    /// Стерео вперемежку, 48 кГц.
+    /// Interleaved stereo, 48 kHz.
     pub fn render(&mut self, out: &mut [f32]) {
         self.engine.render(out);
     }
     pub fn set_layers(&mut self, layers: u32) {
         self.engine.layers = layers;
     }
-    /// Какие источники деревни звучат (биты по порядку: костёр, камин, колокол, фонари ×2, подъёмник ×2, гул, ручей).
+    /// Which village sources sound (bits in order: fire, fireplace, bell, lanterns ×2, lift ×2, hum, stream).
     pub fn set_sources(&mut self, mask: u32) {
         self.engine.village.mask = mask;
     }
@@ -69,17 +69,17 @@ impl Offline {
         self.shared.paused.store(p, Relaxed);
     }
     pub fn ui(&mut self, s: UiSound) {
-        // SAFETY: владелец один, поток один.
+        // SAFETY: one owner, one thread.
         unsafe { self.shared.ring.push(Event::Ui(s)) };
     }
-    /// Начать журнал сыгранных нот.
+    /// Starts a log of the notes played.
     pub fn record_notes(&mut self, capacity: usize) {
         self.engine.music.log = Vec::with_capacity(capacity);
     }
     pub fn notes(&self) -> &[Played] {
         &self.engine.music.log
     }
-    /// Самое сильное снижение громкости лимитером с начала.
+    /// The strongest gain reduction by the limiter since the start.
     pub fn limiter_floor(&self) -> f32 {
         self.engine.master.lowest
     }
@@ -88,14 +88,14 @@ impl Offline {
     }
 }
 
-/// Одна нота одного инструмента без эффектов: для проверки строя и тембра.
+/// One note of one instrument without effects: for checking tuning and timbre.
 pub fn instrument(inst: Inst, midi: u8, vel: f32, dur: f32, secs: f32) -> Vec<f32> {
     use crate::dsp::{BLOCK, SR};
     use crate::music::voices::{Band, Mix};
     let one = Mix { pad: 1.0, piano: 1.0, pluck: 1.0, kalimba: 1.0, keys: 1.0, bass: 1.0, drum: 1.0, pad_cut: 900.0 };
     let mut band = Box::new(Band::new());
     let mut out = Vec::new();
-    // Громкости слоёв открываются плавно, поэтому сначала дать им дойти до единицы.
+    // Layer volumes open smoothly, so let them reach one first.
     let warm = 8 * (SR as usize / BLOCK);
     for b in 0..warm + (secs * SR) as usize / BLOCK {
         if b == warm {

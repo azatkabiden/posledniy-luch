@@ -1,4 +1,4 @@
-//! Свойства мира, на которые опираются физика, автопилот и рендер.
+//! Properties of the world that the physics, the autopilot and the renderer rely on.
 use core3d::scene::*;
 use glam::{Vec2, Vec3, vec2};
 use std::sync::OnceLock;
@@ -11,7 +11,7 @@ fn world() -> &'static World {
 fn xz(p: Vec3) -> Vec2 {
     vec2(p.x, p.z)
 }
-/// Точки оси через метр: (место, направление).
+/// Points of the axis, one per metre: (place, direction).
 fn axis(w: &World) -> Vec<(Vec2, Vec2)> {
     let mut v = vec![];
     for s in w.route.windows(2) {
@@ -21,7 +21,7 @@ fn axis(w: &World) -> Vec<(Vec2, Vec2)> {
     }
     v
 }
-/// Уклон вниз по ходу в градусах.
+/// Downhill slope along the ride, in degrees.
 fn slope(w: &World, p: Vec2, d: Vec2) -> f32 {
     (-w.near.bspline(p).1.dot(d)).atan().to_degrees()
 }
@@ -32,7 +32,7 @@ fn by_jump(js: &[world::Jump], p: Vec2) -> bool {
         (-24.0..14.0).contains(&t) && q.perp_dot(j.dir).abs() < j.half_width + 7.0
     })
 }
-/// Горизонтальное расстояние от точки до коллайдера.
+/// Horizontal distance from a point to a collider.
 fn gap(c: &Collider, p: Vec2) -> f32 {
     match *c {
         Collider::Cylinder { base, radius, .. } => xz(base).distance(p) - radius,
@@ -56,15 +56,15 @@ fn route_is_always_rideable() {
             continue;
         }
         let (a, b) = if p.y < 2500.0 { (9.0, 27.0) } else if p.y < 2620.0 { (6.5, 15.0) } else { (6.5, 12.5) };
-        assert!(s > a && s < b, "уклон {s:.1}° при z = {:.0}", p.y);
+        assert!(s > a && s < b, "slope {s:.1}° at z = {:.0}", p.y);
         lo = lo.min(s);
         hi = hi.max(s);
     }
-    println!("уклон {lo:.1}..{hi:.1}°");
+    println!("slope {lo:.1}..{hi:.1}°");
     let drop = w.spawn.y - w.finish.y;
-    assert!((850.0..950.0).contains(&drop), "перепад {drop}");
+    assert!((850.0..950.0).contains(&drop), "drop {drop}");
     let len: f32 = w.route.windows(2).map(|s| s[0].distance(s[1])).sum();
-    assert!((3550.0..4000.0).contains(&len), "длина {len}");
+    assert!((3550.0..4000.0).contains(&len), "length {len}");
 }
 
 #[test]
@@ -81,13 +81,14 @@ fn route_is_smooth_except_marked_jumps() {
         let tan = |k: usize| -w.near.bspline(ax[k].0).1.dot(d);
         let k = (tan(i + 3) - tan(i - 3)) / 6.0;
         worst = worst.max(k.abs());
-        // На 15 м/с это 0.7 g: заметная волна, но не удар.
-        assert!(k.abs() < 0.030, "кривизна {k:.3} при z = {:.0}", p.y);
+        // At 15 m/s this is 0.7 g: a noticeable wave, but not a blow.
+        assert!(k.abs() < 0.030, "curvature {k:.3} at z = {:.0}", p.y);
     }
-    println!("наибольшая кривизна {worst:.4} 1/м");
+    println!("greatest curvature {worst:.4} 1/m");
 }
 
-/// Ступенек и кочек нет нигде, где катаются: вторая разность высоты на метре мала.
+/// There are no steps or bumps anywhere you ride: the second difference of height over a metre is
+/// small.
 #[test]
 fn riding_area_has_no_steps() {
     let w = world();
@@ -101,7 +102,7 @@ fn riding_area_has_no_steps() {
         for i in 1..w.near.w - 1 {
             let q = w.near.node(i, j + 160);
             let far = (q.x - axis).abs();
-            // Скальный пояс карниза, жёлоб и площадки домов живут по своим правилам.
+            // The rock band of the cornice, the gully and the house pads live by their own rules.
             if far > if p.y < 1200.0 { 85.0 } else { 170.0 } || by_jump(&js, q) || (q - *brook).length() < 26.0 {
                 continue;
             }
@@ -116,8 +117,8 @@ fn riding_area_has_no_steps() {
             }
         }
     }
-    println!("резче всего {:.3} м на метр у {}", worst.0, worst.1);
-    assert!(worst.0 < 0.20, "ступенька {:.2} у {}", worst.0, worst.1);
+    println!("sharpest {:.3} m per metre at {}", worst.0, worst.1);
+    assert!(worst.0 < 0.20, "step of {:.2} at {}", worst.0, worst.1);
 }
 
 #[test]
@@ -126,9 +127,9 @@ fn landings_are_downhill_and_clear() {
     for j in jumps(w) {
         for t in (8..50).step_by(2) {
             let p = xz(j.lip) + j.dir * t as f32;
-            assert!(slope(w, p, j.dir) > 6.0, "плоское приземление у z = {:.0}, t = {t}: {:.1}°", j.lip.z, slope(w, p, j.dir));
+            assert!(slope(w, p, j.dir) > 6.0, "flat landing at z = {:.0}, t = {t}: {:.1}°", j.lip.z, slope(w, p, j.dir));
             for tree in &w.trees {
-                assert!(xz(tree.pos).distance(p) > j.half_width + 1.0, "дерево на приземлении у z = {:.0}", j.lip.z);
+                assert!(xz(tree.pos).distance(p) > j.half_width + 1.0, "tree on the landing at z = {:.0}", j.lip.z);
             }
         }
     }
@@ -140,12 +141,12 @@ fn nothing_stands_on_the_route() {
     let ax = axis(w);
     for c in &w.colliders {
         let near = ax.iter().map(|(p, _)| gap(c, *p)).fold(f32::MAX, f32::min);
-        assert!(near > 3.0, "{c:?} в {near:.1} м от оси");
+        assert!(near > 3.0, "{c:?} {near:.1} m from the axis");
     }
     for t in side_trails() {
         for p in t {
             let near = w.trees.iter().map(|t| xz(t.pos).distance(p)).fold(f32::MAX, f32::min);
-            assert!(near > 3.0, "дерево на тропе {p}");
+            assert!(near > 3.0, "tree on the trail {p}");
         }
     }
 }
@@ -160,12 +161,13 @@ fn side_trails_flow_downhill() {
                 continue;
             }
             let g = slope(w, s[1], (s[2] - s[0]).normalize());
-            assert!((3.0..34.0).contains(&g), "тропа {} уклон {g:.1}°", s[1]);
+            assert!((3.0..34.0).contains(&g), "trail {} slope {g:.1}°", s[1]);
         }
     }
 }
 
-/// В зоне катания нет ям, из которых не выехать: заливаем рельеф водой и меряем глубину луж.
+/// The riding area has no pits you cannot ride out of: floods the terrain with water and measures
+/// how deep the puddles are.
 #[test]
 fn no_traps_in_the_riding_area() {
     use std::{cmp::Reverse, collections::BinaryHeap};
@@ -205,8 +207,8 @@ fn no_traps_in_the_riding_area() {
             worst = (level[k] - at(k), p);
         }
     }
-    println!("самая глубокая яма {:.2} м у {}", worst.0, worst.1);
-    assert!(worst.0 < 1.2, "яма {:.1} м у {}", worst.0, worst.1);
+    println!("deepest pit {:.2} m at {}", worst.0, worst.1);
+    assert!(worst.0 < 1.2, "pit of {:.1} m at {}", worst.0, worst.1);
 }
 
 #[test]
@@ -221,7 +223,8 @@ fn near_and_far_meet_without_a_step() {
         mesh = mesh.max((a - w.far.bilinear(p)).abs());
         bend = bend.max((ga - gb).length());
     };
-    // Крайняя ячейка сплайна опирается на продолжение сетки, поэтому сравниваем на метр внутри.
+    // The outermost spline cell rests on the continuation of the grid, so the comparison is a metre
+    // inside.
     let mut z = lo.y + 2.0;
     while z < hi.y - 2.0 {
         check(vec2(lo.x + 1.0, z));
@@ -234,16 +237,16 @@ fn near_and_far_meet_without_a_step() {
         check(vec2(x, hi.y - 1.0));
         x += 3.0;
     }
-    println!("стык: сплайн {spline:.3} м, треугольники {mesh:.2} м, наклон {bend:.3}");
-    assert!(spline < 0.1, "ступенька {spline}");
-    assert!(mesh < 2.5, "щель при линейной интерполяции {mesh}");
-    // Внутри дальняя поверхность нигде не протыкает снег.
+    println!("seam: spline {spline:.3} m, triangles {mesh:.2} m, tilt {bend:.3}");
+    assert!(spline < 0.1, "step {spline}");
+    assert!(mesh < 2.5, "gap under linear interpolation {mesh}");
+    // Inside, the far surface never pokes through the snow.
     for j in (0..w.near.h).step_by(7) {
         for i in (0..w.near.w).step_by(7) {
             let p = w.near.node(i, j);
             let d = (p - lo).min(hi - p).min_element();
             if d >= 48.0 {
-                assert!(w.far.bilinear(p) < w.near.data[j * w.near.w + i] - 1.0, "дальняя гора торчит у {p}");
+                assert!(w.far.bilinear(p) < w.near.data[j * w.near.w + i] - 1.0, "the far mountain sticks out at {p}");
             }
         }
     }
@@ -254,7 +257,7 @@ fn everything_stands_on_the_snow() {
     let w = world();
     let on = |p: Vec3, tol: f32, what: &dyn std::fmt::Debug| {
         let h = w.height(p.x, p.z);
-        assert!((p.y - h).abs() < tol, "{what:?}: {:.2} м над снегом", p.y - h);
+        assert!((p.y - h).abs() < tol, "{what:?}: {:.2} m above the snow", p.y - h);
     };
     for t in &w.trees {
         on(t.pos, 0.1, t);
@@ -267,13 +270,13 @@ fn everything_stands_on_the_snow() {
         match *c {
             Collider::Cylinder { base, .. } => on(base, 0.1, c),
             Collider::Sphere { center, radius } => on(center, radius, c),
-            Collider::Box { center, half, .. } => assert!(center.y + half.y > w.height(center.x, center.z), "{c:?} под снегом"),
+            Collider::Box { center, half, .. } => assert!(center.y + half.y > w.height(center.x, center.z), "{c:?} under the snow"),
         }
     }
-    // Фонарный столб стоит там же, где его цилиндр.
+    // A lamp post stands where its cylinder does.
     for l in &w.lamps {
         let h = l.pos.y - w.height(l.pos.x, l.pos.z);
-        assert!((0.5..4.0).contains(&h), "лампа на высоте {h}");
+        assert!((0.5..4.0).contains(&h), "lamp at a height of {h}");
     }
 }
 
@@ -286,7 +289,7 @@ fn lamps_light_up_one_after_another() {
         assert!((0.62..=0.92).contains(&l.on_at) && l.on_at >= prev - 1e-4);
         prev = l.on_at;
         let p = xz(l.pos);
-        assert!(w.lamp_map.contains(p) && w.lamp_map.bilinear(p) > 0.5, "под лампой темно");
+        assert!(w.lamp_map.contains(p) && w.lamp_map.bilinear(p) > 0.5, "dark under a lamp");
     }
     assert!(w.garlands.iter().all(|g| (7.0..16.0).contains(&g.a.distance(g.b))));
 }
@@ -294,7 +297,8 @@ fn lamps_light_up_one_after_another() {
 #[test]
 fn sun_reaches_the_slope() {
     let w = world();
-    // Доля открытых солнцу точек оси при высоте солнца, которая бывает в этом месте спуска.
+    // The share of axis points open to the sun at the sun height that occurs in this part of the
+    // descent.
     let lit = |z0: f32, z1: f32| {
         let v: Vec<bool> = w
             .route
@@ -305,15 +309,15 @@ fn sun_reaches_the_slope() {
         v.iter().filter(|b| **b).count() as f32 / v.len() as f32
     };
     let (ridge, forest) = (lit(0.0, 1100.0), lit(1100.0, 1700.0));
-    println!("солнце: хребет {ridge:.2}, лес {forest:.2}");
+    println!("sun: ridge {ridge:.2}, forest {forest:.2}");
     assert!(ridge > 0.9 && forest > 0.5);
 }
 
 #[test]
 fn counts_and_landmarks() {
     let w = world();
-    println!("{} деревьев, {} предметов, {} коллайдеров", w.trees.len(), w.props.len(), w.colliders.len());
-    assert!((20_000..=32_000).contains(&w.trees.len()), "{} деревьев", w.trees.len());
+    println!("{} trees, {} props, {} colliders", w.trees.len(), w.props.len(), w.colliders.len());
+    assert!((20_000..=32_000).contains(&w.trees.len()), "{} trees", w.trees.len());
     assert!((6..=10).contains(&w.landmarks.len()));
     let has = |k: PropKind| w.props.iter().any(|p| p.kind == k);
     use PropKind::*;
@@ -321,7 +325,7 @@ fn counts_and_landmarks() {
         CabinSmall, CabinLarge, Chapel, LampPost, LiftPylon, LiftChair, LiftStation, RockA, RockB, RockC, FallenLog, Stump, FencePost, TrailSign, Bench, WoodPile, FirePit, SkiRack,
         Snowman, Barrel, Bridge,
     ] {
-        assert!(has(k), "нет {k:?}");
+        assert!(has(k), "no {k:?}");
     }
     assert!(!w.smoke.is_empty() && !w.cables.is_empty());
     assert_eq!(w.progress(w.spawn), 0.0);
@@ -352,15 +356,15 @@ fn digest(w: &World) -> u64 {
 #[test]
 fn deterministic_and_survives_the_cache() {
     let w = world();
-    assert_eq!(digest(w), digest(&generate()), "два запуска дали разный мир");
+    assert_eq!(digest(w), digest(&generate()), "two runs gave different worlds");
     let dir = std::env::temp_dir().join(format!("luch-world-{}", std::process::id()));
     let first = world::load(&dir);
     let t = std::time::Instant::now();
     let second = world::load(&dir);
-    println!("загрузка из кеша {:.0} мс", t.elapsed().as_secs_f32() * 1000.0);
+    println!("loading from the cache {:.0} ms", t.elapsed().as_secs_f32() * 1000.0);
     assert_eq!(digest(&first), digest(w));
     assert_eq!(digest(&second), digest(w));
-    // Битый файл не роняет игру, а приводит к новой генерации.
+    // A broken file does not crash the game but leads to a new generation.
     let file = dir.join("world.bin");
     let bytes = std::fs::read(&file).unwrap();
     std::fs::write(&file, &bytes[..bytes.len() / 2]).unwrap();
@@ -368,7 +372,7 @@ fn deterministic_and_survives_the_cache() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// Лес стоит вплотную к трассе с обеих сторон, но не на ней.
+/// The forest stands right by the course on both sides, but not on it.
 #[test]
 fn forest_walls_the_route() {
     let w = world();
@@ -393,20 +397,21 @@ fn forest_walls_the_route() {
     }
     heights.sort_by(f32::total_cmp);
     let part = walled.map(|n| n as f32 / ax.len() as f32);
-    println!("стена ближе 16 м: {:.0}% и {:.0}% пути, без деревьев подряд {longest} м, медиана высоты {:.1} м", part[0] * 100.0, part[1] * 100.0, heights[heights.len() / 2]);
+    println!("wall closer than 16 m: {:.0}% and {:.0}% of the path, longest stretch without trees {longest} m, median height {:.1} m", part[0] * 100.0, part[1] * 100.0, heights[heights.len() / 2]);
     assert!(part[0] > 0.55 && part[1] > 0.55, "{part:?}");
     for (i, t) in side_trails().iter().enumerate() {
         let on: Vec<_> = t.iter().filter(|p| (1150.0..2420.0).contains(&p.y)).collect();
         let part = on.iter().filter(|p| tall.iter().filter(|(q, _)| q.distance(***p) < 16.0).count() >= 3).count() as f32 / on.len().max(1) as f32;
-        println!("тропа {i}: ели рядом на {:.0}% пути", part * 100.0);
-        // Хвосты верхних троп на опушке в счёт не идут.
-        assert!(on.len() < 12 || part > 0.7, "тропа {i}: {part}");
+        println!("trail {i}: firs nearby on {:.0}% of the path", part * 100.0);
+        // The tails of the upper trails at the edge of the forest do not count.
+        assert!(on.len() < 12 || part > 0.7, "trail {i}: {part}");
     }
     assert!(longest < 60.0, "{longest}");
     assert!(heights[heights.len() / 2] > 8.0);
 }
 
-/// Гору целиком проезжает автопилот: лес сомкнулся, но путь остался, и кроны не толкают камеру.
+/// The autopilot rides the whole mountain: the forest has closed in, but the way remains, and the
+/// crowns do not push the camera.
 #[test]
 fn autopilot_gets_down_clean() {
     let w = world();
@@ -430,7 +435,7 @@ fn autopilot_gets_down_clean() {
             }
             (dir, rate) = (f.camera.dir, r);
         }
-        println!("круиз {cruise}: спуск {t:.0} с, падений {falls}, рывок камеры {:.0} рад/с² у {:.0}", jerk.0, jerk.1);
-        assert!(s.finished() && falls == 0 && (200.0..=300.0).contains(&t), "{t:.0} с, падений {falls}");
+        println!("cruise {cruise}: descent {t:.0} s, falls {falls}, camera jerk {:.0} rad/s² at {:.0}", jerk.0, jerk.1);
+        assert!(s.finished() && falls == 0 && (200.0..=300.0).contains(&t), "{t:.0} s, falls {falls}");
     }
 }

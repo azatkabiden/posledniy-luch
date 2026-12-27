@@ -1,10 +1,10 @@
-//! Модели игры в виде, который ждёт рендер, и согнутая вручную поза.
+//! The game's models in the form the renderer expects, and a hand-bent pose.
 use core3d::{actors::*, level::*, rig::*, scene::*};
 use gfx::{Assets, RendererAssets, StoryAssets};
 use rayon::prelude::*;
 use glam::{EulerRot, Mat4, Quat, Vec3, vec3};
 
-/// Стойка из референса: колени согнуты, корпус наклонён, задняя рука вытянута.
+/// Stance from the reference: knees bent, body leaning, the rear arm stretched out.
 pub fn pose(root: Mat4) -> RiderPose {
     let e = |x: f32, y: f32, z: f32| Quat::from_euler(EulerRot::YXZ, y, x, z);
     let turn = |b: Bone| match b {
@@ -30,7 +30,7 @@ pub fn pose(root: Mat4) -> RiderPose {
             m[p] * Mat4::from_translation(BIND[i] - BIND[p]) * local
         };
     }
-    // Ноги: две кости до стопы, колено вперёд (к носкам).
+    // Legs: two bones down to the foot, knee forward (towards the toes).
     for (thigh, shin, foot) in [(Bone::ThighF, Bone::ShinF, Bone::FootF), (Bone::ThighB, Bone::ShinB, Bone::FootB)] {
         let (a, c) = (m[thigh as usize].w_axis.truncate(), m[foot as usize].transform_point3(vec3(0.0, 0.05, 0.0)));
         let (l1, l2) = (BIND[thigh as usize].distance(BIND[shin as usize]), BIND[shin as usize].distance(BIND[foot as usize] + Vec3::Y * 0.05));
@@ -48,7 +48,8 @@ pub fn pose(root: Mat4) -> RiderPose {
     RiderPose { bones: m }
 }
 
-/// С ключом glass=1 к флажку приставлены пробные стёкла: чистое, с оттенком и с инеем. За ними столбик, чтобы видеть искажение цвета.
+/// With glass=1 test panes stand next to the flag: clear, tinted and frosted. There is a post behind them to
+/// show how the colour changes.
 fn glazed(k: StageProp, lod: u8) -> core3d::mesh::MeshData {
     use core3d::mesh::*;
     let mut m = models::stage_prop(k, lod);
@@ -88,7 +89,8 @@ pub fn assets() -> Assets {
     })
 }
 
-/// Уровень на готовой горе вокруг точки `at`: всё, чего в свободном спуске нет, рядом с камерой.
+/// A level on the finished mountain around the point `at`: everything that Free Ride lacks, close to the
+/// camera.
 pub fn level(w: &World, at: Vec3) -> LevelData {
     let on = |x: f32, z: f32, up: f32| {
         let (x, z) = (at.x + x, at.z + z);
@@ -107,7 +109,7 @@ pub fn level(w: &World, at: Vec3) -> LevelData {
     }
 }
 
-/// Кадр с медведем, падающей сосной, бревном и лавиной в указанный момент.
+/// A frame with the bear, a falling pine, a log and the avalanche at the given moment.
 pub fn actors(w: &World, trees: &[TreeInstance], at: Vec3, time: f32, bear: bool, slide: Option<f32>) -> Actors {
     let mut a = Actors::default();
     for (i, t) in trees.iter().enumerate() {

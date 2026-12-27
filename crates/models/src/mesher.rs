@@ -1,16 +1,16 @@
-//! Поле расстояний -> сетка: surface nets с QEF для острых кромок, упрощение по квадрикам,
-//! разрезы по границам материалов, порядок индексов под кеш вершин.
+//! Distance field -> mesh: surface nets with QEF for sharp edges, quadric simplification, cuts
+//! along material borders, index order for the vertex cache.
 use glam::{Mat3, Vec3};
 use rayon::prelude::*;
 use std::{cmp::Reverse, collections::BinaryHeap, collections::HashMap};
 
-/// Голая замкнутая сетка: материал и нормали добавляются потом из функций точки.
+/// A bare closed mesh: material and normals are added later from functions of a point.
 #[derive(Clone, Default)]
 pub struct Raw {
     pub p: Vec<Vec3>,
     pub t: Vec<[u32; 3]>,
 }
-/// Градиент поля (единичный), четыре выборки по тетраэдру.
+/// The gradient of a field (unit length), four samples on a tetrahedron.
 pub fn gradient(f: &impl Fn(Vec3) -> f32, p: Vec3, e: f32) -> Vec3 {
     let k = [Vec3::new(1., -1., -1.), Vec3::new(-1., -1., 1.), Vec3::new(-1., 1., -1.), Vec3::ONE];
     k.iter().map(|&d| d * f(p + d * e)).sum::<Vec3>().normalize_or(Vec3::Y)
@@ -19,9 +19,9 @@ pub fn gradient(f: &impl Fn(Vec3) -> f32, p: Vec3, e: f32) -> Vec3 {
 const B: usize = 8;
 const S: usize = B + 1;
 
-/// Превратить поле в замкнутую сетку. Поле положительно снаружи и на границе коробки.
-/// Блоки 8³, далёкие от поверхности, отбрасываются по одному значению в центре:
-/// поэтому поле не должно расти быстрее ~1.35 на единицу длины.
+/// Turns a field into a closed mesh. The field is positive outside and on the border of the box.
+/// Blocks of 8³ far from the surface are dropped by a single value at their centre, so the field
+/// must not grow faster than ~1.35 per unit of length.
 pub fn polygonize(f: &(impl Fn(Vec3) -> f32 + Sync), lo: Vec3, hi: Vec3, cell: f32, sharp: bool) -> Raw {
     let lo = lo - cell * 1.5;
     let n = ((hi + cell * 1.5 - lo) / cell / B as f32).ceil().as_uvec3().max(glam::UVec3::ONE);
@@ -109,7 +109,7 @@ pub fn polygonize(f: &(impl Fn(Vec3) -> f32 + Sync), lo: Vec3, hi: Vec3, cell: f
                             continue;
                         }
                         let mut v = [index[c - stride[u] - stride[w]], index[c - stride[w]], index[c], index[c - stride[u]]];
-                        debug_assert!(!v.contains(&u32::MAX), "блок у поверхности отброшен: поле слишком крутое");
+                        debug_assert!(!v.contains(&u32::MAX), "a block near the surface was dropped: the field is too steep");
                         if v.contains(&u32::MAX) {
                             continue;
                         }
@@ -130,7 +130,7 @@ pub fn polygonize(f: &(impl Fn(Vec3) -> f32 + Sync), lo: Vec3, hi: Vec3, cell: f
     out
 }
 
-/// Точка, лучше всего лежащая на касательных плоскостях: сохраняет рёбра и углы.
+/// The point that lies best on the tangent planes: preserves edges and corners.
 fn qef(f: &impl Fn(Vec3) -> f32, hits: &[Vec3], mid: Vec3, cell: f32) -> Vec3 {
     let (mut m, mut r) = (Mat3::from_diagonal(Vec3::splat(0.08)), Vec3::ZERO);
     for &h in hits {
@@ -158,7 +158,7 @@ impl Quadric {
     fn best(&self, a: Vec3, b: Vec3) -> Vec3 {
         let q = &self.0;
         let mid = (a + b) * 0.5;
-        // Немного притягиваем к середине ребра: на плоскостях точка не определена.
+        // Pull slightly towards the middle of the edge: on flat areas the point is undefined.
         let l = 1e-3 * (q[0] + q[4] + q[7]) + 1e-18;
         let m = glam::DMat3::from_cols_array(&[q[0] + l, q[1], q[2], q[1], q[4] + l, q[5], q[2], q[5], q[7] + l]);
         let r = glam::DVec3::new(-q[3], -q[6], -q[8]) + mid.as_dvec3() * l;
@@ -167,11 +167,11 @@ impl Quadric {
     }
 }
 
-/// Упростить замкнутую сетку до `target` треугольников схлопыванием рёбер.
+/// Simplifies a closed mesh to `target` triangles by collapsing edges.
 pub fn simplify(m: &Raw, target: usize) -> Raw {
     simplify_regions(m, &mut Vec::new(), target)
 }
-/// То же, но с цветовыми областями граней: границы областей остаются на месте.
+/// The same with colour regions of faces: the borders of the regions stay in place.
 pub fn simplify_regions(m: &Raw, reg: &mut Vec<u32>, target: usize) -> Raw {
     let (mut p, mut t) = (m.p.clone(), m.t.clone());
     let mut q = vec![Quadric::default(); p.len()];
@@ -189,7 +189,8 @@ pub fn simplify_regions(m: &Raw, reg: &mut Vec<u32>, target: usize) -> Raw {
             adj[v as usize].push(i as u32);
         }
     }
-    // Вид вершины: 0 внутри области, 1 на границе двух областей, 2 узел границ (не двигается).
+    // Vertex kind: 0 inside a region, 1 on the border of two regions, 2 a junction of borders (does
+    // not move).
     let mut kind = vec![0u8; p.len()];
     let mut seam: std::collections::HashSet<(u32, u32)> = Default::default();
     if !reg.is_empty() {
@@ -205,7 +206,7 @@ pub fn simplify_regions(m: &Raw, reg: &mut Vec<u32>, target: usize) -> Raw {
                 let (a, b) = (f[e], f[(e + 1) % 3]);
                 if half.get(&(b, a)).is_some_and(|&j| reg[j] != reg[i]) {
                     seam.insert((a.min(b), a.max(b)));
-                    // Плоскость вдоль границы, поперёк грани: сдвиг линии цвета стоит дорого.
+                    // A plane along the border, across the face: moving a colour line is expensive.
                     let [x, y, z] = f.map(|v| p[v as usize]);
                     let d = p[b as usize] - p[a as usize];
                     let n = d.cross((y - x).cross(z - x)).normalize_or_zero();
@@ -244,7 +245,7 @@ pub fn simplify_regions(m: &Raw, reg: &mut Vec<u32>, target: usize) -> Raw {
     while left > target {
         let Some(Reverse((c, a, b, sa, sb))) = heap.pop() else { break };
         if !reg.is_empty() && f32::from_bits(c) > 3e-7 {
-            break; // дальше страдает рисунок
+            break; // beyond this the pattern suffers
         }
         let (ia, ib) = (a as usize, b as usize);
         if stamp[ia] != sa || stamp[ib] != sb {
@@ -264,7 +265,8 @@ pub fn simplify_regions(m: &Raw, reg: &mut Vec<u32>, target: usize) -> Raw {
         };
         ring(a, &mut na, &t, &adj);
         ring(b, &mut nb, &t, &adj);
-        // Условие связности: у ребра ровно два общих соседа, иначе сетка перестанет быть замкнутой.
+        // The connectivity condition: an edge has exactly two common neighbours, otherwise the mesh
+        // stops being closed.
         if na.iter().filter(|v| nb.binary_search(v).is_ok()).count() != 2 || na.len() + nb.len() < 9 {
             continue;
         }
@@ -280,9 +282,9 @@ pub fn simplify_regions(m: &Raw, reg: &mut Vec<u32>, target: usize) -> Raw {
                 let new = f.map(|w| if w == v { x } else { p[w as usize] });
                 let (n0, n1) = ((old[1] - old[0]).cross(old[2] - old[0]), (new[1] - new[0]).cross(new[2] - new[0]));
                 let long = |f: &[Vec3; 3]| (f[1] - f[0]).length_squared().max((f[2] - f[1]).length_squared()).max((f[0] - f[2]).length_squared());
-                // Узкие грани терпим, только если они не становятся уже.
+                // Narrow faces are tolerated only if they do not get narrower.
                 let (q0, q1) = (n0.length() / long(&old).max(1e-20), n1.length() / long(&new).max(1e-20));
-                // Грань не должна повернуться против исходной поверхности, даже за много шагов.
+                // A face must not turn against the original surface, even over many steps.
                 let up = f.iter().map(|&w| if w == v { (facing[ia] + facing[ib]).normalize_or_zero() } else { facing[w as usize].normalize_or_zero() }).sum::<Vec3>();
                 n0.dot(n1) > 0.35 * n0.length() * n1.length() && q1 > 0.08f32.min(q0 * 0.75) && n1.dot(up) > 0.5 * n1.length()
             })
@@ -341,12 +343,12 @@ fn compact(p: &[Vec3], t: impl Iterator<Item = [u32; 3]>) -> Raw {
     out
 }
 
-/// Разрезать треугольники вдоль линии `g = 0`: граница цвета становится чёткой при любой плотности сетки.
-/// `locked` помнит вершины на уже проведённых границах: новый разрез их не сдвигает.
+/// Cuts triangles along the line `g = 0`: the colour border becomes crisp at any mesh density. `locked`
+/// remembers the vertices on borders already drawn, so a new cut does not move them.
 pub fn cut(m: &mut Raw, locked: &mut Vec<bool>, g: impl Fn(Vec3) -> f32) {
     let mut val: Vec<f32> = m.p.iter().map(|&p| g(p)).collect();
     locked.resize(m.p.len(), false);
-    // Вершину рядом с линией сдвигаем на неё, чтобы не плодить иголки.
+    // A vertex near the line is moved onto it, so as not to breed needles.
     for f in &m.t {
         for e in 0..3 {
             let (a, b) = (f[e] as usize, f[(e + 1) % 3] as usize);
@@ -375,7 +377,7 @@ pub fn cut(m: &mut Raw, locked: &mut Vec<bool>, g: impl Fn(Vec3) -> f32) {
             let (a, b) = (a.min(b), a.max(b));
             *mids.entry((a, b)).or_insert_with(|| {
                 let (pa, pb) = (p[a as usize], p[b as usize]);
-                // Поле вдоль ребра нелинейно: уточняем делением пополам.
+                // The field along an edge is not linear: refine by bisection.
                 let (mut lo, mut hi, sa) = (0.0f32, 1.0f32, val[a as usize] > 0.0);
                 for _ in 0..7 {
                     let k = (lo + hi) * 0.5;
@@ -385,7 +387,7 @@ pub fn cut(m: &mut Raw, locked: &mut Vec<bool>, g: impl Fn(Vec3) -> f32) {
                 p.len() as u32 - 1
             })
         };
-        // Повернуть так, чтобы одинокая вершина (или нулевая) была первой.
+        // Rotate so that the lone vertex (or the zero one) comes first.
         let k = (0..3).find(|&k| s[k] == 0.0).unwrap_or_else(|| (0..3).find(|&k| s[k] * s[(k + 1) % 3] < 0.0 && s[k] * s[(k + 2) % 3] < 0.0).unwrap());
         let [a, b, c] = [f[k], f[(k + 1) % 3], f[(k + 2) % 3]];
         if s[k] == 0.0 {
@@ -400,7 +402,7 @@ pub fn cut(m: &mut Raw, locked: &mut Vec<bool>, g: impl Fn(Vec3) -> f32) {
     locked.resize(m.p.len(), true);
 }
 
-/// Измельчить рёбра длиннее `max(середина)`: мелкий рисунок не теряется внутри больших граней.
+/// Splits edges longer than `max(middle)`: fine patterns do not get lost inside large faces.
 pub fn refine(m: &mut Raw, max: impl Fn(Vec3) -> f32) {
     for _ in 0..4 {
         let mut mids: HashMap<(u32, u32), u32> = HashMap::new();
@@ -420,7 +422,7 @@ pub fn refine(m: &mut Raw, max: impl Fn(Vec3) -> f32) {
                 let [x, y, z] = e.map(Option::unwrap);
                 out.extend([[f[0], x, z], [x, f[1], y], [z, y, f[2]], [x, y, z]]);
             } else {
-                // Повернуть: первое ребро разрезано, а при двух разрезах нетронуто последнее.
+                // Rotate: the first edge is cut, and with two cuts the last one is untouched.
                 let k = (0..3).find(|&k| e[k].is_some() && (n == 1 || e[(k + 1) % 3].is_some())).unwrap();
                 let [a, b, c] = [f[k], f[(k + 1) % 3], f[(k + 2) % 3]];
                 let x = e[k].unwrap();
@@ -440,8 +442,8 @@ pub fn refine(m: &mut Raw, max: impl Fn(Vec3) -> f32) {
     }
 }
 
-/// Порядок треугольников под кеш вершин (Forsyth) и вершин под последовательное чтение.
-/// Возвращает перестановку: новая вершина i была вершиной `order[i]`.
+/// Triangle order for the vertex cache (Forsyth) and vertex order for sequential reading. Returns
+/// the permutation: new vertex i used to be vertex `order[i]`.
 pub fn optimize(indices: &mut [u32], vertices: usize) -> Vec<u32> {
     const CACHE: usize = 32;
     let nt = indices.len() / 3;

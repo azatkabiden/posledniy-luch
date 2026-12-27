@@ -1,5 +1,5 @@
-//! Ратрак: гусеницы, кузов, кабина с прозрачными стёклами и водителем, отвал и фреза.
-//! Стоит на снегу, вперёд смотрит по +Z. Правая рука водителя в −X.
+//! The snowcat: tracks, body, a cabin with clear windows and a driver, blade and tiller. It stands
+//! on the snow and faces +Z. The driver's right hand is towards −X.
 use crate::{
     geo::{Geo, Paint, bake_ao, finish, hash1, lerp},
     kit::*,
@@ -26,7 +26,7 @@ const CHROME: Material = Material::new(0.600, 0.610, 0.630, 0.14);
 const WORN: Paint = Paint::new(Material::new(0.240, 0.235, 0.235, 0.30), Material::new(0.400, 0.395, 0.400, 0.22), v(3.0, 14.0, 9.0));
 const CREAM: Material = Material::new(0.720, 0.640, 0.490, 0.45);
 const HOSE: Material = Material::new(0.014, 0.014, 0.016, 0.55);
-/// Отделка салона.
+/// The trim of the cabin interior.
 const TRIM: Material = Material::new(0.115, 0.112, 0.115, 0.70);
 const LAMP: Material = Material { emissive: 16.0, ..Material::new(0.75, 0.62, 0.42, 0.30) };
 const AMBER: Material = Material { emissive: 16.0, ..Material::new(0.80, 0.22, 0.020, 0.30) };
@@ -34,7 +34,8 @@ const TAIL: Material = Material { emissive: 9.0, ..Material::new(0.62, 0.030, 0.
 
 pub fn groomer(k: Kit) -> MeshData {
     let l = !k.near();
-    // Салон светится сам: его детали собираются отдельно и получают свет плафона и экранов.
+    // The interior glows by itself: its parts are assembled separately and get light from the dome
+    // lamp and the screens.
     let inside: [fn(bool) -> MeshData; 3] = [salon, driver, shell_inside];
     let outside: [fn(bool) -> MeshData; 7] = [shell, tracks, body, roof, blade, tiller, snow];
     let mut parts: Vec<(bool, MeshData)> = (0..inside.len() + outside.len()).into_par_iter().with_max_len(1).map(|i| if i < 3 { (true, inside[i](l)) } else { (false, outside[i - 3](l)) }).collect();
@@ -55,7 +56,8 @@ pub fn groomer(k: Kit) -> MeshData {
     finish(&mut m);
     m
 }
-/// Свет плафона под потолком и отсвет приборов, записанный как свечение краски.
+/// Light from the ceiling lamp and the glow of the instruments, written as the paint's own
+/// emission.
 fn cabin_light(q: &mut Vertex) {
     if q.params[1] > 0 || q.wind[3] != 0 {
         return;
@@ -68,25 +70,26 @@ fn cabin_light(q: &mut Vertex) {
     let e = 0.22 + lamp(v(0.0, 2.58, 0.55), 0.62) + lamp(v(0.05, 1.86, 1.05), 0.16) + lamp(v(-0.42, 1.90, 0.80), 0.07);
     let ao = q.params[3] as f32 / 255.0;
     q.params[1] = unorm(e * (0.45 + 0.75 * ao) / 16.0);
-    // Окна со всех сторон: свет неба в салоне отражается от обивки, запечённая тень для него слишком глухая.
+    // There are windows all around: sky light bounces off the upholstery inside, and baked shading is too
+    // dull for it.
     q.params[3] = unorm(0.30 + 0.70 * ao);
 }
 
-// ---------- помощники: всё, что лежит на поверхности поля ----------
+// ---------- helpers: everything that lies on the surface of a field ----------
 pub(crate) fn press(f: Field, mut p: Vec3, off: f32) -> Vec3 {
     for _ in 0..10 {
         p -= gradient(&|q| f(q), p, 0.006) * (f(p) - off) * 0.8;
     }
     p
 }
-/// Идти от `p` вдоль `d` до уровня поля `off`.
+/// Walks from `p` along `d` to the field level `off`.
 fn march(f: Field, mut p: Vec3, d: Vec3, off: f32) -> Vec3 {
     for _ in 0..40 {
         p += d * (f(p) - off) * 0.8;
     }
     p
 }
-/// Пятно неправильной формы на поверхности: скол, грязь, а с высотой `h` прилипший снег.
+/// An irregular patch on the surface: a chip, dirt, or, with a height `h`, stuck snow.
 pub(crate) fn patch(g: &mut Geo, f: Field, c: Vec3, r: f32, h: f32, n: usize, stretch: Vec3, m: Material) {
     let c = press(f, c, 0.0);
     let up = gradient(&|q| f(q), c, 0.01);
@@ -120,7 +123,7 @@ pub(crate) fn patch(g: &mut Geo, f: Field, c: Vec3, r: f32, h: f32, n: usize, st
         prev = ids;
     }
 }
-/// Стык панелей: тёмная полоска шириной `w` по ломаной, прижатой к поверхности.
+/// A panel seam: a dark strip of width `w` along a polyline pressed to the surface.
 fn seam(g: &mut Geo, f: Field, path: &[Vec3], w: f32, m: Material) {
     let mut p: Vec<Vec3> = Vec::new();
     for e in path.windows(2) {
@@ -141,10 +144,10 @@ fn seam(g: &mut Geo, f: Field, path: &[Vec3], w: f32, m: Material) {
         }
         prev = Some(ids);
     }
-    // Сквозь стёкла шов виден и из салона.
+    // Through the windows the seam is visible from the inside too.
     g.m.vertices[from..].iter_mut().for_each(|q| q.wind[3] |= FLAG_TWO_SIDED);
 }
-/// Выпуклый четырёхугольник, ужатый внутрь на `r`.
+/// A convex quad shrunk inwards by `r`.
 fn inset(q: &[Vec2; 4], r: f32) -> [Vec2; 4] {
     let c = (q[0] + q[1] + q[2] + q[3]) * 0.25;
     std::array::from_fn(|i| {
@@ -154,7 +157,7 @@ fn inset(q: &[Vec2; 4], r: f32) -> [Vec2; 4] {
         Vec2::new(d0 * n1.y - d1 * n0.y, n0.x * d1 - n1.x * d0) / det
     })
 }
-/// Расстояние до четырёхугольника со скруглёнными углами.
+/// Distance to a quad with rounded corners.
 fn rquad(p: Vec2, q: &[Vec2; 4], r: f32) -> f32 {
     let q = inset(q, r);
     let (mut d, mut s) = (f32::MAX, 1.0);
@@ -168,7 +171,7 @@ fn rquad(p: Vec2, q: &[Vec2; 4], r: f32) -> f32 {
     }
     s * d - r
 }
-/// Контур того же четырёхугольника, `n` точек на угол.
+/// The outline of the same quad, `n` points per corner.
 fn outline(q: &[Vec2; 4], r: f32, n: usize) -> Vec<Vec2> {
     let i = inset(q, r);
     let mut o = Vec::new();
@@ -179,26 +182,26 @@ fn outline(q: &[Vec2; 4], r: f32, n: usize) -> Vec<Vec2> {
     }
     o
 }
-/// Труба по замкнутому пути.
+/// A pipe along a closed path.
 pub(crate) fn ring(g: &mut Geo, p: &[Vec3], r: f32, sides: usize, m: impl Into<Paint>) {
     let mut q = p.to_vec();
     q.extend([p[0], p[1]]);
     let m = m.into();
     g.tube_with(&q, |_, _| r, sides, |_, p| m.at(p), None);
 }
-/// Шланг: провисает между точками, `sag` насколько и куда.
+/// A hose: it sags between points, `sag` is how far and which way.
 pub(crate) fn hose(k: &mut Kit, a: Vec3, b: Vec3, sag: Vec3, r: f32, m: Material) {
     if !k.near() {
         return;
     }
     let p: Vec<Vec3> = (0..=6).map(|i| { let t = i as f32 / 6.0; a.lerp(b, t) + sag * (4.0 * t * (1.0 - t)) }).collect();
     k.g.tube(&p, &[r], 5, m);
-    // Обжимные муфты на концах.
+    // Crimped sleeves at the ends.
     for (c, d) in [(a, p[1] - a), (b, p[5] - b)] {
         k.g.tube(&[c, c + d.normalize() * 0.055], &[r * 1.45], 5, ALU);
     }
 }
-/// Гидроцилиндр: корпус, хромированный шток, проушины.
+/// A hydraulic cylinder: barrel, chromed rod, lugs.
 fn ram(k: &mut Kit, a: Vec3, b: Vec3, r: f32, out: f32) {
     let m = a.lerp(b, out);
     let n = k.pick(8, 4);
@@ -218,12 +221,12 @@ pub(crate) fn bolt(k: &mut Kit, c: Vec3, n: Vec3, r: f32) {
         spot(k, stand(c + n * 0.004, n), |k| nut(k, Vec3::ZERO, r));
     }
 }
-/// Гайка на диске катка: шестигранная шляпка, лицо в +Y.
+/// A nut on a wheel disc: a hexagonal head facing +Y.
 pub(crate) fn nut(k: &mut Kit, c: Vec3, r: f32) {
     let ring = |h: f32, r: f32| -> [Vec3; 6] { std::array::from_fn(|i| { let a = -(i as f32) / 6.0 * TAU; c + v(a.cos() * r, h, a.sin() * r) }) };
     k.g.both(|g| g.poly(&ring(0.0, r), STEEL));
 }
-/// Деталь из поля; у дальней сетки своя цель.
+/// A part from a field; the far mesh has its own target.
 fn part(l: bool, f: impl Fn(Vec3) -> f32 + Sync, lo: Vec3, hi: Vec3, cell: f32, target: (usize, usize), sharp: bool, mat: impl Fn(Vec3, Vec3) -> Material) -> MeshData {
     let mut g = Geo::default();
     let (cell, n) = if l { (cell * 1.7, target.1) } else { (cell, target.0) };
@@ -238,33 +241,34 @@ fn part(l: bool, f: impl Fn(Vec3) -> f32 + Sync, lo: Vec3, hi: Vec3, cell: f32, 
     }
     g.m
 }
-/// Кузов снизу забрызган снежной пылью и солью.
+/// The lower body is spattered with snow dust and salt.
 fn dusty(p: Vec3, n: Vec3, m: Material) -> Material {
     let k = smoothstep(1.55, 0.85, p.y) * (0.35 + 0.65 * noise3(p * 3.1 + 4.0)) * mix(1.0, 0.45, n.y.max(0.0));
     let mut m = lerp(&m, &Material::new(0.46, 0.44, 0.44, 0.70), 0.34 * k);
     m.albedo *= 1.0 - 0.18 * smoothstep(1.9, 1.0, p.y) * noise3(p * 1.7 + 9.0);
     m
 }
-/// Подвинуть всё, что собрано после `from`, преобразованием `x`.
+/// Moves everything assembled after `from` by the transform `x`.
 pub(crate) fn spot(k: &mut Kit, x: Affine3A, f: impl FnOnce(&mut Kit)) {
     let old = k.g.x;
     k.g.x = old * x;
     f(k);
     k.g.x = old;
 }
-/// Оси: `y` смотрит вдоль `d`, лицо (−Z) не важно.
+/// Axes: `y` looks along `d`, the face (−Z) does not matter.
 pub(crate) fn stand(at: Vec3, d: Vec3) -> Affine3A {
     place(at, Quat::from_rotation_arc(Vec3::Y, d.normalize()))
 }
-/// Лицо детали (−Z) смотрит вдоль `n`, верх остаётся сверху.
+/// The face of the part (−Z) looks along `n`, and its top stays up.
 fn facing(at: Vec3, n: Vec3) -> Affine3A {
     let z = -n.normalize();
     let x = Vec3::Y.cross(z).normalize_or(Vec3::X);
     Affine3A::from_mat3_translation(Mat3::from_cols(x, z.cross(x), z), at)
 }
 
-// ---------- гусеницы ----------
-/// Лента, натянутая на катки (z, y, r), с провисом верхней ветви. Обход: низ назад, верх вперёд.
+// ---------- tracks ----------
+/// A belt stretched over wheels (z, y, r), with the upper run sagging. It goes backwards at the
+/// bottom and forwards at the top.
 struct Belt {
     p: Vec<Vec2>,
     s: Vec<f32>,
@@ -305,7 +309,7 @@ impl Belt {
         }
         Self { p, s }
     }
-    /// Точка ленты и наружная нормаль на доле пути `t`.
+    /// A point of the belt and its outward normal at share `t` of the path.
     fn at(&self, t: f32) -> (Vec2, Vec2) {
         let l = self.s[self.s.len() - 1];
         let q = |t: f32| {
@@ -323,7 +327,7 @@ fn tracks(l: bool) -> MeshData {
     let bars = k.pick(46, 20);
     for s in [-1.0f32, 1.0] {
         let cx = s * CX;
-        // Резиновые ленты; местами на них набит снег.
+        // Rubber belts; snow is packed onto them in places.
         let strips: &[(f32, f32)] = if l { &[(0.0, 0.48)] } else { &[(-0.37, 0.125), (0.0, 0.125), (0.37, 0.125)] };
         for &(x, w) in strips {
             let at = |t: f32, e: f32, off: f32| { let (p, n) = belt.at(if t >= 1.0 { 0.0 } else { t }); let p = p + n * off; v(cx + x + e * w, p.y, p.x) };
@@ -336,7 +340,7 @@ fn tracks(l: bool) -> MeshData {
                 }
             }
         }
-        // Грунтозацепы: алюминиевый профиль со стальной кромкой, изнутри направляющий зуб.
+        // Grousers: an aluminium profile with a steel edge, a guide tooth on the inside.
         for i in 0..bars {
             let (p, q) = belt.at((i as f32 + 0.5) / bars as f32);
             k.g.at(place(v(cx, p.y, p.x), Quat::from_rotation_x(q.x.atan2(q.y))));
@@ -370,7 +374,7 @@ fn tracks(l: bool) -> MeshData {
             }
         }
         k.g.home();
-        // Опорные катки с шинами, натяжной каток, ведущая звезда.
+        // Road wheels with tyres, the idler, the drive sprocket.
         let y = 0.045 + WHEEL_R + 0.02;
         let turns = k.pick(14, 7);
         let all: Vec<(f32, f32, f32)> = WHEELS.iter().map(|&z| (z, y, WHEEL_R)).chain([IDLER]).collect();
@@ -405,7 +409,7 @@ fn tracks(l: bool) -> MeshData {
         }
         k.g.home();
         if !l {
-            // Балансиры катков, поддерживающие ролики и винт натяжения.
+            // Wheel rockers, return rollers and the tension screw.
             for z in [1.02, -0.34, -1.02] {
                 k.beam(v(cx - s * 0.02, 0.36, z - 0.36), v(cx - s * 0.02, 0.36, z + 0.36), Vec2::new(0.030, 0.050), Vec3::Y, FRAME);
                 k.rod(v(cx - s * 0.02, 0.37, z), v(s * 0.78, 0.52, z), 0.040, 8, FRAME);
@@ -416,20 +420,21 @@ fn tracks(l: bool) -> MeshData {
             }
             ram(&mut k, v(cx - s * 0.06, 0.52, 1.30), v(cx - s * 0.06, 0.505, 1.95), 0.040, 0.62);
         }
-        // Оси звезды и натяжного катка держат ходовую на раме.
+        // The axles of the sprocket and the idler hold the running gear to the frame.
         k.rod(v(cx + s * 0.10, IDLER.1, IDLER.0), v(s * 0.70, IDLER.1 + 0.05, IDLER.0 - 0.02), 0.055, 8, FRAME);
         k.rod(v(cx + s * 0.10, SPROCKET.1, SPROCKET.0), v(s * 0.70, SPROCKET.1, SPROCKET.0), 0.10, 10, FRAME);
     }
     k.g.m
 }
 
-// ---------- кузов ----------
-/// Плоскость через две точки профиля (z, y), наружу слева по ходу от `a` к `b`, если идти вверх по лбу.
+// ---------- body ----------
+/// The plane through two points of the profile (z, y), outwards to the left going from `a` to `b`, as
+/// when climbing the front.
 fn front(p: Vec2, a: Vec2, b: Vec2) -> f32 {
     let d = (b - a).normalize();
     (p - a).dot(Vec2::new(d.y, -d.x))
 }
-/// Наружная форма кабины: наклонные стёкла, выгнутый лоб, скруглённые углы.
+/// The outer shape of the cabin: slanted windows, a curved front, rounded corners.
 fn cab(p: Vec3) -> f32 {
     let xx = p.x * p.x;
     let side = (p.x.abs() - mix(1.02, 0.91, smoothstep(1.55, 2.80, p.y))) * 0.995;
@@ -455,7 +460,7 @@ fn hull(p: Vec3) -> f32 {
     cab(p).min(nose(p)).min(hood(p))
 }
 struct Pane {
-    /// Ось проекции: Z лоб и зад, X бока.
+    /// The projection axis: Z for the front and rear, X for the sides.
     dir: Vec3,
     q: [Vec2; 4],
     r: f32,
@@ -467,11 +472,11 @@ impl Pane {
     fn deep(&self, q: Vec2) -> Vec3 {
         if self.dir.x == 0.0 { v(q.x, q.y, 0.35) } else { v(0.0, q.y, q.x) }
     }
-    /// Столб вдоль оси окна, который вырезает проём.
+    /// A column along the window axis that cuts the opening.
     fn hole(&self, p: Vec3) -> f32 {
         rquad(self.flat(p), &self.q, self.r).max(0.25 - (p - v(0.0, 0.0, 0.35)).dot(self.dir))
     }
-    /// Точка на высоте `off` над обшивкой кабины.
+    /// A point at height `off` above the cabin shell.
     fn on(&self, q: Vec2, off: f32) -> Vec3 {
         march(&cab, self.deep(q) + self.dir * 2.0, -self.dir, off)
     }
@@ -491,7 +496,7 @@ fn panes() -> Vec<Pane> {
     o
 }
 const WALL: f32 = 0.050;
-/// Обшивка кабины с проёмами. Салонная сторона своей сеткой: её освещает плафон.
+/// The cabin shell with its openings. The inner side is a mesh of its own: the dome lamp lights it.
 fn walls(p: Vec3, w: &[Pane]) -> f32 {
     let d = cab(p);
     let d = smax(d, -(d + WALL), 0.004);
@@ -513,7 +518,7 @@ fn shell(l: bool) -> MeshData {
     let sash = |c: Vec3| c.y > 1.615 && c.y < 2.585;
     if l {
         k.g.m.append(&part(true, cab, lo, hi, 0.036, (0, 330), false, |p, n| cabin_paint(sash(p) as u32, p, n)));
-        // Вдали стёкла глухие: тёмные, со светом салона.
+        // From afar the windows are opaque: dark, with the light of the interior.
         for w in &w {
             let q = |a: f32, b: f32| w.on(w.q[0].lerp(w.q[1], a).lerp(w.q[3].lerp(w.q[2], a), b), 0.014);
             let turn = if w.dir.x > 0.0 || w.dir.z < 0.0 { 1.0 } else { 0.0 };
@@ -523,10 +528,10 @@ fn shell(l: bool) -> MeshData {
     }
     let f = |p: Vec3| walls(p, &w);
     let m = Piece::sdf(f, lo, hi, 0.030, 2_600, true, false).cut(|p| p.y - 1.615).cut(|p| p.y - 2.585).region(move |c| if cab(c) < -0.042 { 2 } else { sash(c) as u32 }).mat(cabin_paint).build(false).0;
-    // Наружная половина: салонная сторона приходит из `shell_inside`.
+    // The outer half: the inner side comes from `shell_inside`.
     k.g.m.append(&half(m, false));
     for w in &w {
-        // Стекло утоплено в толщину стенки, по краям схвачено инеем.
+        // The glass is sunk into the thickness of the wall, with frost along the edges.
         let big = inset(&w.q, -0.022);
         let size = Vec2::new(big[0].distance(big[1]), big[0].distance(big[3]));
         let turn = if w.dir.x > 0.0 || w.dir.z < 0.0 { 1.0 } else { 0.0 };
@@ -546,11 +551,11 @@ fn shell(l: bool) -> MeshData {
             *q = q.with_uv(Vec2::new(a as f32 / nu as f32 * size.x, b as f32 / nv as f32 * size.y));
             q.wind[3] = FLAG_GLASS;
         }
-        // Уплотнитель.
+        // The seal.
         let rim: Vec<Vec3> = outline(&w.q, w.r, 3).iter().map(|&q| w.on(q, 0.002)).collect();
         ring(&mut k.g, &rim, 0.012, 4, RUBBER);
     }
-    // Двери: стык, петли, утопленная ручка, поручень на стойке.
+    // Doors: seam, hinges, recessed handle, a grab rail on the pillar.
     for s in [-1.0f32, 1.0] {
         let on = |z: f32, y: f32, off: f32| march(&cab, v(s * 2.0, y, z), v(-s, 0.0, 0.0), off);
         let door = [(0.295, 1.05), (1.26, 1.05), (1.345, 1.58), (0.93, 2.585), (0.295, 2.60), (0.295, 1.05)].map(|(z, y)| on(z, y, 0.0));
@@ -564,7 +569,7 @@ fn shell(l: bool) -> MeshData {
         k.slat(c, v(0.006, 0.034, 0.070), BLACK);
         k.g.tube(&[on(0.365, 1.345, 0.004), on(0.375, 1.345, 0.030), on(0.465, 1.345, 0.030), on(0.475, 1.345, 0.004)], &[0.010], 6, STEEL);
         k.g.tube(&[on(0.30, 1.72, 0.0), on(0.30, 1.76, 0.060), on(0.30, 2.34, 0.060), on(0.30, 2.38, 0.0)], &[0.013], 7, CREAM);
-        // Номер на двери и солнце горнолыжной службы.
+        // The number on the door and the sun of the ski patrol.
         spot(&mut k, facing(on(0.90, 1.32, 0.0035), v(s, 0.0, 0.0)), |k| text(k, "07", Vec3::ZERO, 0.17, CREAM));
         spot(&mut k, facing(on(-0.24, 1.28, 0.004), v(s, 0.0, 0.0)), |k| {
             let at = |a: f32, q: f32| v(-a.cos() * q, a.sin() * q - 0.05, 0.0);
@@ -575,7 +580,7 @@ fn shell(l: bool) -> MeshData {
                 k.g.poly(&[at(a + 0.10, 0.088), at(a - 0.10, 0.088), at(a, if i % 2 == 0 { 0.20 } else { 0.15 })], CREAM);
             }
         });
-        // Зеркало на дуге.
+        // A mirror on an arm.
         let (a, b) = (on(1.02, 2.30, 0.0), on(1.12, 1.92, 0.0));
         let c = v(s * 1.40, 2.14, 1.30);
         k.g.tube(&[a, v(s * 1.22, 2.36, 1.24), c + Vec3::Y * 0.13], &[0.012], 6, BLACK);
@@ -585,7 +590,7 @@ fn shell(l: bool) -> MeshData {
             k.g.both(|g| g.poly(&[v(0.074, -0.132, -0.0350), v(-0.074, -0.132, -0.0350), v(-0.074, 0.132, -0.0350), v(0.074, 0.132, -0.0350)], Material::new(0.52, 0.56, 0.62, 0.06)));
         });
     }
-    // Дворники лежат на лобовом стекле.
+    // The wipers rest on the windscreen.
     for (x, lean) in [(-0.40, 0.30f32), (0.36, 0.30)] {
         let on = |t: f32, x1: f32, off: f32| w[0].on(Vec2::new(x + lean * t + x1, 1.655 + 0.62 * t), off);
         k.g.tube(&[on(-0.06, 0.0, 0.0), on(-0.06, 0.0, 0.030), on(0.10, 0.0, 0.028), on(0.62, 0.0, 0.012)], &[0.011, 0.011, 0.008, 0.006], 5, BLACK);
@@ -594,14 +599,14 @@ fn shell(l: bool) -> MeshData {
     }
     k.g.m
 }
-/// Грани обшивки, обращённые в салон (`inner`) или наружу.
+/// Faces of the shell turned into the cabin (`inner`) or outwards.
 fn half(m: MeshData, inner: bool) -> MeshData {
     let keep: Vec<u32> = m.indices.as_chunks::<3>().0.iter().filter(|t| {
         let c = t.iter().map(|&i| Vec3::from(m.vertices[i as usize].pos)).sum::<Vec3>() / 3.0;
         (cab(c) < -0.042) == inner
     }).flatten().copied().collect();
     let mut o = MeshData { vertices: m.vertices, indices: keep };
-    // Лишние вершины уберёт `finish`: он нумерует только занятые.
+    // `finish` will remove the spare vertices: it numbers only the used ones.
     o.vertices.shrink_to_fit();
     o
 }
@@ -615,17 +620,17 @@ fn shell_inside(l: bool) -> MeshData {
     let m = Piece::sdf(f, v(-1.06, 0.96, -0.72), v(1.06, 2.78, 1.62), 0.030, 2_600, true, false).cut(|p| p.y - 1.615).cut(|p| p.y - 2.585).region(move |c| if cab(c) >= -0.042 { sash(c) as u32 } else if c.y > 2.585 { 3 } else { 2 }).mat(cabin_paint).build(false).0;
     half(m, true)
 }
-/// Профиль крыла вдоль машины: (z, высота верха).
+/// The profile of the fender along the machine: (z, height of the top).
 const FENDER: [(f32, f32); 11] = [(2.50, 0.800), (2.38, 0.915), (2.18, 0.995), (1.85, 1.035), (0.9, 1.045), (0.0, 1.045), (-1.0, 1.045), (-1.85, 1.035), (-2.20, 1.000), (-2.42, 0.915), (-2.54, 0.800)];
 fn body(l: bool) -> MeshData {
     let mut k = Kit::new(l as u8);
-    // Рама-ванна между гусеницами.
+    // The tub of the frame between the tracks.
     let tub = |p: Vec3| {
         let d = rbox(p - v(0.0, 0.715, -0.05), v(0.77, 0.320, 2.30), 0.05);
         smax(d, front(Vec2::new(-p.y, p.z), Vec2::new(-0.95, 2.30), Vec2::new(-0.40, 1.85)).max(front(Vec2::new(-p.y, -p.z), Vec2::new(-0.95, 2.42), Vec2::new(-0.40, 2.05))), 0.05)
     };
     k.g.m.append(&part(l, tub, v(-0.80, 0.38, -2.40), v(0.80, 1.06, 2.30), 0.050, (320, 90), false, |p, n| dusty(p, n, FRAME.at(p))));
-    // Капот с нишами решёток.
+    // The hood with recesses for the grilles.
     let hollow = |p: Vec3| {
         let side = rbox(v(p.x.abs(), p.y, p.z) - v(0.87, 1.330, -1.62), v(0.055, 0.140, 0.47), 0.02);
         let rear = rbox(p - v(0.0, 1.290, -2.40), v(0.60, 0.185, 0.060), 0.02);
@@ -641,7 +646,7 @@ fn body(l: bool) -> MeshData {
         let m = Piece::sdf(grille, v(-0.88, 0.82, 1.0), v(0.88, 1.36, 2.24), 0.030, 600, true, false).cut(|p| nose(p) + 0.020).region(|c| (nose(c) < -0.020) as u32).mat(|r, p, n| if r == 1 { BLACK } else { dusty(p, n, RED.at(p)) }).build(false).0;
         k.both(|k| k.g.m.append(&m));
     }
-    // Крылья над гусеницами с отогнутой кромкой.
+    // Fenders over the tracks with a turned edge.
     for s in [-1.0f32, 1.0] {
         let line = FENDER;
         let nu = k.pick(line.len() - 1, 5);
@@ -652,13 +657,13 @@ fn body(l: bool) -> MeshData {
             let ((z, y), (x, d)) = (line[i], across[(t * nv as f32).round() as usize]);
             v(s * x, y + d, z)
         };
-        // Лицо наружу: обход зависит от стороны.
+        // Facing outwards: the winding depends on the side.
         let raw = sheet(nu, nv, |_, _| 0.022, |u, t| f(if s > 0.0 { 1.0 - u } else { u }, t));
         k.g.m.append(&Piece::raw(raw, Normal::Crease(0.80)).mat(move |_, p, n| if n.y < -0.3 { BLACK } else { dusty(p, n, RED.at(p)) }).build(true).0);
         if l {
             continue;
         }
-        // Площадка у двери: резиновый коврик с рёбрами и ступени на раме.
+        // The step by the door: a ribbed rubber mat and steps on the frame.
         k.slat(v(s * 1.44, 1.057, 0.66), v(0.42, 0.010, 0.60), RUBBER);
         for i in 0..9 {
             k.slat(v(s * 1.44, 1.072, 0.14 + 0.13 * i as f32), v(0.39, 0.006, 0.018), Material::new(0.045, 0.045, 0.048, 0.6));
@@ -668,26 +673,26 @@ fn body(l: bool) -> MeshData {
                 k.rod(v(s * 1.88, a.1, a.0), v(s * 1.88, b.1, b.0), 0.013, 6, BLACK);
             }
         }
-        // Брызговики и отражатели.
+        // Mud flaps and reflectors.
         k.slat(v(s * 1.44, 0.64, -2.555), v(0.50, 0.17, 0.008), RUBBER);
         k.slat(v(s * 1.86, 0.72, -2.566), v(0.045, 0.030, 0.006), TAIL);
         k.slat(v(s * 2.026, 0.985, 2.02), v(0.006, 0.020, 0.050), AMBER);
         for i in 0..7 {
             bolt(&mut k, v(s * 1.90, 1.042, -2.0 + 0.62 * i as f32), Vec3::Y, 0.011);
         }
-        // Ящик для инструмента на заднем крыле.
+        // A tool box on the rear fender.
         let c = v(s * 1.36, 1.195, -1.75);
         k.board(c, v(0.27, 0.140, 0.38), FRAME);
         k.board(c + Vec3::Y * 0.148, v(0.280, 0.016, 0.39), BLACK);
         for z in [-0.20, 0.20] {
             k.slat(c + v(s * 0.275, 0.115, z), v(0.008, 0.040, 0.022), STEEL);
         }
-        // Боковая решётка: жалюзи в нише, рамка.
+        // The side grille: louvres in a recess, a frame.
         for i in 0..7 {
             let y = 1.215 + 0.038 * i as f32;
             k.stick(v(s * 0.835, y, -2.07), v(s * 0.835, y, -1.17), Vec2::new(0.022, 0.004), v(s * 0.55, 1.0, 0.0), GREY);
         }
-        // Стыки капота, защёлки, петли.
+        // Hood seams, latches, hinges.
         let gap = Material::new(0.008, 0.008, 0.009, 0.8);
         seam(&mut k.g, &hood, &[v(s * 0.90, 1.515, -2.36), v(s * 0.90, 1.515, -0.74)], 0.010, gap);
         seam(&mut k.g, &hood, &[v(s * 0.44, 1.80, -0.72), v(s * 0.44, 1.75, -2.30), v(s * 0.44, 1.50, -2.45)], 0.010, gap);
@@ -696,12 +701,12 @@ fn body(l: bool) -> MeshData {
             k.slat(c, v(0.010, 0.036, 0.024), BLACK);
             k.g.tube(&[c + v(s * 0.010, 0.028, 0.0), c + v(s * 0.022, 0.0, 0.0), c + v(s * 0.012, -0.030, 0.0)], &[0.007], 5, STEEL);
         }
-        // Надпись на капоте и полоса.
+        // The lettering on the hood and a stripe.
         seam(&mut k.g, &hood, &[v(s * 0.90, 1.160, -2.30), v(s * 0.90, 1.160, -0.78)], 0.022, CREAM);
         seam(&mut k.g, &cab, &[v(s * 1.05, 1.160, -0.56), v(s * 1.05, 1.160, 0.26)], 0.022, CREAM);
         spot(&mut k, facing(press(&hood, v(s * 0.95, 1.585, -1.10), 0.004), gradient(&hood, press(&hood, v(s * 0.95, 1.585, -1.10), 0.0), 0.01)), |k| drawing(k, PAW, Vec3::ZERO, 0.115, CREAM));
     }
-    // Поперечные стыки, задняя решётка, номерной знак.
+    // Cross seams, the rear grille, the number plate.
     if !l {
         seam(&mut k.g, &hood, &[v(-0.92, 1.0, -1.02), v(-0.90, 1.75, -1.02), v(0.90, 1.75, -1.02), v(0.92, 1.0, -1.02)], 0.010, Material::new(0.008, 0.008, 0.009, 0.8));
         for i in 0..8 {
@@ -716,13 +721,13 @@ fn body(l: bool) -> MeshData {
         }
         k.slat(v(-0.45, 1.02, -2.405), v(0.13, 0.050, 0.006), CREAM);
         spot(&mut k, turn(v(-0.45, 1.02, -2.4125), 0.0), |k| text(k, "707", Vec3::ZERO, 0.055, BLACK));
-        // Задний фонарь и поворотники.
+        // The tail light and turn signals.
         for s in [-1.0f32, 1.0] {
             k.board(v(s * 0.74, 1.09, -2.395), v(0.065, 0.045, 0.030), BLACK);
             k.slat(v(s * 0.755, 1.09, -2.424), v(0.040, 0.032, 0.004), TAIL);
             k.slat(v(s * 0.700, 1.09, -2.424), v(0.012, 0.032, 0.004), AMBER);
         }
-        // Дуга-багажник над капотом: поручень, лопата, бухта троса.
+        // A rack over the hood: rail, shovel, a coil of cable.
         let rail: Vec<Vec3> = [(-0.70, -0.92), (-0.76, -1.00), (-0.76, -2.16), (-0.70, -2.24), (0.70, -2.24), (0.76, -2.16), (0.76, -1.00), (0.70, -0.92)].map(|(x, z): (f32, f32)| v(x, 1.905 + 0.02 * (z + 1.6), z)).to_vec();
         ring(&mut k.g, &rail, 0.019, 7, BLACK);
         for (x, z) in [(-0.755, -1.05), (0.755, -1.05), (-0.755, -2.12), (0.755, -2.12), (-0.755, -1.58), (0.755, -1.58)] {
@@ -738,7 +743,7 @@ fn body(l: bool) -> MeshData {
             let coil: Vec<Vec3> = (0..14).map(|j| { let a = j as f32 / 14.0 * TAU; v(0.36 + a.cos() * (0.17 - 0.012 * (i % 2) as f32), 1.935 + 0.026 * i as f32, -1.55 + a.sin() * (0.17 - 0.012 * (i % 2) as f32)) }).collect();
             ring(&mut k.g, &coil, 0.014, 5, Paint::new(Material::new(0.50, 0.17, 0.035, 0.8), Material::new(0.62, 0.30, 0.08, 0.8), v(30.0, 30.0, 30.0)));
         }
-        // Сколы краски и потёртости на углах и у площадок.
+        // Paint chips and wear on the corners and by the steps.
         for i in 0..60 {
             let h = |q: f32| hash1(i as f32 * 3.7 + q);
             let s = if h(0.0) < 0.5 { -1.0 } else { 1.0 };
@@ -754,7 +759,7 @@ fn body(l: bool) -> MeshData {
             patch(&mut k.g, &hull, at, r, 0.0, 5, v(1.0, 0.55 + h(6.0), 1.4), m);
         }
     }
-    // Выхлоп: труба в перфорированном кожухе, у среза копоть.
+    // The exhaust: a pipe in a perforated shroud, soot at the end.
     let soot = |p: Vec3| lerp(&Material::new(0.260, 0.235, 0.210, 0.34), &Material::new(0.014, 0.012, 0.012, 0.9), smoothstep(2.35, 2.68, p.y + 0.05 * noise3(p * 20.0)));
     let (x, z) = (0.70, -0.86);
     let pipe = [v(x, 1.55, z), v(x, 2.30, z), v(x, 2.52, z), v(x + 0.02, 2.62, z - 0.05), v(x + 0.05, 2.70, z - 0.15)];
@@ -772,7 +777,7 @@ fn body(l: bool) -> MeshData {
             k.g.lathe_at(v(x, y, z), &[Vec2::new(0.080, -0.012), Vec2::new(0.086, -0.012), Vec2::new(0.086, 0.012), Vec2::new(0.080, 0.012)], 14, STEEL);
         }
     }
-    // Фары на носу: корпус, рефлектор, линза.
+    // Headlights on the nose: housing, reflector, lens.
     for s in [-1.0f32, 1.0] {
         for (x, r) in [(0.70, 0.088), (0.50, 0.070)] {
             let c = march(&nose, v(s * x, 1.075, 3.0), Vec3::NEG_Z, 0.0);
@@ -782,7 +787,7 @@ fn body(l: bool) -> MeshData {
             k.g.home();
         }
     }
-    // Буксирные скобы.
+    // Towing shackles.
     if !l {
         for s in [-1.0f32, 1.0] {
             k.g.tube(&[v(s * 0.38, 0.62, 2.12), v(s * 0.38, 0.62, 2.28), v(s * 0.28, 0.62, 2.28), v(s * 0.28, 0.62, 2.12)], &[0.020], 7, AMBER_PAINT);
@@ -792,11 +797,11 @@ fn body(l: bool) -> MeshData {
 }
 const AMBER_PAINT: Material = Material::new(0.560, 0.200, 0.030, 0.45);
 
-/// Крыша: световая балка с отдельными фарами, маячок, люк, антенна.
+/// The roof: a light bar with separate lamps, a beacon, a hatch, an antenna.
 fn roof(l: bool) -> MeshData {
     let mut k = Kit::new(l as u8);
     let top = |x: f32, z: f32| march(&cab, v(x, 3.4, z), Vec3::NEG_Y, 0.0);
-    // Фара: ребристый корпус, рамка, линза из ячеек. Лицо в −Z.
+    // A lamp: ribbed housing, frame, a lens made of cells. Faces −Z.
     let spotlight = |k: &mut Kit, c: Vec3, n: Vec3, w: f32, h: f32| {
         spot(k, facing(c, n), |k| {
             k.board(v(0.0, 0.0, 0.030), v(w, h, 0.034), BLACK);
@@ -831,7 +836,7 @@ fn roof(l: bool) -> MeshData {
         }
         spotlight(&mut k, v(s * 0.72, 2.775, -0.44), v(0.12 * s, -0.30, -1.0), 0.080, 0.050);
     }
-    // Маячок под прозрачным колпаком.
+    // A beacon under a clear dome.
     let c = top(-0.52, 0.10);
     k.g.lathe_at(c, &[Vec2::new(0.082, -0.02), Vec2::new(0.082, 0.035), Vec2::new(0.060, 0.044)], k.pick(14, 6), BLACK);
     k.g.lathe_at(c, &[Vec2::new(0.066, 0.042), Vec2::new(0.066, 0.125), Vec2::new(0.052, 0.160), Vec2::new(0.024, 0.176), Vec2::new(0.0, 0.178)], k.pick(14, 6), AMBER);
@@ -840,7 +845,7 @@ fn roof(l: bool) -> MeshData {
             let a = i as f32 / 7.0 * TAU;
             k.stick(c + v(a.cos() * 0.069, 0.045, a.sin() * 0.069), c + v(a.cos() * 0.069, 0.125, a.sin() * 0.069), Vec2::new(0.0025, 0.004), v(a.cos(), 0.0, a.sin()), Material::new(0.20, 0.05, 0.01, 0.4));
         }
-        // Люк-кондиционер и стык крыши.
+        // The air-conditioning hatch and the roof seam.
         let ac = top(0.18, -0.02);
         k.board(ac + Vec3::Y * 0.022, v(0.30, 0.053, 0.26), Material::new(0.115, 0.115, 0.120, 0.5));
         for i in 0..6 {
@@ -853,11 +858,11 @@ fn roof(l: bool) -> MeshData {
     k.g.m
 }
 
-// ---------- салон ----------
+// ---------- interior ----------
 const WHEEL: Vec3 = v(0.0, 1.765, 0.64);
-/// Ось руля: наклонена к водителю.
+/// The axis of the steering wheel: tilted towards the driver.
 const COLUMN: Vec3 = v(0.0, 0.423, -0.906);
-/// Верх руля: он стоит круто, иначе запястье на нём не бывает прямым.
+/// The top of the wheel: it stands steeply, or a wrist on it is never straight.
 const WHEEL_UP: Vec3 = v(0.0, 0.906, 0.423);
 const WHEEL_R2: f32 = 0.165;
 const STICK: Vec3 = v(-0.365, 1.735, 0.50);
@@ -870,13 +875,13 @@ fn salon(l: bool) -> MeshData {
         return k.g.m;
     }
     let screen = |r: f32, g: f32, b: f32, e: f32| Material { emissive: e, ..Material::new(r, g, b, 0.3) };
-    // Пол, коврик, задняя полка.
+    // Floor, mat, rear shelf.
     k.slat(v(0.0, 1.035, 0.42), v(0.94, 0.015, 0.90), Material::new(0.045, 0.043, 0.043, 0.85));
     for i in 0..7 {
         k.slat(v(0.0, 1.054, 0.62 + 0.075 * i as f32), v(0.36, 0.005, 0.014), RUBBER);
     }
     k.board(v(0.0, 1.30, -0.44), v(0.86, 0.26, 0.12), TRIM);
-    // Приборная доска: дуга вдоль лобового стекла с козырьком.
+    // The dashboard: an arc along the windscreen with a hood.
     let dash = |p: Vec3| {
         let z = p.z + 0.13 * p.x * p.x;
         let d = rbox(v(p.x, p.y - 1.42, z - 1.34), v(0.86, 0.20, 0.14), 0.05);
@@ -885,7 +890,7 @@ fn salon(l: bool) -> MeshData {
         smax(d, front(Vec2::new(-z, p.y), Vec2::new(-1.12, 1.30), Vec2::new(-1.30, 1.70)) - 0.06, 0.03)
     };
     k.g.m.append(&part(false, dash, v(-0.90, 1.18, 0.95), v(0.90, 1.70, 1.52), 0.030, (460, 0), false, |p, _| { let mut m = TRIM; m.albedo *= 0.55 + 0.25 * noise3(p * 40.0); m }));
-    // Щиток приборов смотрит на водителя: экран, стрелки, ряд кнопок.
+    // The instrument cluster faces the driver: a screen, dials, a row of buttons.
     let face = v(0.0, 0.50, -0.86).normalize();
     let at = march(&dash, v(0.0, 1.50, 0.6), Vec3::Z, 0.003);
     spot(&mut k, facing(at, face), |k| {
@@ -912,13 +917,14 @@ fn salon(l: bool) -> MeshData {
             quad(k, -0.245 + 0.07 * i as f32, -0.108, 0.018, 0.010, -0.004, [screen(0.6, 0.3, 0.05, 8.0), screen(0.08, 0.35, 0.10, 8.0), GREY, GREY, screen(0.55, 0.05, 0.03, 6.0), GREY, GREY, GREY][i]);
         }
     });
-    // Экран карты склона на кронштейне справа от водителя.
+    // The slope map screen on a bracket to the right of the driver.
     let c = v(-0.50, 1.86, 0.98);
     k.g.tube(&[v(-0.52, 1.56, 1.14), v(-0.54, 1.72, 1.10), c + v(0.0, 0.0, 0.03)], &[0.014], 7, BLACK);
     spot(&mut k, facing(c, v(0.42, 0.10, -0.78)), |k| {
         k.board(Vec3::ZERO, v(0.150, 0.105, 0.013), BLACK);
         k.g.grid(6, 5, |a, b| v(0.137 * (2.0 * b - 1.0), 0.092 * (2.0 * a - 1.0), -0.0142), |a, b, _| {
-            // Склон сверху: изолинии высот, поверх светлая полоса готовой трассы.
+            // The slope from above: contour lines, with a light strip of the finished piste over
+            // them.
             let t = noise3(v(a * 3.0, b * 3.0, 2.0));
             screen(0.030 + 0.10 * t, 0.15 + 0.22 * t, 0.17 + 0.10 * (1.0 - t), 9.0)
         });
@@ -927,7 +933,7 @@ fn salon(l: bool) -> MeshData {
             k.stick(e[0], e[1], Vec2::new(0.007, 0.0006), Vec3::Z, screen(0.70, 0.30, 0.06, 14.0));
         }
     });
-    // Рулевая колонка, руль, педали.
+    // Steering column, wheel, pedals.
     k.g.tube(&[v(0.0, 1.05, 1.10), v(0.0, 1.38, 0.93), WHEEL - COLUMN * 0.03], &[0.045, 0.038, 0.030], 10, BLACK);
     let loop_: Vec<Vec3> = (0..18).map(|i| rim(i as f32 / 18.0 * TAU)).collect();
     ring(&mut k.g, &loop_, 0.0150, 6, Material::new(0.030, 0.028, 0.028, 0.60));
@@ -938,7 +944,7 @@ fn salon(l: bool) -> MeshData {
     for (x, z) in [(-0.17, 1.12), (0.17, 1.12)] {
         k.beam(v(x, 1.10, z), v(x, 1.24, z + 0.05), Vec2::new(0.045, 0.008), v(0.0, 0.3, -1.0), RUBBER);
     }
-    // Кресло: подушка и спинка с боковой поддержкой, подголовник, пневмоподвеска.
+    // The seat: cushion and back with side support, headrest, air suspension.
     let seat = |p: Vec3| {
         let q = v(p.x.abs(), p.y, p.z);
         let base = rbox(p - v(0.0, 1.395, 0.24), v(0.25, 0.060, 0.255), 0.045) - 0.018 * smoothstep(0.12, 0.22, q.x) * smoothstep(1.36, 1.44, p.y);
@@ -956,7 +962,7 @@ fn salon(l: bool) -> MeshData {
     for i in 0..4 {
         k.slat(v(0.0, 1.085 + 0.066 * i as f32, 0.18), v(0.19 - 0.012 * (i % 2) as f32, 0.026, 0.17), Material::new(0.022, 0.022, 0.024, 0.7));
     }
-    // Подлокотники-консоли: справа джойстик и кнопки, слева подстаканник.
+    // Armrest consoles: joystick and buttons on the right, a cup holder on the left.
     for s in [-1.0f32, 1.0] {
         k.board(v(s * 0.365, 1.535, 0.31), v(0.075, 0.035, 0.26), TRIM);
         k.beam(v(s * 0.335, 1.30, 0.12), v(s * 0.355, 1.51, 0.18), Vec2::new(0.025, 0.045), Vec3::Z, BLACK);
@@ -967,7 +973,7 @@ fn salon(l: bool) -> MeshData {
     for i in 0..6 {
         k.slat(v(-0.390 + 0.05 * (i % 2) as f32, 1.573, 0.20 + 0.055 * (i / 2) as f32), v(0.014, 0.006, 0.016), [screen(0.60, 0.30, 0.05, 7.0), GREY, GREY, screen(0.07, 0.35, 0.10, 7.0), GREY, RED.a][i]);
     }
-    // Термос и кружка в подстаканнике, рация на стойке.
+    // A thermos and a mug in the cup holder, a radio on the pillar.
     let c = v(0.62, 1.615, 1.10);
     k.g.lathe_at(c, &[Vec2::new(0.044, 0.0), Vec2::new(0.044, 0.185), Vec2::new(0.036, 0.200), Vec2::new(0.036, 0.215)], 14, Material::new(0.030, 0.120, 0.095, 0.35));
     k.g.lathe_at(c, &[Vec2::new(0.0445, 0.030), Vec2::new(0.0450, 0.034), Vec2::new(0.0450, 0.046), Vec2::new(0.0445, 0.050)], 14, CREAM);
@@ -978,21 +984,21 @@ fn salon(l: bool) -> MeshData {
     k.board(v(-0.70, 1.685, 1.03), v(0.075, 0.032, 0.055), BLACK);
     k.g.poly(&[v(-0.665, 1.672, 0.9735), v(-0.735, 1.672, 0.9735), v(-0.735, 1.700, 0.9735), v(-0.665, 1.700, 0.9735)], screen(0.55, 0.22, 0.03, 9.0));
     k.board(v(-0.70, 1.755, 1.02), v(0.024, 0.040, 0.020), BLACK);
-    // Ёлочка-освежитель и вымпел под потолком.
+    // A fir-tree air freshener and a pennant under the ceiling.
     let c = v(0.30, 2.44, 0.98);
     k.g.tube(&[c + Vec3::Y * 0.10, c + Vec3::Y * 0.030], &[0.0015], 3, CREAM);
     for (y, w, h) in [(0.030, 0.022, 0.032), (0.010, 0.030, 0.036), (-0.014, 0.038, 0.042)] {
         k.g.tube(&[c + Vec3::Y * (y - h), c + Vec3::Y * y], &[w, 0.0], 5, Material::new(0.030, 0.130, 0.050, 0.8));
     }
-    // Плафон и солнцезащитная шторка.
+    // The dome lamp and the sun visor.
     k.board(v(0.0, 2.655, 0.42), v(0.13, 0.016, 0.055), Material::new(0.30, 0.29, 0.27, 0.6));
     k.slat(v(0.0, 2.640, 0.42), v(0.110, 0.010, 0.040), Material { emissive: 11.0, ..Material::new(0.80, 0.62, 0.38, 0.4) });
     k.board(v(0.0, 2.560, 1.005), v(0.52, 0.035, 0.008), Material::new(0.060, 0.058, 0.060, 0.8));
     k.g.m
 }
 
-// ---------- водитель ----------
-/// Голова повёрнута к отвалу и чуть опущена.
+// ---------- driver ----------
+/// The head is turned to the blade and slightly lowered.
 fn head_frame() -> Affine3A {
     place(v(0.005, 2.232, 0.205), Quat::from_rotation_y(0.34) * Quat::from_rotation_x(0.13) * Quat::from_rotation_z(-0.05))
 }
@@ -1003,7 +1009,7 @@ fn face(p: Vec3) -> f32 {
     let d = smin(d, ellipsoid(q - v(0.036, -0.018, 0.060), v(0.025, 0.020, 0.022)), 0.020);
     let d = smin(d, cap(q, v(0.0, 0.026, 0.084), v(0.044, 0.024, 0.066), 0.0105, 0.0090), 0.014);
     let d = smax(d, -((q - v(0.0320, 0.004, 0.098)).length() - 0.0175), 0.012);
-    // Глаза прищурены: веки оставляют узкую щель.
+    // The eyes are squinting: the lids leave a narrow slit.
     let e = q - v(0.0310, 0.0035, 0.0755);
     let lid = (e.length() - 0.0152).max(0.0042 - (e.y - 0.0005 + 0.10 * e.x.abs()).abs());
     let d = smin(d, lid, 0.005);
@@ -1013,11 +1019,11 @@ fn face(p: Vec3) -> f32 {
     let d = smin(d, ear, 0.010);
     smin(d, cap(p, v(0.0, -0.060, -0.020), v(0.0, -0.185, -0.030), 0.054, 0.060), 0.030)
 }
-/// Борода с усами: пряди расходятся от губ вниз.
+/// A beard with a moustache: strands spread down from the lips.
 fn beard(p: Vec3) -> f32 {
     let q = v(p.x.abs(), p.y, p.z);
     let jaw = smin(ellipsoid(p - v(0.0, -0.052, 0.024), v(0.066, 0.064, 0.072)), ellipsoid(p - v(0.0, -0.106, 0.052), v(0.044, 0.046, 0.036)), 0.030);
-    // Сверху граница идёт от уха под скулу к губе.
+    // The upper border runs from the ear under the cheekbone to the lip.
     let line = p.y + 0.030 - 0.42 * smoothstep(0.030, 0.085, q.x) * 0.085;
     let d = smax(jaw, line, 0.008);
     let lips = ellipsoid(p - v(0.0, -0.0600, 0.099), v(0.021, 0.0055, 0.014));
@@ -1033,13 +1039,14 @@ fn hat(p: Vec3) -> f32 {
     let cuff = smax(ellipsoid(p - v(0.0, 0.040, -0.014), v(0.101, 0.122, 0.117)), (b - 0.020).abs() - 0.021, 0.010);
     smin(smax(dome, -b, 0.006), cuff, 0.004) - rib
 }
-/// Полусогнутая кисть в рабочей перчатке вокруг оси `a`: `g` середина хвата, `n` от ладони к оси.
+/// A half-closed hand in a work glove around axis `a`: `g` is the middle of the grip, `n` points
+/// from the palm to the axis.
 struct Hand {
     g: Vec3,
     a: Vec3,
     n: Vec3,
     d: Vec3,
-    /// Большой палец с этой стороны оси.
+    /// The thumb is on this side of the axis.
     thumb: f32,
     r: f32,
 }
@@ -1072,11 +1079,12 @@ impl Hand {
         smin(d, thumb, 0.012)
     }
 }
-/// Плечо и предплечье водителя, м.
+/// The driver's upper arm and forearm, m.
 const UPPER: f32 = 0.31;
 const FORE: f32 = 0.275;
-/// Рука от плеча `s` к оси `a` в точке `g`. Кисть продолжает предплечье, поэтому сгиб запястья получается сам,
-/// а локоть встаёт туда, куда позволяют длины костей: в сторону `out`. `side`: куда от ладони лежит ось.
+/// An arm from shoulder `s` to axis `a` at point `g`. The hand continues the forearm, so the bend of the wrist
+/// follows by itself, and the elbow goes where the bone lengths allow: towards `out`. `side`: which way the
+/// axis lies from the palm.
 fn arm_to(s: Vec3, g: Vec3, a: Vec3, side: Vec3, out: Vec3, r: f32) -> (Vec3, Vec3, Hand) {
     let mut e = s.lerp(g, 0.5) + out.normalize() * 0.15;
     let mut h = Hand::new(g, a, side, e, 1.0, r);
@@ -1093,7 +1101,7 @@ fn arm_to(s: Vec3, g: Vec3, a: Vec3, side: Vec3, out: Vec3, r: f32) -> (Vec3, Ve
     }
     (s, e, h)
 }
-/// Левая рука на руле «на девяти часах», правая на джойстике.
+/// The left hand on the wheel at "nine o'clock", the right one on the joystick.
 fn driver_arms() -> [(Vec3, Vec3, Hand); 2] {
     [
         arm_to(v(0.205, 1.955, 0.150), rim(0.0), WHEEL_UP, -Vec3::X, v(1.0, -0.8, 0.0), 0.0150),
@@ -1107,14 +1115,14 @@ fn driver(l: bool) -> MeshData {
     let [(sl, el, left), (sr, er, right)] = driver_arms();
     let hf = head_frame();
     let jobs: Vec<Box<dyn Fn() -> MeshData + Send + Sync>> = vec![
-        // Лицо.
+        // The face.
         Box::new(move || {
             let mut g = Geo::default();
             g.at(hf);
             let mut m = part(false, face, v(-0.11, -0.27, -0.12), v(0.11, 0.09, 0.13), 0.0062, (1_050, 0), false, |p, _| {
                 let q = v(p.x.abs(), p.y, p.z);
                 let mut m = Material { sss: 0.30, ..Material::new(0.560, 0.315, 0.215, 0.52) };
-                // Мороз и ветер: румяные щёки, нос и уши, тени у глаз.
+                // Frost and wind: rosy cheeks, nose and ears, shadows by the eyes.
                 let red = smoothstep(0.034, 0.008, (p - v(0.0, -0.022, 0.110)).length()) * 0.75 + smoothstep(0.040, 0.010, (q - v(0.044, -0.014, 0.070)).length()) * 0.65 + smoothstep(0.076, 0.086, q.x) * 0.6;
                 m.albedo = m.albedo.lerp(v(0.560, 0.165, 0.110), red.min(0.85));
                 m.albedo *= 1.0 - 0.40 * smoothstep(0.022, 0.012, (q - v(0.031, 0.006, 0.082)).length());
@@ -1123,7 +1131,7 @@ fn driver(l: bool) -> MeshData {
             });
             m.vertices.iter_mut().for_each(|q| place_vertex(q, &hf));
             for s in [-1.0f32, 1.0] {
-                // Глаз с радужкой, бровь.
+                // An eye with an iris, an eyebrow.
                 let c = v(s * 0.0310, 0.0035, 0.0755);
                 let look = v(0.02, -0.10, 1.0).normalize();
                 g.grid(9, 6, |a, b| { let a = -(if a >= 1.0 { 0.0 } else { a }) * TAU; let r = if b <= 0.0 || b >= 1.0 { 0.0 } else { (b * PI).sin() }; c + v(a.cos() * r, -(b * PI).cos(), a.sin() * r) * 0.0140 }, |_, _, p| {
@@ -1146,7 +1154,7 @@ fn driver(l: bool) -> MeshData {
             m.vertices.iter_mut().for_each(|q| place_vertex(q, &hf));
             m
         }),
-        // Вязаная шапка с отворотом и помпоном.
+        // A knitted hat with a turn-up and a pompom.
         Box::new(move || {
             let b = |p: Vec3| p.y - 0.034 + 0.16 * (p.z - 0.08);
             let mut m = Piece::sdf(hat, v(-0.115, -0.02, -0.15), v(0.115, 0.17, 0.13), 0.0062, 640, false, false)
@@ -1164,7 +1172,7 @@ fn driver(l: bool) -> MeshData {
             let pom = part(false, |p| (p - v(0.0, 0.170, -0.020)).length() - 0.034 - 0.012 * (noise3(p * 95.0) - 0.5), v(-0.05, 0.12, -0.07), v(0.05, 0.22, 0.03), 0.0065, (180, 0), false, |p, _| Material { sheen: 0.7, ..Material::new(0.50, 0.37, 0.20, 0.95) }.dim(mix(0.6, 1.2, smoothstep(0.028, 0.041, (p - v(0.0, 0.170, -0.020)).length()))));
             m.append(&pom);
             m.vertices.iter_mut().for_each(|q| place_vertex(q, &hf));
-            // Гарнитура: дужка поверх шапки, чашка на ухе, микрофон у рта.
+            // A headset: a band over the hat, a cup on the ear, a microphone by the mouth.
             let mut g = Geo::default();
             g.at(hf);
             let arc: Vec<Vec3> = (0..=10).map(|i| { let a = i as f32 / 10.0 * PI; v(a.cos() * 0.104, 0.035 + a.sin() * 0.124, -0.006) }).collect();
@@ -1177,7 +1185,7 @@ fn driver(l: bool) -> MeshData {
             m.append(&g.m);
             m
         }),
-        // Куртка и жилет поверх неё со светоотражающими полосами.
+        // A jacket with a vest over it, with reflective stripes.
         Box::new(move || {
             let core = move |p: Vec3| {
                 let belly = ellipsoid(p - v(0.0, 1.670, 0.215), v(0.182, 0.180, 0.158));
@@ -1185,13 +1193,13 @@ fn driver(l: bool) -> MeshData {
                 let yoke = cap(v(p.x.abs(), p.y, p.z), v(0.0, 1.985, 0.135), v(0.165, 1.955, 0.145), 0.082, 0.080);
                 smin(smin(belly, chest, 0.10), yoke, 0.08)
             };
-            // Жилет: грудь и живот до линии плеч, без рукавов, снизу до пояса.
+            // The vest: chest and belly up to the shoulder line, no sleeves, down to the waist.
             let vest = move |p: Vec3| {
                 let x = p.x.abs();
                 let arm = 0.178 - 0.040 * smoothstep(1.78, 1.92, p.y);
                 (x - arm).max(1.560 - p.y).max(p.y - 2.015 + 0.9 * (0.10 - x).max(0.0) * (p.z > 0.12) as i32 as f32)
             };
-            // Вязаный шарф в два витка и свободный конец на груди.
+            // A knitted scarf in two turns with a loose end on the chest.
             let scarf = move |p: Vec3| {
                 let roll = |y: f32, r: f32, t: f32, w: f32| {
                     let c = v(p.x, p.y - y - 0.22 * (p.z - 0.150) * w, (p.z - 0.150) / 1.08);
@@ -1240,7 +1248,7 @@ fn driver(l: bool) -> MeshData {
                     if d > 0.05 {
                         return d;
                     }
-                    // Складки сбегаются к локтю, у запястья манжета.
+                    // Folds gather towards the elbow, with a cuff at the wrist.
                     let near = smoothstep(0.16, 0.03, p.distance(e));
                     let ripple = 0.0065 * near * ((p - e).dot((h - s).normalize()) * 130.0 + 4.0 * noise3(p * 22.0)).sin();
                     let cuff = 0.007 * smoothstep(0.030, 0.022, (p - h).dot((e - h).normalize()));
@@ -1259,7 +1267,7 @@ fn driver(l: bool) -> MeshData {
             }
             out
         }),
-        // Комбинезон и ботинки.
+        // Overalls and boots.
         Box::new(move || {
             let mut out = MeshData::default();
             let legs = |p: Vec3| {
@@ -1303,8 +1311,8 @@ impl Dim for Material {
     }
 }
 
-// ---------- отвал ----------
-/// Щит отвала: `x` вдоль, `t` снизу вверх. Крылья отогнуты вперёд.
+// ---------- blade ----------
+/// The plate of the blade: `x` along it, `t` from the bottom up. The wings are bent forward.
 fn shield(x: f32, t: f32) -> Vec3 {
     let wing = (x.abs() - 1.52).max(0.0);
     v(x, 0.020 + 0.98 * t, 3.12 + 0.30 * (2.0 * t - 1.0).powi(2) + wing * 0.62)
@@ -1312,7 +1320,7 @@ fn shield(x: f32, t: f32) -> Vec3 {
 fn blade(l: bool) -> MeshData {
     let mut k = Kit::new(l as u8);
     let (nx, ny) = k.pick((22, 8), (6, 2));
-    // Низ и середина вытерты снегом до металла, у краёв ещё держится краска.
+    // Snow has worn the bottom and the middle down to metal, paint still holds at the edges.
     let worn = |u: f32, t: f32, p: Vec3| {
         let bare = smoothstep(0.62, 0.18, t + 0.45 * (noise3(v(p.x * 2.3, t * 1.6, 1.0)) - 0.5) + 0.16 * (2.0 * u - 1.0).abs().powi(3));
         let paint = if p.x.abs() > 1.56 { AMBER_PAINT } else { RED.at(p) };
@@ -1328,7 +1336,8 @@ fn blade(l: bool) -> MeshData {
         k.g.tube(&e, &[0.026], k.pick(6, 3), if l { AMBER_PAINT } else { BLACK });
     }
     if !l {
-        // Режущий нож на болтах, козырёк от пересыпания, рёбра сзади, вешки по углам.
+        // A bolted cutting edge, a lip against spill-over, ribs at the back, marker rods at the
+        // corners.
         for i in 0..7 {
             let (a, b) = (-2.08 + 4.16 * i as f32 / 7.0 + 0.006, -2.08 + 4.16 * (i + 1) as f32 / 7.0 - 0.006);
             let m = WORN.seed(i as f32).at(v(a, 0.0, 0.0)).dim(0.9);
@@ -1350,7 +1359,7 @@ fn blade(l: bool) -> MeshData {
             let c = shield(s * 2.08, 1.0);
             k.g.tube(&[c, c + v(0.0, 0.20, -0.01), c + v(0.0, 0.42, -0.05)], &[0.011, 0.009, 0.007], 6, AMBER_PAINT);
             k.ball(c + v(0.0, 0.43, -0.05), 0.018, 7, CREAM);
-            // Шарнир крыла и его цилиндр.
+            // The hinge of a wing and its cylinder.
             for y in [0.22, 0.56, 0.90] {
                 let h = shield(s * 1.52, y) - Vec3::Z * 0.060;
                 k.rod(h - Vec3::Y * 0.050, h + Vec3::Y * 0.050, 0.030, 8, GREY);
@@ -1359,7 +1368,7 @@ fn blade(l: bool) -> MeshData {
             hose(&mut k, v(s * 0.30, 0.94, 2.30), v(s * 1.10, 0.74, 2.95), v(0.0, 0.20, 0.05), 0.013, HOSE);
         }
     }
-    // Рычаги отвала, рама и цилиндры подъёма, перекоса и поворота.
+    // Blade arms, the frame, and the cylinders for lift, tilt and turn.
     for s in [-1.0f32, 1.0] {
         k.beam(v(s * 0.66, 0.56, 2.05), v(s * 0.60, 0.40, 2.62), Vec2::new(0.060, 0.085), Vec3::Y, RED.seed(s));
         k.beam(v(s * 0.60, 0.40, 2.58), v(s * 0.34, 0.46, 2.92), Vec2::new(0.055, 0.075), Vec3::Y, RED.seed(s + 2.0));
@@ -1383,17 +1392,17 @@ fn blade(l: bool) -> MeshData {
     k.g.m
 }
 
-// ---------- фреза ----------
+// ---------- tiller ----------
 fn tiller(l: bool) -> MeshData {
     let mut k = Kit::new(l as u8);
     let (cy, cz, hw) = (0.300, -3.30, 2.08);
-    // Рычаги навески, верхняя тяга, моторы.
+    // Linkage arms, the top link, motors.
     for s in [-1.0f32, 1.0] {
         k.beam(v(s * 0.52, 0.62, -2.25), v(s * 0.60, 0.68, -3.02), Vec2::new(0.055, 0.075), Vec3::Y, RED.seed(s + 6.0));
         if !l {
             ram(&mut k, v(s * 0.36, 0.98, -2.36), v(s * 0.44, 0.74, -2.98), 0.042, 0.60);
             k.rod(v(s * 0.68, 0.62, -2.27), v(s * 0.36, 0.62, -2.27), 0.060, 10, GREY);
-            // Гидромотор на торце барабана.
+            // The hydraulic motor at the end of the drum.
             k.rod(v(s * (hw + 0.02), cy, cz), v(s * (hw + 0.10), cy, cz), 0.075, 12, GREY);
             k.rod(v(s * (hw + 0.02), cy, cz), v(s * (hw - 0.03), cy, cz), 0.115, 12, BLACK);
             hose(&mut k, v(s * 0.24, 0.92, -2.42), v(s * 1.00, 0.72, -3.12), v(0.0, 0.10, -0.12), 0.013, HOSE);
@@ -1402,7 +1411,7 @@ fn tiller(l: bool) -> MeshData {
         }
     }
     k.beam(v(-0.72, 0.70, -3.02), v(0.72, 0.70, -3.02), Vec2::new(0.060, 0.070), Vec3::Y, RED);
-    // Кожух: две половины с гибким швом посередине, усилен рёбрами.
+    // The cover: two halves with a flexible seam in the middle, stiffened with ribs.
     let n = k.pick(10, 4);
     let arc = |t: f32, r: f32| { let a = -0.12 + t * PI * 1.02; v(0.0, cy + r * a.sin() * 0.98, cz + r * 1.08 * a.cos()) };
     for s in [-1.0f32, 1.0] {
@@ -1411,7 +1420,7 @@ fn tiller(l: bool) -> MeshData {
         k.g.grid(n, m, |t, x| arc(t, 0.345) + Vec3::X * mix(a, b, x), |_, _, p| { let q = RED.seed(s).at(p); dusty(p, Vec3::Y, q) });
         k.g.grid(n, 1, |t, x| arc(t, 0.322) + Vec3::X * mix(b, a, x), |_, _, _| BLACK);
         for x in [a, b] {
-            // Торцы листа.
+            // The ends of the sheet.
             k.g.grid(n, 1, |t, q| { let q = if x == a { q } else { 1.0 - q }; arc(t, mix(0.322, 0.345, q)) + Vec3::X * x }, |_, _, _| RED.a);
         }
         for t in [0.0f32, 1.0] {
@@ -1431,7 +1440,7 @@ fn tiller(l: bool) -> MeshData {
             k.slat(v(s * (hw + 0.026), cy - 0.04, cz - 0.16), v(0.005, 0.035, 0.050), TAIL);
         }
     }
-    // Барабан с зубьями по спирали.
+    // A drum with teeth in a spiral.
     k.rod(v(-hw + 0.02, cy - 0.06, cz), v(hw - 0.02, cy - 0.06, cz), 0.13, 10, FRAME);
     if !l {
         for i in 0..44 {
@@ -1442,7 +1451,7 @@ fn tiller(l: bool) -> MeshData {
             k.stick(c + d * 0.11, c + d * 0.215, Vec2::new(0.030, 0.011), Vec3::X, STEEL);
         }
     }
-    // Резиновый фартук и гребёнка финишера: она и оставляет вельвет.
+    // The rubber apron and the comb of the finisher, which is what leaves the corduroy.
     let z = cz - 0.36;
     let flap = |x: f32, t: f32| v(x, 0.34 - 0.27 * t, z - 0.20 * t * t + 0.012 * (x * 9.0).sin() * t);
     let nx = k.pick(24, 4);
@@ -1454,7 +1463,7 @@ fn tiller(l: bool) -> MeshData {
         let x = -hw + 2.0 * hw * (i as f32 + 0.5) / teeth as f32;
         let w = hw / teeth as f32 * 0.62;
         let (a, b, c) = (v(x, 0.085, z - 0.175), v(x, 0.030, z - 0.255), v(x, 0.004, z - 0.330));
-        // Зуб: длинный плоский клин, верх и бока.
+        // A tooth: a long flat wedge, top and sides.
         let up = Vec3::Y * 0.020;
         k.g.poly(&[a + up - Vec3::X * w, a + up + Vec3::X * w, b + up + Vec3::X * w, b + up - Vec3::X * w], AMBER_PAINT.dim(0.8));
         k.g.poly(&[b + up - Vec3::X * w, b + up + Vec3::X * w, c + Vec3::X * w * 0.5, c - Vec3::X * w * 0.5], AMBER_PAINT.dim(0.55));
@@ -1471,11 +1480,11 @@ fn tiller(l: bool) -> MeshData {
     k.g.m
 }
 
-// ---------- снег ----------
-/// Снег только там, где он и задерживается: на горизонтальных полках, в углах, у кромок, и брызги из-под гусениц.
+// ---------- snow ----------
+/// Snow only where it really stays: on level shelves, in corners, by edges, plus spray from under the tracks.
 fn snow(l: bool) -> MeshData {
     let mut k = Kit::new(l as u8);
-    // Валик перед отвалом.
+    // A roll of snow in front of the blade.
     k.both(|k| k.g.grid(k.pick(26, 6), k.pick(6, 2), |u, t| {
         let x = 2.02 - 4.04 * u;
         let h = 0.34 * (0.45 + 1.0 * noise3(v(x * 1.9, 3.0, 0.0))) * (1.0 - (2.0 * u - 1.0).abs().powi(6)).max(0.0);
@@ -1500,7 +1509,7 @@ fn snow(l: bool) -> MeshData {
     for i in 0..26 {
         let h = |q: f32| hash1(i as f32 * 5.1 + q + 0.3);
         let s = if i % 2 == 0 { 1.0 } else { -1.0 };
-        // Крылья: у стенки кабины и капота, а на проходе только крошка.
+        // Fenders: by the wall of the cabin and the hood, with only crumbs where people walk.
         let z = mix(-2.0, 1.9, h(0.0));
         let walk = (0.0..1.35).contains(&z);
         let x = if walk { mix(1.10, 1.98, h(1.0)) } else { 0.98 + 0.30 * h(1.0) * h(1.0) };
@@ -1508,7 +1517,7 @@ fn snow(l: bool) -> MeshData {
     }
     for i in 0..16 {
         let h = |q: f32| hash1(i as f32 * 7.7 + q + 0.9);
-        // Капот под дугой, нос у стекла, края крыши.
+        // The hood under the rack, the nose by the windscreen, the edges of the roof.
         match i % 4 {
             0 => clump(&mut k, &hood, v(mix(-0.72, 0.72, h(0.0)), 1.80, mix(-2.2, -1.9, h(1.0))), 0.10 + 0.08 * h(2.0), 0.022 + 0.02 * h(3.0), v(1.5, 1.0, 0.7)),
             1 => clump(&mut k, &nose, v(mix(-0.70, 0.70, h(0.0)), 1.34, 1.66 + 0.06 * h(1.0)), 0.07 + 0.07 * h(2.0), 0.018 + 0.02 * h(3.0), v(1.7, 1.0, 0.6)),
@@ -1516,7 +1525,7 @@ fn snow(l: bool) -> MeshData {
             _ => clump(&mut k, &hood, v(if h(0.0) < 0.5 { -0.62 } else { 0.62 }, 1.80, mix(-1.8, -1.0, h(1.0))), 0.06 + 0.05 * h(2.0), 0.014, v(0.7, 1.0, 1.7)),
         }
     }
-    // Брызги и ледяная крошка на бортах, гуще к низу и к корме.
+    // Spray and ice crumbs on the sides, denser towards the bottom and the rear.
     for i in 0..90 {
         let h = |q: f32| hash1(i as f32 * 1.93 + q + 0.17);
         let s = if h(0.0) < 0.5 { -1.0 } else { 1.0 };
@@ -1529,7 +1538,8 @@ fn snow(l: bool) -> MeshData {
         let r = 0.008 + 0.026 * h(4.0) * h(5.0);
         k.g.both(|g| patch(g, &hull, at, r, if r > 0.018 { r * 0.35 } else { 0.0 }, 5, v(1.0, 1.3, 1.0), if h(6.0) < 0.75 { SNOW } else { ICE }));
     }
-    // Налипшее на отвале, полки фрезы, сосульки под крыльями и кожухом.
+    // What has stuck to the blade, the shelves of the tiller, icicles under the fenders and the
+    // cover.
     let top = |p: Vec3| Vec2::new(p.y - 1.0, p.z - shield(p.x, 1.0).z + 0.022).length() - 0.030;
     for i in 0..9 {
         let h = |q: f32| hash1(i as f32 * 4.4 + q + 0.6);
@@ -1552,19 +1562,20 @@ fn snow(l: bool) -> MeshData {
 #[cfg(test)]
 mod tests {
     use super::*;
-    /// Руки водителя не сломаны: кости своей длины, локоть согнут в меру, запястье почти прямое.
+    /// The driver's arms are not broken: bones of the right length, a reasonable bend at the elbow,
+    /// an almost straight wrist.
     #[test]
     fn driver_arms_are_human() {
         for (s, e, h) in driver_arms() {
             let (up, fore) = (e - s, h.wrist() - e);
             let (elbow, wrist) = (180.0 - up.angle_between(fore).to_degrees(), fore.angle_between(h.d).to_degrees());
-            println!("плечо {:.3}, предплечье {:.3}, локоть {elbow:.0}°, запястье {wrist:.0}°, локоть в {e:.2}", up.length(), fore.length());
+            println!("upper arm {:.3}, forearm {:.3}, elbow {elbow:.0}°, wrist {wrist:.0}°, elbow at {e:.2}", up.length(), fore.length());
             assert!((up.length() - UPPER).abs() < 0.005 && (fore.length() - FORE).abs() < 0.005);
             assert!((60.0..165.0).contains(&elbow) && wrist < 35.0);
         }
     }
-    /// Сколько треугольников уходит на каждую часть.
-    /// Изнанка: `cargo test -p models groomer -- --ignored --nocapture`.
+    /// How many triangles each part takes. Back faces: `cargo test -p models groomer -- --ignored
+    /// --nocapture`.
     #[test]
     #[ignore]
     fn backs() {
@@ -1573,7 +1584,7 @@ mod tests {
     #[test]
     fn parts() {
         let all: [(&str, fn(bool) -> MeshData); 10] =
-            [("салон", salon), ("водитель", driver), ("обшивка изнутри", shell_inside), ("обшивка", shell), ("гусеницы", tracks), ("кузов", body), ("крыша", roof), ("отвал", blade), ("фреза", tiller), ("снег", snow)];
+            [("interior", salon), ("driver", driver), ("shell inside", shell_inside), ("shell", shell), ("tracks", tracks), ("body", body), ("roof", roof), ("blade", blade), ("tiller", tiller), ("snow", snow)];
         for (name, f) in all {
             let t = std::time::Instant::now();
             println!("{name}: {} / {}, {:.0?}", f(false).triangles(), f(true).triangles(), t.elapsed());

@@ -1,4 +1,4 @@
-//! В кадре нет выделений памяти и он укладывается в бюджет.
+//! A frame allocates no memory and stays within its budget.
 mod common;
 use common::*;
 use core3d::level::Character;
@@ -29,7 +29,7 @@ fn frames_do_not_allocate() {
         let (dt, mut returns, mut finished) = (1.0 / 60.0, 0, false);
         let before = N.load(Ordering::Relaxed);
         for t in &mut times {
-            // Однажды остановится: в прогон попадают бросок и возврат.
+            // It stops once: the run covers a lunge and a return.
             let v = if returns == 0 && d.s > 400.0 { 0.0 } else { 14.0 };
             d.ride(&l, v, dt);
             let f = d.frame(&l, dt);
@@ -52,7 +52,7 @@ fn frames_do_not_allocate() {
         assert!(returns == 1 && finished);
         times.sort_unstable();
         let at = |p: f32| times[(times.len() as f32 * p) as usize] as f32 / 1000.0;
-        println!("update: медиана {:.1} мкс, 99% {:.1} мкс", at(0.5), at(0.99));
+        println!("update: median {:.1} µs, 99% {:.1} µs", at(0.5), at(0.99));
         assert!(at(0.99) < 60.0, "{}", at(0.99));
     }
 }

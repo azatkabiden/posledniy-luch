@@ -1,4 +1,5 @@
-//! Строки о спуске: на финише и на передышке. Ни оценок, ни итогов: что собрано, что вышло, что нового.
+//! The lines about a run: at the finish and during a pause. No grades and no scores: what was gathered,
+//! what worked out, what is new.
 use crate::{
     line,
     story::{self, Line},
@@ -12,33 +13,33 @@ use core3d::{
 };
 use quest::{Aim, Entry, Page, Report};
 
-/// Сколько записей журнала помнит один спуск.
+/// How many journal entries one run remembers.
 pub const FINDS: usize = 32;
 pub type Finds = List<&'static Entry, FINDS>;
 
 #[derive(Clone, Copy)]
 pub struct Row {
     pub text: Line,
-    /// Число в конце строки цели.
+    /// The number at the end of the goal line.
     pub tail: Line,
-    /// Лампочка цели: горит, если сделана.
+    /// The goal's bulb: lit if done.
     pub bulb: Option<bool>,
-    /// Рекорд: строка янтарная.
+    /// A record: the line is amber.
     pub best: bool,
-    /// Отступ перед строкой побольше.
+    /// A larger gap before the line.
     pub gap: bool,
 }
 pub type Rows = List<Row, 16>;
 pub const ROW: f32 = crate::layout::DETAIL_STEP;
 pub const GAP: f32 = 10.0;
-/// Гирлянда огоньков: ширина, провис и место под неё, в единицах.
+/// The fairy lights of the lights: width, sag and the room under them, in units.
 pub const GARLAND: (f32, f32) = (400.0, 13.0);
 pub const GARLAND_ROOM: f32 = 46.0;
 
 fn plain(text: Line) -> Row {
     Row { text, tail: Line::default(), bulb: None, best: false, gap: false }
 }
-/// 6,4 или 6.4.
+/// 6,4 or 6.4.
 fn tenths(v: f32) -> Line {
     let n = (v.max(0.0) * 10.0).round() as u32;
     line!("{}{}{}", n / 10, if lang::now() == Lang::Ru { ',' } else { '.' }, n % 10)
@@ -47,7 +48,7 @@ fn tail(a: &Aim) -> Line {
     let (h, o) = (a.have, a.of);
     match a.goal {
         Goal::Grind(_) if a.done => both!(line!, "{h:.0} м", "{h:.0} m"),
-        // Недобранный метр не должен читаться как набранный.
+        // A metre not quite reached must not read as reached.
         Goal::Grind(_) => both!(line!, "{:.0} из {o:.0} м", "{:.0} of {o:.0} m", h.floor()),
         Goal::Air(_) if a.done => both!(line!, "{} с", "{} s", tenths(h)),
         Goal::Air(_) => both!(line!, "{} из {o:.0} с", "{} of {o:.0} s", tenths((h * 10.0).floor() / 10.0)),
@@ -56,7 +57,7 @@ fn tail(a: &Aim) -> Line {
         _ => Line::default(),
     }
 }
-/// Насколько быстрее или медленнее прежнего лучшего.
+/// How much faster or slower than the previous best.
 pub fn pace(d: f32) -> Line {
     let (long, by) = (d.abs() >= 60.0, if d.abs() >= 60.0 { story::clock(d.abs()) } else { tenths(d.abs()) });
     match (d <= 0.0, long) {
@@ -66,11 +67,11 @@ pub fn pace(d: f32) -> Line {
         (false, true) => both!(line!, "на {by} медленнее лучшего", "{by} slower than your best"),
     }
 }
-/// «В журнале: Сани, Полный оборот и ещё 3».
+/// "In the journal: Sleigh, Full 360 and 3 more".
 fn found(finds: &Finds) -> Option<Line> {
     listed(both!(line!, "В журнале: ", "In the journal: "), finds.iter().map(|e| e.name))
 }
-/// «Новый наряд: Хвоя». `fresh`: биты нарядов, которые открылись за этот спуск.
+/// "New outfit: Pine". `fresh`: bits of the outfits unlocked during this run.
 fn dressed(fresh: u8) -> Option<Line> {
     let head = if fresh.count_ones() == 1 { both!(line!, "Новый наряд: ", "New outfit: ") } else { both!(line!, "Новые наряды: ", "New outfits: ") };
     listed(head, OUTFITS.iter().enumerate().filter(|(i, _)| fresh >> i & 1 == 1).map(|(_, o)| o.name))
@@ -88,19 +89,20 @@ fn listed(mut s: Line, mut names: impl Iterator<Item = Text>) -> Option<Line> {
     Some(s)
 }
 
-/// Огоньки и цели на эту минуту.
+/// Lights and goals at this minute.
 pub fn now(r: &Report) -> Rows {
     let mut out = Rows::default();
     if r.lights_total > 0 {
         out.push(plain(both!(line!, "{} из {} {}", "{} of {} {}", r.lights, r.lights_total, story::lights(r.lights_total))));
     }
-    // В спуск дня цель одна, своя.
+    // On a Daily Run there is one goal, its own.
     for (i, a) in r.today.iter().chain(r.goals.iter().filter(|_| r.today.is_none())).enumerate() {
         out.push(Row { tail: tail(a), bulb: Some(a.done), gap: i == 0 && !out.is_empty(), ..plain(story::goal(a.goal)) });
     }
     out
 }
-/// Всё о законченном спуске. `roomy`: окно не низкое, есть место для находок и для нового наряда.
+/// Everything about a finished run. `roomy`: the window is not low, there is room for finds and a
+/// new outfit.
 pub fn rows(r: &Report, record: bool, finds: &Finds, outfits: u8, roomy: bool) -> Rows {
     let mut out = now(r);
     let time = if record && r.pace.is_none() { both!(line!, "Время {}, это лучший спуск", "Time {}, your best run", story::clock(r.time)) } else { both!(line!, "Время {}", "Time {}", story::clock(r.time)) };
@@ -109,7 +111,8 @@ pub fn rows(r: &Report, record: bool, finds: &Finds, outfits: u8, roomy: bool) -
         out.push(plain(pace(d)));
     }
     if !r.level.info().course || r.level.is_trip() {
-        // На вольной горе и в долгом спуске целей нет: вместо них то, что вышло лучше всего.
+        // On the open mountain and on the long run there are no goals: what went best takes their
+        // place.
         let more = [
             (r.air >= 0.5, r.fresh.air, both!(line!, "Самый долгий полёт {} с", "Longest flight {} s", tenths(r.air))),
             (r.rail >= 3.0, r.fresh.rail, both!(line!, "Самое длинное скольжение {:.0} м", "Longest slide {:.0} m", r.rail)),
@@ -124,11 +127,11 @@ pub fn height(rows: &Rows) -> f32 {
     rows.iter().map(|r| ROW + if r.gap { GAP } else { 0.0 }).sum()
 }
 
-/// «ещё четыре где-то там».
+/// "four more somewhere out there".
 pub fn unseen(n: usize, page: Page) -> Line {
     const COUNT: [Text; 10] =
         [t("одно", "one"), t("два", "two"), t("три", "three"), t("четыре", "four"), t("пять", "five"), t("шесть", "six"), t("семь", "seven"), t("восемь", "eight"), t("девять", "nine"), t("десять", "ten")];
-    // Русским словам важен род: место, трюк, встреча.
+    // Russian words need a gender: place, trick, encounter.
     let word = match (n, page) {
         (1, Page::Tricks) => Some(t("один", "one")),
         (1, Page::Encounters) => Some(t("одна", "one")),

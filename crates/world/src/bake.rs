@@ -1,4 +1,4 @@
-//! Свет, который не меняется: горизонт солнца, открытость неба, карта ламп.
+//! Light that does not change: sun horizon, sky openness, the lamp map.
 use crate::curve::{mix, smooth};
 use crate::dims::*;
 use crate::layout::House;
@@ -14,8 +14,8 @@ fn fill(origin: Vec2, cell: f32, w: usize, h: usize, f: impl Fn(Vec2) -> f32 + S
     Grid { origin, cell, w, h, data }
 }
 
-/// Высота сомкнутых крон над снегом, шаг 2 м. Одиночные ёлки размываются почти в ноль:
-/// их тени рисует карта теней, а здесь нужны только стены леса.
+/// Height of the closed canopy above the snow, 2 m step. Lone firs blur to almost zero: the shadow
+/// map draws their shadows, and only the walls of the forest matter here.
 fn canopy(near: &Grid<f32>, trees: &[TreeInstance]) -> Grid<f32> {
     let cell = 2.0;
     let (w, h) = ((near.size().x / cell) as usize + 1, (near.size().y / cell) as usize + 1);
@@ -58,7 +58,7 @@ fn blur(g: &Grid<f32>, r: i32) -> Grid<f32> {
     b
 }
 
-/// Шаги трассировки растут с расстоянием: ошибка угла остаётся примерно одинаковой.
+/// Tracing steps grow with distance, so the angular error stays roughly the same.
 fn march(from: f32, to: f32, first: f32, grow: f32) -> Vec<f32> {
     let (mut v, mut d, mut s) = (vec![], from, first);
     while d < to {
@@ -73,11 +73,11 @@ fn azimuth() -> Vec2 {
     vec2(az.x, az.z)
 }
 
-/// Горизонт солнца для играбельной сетки: рельеф, стены леса, дальние горы.
+/// The sun horizon for the rideable grid: terrain, forest walls, distant mountains.
 pub fn sun_near(near: &Grid<f32>, far: &Grid<f32>, trees: &[TreeInstance]) -> Grid<f32> {
     let az = azimuth();
     let canopy = canopy(near, trees);
-    // Общая грубая карта высот вблизи: рельеф 4 м быстрее ходит по кешу.
+    // One coarse height map for the near range: 4 m terrain is kinder to the CPU cache.
     let c4 = 4.0;
     let coarse = fill(near.origin, c4, (near.size().x / c4) as usize + 1, (near.size().y / c4) as usize + 1, |p| near.bspline(p).0);
     let close = march(3.0, 48.0, 2.0, 1.10);
@@ -115,7 +115,7 @@ pub fn sun_near(near: &Grid<f32>, far: &Grid<f32>, trees: &[TreeInstance]) -> Gr
     })
 }
 
-/// Горизонт солнца для дальних гор.
+/// The sun horizon for the distant mountains.
 pub fn sun_far(far: &Grid<f32>) -> Grid<f32> {
     let az = azimuth();
     let step = far.cell * 2.0;
@@ -135,7 +135,7 @@ pub fn sun_far(far: &Grid<f32>) -> Grid<f32> {
     })
 }
 
-/// Доля открытого неба: рельеф в 12 направлениях плюс лес и дома.
+/// The share of open sky: terrain in 12 directions plus forest and houses.
 pub fn sky(near: &Grid<f32>, trees: &[TreeInstance], houses: &[House]) -> Grid<f32> {
     let canopy = canopy(near, trees);
     let dirs: Vec<Vec2> = (0..12).map(|k| Vec2::from_angle(k as f32 * std::f32::consts::TAU / 12.0 + 0.2)).collect();
@@ -152,13 +152,14 @@ pub fn sky(near: &Grid<f32>, trees: &[TreeInstance], houses: &[House]) -> Grid<f
                 land = land.max((h - h0) / r);
                 wood = wood.max((h + 0.8 * canopy.bilinear(q) - h0) / r);
             }
-            // Косинусная доля неба над горизонтом: cos² угла места. Крона пропускает часть света.
+            // The cosine-weighted share of sky above the horizon: cos² of the elevation. A crown
+            // lets some light through.
             let open = |t: f32| 1.0 / (1.0 + t * t);
             s += open(land) * mix(1.0, open(wood) / open(land), 0.62);
         }
         s / dirs.len() as f32
     });
-    // Под самой кроной темнее; у стен домов тоже.
+    // Darker right under a crown, and by the walls of houses too.
     let (w, h, origin) = (g.w, g.h, g.origin);
     let mut spot = |c: Vec2, r: f32, f: &dyn Fn(Vec2) -> f32| {
         let (a, b) = ((c - r - origin) / cell, (c + r - origin) / cell);
@@ -186,7 +187,7 @@ struct Occluders<'a> {
 }
 
 impl Occluders<'_> {
-    /// Пропускание между лампой и точкой: дома, столбы, снежные борта.
+    /// Transmission between a lamp and a point: houses, posts, snow banks.
     fn light(&self, lamp: Vec3, p: Vec3, ground: bool) -> f32 {
         let (a, b) = (vec2(lamp.x, lamp.z), vec2(p.x, p.z));
         let ab = b - a;
@@ -194,7 +195,7 @@ impl Occluders<'_> {
         for (h, base, top) in self.houses {
             let (q, r) = (h.local(a), h.local(b));
             let d = r - q;
-            // Пересечение отрезка с коробкой дома; высота луча сравнивается с коньком.
+            // The segment against the house box; the height of the ray is compared with the ridge.
             let (mut t0, mut t1) = (0.0f32, 1.0f32);
             for (o, v, e) in [(q.x, d.x, h.half.x), (q.y, d.y, h.half.y)] {
                 if v.abs() < 1e-5 {
@@ -221,7 +222,7 @@ impl Occluders<'_> {
                 continue;
             }
             let miss = (a + ab * t - *c).length();
-            // Полутень: фонарь это стекло шириной 0.2 м, а не точка.
+            // Penumbra: a lantern is a pane of glass 0.2 m wide, not a point.
             let pen = 0.11 * (1.0 - t) + 0.02;
             if miss < POST_RADIUS + pen {
                 let full = (POST_RADIUS / (0.11 * (1.0 - t)).max(1e-3)).min(1.0);
@@ -264,7 +265,7 @@ pub fn lamps(near: &Grid<f32>, houses: &[House], s: &mut Scatter) -> Grid<f32> {
             vec2(p.pos.x + o.x, p.pos.z + o.z)
         })
         .collect();
-    // Для каждой лампы заранее отбираем соседей: теней дальше её радиуса не бывает.
+    // Neighbours are picked for each lamp in advance: no shadow reaches beyond its radius.
     struct Near {
         lamp: Lamp,
         houses: Vec<(House, f32, f32)>,
@@ -313,7 +314,8 @@ pub fn lamps(near: &Grid<f32>, houses: &[House], s: &mut Scatter) -> Grid<f32> {
                 let v = l.lamp.pos - p;
                 let r2 = v.length_squared().max(0.05);
                 let r = r2.sqrt();
-                // Снег рассеивает свет под поверхностью, поэтому косинус мягче ламбертова (как sss в эталоне).
+                // Snow scatters light below the surface, so the cosine is softer than Lambert's (like sss in
+                // the reference).
                 let nl = n.dot(v) / r;
                 let wrap = mix(nl.max(0.0), ((nl + 0.28) / 1.28).max(0.0), 0.35);
                 let e = l.lamp.intensity * wrap / r2 * fade(r);
@@ -325,12 +327,12 @@ pub fn lamps(near: &Grid<f32>, houses: &[House], s: &mut Scatter) -> Grid<f32> {
         }
     });
 
-    // Свет на деревьях и предметах: сумма векторов даёт среднее направление.
+    // Light on trees and props: the sum of the vectors gives the average direction.
     let gather = |p: Vec3| -> (Vec3, f32) {
         let (mut dir, mut sum) = (Vec3::ZERO, 0.0);
         for l in &list {
             let v = l.lamp.pos - p;
-            // Собственная лампа почти касается предмета: ограничиваем снизу, иначе он выгорит.
+            // A prop's own lamp almost touches it: clamp from below, or it would burn out.
             let r2 = v.length_squared();
             if r2 > REACH * REACH {
                 continue;
@@ -347,7 +349,8 @@ pub fn lamps(near: &Grid<f32>, houses: &[House], s: &mut Scatter) -> Grid<f32> {
     });
     s.props.par_iter_mut().filter(|t| t.pos.z > lo.y).for_each(|t| {
         let up = match t.kind {
-            // Дом светит себе сам через окна; точку берём перед фасадом, чтобы он не затенял сам себя.
+            // A house lights itself through its windows; the point is taken in front of the facade so
+            // that it does not shade itself.
             PropKind::CabinSmall => crate::scatter::rotate(t.yaw, vec3(0.0, 1.8, -CABIN_SMALL.z - 0.4)),
             PropKind::CabinLarge => crate::scatter::rotate(t.yaw, vec3(0.0, 2.0, -CABIN_LARGE.z - 0.4)),
             PropKind::Chapel => crate::scatter::rotate(t.yaw, vec3(0.0, 2.5, -CHAPEL.z - 0.4)),

@@ -1,14 +1,16 @@
-//! Снег под доской: главный звук игры.
+//! Snow under the board: the main sound of the game.
 //!
-//! Живость даёт не шум, а событийность: тысячи микроизломов корки (импульсы со случайной силой и высотой)
-//! поверх мягкого шелеста, и рельеф, который «прокручивается» под доской вместе с пройденным путём.
+//! It is events rather than noise that bring it to life: thousands of micro-fractures of the crust
+//! (impulses of random strength and pitch) over a soft rustle, and a terrain that "scrolls" under the
+//! board with the distance covered.
 use crate::dsp::*;
 use crate::link::Controls;
 
-/// Полосы зёрен: (частота, добротность, сила). Низ 150–400 Гц даёт проседание снега, короткие щелчки 1–4 кГц излом корки.
-/// Верхние полосы звучат редкими импульсами, а не ровным шипением, поэтому хрустят, но не утомляют.
+/// Grain bands: (frequency, Q, strength). The low 150–400 Hz gives the snow settling, short clicks at 1–4 kHz the
+/// breaking of the crust. The upper bands sound as rare impulses rather than a steady hiss, so they crunch without
+/// tiring the ear.
 const GRAIN: [(f32, f32, f32); 6] = [(210.0, 1.8, 1.0), (390.0, 2.2, 1.0), (980.0, 2.4, 0.85), (1650.0, 2.2, 0.80), (2500.0, 1.7, 0.42), (3900.0, 1.3, 0.14)];
-/// Изгибные моды доски.
+/// Bending modes of the board.
 const BOARD: [(f32, f32); 5] = [(88.0, 0.11), (151.0, 0.10), (236.0, 0.075), (372.0, 0.055), (610.0, 0.03)];
 
 struct Ear {
@@ -51,7 +53,7 @@ pub struct Snow {
     edge: Glide,
     press: Glide,
     dark: Glide,
-    /// Две лыжи: 0 доска .. 1 лыжи. У каждой своя дорожка рельефа.
+    /// Two skis: 0 is a board .. 1 is skis. Each has its own track of terrain.
     ski: Glide,
     own: [Drift; 4],
 }
@@ -114,20 +116,21 @@ impl Snow {
         let deep = (c.depth / 0.12).clamp(0.0, 1.0);
         let hard = self.hard.to((c.groomed * (1.0 - 0.7 * c.powder)).clamp(0.0, 1.0)).end();
         let ground = self.ground.to(c.ground);
-        // Склон не однороден: каждые несколько десятков метров снег то плотнее, то рассыпчатее.
+        // The slope is not uniform: every few dozen metres the snow is firmer or looser.
         let patch = self.path[3].advance(v * DT / 34.0);
         let hard = (hard + 0.16 * patch).clamp(0.0, 1.0);
         let soft = 1.0 - hard;
-        let vn = v / 17.0; // обычная скорость спуска 16–18 м/с
+        let vn = v / 17.0; // the usual speed of a run is 16–18 m/s
 
-        // Рельеф под доской меняется с пройденным путём: на стоянке он замирает, на скорости сливается в шорох.
+        // The terrain under the board changes with the distance covered: it freezes when standing still and
+        // merges into a rustle at speed.
         let ds = v * DT;
         let relief = 0.42 * self.path[0].advance(ds / 2.6) + 0.34 * self.path[1].advance(ds / 0.8) + 0.30 * self.path[2].advance(ds / 0.27);
         let slow: [f32; 6] = std::array::from_fn(|i| self.slow[i].next());
-        // Сгустки хруста: корка ломается пластами, а не ровным потоком.
+        // Clusters of crunch: the crust breaks in slabs, not in an even stream.
         if self.rng.chance((1.2 + v * 0.42 + skid * 0.8) * (1.0 + 0.5 * patch) * DT) {
             self.clump_to = self.rng.range(0.4, 2.0);
-            // Пласт сначала глухо проседает и только потом рассыпается щелчками.
+            // A slab first settles dully and only then scatters into clicks.
             for e in &mut self.ear {
                 e.env[0] += 0.8 * self.clump_to;
                 e.env[1] += 0.5 * self.clump_to;
@@ -136,16 +139,18 @@ impl Snow {
         self.clump_to *= 1.0 - DT / 0.045;
         self.clump += (self.clump_to - self.clump) * (DT / 0.008);
         let swell = (relief * 0.9 + 0.22 * slow[0]).exp();
-        // Лыжи узкие и идут по разным местам: левое и правое ухо слышат каждая свою.
+        // Skis are narrow and run over different ground: the left and right ears each hear their
+        // own.
         let ski = self.ski.to(if c.ski { 1.0 } else { 0.0 }).end();
         let own = [0usize, 2].map(|k| (0.75 * self.own[k].advance(ds / 0.62) + 0.55 * self.own[k + 1].advance(ds / 0.21)) * ski);
-        // Нагрузка на внешней лыже больше.
+        // There is more load on the outer ski.
         let feet = [(own[0] - 0.22 * ski * c.lean).exp(), (own[1] + 0.22 * ski * c.lean).exp()];
 
         let slip = (skid / 5.0).clamp(0.0, 1.6);
         let moving = step(0.15, 2.5, v);
         let run = vn.min(1.9).powf(0.6);
-        // Между дугами доска почти плывёт: снег стихает и даёт уху отдохнуть, на канте оживает.
+        // Between arcs the board almost floats: the snow goes quiet and lets the ear rest, and on
+        // the edge it comes alive.
         let work = 0.62 + 0.70 * edge.min(1.0) + 0.25 * slip.min(1.0);
         let hiss = self.g_hiss.to(moving * soft * run * work * (0.55 + 0.45 * deep) * press * swell * 0.105 * (1.0 - 0.38 * ski));
         let spray = self.g_spray.to(moving * slip.powf(1.15) * press * swell * (0.75 + 0.25 * soft) * 0.115);
@@ -159,7 +164,7 @@ impl Snow {
         let side = self.side.to((c.lean * 0.22).clamp(-0.3, 0.3));
         let dark = self.dark.to(if c.tumble > 0.5 { 900.0 } else { 15_000.0 }).end();
 
-        // Форманты: чем быстрее и глубже кант, тем светлее; рыхлый снег темнее.
+        // Formants: the faster and the deeper the edge, the brighter; loose snow is darker.
         let bright = 1.0 + 0.24 * ski + 0.10 * patch + 0.30 * (vn - 0.8).clamp(-0.8, 1.0) + 0.14 * edge;
         for (n, e) in self.ear.iter_mut().enumerate() {
             let w = if n == 0 { slow[1] } else { slow[2] };
@@ -180,10 +185,11 @@ impl Snow {
         self.whistle[0].set(hz * (1.0 + 0.05 * slow[4]), 6.5);
         self.whistle[1].set(hz * (1.012 + 0.17 * ski) * (1.0 + 0.05 * slow[5]), 6.5);
 
-        // Вельвет: доска поперёк рубчика мурлычет с частотой «скорость поперёк / шаг».
+        // Corduroy: a board across the ridges purrs at the frequency "speed across / pitch".
         let ridge_hz = ((skid + 0.12 * v * edge) / 0.034).min(170.0);
         let ridge_amt = hard * step(9.0, 35.0, ridge_hz) * 0.5;
-        // Рыхлый снег: реже и мельче; зёрен столько, чтобы отдельные ещё угадывались.
+        // Loose snow: rarer and finer; there are as many grains as still lets single ones be made
+        // out.
         let rate = ((20.0 + 12.0 * v + 40.0 * skid + (90.0 + 26.0 * v) * self.clump) * (0.5 + 0.5 * swell)).min(1500.0) / SR;
         let decay: [f32; 6] = [0.0090, 0.0060, 0.0024, 0.0014, 0.0009, 0.0006].map(|t| 1.0 - 1.0 / (t * SR));
         let weight: [f32; 6] = std::array::from_fn(|k| GRAIN[k].2 * [lerp(1.0, 0.30, ski), lerp(1.0, 0.55, ski), 1.0, 1.0, lerp(1.0, 1.15, ski), 1.0][k] * if k < 3 { lerp(1.1, 0.85, hard) } else { lerp(0.75, 1.25, hard) });
@@ -193,7 +199,8 @@ impl Snow {
         let [ol, or] = out;
         let [sl, sr] = send;
         for i in 0..BLOCK {
-            // Общая часть держит доску посередине, разная раздвигает снег по сторонам.
+            // The shared part keeps the board in the middle, the separate part spreads the snow to
+            // the sides.
             let (m, a, b) = (self.rng.white(), self.rng.white(), self.rng.white());
             let w = [mid_w * m + side_w * a, mid_w * m + side_w * b];
             self.ridge = (self.ridge + ridge_hz / SR).fract();
@@ -202,7 +209,7 @@ impl Snow {
             if self.rng.unit() < rate {
                 let u = self.rng.unit();
                 let r = self.rng.bits();
-                // Много слабых изломов и редкие сильные.
+                // Many weak fractures and a few strong ones.
                 let u3 = u * u * u;
                 let a = 0.10 + 1.9 * u3 * u3;
                 let k = [0usize, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 5, 5, 5][(r & 15) as usize];
@@ -235,7 +242,7 @@ impl Snow {
             let b = self.thin[0].hp(self.board.tick((rum * 0.5 + knock * 0.8) * board.at(i)));
             let b = self.thin[1].hp(b) + mid * carve.at(i);
             if !silent {
-                // Насыщение скругляет самые звонкие зёрна, не трогая тихую россыпь.
+                // Saturation rounds off the ringing grains without touching the quiet scatter.
                 let (l, r) = (crate::dsp::soft((o[0] + b) * 1.9) * 0.30 * g, crate::dsp::soft((o[1] + b) * 1.9) * 0.30 * g);
                 ol[i] += l;
                 or[i] += r;

@@ -1,4 +1,4 @@
-//! Описания, которые в Metal заполняют по одному полю. Здесь это обычные структуры с ячейками.
+//! Descriptions that Metal fills in field by field. Here they are ordinary structures with cells.
 use super::{Function, Retained, Texture, TextureObj, format::*};
 use std::cell::{Cell, RefCell};
 
@@ -45,7 +45,7 @@ desc! {
 }
 impl MTLTextureDescriptor {
     /// # Safety
-    /// Опасного здесь ничего нет: пометка повторяет Metal.
+    /// Nothing here is unsafe: the marker mirrors Metal.
     pub unsafe fn texture2DDescriptorWithPixelFormat_width_height_mipmapped(f: MTLPixelFormat, w: usize, h: usize, mips: bool) -> Retained<Self> {
         let d = Self::new();
         d.format.set(f);
@@ -56,11 +56,11 @@ impl MTLTextureDescriptor {
     }
 }
 
-/// Нумерованные вложения.
+/// Numbered attachments.
 pub struct Slots<T>(pub(super) Vec<Retained<T>>);
 impl<T> Slots<T> {
     /// # Safety
-    /// Опасного здесь ничего нет: пометка повторяет Metal.
+    /// Nothing here is unsafe: the marker mirrors Metal.
     pub unsafe fn objectAtIndexedSubscript(&self, i: usize) -> Retained<T> {
         self.0[i].clone()
     }
@@ -106,7 +106,7 @@ impl MTLRenderPipelineDescriptor {
     }
 }
 
-/// Вложение прохода, цветное или глубина.
+/// A pass attachment, colour or depth.
 pub struct Attachment {
     pub(super) texture: RefCell<Option<Texture>>,
     pub(super) resolve: RefCell<Option<Texture>>,
@@ -143,7 +143,7 @@ impl Attachment {
     pub fn setLoadAction(&self, a: MTLLoadAction) {
         self.load.set(a);
     }
-    /// Содержимое сохраняется всегда: проход может разбиться на части, и следующей оно нужно.
+    /// The contents are always kept: a pass may be split into parts, and the next one needs them.
     pub fn setStoreAction(&self, _: MTLStoreAction) {}
     pub fn setClearColor(&self, c: MTLClearColor) {
         self.color.set(c);

@@ -1,14 +1,14 @@
-//! Мастер: срез постоянной составляющей и лимитер с опережением.
+//! The master: DC removal and a look-ahead limiter.
 use crate::dsp::*;
 
-/// Опережение 2.7 мс: усиление успевает опуститься раньше пика, поэтому лимитер не хрипит.
+/// A look-ahead of 2.7 ms: the gain has time to drop before the peak, so the limiter does not rasp.
 const AHEAD: usize = 128;
 const CEIL: f32 = 0.84;
 
 pub struct Master {
     hp: [Svf; 2],
     line: [Delay; 2],
-    /// Минимум усиления по кускам окна опережения.
+    /// The minimum gain over pieces of the look-ahead window.
     mins: [f32; AHEAD / 16],
     cur: f32,
     at: usize,
@@ -39,7 +39,7 @@ impl Master {
         for i in 0..BLOCK {
             let mut x = [self.hp[0].hp(l[i]), self.hp[1].hp(r[i])];
             if !(x[0].abs() + x[1].abs() < 1e6) {
-                // Сюда попадать нельзя, но NaN в наушниках хуже любой паузы.
+                // This should never be reached, but NaN in headphones is worse than any pause.
                 x = [0.0; 2];
                 self.hp = [Svf::new(24.0, 0.7); 2];
             }

@@ -1,4 +1,4 @@
-//! Кадры окна.
+//! Window frames.
 use core3d::both;
 
 use super::{CommandBuffer, Gpu, Texture, core::fail, format::*};
@@ -7,8 +7,9 @@ pub struct Screen {
     gpu: Gpu,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
-    /// Рисовать прямо в кадр окна можно, только если он нужного формата и его разрешено читать (этого просят подложки
-    /// интерфейса). Иначе игра рисует в эту текстуру, а в окно уходит её копия.
+    /// Drawing straight into the window's frame is possible only if it has the right format and may be read
+    /// (interface backdrops ask for that). Otherwise the game draws into this texture, and a copy goes to the
+    /// window.
     own: Option<Texture>,
     direct: bool,
 }
@@ -43,7 +44,7 @@ impl Screen {
             present_mode: wgpu::PresentMode::Fifo,
             desired_maximum_frame_latency: 2,
             alpha_mode: wgpu::CompositeAlphaMode::Auto,
-            // Цвета уже в гамме экрана: второй раз переводить их нельзя.
+            // The colours are already in screen gamma: they must not be converted again.
             view_formats: if format.remove_srgb_suffix() != format { vec![format.remove_srgb_suffix()] } else { vec![] },
         };
         surface.configure(&core.device, &config);
@@ -59,7 +60,8 @@ impl Screen {
     fn configure(&self) {
         self.surface.configure(&self.gpu.core().device, &self.config);
     }
-    /// Следующий кадр. `None`: окно закрыто другими или только что изменилось, рисовать пока не во что.
+    /// The next frame. `None`: the window is covered by others or has just changed, and there is nothing to
+    /// draw into yet.
     pub fn next(&mut self) -> Option<Drawable> {
         use wgpu::CurrentSurfaceTexture as T;
         let frame = match self.surface.get_current_texture() {
@@ -89,7 +91,7 @@ impl Screen {
         };
         Some(Drawable { texture, frame })
     }
-    /// Отправить кадр и показать его.
+    /// Submit the frame and show it.
     pub fn show(&self, cb: &CommandBuffer, d: Drawable) {
         if !self.direct {
             let view = d.frame.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(self.config.format.remove_srgb_suffix()), ..Default::default() });

@@ -1,5 +1,6 @@
-//! Нутро лесопилки: пилорама с приводом и вытяжкой, верстак с инструментом, таль, печка.
-//! Пол помостов на высоте `FLOOR`, проезд вдоль Z по середине пуст.
+//! The inside of the sawmill: the saw with its drive and extraction, a workbench with tools, a
+//! hoist, a stove. The floor of the platforms is at height `FLOOR`, and the passage along Z in the
+//! middle is empty.
 use crate::{
     geo::{Paint, hash1},
     groomer::{hose, nut, place_vertex, ring, spot},
@@ -15,7 +16,7 @@ pub const FLOOR: f32 = 0.16;
 const STEEL: Material = Material::new(0.46, 0.47, 0.50, 0.17);
 const WORN: Material = Material::new(0.240, 0.235, 0.235, 0.38);
 const ZINC: Paint = Paint::new(Material::new(0.250, 0.262, 0.275, 0.42), Material::new(0.340, 0.350, 0.360, 0.36), v(3.0, 9.0, 3.0));
-/// Зелёная станочная эмаль.
+/// Green machine enamel.
 const ENAMEL: Paint = Paint::new(Material::new(0.045, 0.115, 0.085, 0.42), Material::new(0.070, 0.160, 0.115, 0.42), v(4.0, 4.0, 4.0));
 const RUBBER: Material = Material::new(0.018, 0.017, 0.017, 0.75);
 const ORANGE: Material = Material::new(0.56, 0.175, 0.040, 0.42);
@@ -23,14 +24,14 @@ const AMBER: Material = Material::new(0.62, 0.36, 0.035, 0.5);
 const CREAM: Material = Material::new(0.72, 0.62, 0.46, 0.5);
 const SAWDUST: Paint = Paint::new(Material::new(0.44, 0.28, 0.13, 0.95), Material::new(0.62, 0.43, 0.23, 0.95), v(9.0, 9.0, 9.0));
 
-/// Деталь собирается в своих координатах и ставится на место целиком.
+/// A part is assembled in its own coordinates and put in place as a whole.
 fn mount(k: &mut Kit, x: Affine3A, f: impl FnOnce(&mut Kit)) {
     let mut q = Kit::new(k.lod);
     f(&mut q);
     q.g.m.vertices.iter_mut().for_each(|e| place_vertex(e, &x));
     k.g.m.append(&q.g.m);
 }
-/// Лист с обводом `p` (выпуклый или звёздный от середины), виден с двух сторон.
+/// A sheet with outline `p` (convex or star-shaped from the middle), visible from both sides.
 fn plate(k: &mut Kit, c: Vec3, p: &[Vec3], m: impl Into<Paint>) {
     let m = m.into();
     k.g.both(|g| {
@@ -42,7 +43,7 @@ fn plate(k: &mut Kit, c: Vec3, p: &[Vec3], m: impl Into<Paint>) {
         }
     });
 }
-/// Горка опилок: `h` высота.
+/// A heap of sawdust: `h` is its height.
 fn dust(k: &mut Kit, c: Vec3, r: Vec2, h: f32) {
     k.g.grid(7, 16, |t, a| {
         let a = if a >= 1.0 { 0.0 } else { a } * TAU;
@@ -52,9 +53,10 @@ fn dust(k: &mut Kit, c: Vec3, r: Vec2, h: f32) {
     }, |_, _, p| SAWDUST.at(p));
 }
 
-/// Продольная пилорама. Начало на полу под диском, +X к проезду, бревно подаётся вдоль Z.
+/// A rip saw. The origin is on the floor under the blade, +X towards the passage, the log is fed
+/// along Z.
 fn saw(k: &mut Kit) {
-    // Станина: швеллеры на стойках с раскосами.
+    // The bed: channel beams on posts with braces.
     for x in [-0.42f32, 0.42] {
         k.board(v(x, 0.80, 0.0), v(0.030, 0.075, 3.05), ENAMEL.seed(x));
         for y in [0.735, 0.865] {
@@ -78,17 +80,17 @@ fn saw(k: &mut Kit) {
     for z in [-2.75, -0.95, 0.95, 2.75] {
         k.slat(v(0.0, 0.20, z), v(0.40, 0.030, 0.022), ENAMEL.seed(z));
     }
-    // Рольганг: ролики на осях по обе стороны от диска.
+    // The roller table: rollers on axles on both sides of the blade.
     for i in 0..18 {
         let z = if i < 9 { -2.92 + 0.235 * i as f32 } else { 0.98 + 0.235 * (i - 9) as f32 };
         k.rod(v(-0.36, 0.865, z), v(0.36, 0.865, z), 0.050, 10, Material { roughness: 0.22 + 0.2 * hash1(z), ..WORN });
         k.rod(v(-0.47, 0.865, z), v(0.47, 0.865, z), 0.016, 5, STEEL);
     }
-    // Стол со щелью.
+    // A table with a slot.
     for (x, w) in [(-0.18, 0.24), (0.27, 0.15)] {
         k.board(v(x, 0.905, 0.0), v(w, 0.013, 0.80), Material::new(0.330, 0.335, 0.345, 0.28));
     }
-    // Диск: косой зуб, прорези, следы заточки.
+    // The blade: raked teeth, slots, sharpening marks.
     let (cx, cy, r) = (0.091, 0.90, 0.54);
     let n = 44;
     for s in [-1.0f32, 1.0] {
@@ -106,7 +108,7 @@ fn saw(k: &mut Kit) {
         k.rod(v(cx, cy, 0.0), v(cx + s * 0.040, cy, 0.0), 0.095, 12, IRON);
         spot(k, place(v(cx + s * 0.042, cy, 0.0), Quat::from_rotation_z(-s * FRAC_PI_2)), |k| nut(k, Vec3::ZERO, 0.042));
     }
-    // Кожух диска: обечайка с щёчками на кронштейне.
+    // The blade guard: a rim with cheeks on a bracket.
     let arc = |t: f32, x: f32, q: f32| { let a = 0.28 + t * 2.55; v(cx + x, cy + q * a.sin(), -q * a.cos()) };
     k.g.both(|g| {
         g.grid(14, 1, |t, x| arc(t, 0.085 * (2.0 * x - 1.0), 0.63), |_, _, _| ORANGE);
@@ -120,7 +122,7 @@ fn saw(k: &mut Kit) {
     }
     k.beam(v(-0.42, 0.88, 0.62), v(-0.42, 1.72, 0.62), Vec2::new(0.030, 0.030), Vec3::X, ENAMEL.seed(3.0));
     k.g.tube(&[v(-0.42, 1.70, 0.62), v(-0.42, 1.74, 0.30), v(cx, 1.66, 0.10), v(cx, 1.52, 0.04)], &[0.018], 7, ENAMEL.seed(4.0));
-    // Привод: вал, шкивы, ремень, ребристый двигатель.
+    // The drive: a shaft, pulleys, a belt, a ribbed motor.
     k.rod(v(-0.66, cy, 0.0), v(cx, cy, 0.0), 0.030, 10, STEEL);
     k.board(v(-0.46, cy, 0.0), v(0.055, 0.075, 0.085), IRON);
     let (mz, my) = (-0.55f32, 0.30f32);
@@ -134,7 +136,7 @@ fn saw(k: &mut Kit) {
     let (len, u) = (d.length(), d.normalize());
     let side = Vec2::new(-u.y, u.x);
     let belt = |t: f32| {
-        // Два прямых участка и две дуги по шкивам, `t` по кругу.
+        // Two straight stretches and two arcs around the pulleys, `t` goes around.
         let q = t * 4.0;
         let round = |c: Vec2, r: f32, a: f32| c + (side * a.cos() + u * a.sin()) * r;
         match q as i32 {
@@ -157,7 +159,7 @@ fn saw(k: &mut Kit) {
     k.g.home();
     k.board(v(-0.20, my + 0.20, mz), v(0.075, 0.035, 0.055), IRON);
     k.board(v(-0.20, 0.065, mz), v(0.22, 0.055, 0.17), IRON);
-    // Пульт у проезда: грибок, кнопки, манометр.
+    // The control panel by the passage: a mushroom button, buttons, a pressure gauge.
     k.slat(v(0.66, 0.50, -1.55), v(0.030, 0.50, 0.030), ENAMEL.seed(1.0));
     k.board(v(0.66, 1.16, -1.55), v(0.085, 0.20, 0.145), ENAMEL.seed(2.0));
     let face = |y: f32, z: f32| place(v(0.746, y, z), Quat::from_rotation_z(-FRAC_PI_2));
@@ -168,7 +170,7 @@ fn saw(k: &mut Kit) {
     }
     k.stick(v(0.771, 1.075, -1.57), v(0.771, 1.125, -1.53), Vec2::new(0.003, 0.004), Vec3::X, IRON);
     hose(k, v(0.66, 0.97, -1.60), v(-0.05, my + 0.20, mz), v(0.0, -0.55, 0.10), 0.013, RUBBER);
-    // Каретка: рама, башмаки с зацепами, маховик, полураспиленный кряж.
+    // The carriage: a frame, shoes with hooks, a flywheel, a half-sawn log.
     let log = v(-0.12, 1.215, 0.0);
     k.board(v(-0.12, 0.945, 1.75), v(0.36, 0.024, 1.30), WORN);
     for z in [0.75f32, 2.75] {
@@ -185,7 +187,7 @@ fn saw(k: &mut Kit) {
     }
     k.rod(v(-0.52, 1.10, 1.75), v(-0.36, 1.10, 1.75), 0.020, 7, WORN);
     k.g.log(log + Vec3::Z * 0.30, log + Vec3::Z * 3.25, 0.235, 16, 4, bark_paint(8.0), CUT, true);
-    // Пропил и отпиленные доски на роликах.
+    // The kerf and sawn boards on the rollers.
     k.slat(v(cx, 1.215, 0.60), v(0.004, 0.108, 0.310), DARK);
     for (x, y, z, t) in [(-0.10f32, 0.945f32, -1.75f32, 0.0f32), (0.12, 0.945, -1.86, 0.03), (0.0, 1.000, -1.80, -0.05)] {
         k.g.at(turn(v(x, y, z), t));
@@ -195,7 +197,7 @@ fn saw(k: &mut Kit) {
         }
         k.g.home();
     }
-    // Вытяжка: труба от диска к стене и вверх, хомуты на стыках.
+    // The extraction: a duct from the blade to the wall and up, clamps at the joints.
     let duct = [v(0.05, 0.62, -0.16), v(-0.18, 0.62, -0.62), v(-0.55, 0.66, -1.16), v(-0.80, 0.95, -1.40), v(-0.84, 1.40, -1.44), v(-0.84, 4.25, -1.44), v(-0.70, 4.52, -1.44), v(-0.20, 4.85, -1.44)];
     k.g.tube(&duct, &[0.15, 0.13, 0.12], 12, ZINC);
     for (c, d) in [(v(-0.84, 1.55, -1.44), Vec3::Y), (v(-0.84, 2.45, -1.44), Vec3::Y), (v(-0.84, 3.35, -1.44), Vec3::Y), (v(-0.84, 4.18, -1.44), Vec3::Y)] {
@@ -205,7 +207,8 @@ fn saw(k: &mut Kit) {
     dust(k, v(0.62, -0.02, -0.55), Vec2::new(0.52, 0.95), 0.42);
     dust(k, v(0.10, -0.02, 0.15), Vec2::new(0.42, 0.75), 0.30);
 }
-/// Верстак с тисками и щит с инструментом. Лицо к −Z, стена за спиной в z = 0.55, длина вдоль X.
+/// A workbench with a vice and a tool board. The front towards −Z, the wall behind it at z = 0.55,
+/// the length along X.
 fn workbench(k: &mut Kit) {
     let w = 1.45;
     for i in 0..4 {
@@ -218,12 +221,12 @@ fn workbench(k: &mut Kit) {
         k.slat(v(x, 0.80, 0.07), v(0.035, 0.060, 0.33), BEAM.seed(x));
     }
     k.slat(v(0.0, 0.22, 0.07), v(w - 0.10, 0.018, 0.36), PLANK.seed(4.0));
-    // Ящики с ручками.
+    // Drawers with handles.
     for (i, x) in [-0.92f32, -0.35].into_iter().enumerate() {
         k.board(v(x, 0.76, -0.31), v(0.255, 0.085, 0.020), PLANK.seed(8.0 + i as f32));
         k.g.tube(&[v(x - 0.06, 0.76, -0.33), v(x - 0.05, 0.76, -0.365), v(x + 0.05, 0.76, -0.365), v(x + 0.06, 0.76, -0.33)], &[0.008], 5, IRON);
     }
-    // Тиски.
+    // The vice.
     k.g.lathe_at(v(0.95, 0.93, -0.20), &[Vec2::new(0.085, 0.0), Vec2::new(0.085, 0.030), Vec2::new(0.050, 0.045), Vec2::new(0.050, 0.075), Vec2::new(0.0, 0.075)], 12, ENAMEL);
     k.board(v(0.95, 1.055, -0.14), v(0.080, 0.055, 0.065), ENAMEL.seed(1.0));
     k.board(v(0.95, 1.055, -0.335), v(0.080, 0.055, 0.030), ENAMEL.seed(2.0));
@@ -231,7 +234,7 @@ fn workbench(k: &mut Kit) {
     k.slat(v(0.95, 1.098, -0.300), v(0.082, 0.020, 0.008), STEEL);
     k.rod(v(0.95, 1.040, -0.10), v(0.95, 1.040, -0.46), 0.017, 8, STEEL);
     k.rod(v(0.85, 1.075, -0.445), v(1.05, 1.005, -0.445), 0.008, 5, STEEL);
-    // На столе: рубанок, банки, маслёнка, обрезки, стружка.
+    // On the bench: a plane, tins, an oil can, offcuts, shavings.
     k.board(v(0.20, 0.965, -0.05), v(0.150, 0.032, 0.035), CUT.seed(3.0));
     k.stick(v(0.22, 0.985, -0.05), v(0.27, 1.045, -0.05), Vec2::new(0.022, 0.006), Vec3::Z, STEEL);
     k.g.tube(&[v(0.09, 0.99, -0.05), v(0.09, 1.035, -0.05)], &[0.012, 0.018], 7, RED.a);
@@ -241,17 +244,17 @@ fn workbench(k: &mut Kit) {
     k.g.lathe_at(v(-0.05, 0.932, 0.22), &[Vec2::new(0.050, 0.0), Vec2::new(0.050, 0.055), Vec2::new(0.010, 0.105), Vec2::new(0.008, 0.20), Vec2::new(0.0, 0.20)], 12, BRASS);
     k.slat(v(-0.95, 0.950, -0.08), v(0.22, 0.018, 0.060), CUT.seed(5.0));
     dust(k, v(0.30, 0.925, -0.16), Vec2::new(0.20, 0.10), 0.05);
-    // Под столом ящик, бидон и чурка.
+    // Under the bench a crate, a can and a chopping block.
     k.board(v(-0.70, 0.36, 0.05), v(0.28, 0.115, 0.20), PLANK.seed(12.0));
     k.g.lathe_at(v(0.05, 0.24, 0.05), &[Vec2::new(0.115, 0.0), Vec2::new(0.115, 0.25), Vec2::new(0.055, 0.33), Vec2::new(0.055, 0.37), Vec2::new(0.0, 0.37)], 14, ZINC);
     k.g.log(v(0.62, 0.24, 0.08), v(0.62, 0.52, 0.08), 0.13, 11, 1, bark_paint(3.0), CUT, true);
-    // Щит с инструментом.
+    // The tool board.
     for i in 0..5 {
         k.slat(v(0.0, 1.42 + 0.215 * i as f32, 0.515), v(w, 0.103, 0.014), PLANK.seed(20.0 + i as f32 * 1.7));
     }
     let z = 0.480;
     let hook = |k: &mut Kit, x: f32, y: f32| k.g.tube(&[v(x, y, 0.505), v(x, y, 0.455), v(x, y + 0.018, 0.450)], &[0.005], 4, IRON);
-    // Ножовки.
+    // Hand saws.
     for (x, y, t) in [(-1.02f32, 2.10f32, -0.06f32), (-1.00, 1.82, 0.03)] {
         mount(k, place(v(x, y, z), Quat::from_rotation_z(t)), |k| {
             let mut p = vec![v(0.30, 0.050, 0.0), v(0.30, 0.012, 0.0)];
@@ -267,7 +270,7 @@ fn workbench(k: &mut Kit) {
         hook(k, x - 0.25, y + 0.03);
         hook(k, x + 0.20, y + 0.03);
     }
-    // Топор, молоток, гаечные ключи по росту.
+    // An axe, a hammer, spanners by size.
     k.g.tube(&[v(-0.38, 2.30, z), v(-0.375, 2.00, z), v(-0.395, 1.70, z), v(-0.385, 1.62, z)], &[0.015, 0.014, 0.016, 0.019], 7, CUT.seed(4.0));
     plate(k, v(-0.31, 2.235, z), &[v(-0.42, 2.275, z), v(-0.42, 2.20, z), v(-0.32, 2.195, z), v(-0.225, 2.135, z), v(-0.215, 2.235, z), v(-0.235, 2.330, z), v(-0.32, 2.275, z)], WORN);
     k.board(v(-0.385, 2.237, z), v(0.036, 0.038, 0.020), WORN);
@@ -281,7 +284,7 @@ fn workbench(k: &mut Kit) {
         }
         hook(k, x, 2.32);
     }
-    // Бухта верёвки и лучковая пила.
+    // A coil of rope and a bow saw.
     for i in 0..4 {
         let r = 0.135 - 0.010 * (i % 2) as f32;
         let p: Vec<Vec3> = (0..16).map(|j| { let a = j as f32 / 16.0 * TAU; v(0.86 + a.sin() * r, 2.09 + a.cos() * r * 1.15, z - 0.012 * i as f32) }).collect();
@@ -291,7 +294,7 @@ fn workbench(k: &mut Kit) {
     k.g.tube(&[v(1.10, 1.66, z), v(1.11, 1.98, z), v(1.17, 2.10, z), v(1.30, 2.10, z), v(1.36, 1.98, z), v(1.37, 1.66, z)], &[0.013], 7, ORANGE);
     k.slat(v(1.235, 1.665, z), v(0.135, 0.012, 0.003), STEEL);
 }
-/// Двуручная пила на стене: дуга полотна с крупным зубом, рукояти.
+/// A two-man saw on the wall: a curved blade with large teeth, handles.
 fn long_saw(k: &mut Kit) {
     let n = 60;
     let mut p: Vec<Vec3> = (0..=n).map(|i| { let t = 2.0 * i as f32 / n as f32 - 1.0; v(0.92 * t, -0.115 * (1.0 - t * t) - 0.045 + if i % 2 == 0 { -0.022 } else { 0.004 }, 0.0) }).collect();
@@ -301,7 +304,8 @@ fn long_saw(k: &mut Kit) {
         k.g.tube(&[v(s * 0.93, -0.03, 0.0), v(s * 0.94, 0.12, 0.0), v(s * 0.94, 0.24, 0.0)], &[0.017, 0.022, 0.018], 8, CUT.seed(s));
     }
 }
-/// Чугунная печка с трубой: сквозь щели дверцы видно жар. Труба уходит до `top`.
+/// A cast-iron stove with a pipe: heat glows through the slots of its door. The pipe goes up to
+/// `top`.
 fn stove(k: &mut Kit, top: f32) {
     let iron = Paint::new(Material::new(0.030, 0.028, 0.028, 0.50), Material::new(0.060, 0.050, 0.046, 0.55), v(7.0, 7.0, 7.0));
     for i in 0..4 {
@@ -311,7 +315,7 @@ fn stove(k: &mut Kit, top: f32) {
     let p = [(0.0, 0.14), (0.25, 0.16), (0.27, 0.22), (0.235, 0.26), (0.27, 0.36), (0.305, 0.48), (0.315, 0.58), (0.295, 0.70), (0.250, 0.80), (0.285, 0.82), (0.290, 0.855), (0.20, 0.87), (0.0, 0.875)];
     k.g.lathe(&p.map(|(r, y)| Vec2::new(r, y)), 20, iron);
     k.slat(v(0.0, 0.17, -0.34), v(0.16, 0.010, 0.09), iron);
-    // Дверца: петли, задвижка, прорези, за ними угли.
+    // The door: hinges, a latch, slots with embers behind them.
     mount(k, place(v(0.0, 0.50, -0.300), Quat::from_rotation_x(0.10)), |k| {
         k.board(v(0.0, 0.0, -0.012), v(0.135, 0.120, 0.022), iron.seed(3.0));
         for i in 0..4 {
@@ -322,18 +326,18 @@ fn stove(k: &mut Kit, top: f32) {
         }
         k.g.tube(&[v(0.125, 0.0, -0.034), v(0.150, 0.0, -0.065), v(0.150, -0.050, -0.070)], &[0.009], 6, BRASS);
     });
-    // Труба с коленом, задвижкой и хомутами.
+    // A pipe with an elbow, a damper and clamps.
     k.g.tube(&[v(0.0, 0.86, 0.10), v(0.0, 1.55, 0.10), v(0.0, 1.70, 0.13), v(0.0, 1.85, 0.16), v(0.0, top, 0.16)], &[0.070], 12, iron);
     for y in [0.90, 1.50, 2.30, 3.30] {
         let z = if y < 1.6 { 0.10 } else { 0.16 };
         k.g.tube(&[v(0.0, y - 0.018, z), v(0.0, y + 0.018, z)], &[0.077], 12, WORN);
     }
-    // Чайник.
+    // A kettle.
     k.g.lathe_at(v(-0.05, 0.875, -0.12), &[Vec2::new(0.085, 0.0), Vec2::new(0.098, 0.030), Vec2::new(0.090, 0.085), Vec2::new(0.050, 0.120), Vec2::new(0.014, 0.125), Vec2::new(0.016, 0.145), Vec2::new(0.0, 0.150)], 14, ENAMEL.b);
     k.g.tube(&[v(-0.130, 0.925, -0.15), v(-0.175, 0.950, -0.165), v(-0.195, 0.990, -0.172)], &[0.020, 0.013, 0.010], 6, ENAMEL.b);
     k.g.tube(&[v(0.03, 0.970, -0.10), v(0.02, 1.055, -0.105), v(-0.05, 1.080, -0.12), v(-0.12, 1.055, -0.135), v(-0.13, 0.970, -0.14)], &[0.007], 5, IRON);
 }
-/// Поленница в ящике и табурет у печки.
+/// A woodpile in a box and a stool by the stove.
 fn firewood(k: &mut Kit) {
     for x in [-0.42f32, 0.42] {
         k.slat(v(x, 0.30, 0.0), v(0.022, 0.30, 0.20), PLANK.seed(x));
@@ -344,7 +348,7 @@ fn firewood(k: &mut Kit) {
             let h = hash1((i * 5 + j * 13) as f32);
             let r = 0.062 + 0.012 * h;
             let c = v(-0.335 + 0.134 * i as f32 + 0.067 * (j % 2) as f32, 0.115 + 0.112 * j as f32, 0.02 * h);
-            // Колотое полено: клин с корой снаружи.
+            // A split log: a wedge with bark on the outside.
             let a0 = h * TAU;
             let q: Vec<Vec3> = (0..5).map(|e| { let a = a0 + e as f32 / 5.0 * PI * 1.1; v(c.x + a.cos() * r, c.y + a.sin() * r, 0.0) }).collect();
             let (f, b) = (v(0.0, 0.0, -0.19 - 0.03 * h), v(0.0, 0.0, 0.19));
@@ -357,7 +361,8 @@ fn firewood(k: &mut Kit) {
         }
     }
 }
-/// Таль на балке: двутавр вдоль Z под фермами, тележка, цепь, клещи над кряжами.
+/// The hoist on its beam: an I-beam along Z under the trusses, a trolley, a chain, tongs above the
+/// logs.
 fn hoist(k: &mut Kit, y: f32, half: f32, at: f32, low: f32) {
     k.slat(v(0.0, y, 0.0), v(0.010, 0.085, half), ORANGE);
     for s in [-1.0f32, 1.0] {
@@ -373,7 +378,7 @@ fn hoist(k: &mut Kit, y: f32, half: f32, at: f32, low: f32) {
     k.g.at(place(v(-0.09, y - 0.30, at), Quat::from_rotation_z(-FRAC_PI_2)));
     k.g.lathe(&[Vec2::new(0.0, 0.0), Vec2::new(0.10, 0.0), Vec2::new(0.115, 0.02), Vec2::new(0.115, 0.15), Vec2::new(0.09, 0.18), Vec2::new(0.0, 0.18)], 14, AMBER);
     k.g.home();
-    // Цепь звеньями, через одно повёрнуты.
+    // A chain of links, every other one turned.
     let chain = |k: &mut Kit, x: f32, a: f32, b: f32| {
         let n = ((a - b) / 0.075).round() as usize;
         for i in 0..n {
@@ -390,7 +395,7 @@ fn hoist(k: &mut Kit, y: f32, half: f32, at: f32, low: f32) {
         k.g.tube(&[v(-s * 0.10, low + 0.16, at), v(0.0, low + 0.03, at + s * 0.012), v(s * 0.25, low - 0.14, at), v(s * 0.29, low - 0.34, at), v(s * 0.19, low - 0.50, at)], &[0.014, 0.022, 0.022, 0.020, 0.007], 7, IRON);
     }
 }
-/// Окно изнутри: коробка, переплёт, стекло с сумерками за ним. Лицо в −Z.
+/// A window from inside: frame, glazing bars, glass with dusk behind it. Faces −Z.
 fn inner_window(k: &mut Kit, seed: f32) {
     let (w, h) = (0.52, 0.56);
     k.g.poly(&[v(w, -h, -0.012), v(-w, -h, -0.012), v(-w, h, -0.012), v(w, h, -0.012)], Paint::new(Material::new(0.20, 0.13, 0.15, 0.10), Material::new(0.30, 0.19, 0.17, 0.22), v(3.0, 2.0, 3.0)).seed(seed));
@@ -403,10 +408,12 @@ fn inner_window(k: &mut Kit, seed: f32) {
     k.board(v(0.0, -h - 0.065, -0.085), v(w + 0.11, 0.020, 0.085), TRIM.seed(seed + 3.0));
 }
 
-/// Всё нутро цеха: `hx`, `hz` полуразмеры сруба, `roof` высота ската над X.
+/// The whole inside of the hall: `hx`, `hz` are half sizes of the log walls, `roof` the height of
+/// the slope above X.
 pub fn mill(k: &mut Kit, hx: f32, hz: f32, roof: impl Fn(f32) -> f32) {
     let wall = hx - 0.16;
-    // Слева (−X) пилорама и верстак, справа таль над кряжами, доски, печка.
+    // On the left (−X) the saw and the workbench, on the right the hoist above the logs, boards,
+    // the stove.
     mount(k, turn(v(-3.72, FLOOR, 0.9), 0.0), saw);
     mount(k, turn(v(-wall + 0.56, FLOOR, -5.1), -FRAC_PI_2), workbench);
     mount(k, turn(v(-wall + 0.05, 3.10, -5.1), -FRAC_PI_2), long_saw);
@@ -421,7 +428,7 @@ pub fn mill(k: &mut Kit, hx: f32, hz: f32, roof: impl Fn(f32) -> f32) {
     });
     mount(k, turn(v(4.12, FLOOR, -7.55), FRAC_PI_2), |k| stove(k, roof(4.2) - FLOOR + 0.45));
     mount(k, turn(v(4.52, FLOOR, -6.55), FRAC_PI_2), firewood);
-    // Доски на прокладках.
+    // Boards on spacers.
     for (x, z, rows, long) in [(3.80f32, -3.9f32, 7, 1.75f32), (3.86, -0.35, 4, 1.45)] {
         for e in [-0.72f32, 0.0, 0.72] {
             k.slat(v(x, FLOOR + 0.045, z + e * long), v(0.60, 0.045, 0.05), BEAM.seed(e + z));
@@ -441,7 +448,7 @@ pub fn mill(k: &mut Kit, hx: f32, hz: f32, roof: impl Fn(f32) -> f32) {
             }
         }
     }
-    // Кряжи в стальных стойках.
+    // Logs in steel stands.
     for (i, (x, y)) in [(3.30f32, 0.30f32), (3.88, 0.30), (4.46, 0.30), (3.59, 0.80), (4.17, 0.80)].into_iter().enumerate() {
         let h = hash1(i as f32 * 3.1);
         k.g.log(v(x, FLOOR + y, 2.3 + 0.25 * h), v(x, FLOOR + y, 6.5 + 0.3 * h), 0.265 + 0.02 * h, 14, 4, bark_paint(x + y), CUT.seed(x), true);
@@ -453,7 +460,7 @@ pub fn mill(k: &mut Kit, hx: f32, hz: f32, roof: impl Fn(f32) -> f32) {
         }
     }
     mount(k, turn(v(3.88, 0.0, 0.0), 0.0), |k| hoist(k, 4.46, 7.9, 4.4, 1.95));
-    // Стойки каркаса, прогоны под скатами, окна изнутри.
+    // Frame posts, purlins under the slopes, windows from inside.
     for s in [-1.0f32, 1.0] {
         for z in [-6.8, -3.4, 0.0, 3.4, 6.8] {
             k.board(v(s * (wall - 0.055), 2.35, z), v(0.055, 2.25, 0.075), BEAM.seed(z + s));
@@ -462,13 +469,13 @@ pub fn mill(k: &mut Kit, hx: f32, hz: f32, roof: impl Fn(f32) -> f32) {
             k.slat(v(s * x, roof(x) - 0.20, 0.0), v(0.055, 0.075, hz - 0.1), BEAM.seed(x * s));
         }
         for z in [-6.0, -2.0, 2.0, 6.0] {
-            // За щитом с инструментом и печной трубой окно не видно.
+            // No window shows behind the tool board and the stovepipe.
             if s > 0.0 || z > -3.0 {
                 mount(k, turn(v(s * (wall - 0.024), 2.10, z), s * FRAC_PI_2), |k| inner_window(k, z + s));
             }
         }
     }
-    // Багры и лопата у ворот, огнетушитель, ведро с опилками.
+    // Pike poles and a shovel by the gate, a fire extinguisher, a bucket of sawdust.
     for (z, t) in [(7.55f32, 0.10f32), (7.75, 0.14)] {
         k.g.tube(&[v(-wall + 0.32, FLOOR, z), v(-wall + 0.03, FLOOR + 2.05, z + t)], &[0.017], 7, CUT.seed(z));
         k.g.tube(&[v(-wall + 0.33, FLOOR + 0.02, z), v(-wall + 0.40, FLOOR + 0.30, z), v(-wall + 0.45, FLOOR + 0.16, z)], &[0.012, 0.010, 0.003], 6, IRON);

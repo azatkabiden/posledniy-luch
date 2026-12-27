@@ -1,4 +1,4 @@
-//! Одноразовая работа видеокарты при старте: тайлы шума, импостеры, тени отдельных деревьев.
+//! One-off GPU work at startup: noise tiles, impostors, shadows of individual trees.
 use crate::{
     assets::MeshRef,
     pipelines::{self, BAKE, Libraries, Pass},
@@ -15,7 +15,7 @@ pub struct Tiles {
     pub detail: Texture,
     pub mount: Texture,
     pub noise: Texture,
-    /// Трещины, пузыри и муть внутри льда.
+    /// Cracks, bubbles and cloudiness inside the ice.
     pub ice: Texture,
     pub blue: Texture,
 }
@@ -30,7 +30,7 @@ fn kernel(e: &ComputeEncoder, p: &ComputePso, tex: &[&Texture], n: usize) {
 
 pub fn tiles(gpu: &Gpu, libs: &Libraries) -> Tiles {
     let cb = gpu.queue.commandBuffer().unwrap();
-    // Наклоны лежат в RGB10A2: у этого формата анизотропная выборка вдвое дешевле, чем у RGBA16F.
+    // Slopes are stored in RGB10A2: anisotropic sampling costs half as much with it as with RGBA16F.
     let tile = |name: &str, n: usize, k: f32, range: f32| {
         let raw = gpu.texture(MTLPixelFormat::RG32Float, n, n, RW, MTLStorageMode::Private, false);
         let out = gpu.texture(MTLPixelFormat::RGB10A2Unorm, n, n, RW, MTLStorageMode::Private, true);
@@ -59,7 +59,7 @@ pub fn tiles(gpu: &Gpu, libs: &Libraries) -> Tiles {
 }
 
 const BLUE: usize = 64;
-/// Синий шум методом void-and-cluster: соседние пиксели получают максимально разные пороги.
+/// Blue noise by the void-and-cluster method: neighbouring pixels get thresholds as different as possible.
 fn blue_noise() -> Vec<u16> {
     const N: usize = BLUE * BLUE;
     let mut lut = vec![0.0f32; N];
@@ -73,7 +73,7 @@ fn blue_noise() -> Vec<u16> {
             *v += s * lut[(i / BLUE + BLUE - py) % BLUE * BLUE + (i % BLUE + BLUE - px) % BLUE];
         }
     };
-    // Самая плотная точка среди занятых и самая пустая среди свободных.
+    // The densest point among the taken ones and the emptiest among the free ones.
     let peak = |e: &[f32], on: &[bool]| (0..N).filter(|&i| on[i]).max_by(|&a, &b| e[a].total_cmp(&e[b])).unwrap();
     let hole = |e: &[f32], on: &[bool]| (0..N).filter(|&i| !on[i]).min_by(|&a, &b| e[a].total_cmp(&e[b])).unwrap();
     let mut rng = core3d::noise::Rng(7);
@@ -120,7 +120,7 @@ fn blue_noise() -> Vec<u16> {
 pub struct Impostors {
     pub color: Texture,
     pub normal: Texture,
-    /// (половина ширины, низ, верх, -) при высоте 1.
+    /// (half-width, bottom, top, -) at height 1.
     pub boxes: Vec<Vec4>,
 }
 
@@ -139,7 +139,8 @@ pub fn impostors(gpu: &Gpu, libs: &Libraries, vb: &Buffer, ib: &Buffer, atlas: &
         }
         d.setUsage(usage);
         d.setStorageMode(MTLStorageMode::Private);
-        // Аппаратное сжатие вдвое: снимки деревьев видны издалека и мелко. На M1 его нет, там останется полный размер.
+        // Hardware compression to half the size: tree snapshots are seen from afar and small. The M1 lacks it
+        // and keeps the full size.
         if gpu.device.supportsFamily(MTLGPUFamily::Apple8) {
             d.setCompressionType(MTLTextureCompressionType::Lossy);
         }
@@ -212,8 +213,8 @@ pub fn impostors(gpu: &Gpu, libs: &Libraries, vb: &Buffer, ib: &Buffer, atlas: &
 pub fn horizon_pso(gpu: &Gpu, libs: &Libraries) -> RenderPso {
     pipelines::render(gpu, libs, BAKE, "treeshadow_vs", Some("treeshadow_fs"), &[], Pass::Horizon)
 }
-/// Карта теней деревьев для снега за каскадами: tan угла места крон в сторону солнца.
-/// Азимут солнца в игре постоянен, поэтому карта верна для всего заката сразу.
+/// Tree shadow map for the snow beyond the cascades: tan of the crowns' elevation towards the sun. The sun's
+/// azimuth is constant in the game, so one map holds for the whole sunset.
 pub fn tree_horizon(gpu: &Gpu, pso: &RenderPso, g: &Grid<f32>, trees: &[TreeInstance], near_h: &Texture) -> (Texture, Vec4, Vec4) {
     if gpu::is_aside() {
         let map: Vec<u16> = tree_shadows(g, trees).into_par_iter().map(core3d::mesh::f16).collect();
@@ -252,9 +253,9 @@ pub fn tree_horizon(gpu: &Gpu, pso: &RenderPso, g: &Grid<f32>, trees: &[TreeInst
     (t, gu, su)
 }
 
-/// То же на процессоре, для участка, который собирают на ходу. Формулы из `treeshadow_vs` и `treeshadow_fs`.
+/// The same on the CPU, for a section built on the move. Formulas from `treeshadow_vs` and `treeshadow_fs`.
 fn tree_shadows(g: &Grid<f32>, trees: &[TreeInstance]) -> Vec<f32> {
-    /// Строк на одно задание.
+    /// Rows per job.
     const BAND: usize = 32;
     let az = core3d::atmosphere::sun_azimuth();
     let (az, side) = (vec2(az.x, az.z), vec2(-az.z, az.x));
@@ -264,13 +265,14 @@ fn tree_shadows(g: &Grid<f32>, trees: &[TreeInstance]) -> Vec<f32> {
         for t in trees {
             let (high, wide) = (t.height, t.height * 0.20);
             let long = (high / 0.05).min(170.0);
-            // Тень это прямоугольник от кроны прочь от солнца. Место узла: `x` поперёк него, `y` вдоль.
+            // A shadow is a rectangle from the crown away from the sun. Place of a node: `x` across it, `y`
+            // along it.
             let base = (vec2(t.pos.x, t.pos.z) - g.origin) / g.cell;
             let (reach, far) = ((side.y.abs() * wide) / g.cell, -az.y * long / g.cell);
             let (a, b) = (base.y + far.min(0.0) - reach - wide / g.cell, base.y + far.max(0.0) + reach + wide / g.cell);
             for j in (a.ceil().max(top as f32) as usize)..(b.floor().min((top + rows) as f32 - 1.0) + 1.0).max(0.0) as usize {
                 let y = (j as f32 - base.y) * g.cell;
-                // На строке: |x * side.x + y * side.y| <= wide и -wide <= -(x * az.x + y * az.y) <= long.
+                // On a row: |x * side.x + y * side.y| <= wide and -wide <= -(x * az.x + y * az.y) <= long.
                 let cut = |k: f32, lo: f32, hi: f32| if k > 0.0 { (lo / k, hi / k) } else { (hi / k, lo / k) };
                 let (p, q) = (cut(side.x, -wide - y * side.y, wide - y * side.y), cut(-az.x, -wide + y * az.y, long + y * az.y));
                 let (from, to) = (base.x + p.0.max(q.0) / g.cell, base.x + p.1.min(q.1) / g.cell);
@@ -292,7 +294,8 @@ mod tests {
     use super::*;
     use glam::{Vec3, vec3};
 
-    /// Участок, собранный на ходу, не должен отличаться от собранного видеокартой: у ворот их видно подряд.
+    /// A section built on the move must not differ from one built by the GPU: at the gate they are seen one
+    /// after the other.
     #[test]
     fn shadows_baked_on_the_processor_are_the_same() {
         let gpu = Gpu::new();
@@ -317,11 +320,11 @@ mod tests {
         let all = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: size(300, 500, 1) };
         unsafe { copy.getBytes_bytesPerRow_fromRegion_mipmapLevel(std::ptr::NonNull::new(seen.as_mut_ptr().cast()).unwrap(), 600, all, 0) };
         let number = |h: u16| (1.0 + (h & 1023) as f32 / 1024.0) * 2f32.powi((h >> 10 & 31) as i32 - 15) * if h >> 15 == 1 { -1.0 } else { 1.0 };
-        // Тень размыта на 0.018, сотая доля незаметна.
+        // The shadow is blurred by 0.018; a hundredth does not show.
         let off = own.iter().zip(&seen).filter(|(a, b)| (*a - number(**b)).abs() > 0.01 * a.abs().max(1.0)).count();
-        // Край тени проходит между узлами: на нём видеокарта и процессор вправе решить по-разному.
-        assert!(off < own.len() / 1000, "отличаются {off} из {}", own.len());
+        // The shadow's edge passes between nodes: there the GPU and the CPU may decide differently.
+        assert!(off < own.len() / 1000, "{off} of {} differ", own.len());
         let shade = own.iter().filter(|v| **v > 0.0).count();
-        assert!(shade > own.len() / 20, "в тени всего {shade}");
+        assert!(shade > own.len() / 20, "only {shade} in shadow");
     }
 }

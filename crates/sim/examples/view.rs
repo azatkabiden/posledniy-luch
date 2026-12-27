@@ -1,5 +1,5 @@
-//! Грубая картинка глазами игровой камеры по настоящему склону: проверка композиции кадра.
-//! `view t0 шаг` -> shots/sim/view.png (сетка 4×3).
+//! A rough picture through the game camera on the real slope: a check of the frame composition.
+//! `view t0 step` -> shots/sim/view.png (a 4×3 grid).
 use core3d::frame::FrameState;
 use core3d::glam::{Vec2, Vec3};
 use core3d::rig::{BIND, Bone};

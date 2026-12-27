@@ -1,4 +1,4 @@
-//! Раскладка меню: из размера окна в пиксельные прямоугольники. Без рисования, поэтому проверяется тестами.
+//! Menu layout: from the window size to pixel rectangles. No drawing, so it is covered by tests.
 use crate::{
     ending,
     menu::{Item, Kind, Menu, Screen},
@@ -10,19 +10,20 @@ use core3d::outfits::OUTFITS;
 use glam::{Vec2, vec2};
 use quest::Page;
 
-/// Все размеры интерфейса заданы для окна 1280×800 и растут вместе с ним.
-/// `unit` это сколько пикселей экрана в одной такой единице.
+/// All interface sizes are given for a 1280×800 window and grow with it. `unit` is how many screen
+/// pixels one such unit holds.
 pub fn unit(size: Vec2, scale: f32) -> f32 {
     let pt = size / scale;
     scale * (pt.x / 1280.0).min(pt.y / 800.0).clamp(0.82, 1.5)
 }
 
-/// Единица надписей в пути, пиксели. Верхнего предела нет: на большом экране строка остаётся той же долей кадра.
+/// The unit of on-the-way captions, pixels. There is no upper limit: on a large screen the line stays the same
+/// share of the frame.
 pub fn ride_unit(size: Vec2, scale: f32, large: bool) -> f32 {
     let pt = size / scale;
     scale * (pt.x / 1280.0).min(pt.y / 800.0).max(0.82) * if large { 1.35 } else { 1.0 }
 }
-/// Надписи в пути. Размеры в единицах `v`; мельче 17 пикселей тень съедает тонкие штрихи.
+/// Captions on the way. Sizes in units of `v`; below 17 pixels the shadow eats thin strokes.
 #[derive(Clone, Copy)]
 pub struct RideStyles {
     pub v: f32,
@@ -30,13 +31,13 @@ pub struct RideStyles {
 #[rustfmt::skip]
 impl RideStyles {
     fn make(&self, face: Face, size: f32, least: f32) -> Style { Style { face, px: (size * self.v).max(least).round(), tracking: 0.0 } }
-    /// Подсказки, советы, цели.
+    /// Hints, advice, goals.
     pub fn line(&self) -> Style { self.make(Face::Strong, 18.0, 17.0) }
-    /// Опасность.
+    /// Danger.
     pub fn warn(&self) -> Style { self.make(Face::Strong, 20.0, 18.0) }
-    /// Имена: трюк, место, находка.
+    /// Names: a trick, a place, a find.
     pub fn said(&self) -> Style { self.make(Face::Serif, 23.0, 20.0) }
-    /// Буква на клавише.
+    /// The letter on a key.
     pub fn key(&self) -> Style { self.make(Face::Strong, 13.5, 12.0) }
 }
 
@@ -57,30 +58,30 @@ impl Styles {
     pub fn key(&self) -> Style { self.make(Face::Strong, 15.0, 0.0) }
 }
 
-/// Вариантов в строке бывает не больше.
+/// A row never has more options than this.
 pub const OPTIONS: usize = 6;
-const _: () = assert!(OUTFITS.len() <= OPTIONS, "нарядам не хватит места в строке");
-/// Кружок наряда: радиус, радиус кольца вокруг выбранного и шаг.
+const _: () = assert!(OUTFITS.len() <= OPTIONS, "not enough room in the row for the outfits");
+/// The circle of an outfit: radius, radius of the ring around the chosen one and pitch.
 pub const SWATCH: (f32, f32, f32) = (8.0, 12.0, 30.0);
 
 #[derive(Clone, Copy, Debug)]
 pub struct Row {
     pub item: Item,
-    /// Номер в списке экрана: длинный список виден не весь.
+    /// The number in the screen's list: a long list is not seen whole.
     pub index: usize,
-    /// Куда можно нажать.
+    /// Where one can click.
     pub hit: Rect,
-    /// Лампочка фокуса.
+    /// The focus bulb.
     pub bulb: Vec2,
-    /// Начало надписи на базовой линии.
+    /// The start of the label on the baseline.
     pub label: Vec2,
-    /// Гирлянда громкости или весь ряд вариантов.
+    /// The volume lights or the whole row of options.
     pub control: Rect,
     pub options: [Rect; OPTIONS],
     pub count: usize,
 }
 impl Row {
-    /// Громкость под курсором.
+    /// The volume under the cursor.
     pub fn level_at(&self, x: f32) -> usize {
         (((x - self.control.x) / self.control.w).clamp(0.0, 1.0) * 10.0).ceil() as usize
     }
@@ -91,20 +92,22 @@ pub struct Layout {
     pub screen: Screen,
     pub size: Vec2,
     pub u: f32,
-    /// Базовая линия названия или заголовка.
+    /// The baseline of the title or heading.
     pub heading: Vec2,
     pub rows: Vec<Row>,
-    /// Всё содержимое колонки: под него ложится подложка.
+    /// Everything in the column: the backing goes under it.
     pub column: Rect,
-    /// Сколько первых строк стоят фонарями на склоне карты.
+    /// How many of the first rows stand as lamps on the slope of the map.
     pub lamps: usize,
-    /// Подробности: справа от карты горы и от журнала, между заголовком и пунктами на финише и на паузе.
+    /// Details: to the right of the mountain map and the journal, between the heading and the items at
+    /// the finish and on pause.
     pub details: Rect,
-    /// Окно не низкое: на финише есть место для находок.
+    /// The window is not low: at the finish there is room for finds.
     pub roomy: bool,
-    /// Вкладки журнала, от заголовка вниз.
+    /// The tabs of the journal, down from the heading.
     pub tabs: [Rect; 3],
-    /// Верхняя видимая запись журнала, сколько их всего и базовая линия строки о ненайденном.
+    /// The top visible journal entry, how many there are in all and the baseline of the line about
+    /// what has not been found.
     pub first: usize,
     pub total: usize,
     pub more: Vec2,
@@ -115,36 +118,38 @@ impl Default for Layout {
     }
 }
 
-/// Отступ надписей от лампочки.
+/// The indent of labels from the bulb.
 const INDENT: f32 = 30.0;
-/// Карта горы: ширина склона, шаг между уровнями, где на склоне стоит каждый фонарь.
+/// The mountain map: the width of the slope, the step between levels, where on the slope each lamp
+/// stands.
 pub const HILL: f32 = 120.0;
 const HILL_STEP: f32 = 60.0;
-/// Высота склона с пятью фонарями: под неё нарисован контур горы.
+/// The height of a slope with five lamps: the outline of the mountain is drawn for it.
 pub const HILL_HEIGHT: f32 = HILL_STEP * 4.0;
 const LAMPS: [f32; crate::menu::MAX_ROWS] = [60.0, 44.0, 74.0, 40.0, 82.0, 38.0, 80.0, 34.0, 86.0, 36.0, 84.0, 32.0, 88.0, 36.0, 60.0];
-/// Под склоном: отступ до первой строки, шаг строк и до чего они сжимаются на длинной карте.
+/// Below the slope: the gap to the first row, the row step and what they shrink to on a long map.
 const JOIN: (f32, f32) = (66.0, 44.0);
 const TAIL: (f32, f32) = (44.0, 34.0);
-/// При шаге меньше этого второй строке у фонаря нет места.
+/// With a step smaller than this there is no room for a second line by a lamp.
 pub const HOUR_STEP: f32 = 44.0;
-/// Журнал: шаг записей, отступ до «Назад», высота вкладок и сколько записей видно самое большее.
+/// The journal: the entry step, the gap before Back, the height of the tabs and the most entries
+/// that are visible.
 const ENTRY_STEP: f32 = 38.0;
 const ENTRY_TAIL: f32 = 54.0;
-/// Отступ перед «Назад» в настройках: он крупнее строк со значениями.
+/// The gap before Back in the settings: it is larger than the rows with values.
 const BACK_GAP: f32 = 8.0;
 pub const TAB: f32 = 40.0;
 const ENTRIES_SHOWN: usize = 11;
-/// Ниже этого окна список находок на финише не помещается.
+/// In a window lower than this the list of finds at the finish does not fit.
 const ROOMY: f32 = 700.0;
-/// Вторая строка спуска дня: сколько она занимает и ширина стрелки.
+/// The second line of the Daily Run: how much room it takes and the width of an arrow.
 pub const DAY_LINE: f32 = 25.0;
 pub const DAY_ARROW: f32 = 26.0;
-/// Строка подробностей.
+/// A line of details.
 pub const DETAIL_STEP: f32 = 32.0;
 
 impl Layout {
-    /// `measure` возвращает ширину строки в пикселях.
+    /// `measure` returns the width of a string in pixels.
     pub fn build(&mut self, menu: &Menu, screen: Screen, size: Vec2, scale: f32, measure: &mut dyn FnMut(&str, Style) -> f32) {
         let u = unit(size, scale);
         let st = Styles { u };
@@ -160,7 +165,7 @@ impl Layout {
         self.lamps = if screen == Screen::Levels { items.iter().take_while(|i| matches!(i, Item::Level(id) if id.info().story)).count() } else { 0 };
         let lamps = self.lamps;
 
-        // Высоты в единицах: заголовок, зазор под ним, строка.
+        // Heights in units: heading, the gap below it, row.
         let wide = matches!(screen, Screen::Settings | Screen::Camera);
         let (cap, gap, mut step) = match screen {
             Screen::Title | Screen::Loading => (66.0, 104.0, 44.0),
@@ -175,10 +180,11 @@ impl Layout {
             _ => (34.0, 62.0, 50.0),
         };
         if wide || !told.is_empty() {
-            // Длинный список садится плотнее, но строку всё ещё легко нажать.
+            // A long list sits tighter, but a row is still easy to click.
             step = if wide && items.len() > 12 { 38.0 } else { step }.min((h - 44.0 - cap - gap - if wide { BACK_GAP } else { 0.0 }) / (items.len() - 1) as f32);
         }
-        // На карте уровни вне истории и остальные пункты стоят плотнее, отдельно от склона. Длинная карта сжимается вся.
+        // On the map the levels outside the story and the other items stand closer together, apart from the slope. A
+        // long map shrinks as a whole.
         let (mut join, mut tail) = (JOIN.0, TAIL.0);
         if screen == Screen::Levels {
             let (gaps, rest) = (lamps.saturating_sub(1) as f32, (items.len() - lamps).saturating_sub(1) as f32);
@@ -187,12 +193,12 @@ impl Layout {
             (join, tail) = ((join * k).max(JOIN.1), (tail * k).max(TAIL.1));
             step = step.min((room - join - tail * rest) / gaps.max(1.0));
         }
-        // Из длинного журнала видна часть: фокус и по соседу с каждой стороны.
+        // A part of a long journal is visible: the focus and a neighbour on each side.
         let entries = if screen == Screen::Journal { items.len() - 1 } else { 0 };
         let unseen = if screen == Screen::Journal { menu.story.unseen(menu.page()) } else { 0 };
         let line = if unseen > 0 { ENTRY_STEP } else { 0.0 };
         let shown = entries.min((((h - 44.0 - cap - gap - line - ENTRY_TAIL) / step) as usize + 1).min(ENTRIES_SHOWN));
-        // Уходящий экран остаётся, каким был: фокус уже у следующего.
+        // The leaving screen stays as it was: the focus already belongs to the next one.
         let focus = if menu.screen() == screen { menu.focus() } else { menu.top + 1 };
         let (f, last) = (focus.min(entries), entries - shown);
         (self.first, self.total) = (menu.top.clamp((f + 2).saturating_sub(shown).min(last), f.saturating_sub(1).min(last)), entries);
@@ -201,18 +207,20 @@ impl Layout {
         let slope = step * lamps.saturating_sub(1) as f32;
         let down = |i: usize| match screen {
             Screen::Levels if i >= lamps => slope + join + tail * (i - lamps) as f32,
-            // Под именем героя висит гирлянда.
+            // Fairy lights hang under the hero's name.
             Screen::Hero if i > 0 => 26.0 + step * i as f32,
-            // Под спуском дня стоит вторая строка.
+            // The Daily Run has a second line below it.
             Screen::Title if i > day => step * i as f32 + DAY_LINE,
-            // Последним всегда «Назад», между ним и записями строка о ненайденном.
+            // The last one is always Back, with the line about what has not been found between it
+            // and the entries.
             Screen::Journal if i == entries => step * shown.saturating_sub(1) as f32 + if shown > 0 { line } else { line.min(0.0) } + if entries + unseen > 0 { ENTRY_TAIL } else { 0.0 },
             Screen::Journal => step * (i - first) as f32,
             _ if wide && i + 1 == items.len() => step * i as f32 + BACK_GAP,
             _ => step * i as f32,
         };
         let height = cap + gap + down(items.len().max(1) - 1);
-        // Название держится в небе, в верхней трети; остальные меню стоят чуть выше середины.
+        // The title stays in the sky, in the upper third; the other menus stand slightly above the
+        // middle.
         let top = match screen {
             Screen::Title | Screen::Loading => (h * 0.24).min(h - height - 40.0),
             _ => ((h - height) * 0.42).max(28.0),
@@ -221,7 +229,7 @@ impl Layout {
         self.heading = vec2(if matches!(screen, Screen::Title | Screen::Loading) { left } else { x }, top + cap) * u;
         let mut right = self.heading.x + measure(heading(menu, screen), if cap > 50.0 { st.title() } else { st.heading() });
         self.details = Rect::default();
-        // Склон слева, названия уровней справа от него.
+        // The slope on the left, the names of the levels to its right.
         let x = if screen == Screen::Levels { (left + HILL + 26.0).round() } else { x };
 
         let row_right = (x + 560.0).min(w - 36.0);
@@ -231,13 +239,14 @@ impl Layout {
             let style = match (item, wide) {
                 (Item::Begin | Item::Continue, _) => st.prompt(),
                 (Item::Who, _) => st.place(),
-                // «Назад» на всех экранах одного размера.
+                // Back is the same size on every screen.
                 (Item::Back, _) => st.item(),
                 (_, true) | (Item::Hour | Item::Sky | Item::Ghost, _) => st.row(),
                 _ => st.item(),
             };
             let label_w = measure(item.label(), style);
-            // Центр строчных букв чуть выше базовой линии: по нему стоят лампочки и гирлянды.
+            // The centre of the lowercase letters, slightly above the baseline: bulbs and fairy
+            // lights are aligned to it.
             let mid = y - if screen == Screen::Modes { st.item() } else { style }.px / u * 0.26;
             let mut row = Row {
                 item,
@@ -258,7 +267,8 @@ impl Layout {
             match item.kind() {
                 Kind::Button => {}
                 Kind::Days => {
-                    // Стрелки стоят в начале второй строки: сколько ни листай, они остаются под курсором.
+                    // The arrows stand at the start of the second line: however long one leafs, they stay
+                    // under the cursor.
                     row.hit.h += DAY_LINE * u;
                     row.count = 2;
                     for (k, o) in row.options[..2].iter_mut().enumerate() {
@@ -324,11 +334,12 @@ impl Layout {
     }
 }
 
-/// Лампочки ненайденного: шаг и сколько их самое большее.
+/// The bulbs of what has not been found: their step and the most there can be.
 pub const DOTS: f32 = 14.0;
 pub const MORE_DOTS: usize = 6;
 
-/// Что рассказать о спуске под заголовком: нужна ли гирлянда огоньков и строки. Дзен молчит.
+/// What to tell about the run under the heading: whether the fairy lights are needed, and the
+/// lines. Zen stays silent.
 pub fn told(m: &Menu, s: Screen, roomy: bool) -> (bool, ending::Rows) {
     let quiet = |r: &quest::Report| !r.mode.info().goals;
     match s {
@@ -358,7 +369,7 @@ pub fn heading(m: &Menu, s: Screen) -> &'static str {
     heading.get()
 }
 
-/// Клавиша или слово между клавишами.
+/// A key or a word between keys.
 pub enum Cap {
     Key(Text),
     Word(Text),
@@ -369,7 +380,7 @@ const fn key(s: &'static str) -> Cap {
 const OR: Cap = Cap::Word(t("или", "or"));
 const STICK: Text = t("левый стик", "left stick");
 
-/// Строки экрана «Управление»: действие, клавиши, геймпад.
+/// The rows of the Controls screen: action, keys, gamepad.
 pub const CONTROLS: [(Text, &[Cap], Text); 13] = [
     (t("Поворот", "Turn"), &[key("A"), key("D"), OR, key("←"), key("→")], STICK),
     (t("Быстрее, медленнее", "Faster, slower"), &[key("W"), key("S"), OR, key("↑"), key("↓")], t("триггеры", "triggers")),
@@ -418,16 +429,16 @@ mod tests {
         for size in SIZES {
             for s in ALL {
                 let l = build(s, size);
-                assert!(l.column.right() <= size.0, "{s:?} {size:?}: шире окна, {}", l.column.right());
-                assert!(l.column.y >= 0.0 && l.column.bottom() <= size.1, "{s:?} {size:?}: выше окна, {:?}", l.column);
+                assert!(l.column.right() <= size.0, "{s:?} {size:?}: wider than the window, {}", l.column.right());
+                assert!(l.column.y >= 0.0 && l.column.bottom() <= size.1, "{s:?} {size:?}: taller than the window, {:?}", l.column);
                 for w in l.rows.windows(2) {
-                    assert!(w[0].hit.bottom() <= w[1].hit.y + 0.6, "{s:?}: строки налезают");
+                    assert!(w[0].hit.bottom() <= w[1].hit.y + 0.6, "{s:?}: rows overlap");
                 }
                 for r in &l.rows {
-                    assert!(r.hit.h >= 26.0 * size.2, "{s:?} {size:?}: слишком мелкая строка");
+                    assert!(r.hit.h >= 26.0 * size.2, "{s:?} {size:?}: row too small");
                     if r.control.w > 0.0 && r.item != Item::Who {
                         let label = r.label.x + r.item.label().chars().count() as f32 * 19.0 * l.u * 0.53;
-                        assert!(label < r.control.x, "{size:?} {:?}: надпись налезла на значение", r.item);
+                        assert!(label < r.control.x, "{size:?} {:?}: the label ran into the value", r.item);
                     }
                     for k in 1..r.count {
                         assert!(r.options[k - 1].right() <= r.options[k].x + 0.1);
@@ -443,16 +454,16 @@ mod tests {
             for s in [Screen::Levels, Screen::Finish, Screen::Pause] {
                 let l = build(s, size);
                 let widest = core3d::level::STORY.iter().flat_map(|id| id.info().goals).map(|g| width(&story::goal(*g), Styles { u: l.u }.note())).fold(0.0, f32::max);
-                assert!(l.details.w >= widest + 24.0 * l.u, "{s:?} {size:?}: целям тесно, {} < {widest}", l.details.w);
+                assert!(l.details.w >= widest + 24.0 * l.u, "{s:?} {size:?}: goals are cramped, {} < {widest}", l.details.w);
                 assert!(l.details.right() <= size.0 && l.details.bottom() < size.1, "{s:?} {size:?} {:?}", l.details);
                 if s != Screen::Levels {
-                    assert!(l.details.bottom() < l.rows[0].hit.y + 1.0, "итоги над пунктами");
+                    assert!(l.details.bottom() < l.rows[0].hit.y + 1.0, "results above the items");
                 }
             }
         }
     }
 
-    /// Двенадцать уровней: весь склон истории или большинство вне её.
+    /// Twelve levels: the whole slope of the story or most of them outside it.
     #[test]
     fn twelve_levels_fit() {
         use core3d::level::LevelId::*;
@@ -473,9 +484,9 @@ mod tests {
                 m.map = map;
                 l.build(&m, Screen::Levels, vec2(size.0, size.1), size.2, &mut width);
                 assert_eq!((l.lamps, l.rows.len()), (lamps, 14));
-                assert!(l.column.y >= 0.0 && l.column.bottom() <= size.1, "{size:?}: выше окна, {:?}", l.column);
-                assert!(l.rows.windows(2).all(|w| w[0].hit.bottom() <= w[1].hit.y + 0.6), "{size:?}: строки налезают");
-                assert!(l.rows.iter().all(|r| r.hit.h >= 25.0 * size.2), "{size:?}: слишком мелкая строка");
+                assert!(l.column.y >= 0.0 && l.column.bottom() <= size.1, "{size:?}: taller than the window, {:?}", l.column);
+                assert!(l.rows.windows(2).all(|w| w[0].hit.bottom() <= w[1].hit.y + 0.6), "{size:?}: rows overlap");
+                assert!(l.rows.iter().all(|r| r.hit.h >= 25.0 * size.2), "{size:?}: row too small");
             }
         }
     }

@@ -1,4 +1,4 @@
-//! Статистика кадра. На Metal время меряется по проходам, на остальных движках только весь кадр.
+//! Frame statistics. Metal measures time per pass, the other backends only the whole frame.
 use core3d::lang::{Text, t};
 
 #[cfg(metal)]
@@ -52,21 +52,21 @@ pub const PASS_NAMES: [Text; PASSES] = [
     t("тени: каскад 0", "shadows: cascade 0"), t("тени: каскад 1", "shadows: cascade 1"), t("тени: каскад 2", "shadows: cascade 2"), t("объём", "volumetrics"), t("основной", "main"), t("апскейл", "upscale"), t("блум", "bloom"),
     t("вывод", "output"),
 ];
-/// Статистика последнего завершённого кадра.
+/// Statistics of the last completed frame.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Stats {
-    /// Полное время GPU по командному буферу, мс.
+    /// Total GPU time of the command buffer, ms.
     pub gpu_ms: f32,
-    /// Время по проходам, мс (0 = проход не выполнялся). Порядок `PASS_NAMES`.
+    /// Time per pass, ms (0 = the pass did not run). Order as in `PASS_NAMES`.
     pub passes: [f32; PASSES],
-    /// Вершинная часть основного прохода, мс (идёт параллельно с фрагментами соседних проходов).
+    /// Vertex part of the main pass, ms (runs in parallel with the fragments of neighbouring passes).
     pub main_vertex_ms: f32,
     pub triangles: usize,
     pub draws: usize,
-    /// Размер рендера до апскейла.
+    /// Render size before upscaling.
     pub render_size: (usize, usize),
-    /// Подготовка кадра на процессоре, мс.
+    /// Frame preparation on the CPU, ms.
     pub cpu_ms: f32,
-    /// Сколько кадров уже измерено.
+    /// How many frames have been measured so far.
     pub frames: u64,
 }

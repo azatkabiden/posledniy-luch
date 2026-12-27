@@ -1,5 +1,5 @@
-//! Вывод на Windows и Linux через cpal. Устройство открывает сторож в отдельном потоке: он же замечает,
-//! что наушники вынули или звук встал, и открывает вывод заново.
+//! Output on Windows and Linux through cpal. A watchdog in a separate thread opens the device; it also
+//! notices when the headphones are unplugged or the sound stalls, and opens the output again.
 use crate::dsp::SR;
 use crate::engine::Engine;
 use crate::link::Shared;
@@ -14,7 +14,8 @@ pub fn available() -> bool {
     cpal::default_host().default_output_device().is_some()
 }
 
-/// Движок считает на 48 кГц, а устройство играет на своей частоте: между ними интерполяция по четырём точкам.
+/// The engine works at 48 kHz, and the device plays at its own rate: four-point interpolation sits between
+/// them.
 struct Player {
     engine: Arc<Mutex<Box<Engine>>>,
     step: f64,
@@ -29,7 +30,7 @@ impl Player {
     }
     fn fill<T: SizedSample + FromSample<f32>>(&mut self, out: &mut [T], channels: usize) {
         let Ok(mut e) = self.engine.try_lock() else {
-            // Прежний вывод ещё закрывается.
+            // The previous output is still closing.
             out.fill(T::from_sample(0.0));
             return;
         };
@@ -56,7 +57,7 @@ impl Player {
         }
     }
 }
-/// Кривая Катмулла-Рома между второй и третьей точками.
+/// A Catmull-Rom curve between the second and third points.
 fn cubic([a, b, c, d]: [f32; 4], t: f32) -> f32 {
     b + 0.5 * t * (c - a + t * (2.0 * a - 5.0 * b + 4.0 * c - d + t * (3.0 * (b - c) + d - a)))
 }
@@ -88,7 +89,7 @@ fn open(engine: &Arc<Mutex<Box<Engine>>>) -> Option<Output> {
 fn build<T: SizedSample + FromSample<f32>>(d: &Device, config: StreamConfig, mut p: Player, broken: Arc<AtomicBool>) -> Option<Stream> {
     let n = config.channels as usize;
     let failed = move |e: cpal::Error| {
-        // Пропуск куска звука и отказ в приоритете не повод открывать устройство заново.
+        // A skipped chunk of sound or a refused priority is no reason to open the device again.
         if !matches!(e.kind(), cpal::ErrorKind::Xrun | cpal::ErrorKind::RealtimeDenied) {
             broken.store(true, Release);
         }
@@ -116,7 +117,7 @@ impl Keeper {
                 }
                 std::thread::park_timeout(Duration::from_millis(1500));
             }
-            // Дать звуку стихнуть, но не держать выход из игры, если устройство молчит.
+            // Let the sound die down, but do not hold up quitting the game if the device is silent.
             for _ in 0..60 {
                 if out.is_none() || shared.quiet.load(Acquire) {
                     break;
@@ -126,7 +127,7 @@ impl Keeper {
         };
         std::thread::Builder::new().name("luch-audio".into()).spawn(work).ok().map(|h| Self(Some(h)))
     }
-    /// Дождаться тишины и закрыть устройство.
+    /// Waits for silence and closes the device.
     pub fn stop(&mut self) {
         if let Some(h) = self.0.take() {
             h.thread().unpark();
@@ -140,7 +141,7 @@ mod tests {
     use super::*;
     #[test]
     fn resampling_keeps_the_tone() {
-        // Синус 1 кГц после перехода 48 -> 44.1 кГц остаётся тем же синусом.
+        // A 1 kHz sine remains the same sine after going from 48 to 44.1 kHz.
         let tone = |i: f64, rate: f64| (i / rate * 1000.0 * std::f64::consts::TAU).sin() as f32;
         let (mut at, mut i, mut last) = (0.0, 0.0, [0.0f32; 4]);
         for k in 1..4000 {

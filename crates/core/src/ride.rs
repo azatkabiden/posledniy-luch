@@ -1,11 +1,12 @@
-//! Что за спуск сейчас: уровень, герой, режим и условия. Собирает приложение, читают `sim`, `fx`, `gfx`, `audio` и `quest`.
-//! Значения по умолчанию это игра без всяких добавок: ни картинка, ни физика от них не меняются.
+//! What run this is: level, rider, mode and conditions. The app puts it together; `sim`, `fx`, `gfx`, `audio`
+//! and `quest` read it. The default values are the game without any extras: neither the picture nor the
+//! physics changes because of them.
 use crate::{
     lang::{Text, t},
     level::{Character, Goal, LevelId},
 };
 
-/// Как едем. Что в режиме есть, а чего нет, говорит его строка в `MODES`.
+/// How we ride. What a mode has and what it lacks is said by its row in `MODES`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[repr(u8)]
 pub enum Mode {
@@ -16,18 +17,18 @@ pub enum Mode {
 #[derive(Debug)]
 pub struct ModeInfo {
     pub mode: Mode,
-    /// Имя в настройках и в `--mode`. После выпуска не меняется.
+    /// The name in the settings and in `--mode`. It does not change after a release.
     pub key: &'static str,
     pub title: Text,
     pub about: Text,
-    /// Цели, рекорды и счёт.
+    /// Goals, records and the tally.
     pub goals: bool,
-    /// Медведь, лавина, падающие сосны и брёвна.
+    /// The bear, the avalanche, falling pines and logs.
     pub chase: bool,
-    /// Надписи во время езды.
+    /// Captions during the ride.
     pub words: bool,
 }
-/// Все режимы, в том порядке, в каком их показывает меню.
+/// All the modes, in the order the menu shows them.
 pub const MODES: &[ModeInfo] = &[
     ModeInfo { mode: Mode::Usual, key: "usual", title: t("Как обычно", "As usual"), about: t("Погоня, цели и подсказки", "The chase, goals and hints"), goals: true, chase: true, words: true },
     ModeInfo { mode: Mode::Zen, key: "zen", title: t("Дзен", "Zen"), about: t("Ни погони, ни целей, ни слов", "No chase, no goals, no words"), goals: false, chase: false, words: false },
@@ -47,14 +48,14 @@ pub enum Weather {
     #[default]
     Clear,
     Snow,
-    /// Море облаков: слой лежит поперёк спуска, в него въезжают и из него выныривают.
+    /// A sea of clouds: the layer lies across the descent, you ride into it and come out below.
     Clouds,
     Fog,
     Storm,
 }
 impl Weather {
     pub const ALL: [Self; 5] = [Self::Clear, Self::Snow, Self::Clouds, Self::Fog, Self::Storm];
-    /// Сила, с которой погоду включает меню.
+    /// The strength the menu switches the weather on with.
     pub fn usual(self) -> f32 {
         match self {
             Self::Clear => 0.0,
@@ -77,25 +78,26 @@ impl Weather {
     }
 }
 
-/// Время суток глубокой ночи. Вечер заканчивается на 1, за ним солнца и зари уже нет, светит луна.
+/// Time of day in deep night. The evening ends at 1; past it there is no sun or afterglow, and the moon
+/// shines.
 pub const NIGHT: f32 = 1.5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Conditions {
-    /// Время суток, застывшее на весь спуск; пусто, если его ведёт уровень.
+    /// A time of day frozen for the whole run; empty if the level drives it.
     pub tod: Option<f32>,
     pub weather: Weather,
-    /// Сила погоды 0..1. У ясной ничего не значит.
+    /// Strength of the weather 0..1. Means nothing in clear weather.
     pub power: f32,
-    /// Полярное сияние 0..1.
+    /// The aurora 0..1.
     pub aurora: f32,
 }
 impl Conditions {
-    /// Сила именно этой погоды: ноль, если сейчас другая.
+    /// The strength of this very weather: zero if it is another one now.
     pub fn amount(&self, w: Weather) -> f32 {
         if self.weather == w { self.power.clamp(0.0, 1.0) } else { 0.0 }
     }
-    /// Во сколько раз снегопад гуще обычного.
+    /// How many times denser than usual the snowfall is.
     pub fn snowfall(&self) -> f32 {
         1.0 + 2.0 * self.amount(Weather::Snow) + 3.0 * self.amount(Weather::Storm)
     }
@@ -110,38 +112,40 @@ pub struct Ride {
     pub hero: Character,
     pub mode: Mode,
     pub conditions: Conditions,
-    /// Долгий спуск, если едут его; `level` тогда участок, который под доской сейчас.
+    /// The long way down, if that is what is being ridden; `level` is then the section under the board now.
     pub trip: Option<LevelId>,
-    /// Маленькая цель спуска дня вместо целей уровня.
+    /// The small goal of the run of the day instead of the level's goals.
     pub goal: Option<Goal>,
 }
 impl Ride {
     pub fn new(level: LevelId, hero: Character) -> Self {
         Self { level, hero, ..Self::default() }
     }
-    /// Что едут: строка таблицы, под которой спуск стоит на карте и в рекордах.
+    /// What is being ridden: the row of the table under which the run stands on the map and in the records.
     pub fn whole(&self) -> LevelId {
         self.trip.unwrap_or(self.level)
     }
-    /// Участки долгого спуска; у обычного уровня пусто.
+    /// The sections of the long way down; empty for an ordinary level.
     pub fn parts(&self) -> &'static [LevelId] {
         self.trip.map_or(&[], |t| t.info().parts)
     }
-    /// Номер нынешнего участка.
+    /// The number of the current section.
     pub fn part(&self) -> usize {
         self.parts().iter().position(|p| *p == self.level).unwrap_or(0)
     }
-    /// Участок, который начнётся сразу за этим, без остановки.
+    /// The section that starts right after this one, without a stop.
     pub fn onward(&self) -> Option<LevelId> {
         self.parts().get(self.part() + 1).copied()
     }
-    /// Время суток кадра. `own` считает физика по пройденному пути; уровень растягивает на путь свой кусок вечера.
+    /// Time of day of the frame. The physics works out `own` from the distance covered; the level stretches
+    /// its own piece of the evening over the route.
     pub fn tod(&self, own: f32, progress: f32) -> f32 {
         let info = self.level.info();
         let (a, b) = info.tod;
         self.conditions.tod.unwrap_or(if info.course { a + (b - a) * progress } else { own })
     }
-    /// Сила своей метели уровня на этой доле пути. Там, где погоду выбирает игрок, ноль.
+    /// Strength of the level's own storm at this share of the route. Zero where the player chooses the
+    /// weather.
     pub fn storm(&self, progress: f32) -> f32 {
         let keys = self.level.info().storm;
         let i = keys.partition_point(|k| k.0 <= progress);
@@ -152,8 +156,9 @@ impl Ride {
             (None, None) => 0.0,
         }
     }
-    /// Условия кадра. Своя метель уровня сильнее погоды из меню: на перевале она и есть спуск.
-    /// `storm` лежит в `FrameState`, поэтому при перемотке назад метель возвращается вместе с местом.
+    /// The conditions of the frame. The level's own storm overrides the weather from the menu: on the pass it
+    /// is the ride itself. `storm` lives in `FrameState`, so rewinding brings the storm back along with the
+    /// place.
     pub fn now(&self, storm: f32) -> Conditions {
         if self.level.info().storm.is_empty() { self.conditions } else { Conditions { weather: Weather::Storm, power: storm, ..self.conditions } }
     }
@@ -174,7 +179,8 @@ mod tests {
         assert_eq!((Ride { conditions: c, ..r }.tod(0.1, 0.1), c.snowfall(), c.amount(Weather::Fog)), (0.7, 2.0, 0.0));
     }
 
-    /// Метель перевала идёт по пути и не зависит от меню, а время суток из меню остаётся. Другим уровням своя погода не мешает.
+    /// The storm on the pass follows the route and does not depend on the menu, while the time of day from
+    /// the menu stays. Other levels are not affected by it.
     #[test]
     fn the_pass_brings_its_own_storm() {
         let asked = Conditions { tod: Some(NIGHT), weather: Weather::Fog, power: 0.8, aurora: 0.3 };
@@ -182,7 +188,7 @@ mod tests {
         let mut last = r.storm(0.0);
         for i in 1..=1000 {
             let s = r.storm(i as f32 / 1000.0);
-            assert!((0.0..=1.0).contains(&s) && (s - last).abs() < 0.02, "скачок метели на {i}");
+            assert!((0.0..=1.0).contains(&s) && (s - last).abs() < 0.02, "the storm jumps at {i}");
             last = s;
         }
         assert!(r.storm(0.3) > 0.8 && r.storm(0.85) == 0.0 && r.storm(1.0) == 0.0);
@@ -199,7 +205,7 @@ mod tests {
         let mut r = Ride { trip: Some(LevelId::Long), ..Ride::new(LevelId::Summit, Character::Skier) };
         let mut seen = 1;
         while let Some(next) = r.onward() {
-            assert!((r.tod(0.0, 1.0) - Ride { level: next, ..r }.tod(0.0, 0.0)).abs() < 1e-6, "солнце не прыгает");
+            assert!((r.tod(0.0, 1.0) - Ride { level: next, ..r }.tod(0.0, 0.0)).abs() < 1e-6, "the sun does not jump");
             (r.level, seen) = (next, seen + 1);
         }
         assert_eq!((r.whole(), seen, r.part()), (LevelId::Long, r.parts().len(), 4));

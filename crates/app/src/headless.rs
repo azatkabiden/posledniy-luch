@@ -1,4 +1,4 @@
-//! Проверка без окна: снимок, последовательность кадров и замер. Райдера ведёт автопилот.
+//! Checks without a window: a shot, a sequence of frames and a benchmark. The autopilot rides.
 use crate::{
     args::{Args, At},
     game::{Game, Progress},
@@ -26,13 +26,15 @@ use std::{
 use ui::{RideInfo, Screen, Settings, Ui, story};
 
 const DT: f32 = 1.0 / 60.0;
-/// Столько секунд перед снимком рисуется вхолостую: наполняются след, частицы и временное накопление.
+/// This many seconds before a shot are drawn to no purpose: the trail, the particles and the temporal
+/// accumulation fill up.
 const WARM: f32 = 3.0;
-/// Без видеокарты кадр рисуется секундами, поэтому проверка на сервере укорачивает разогрев: LUCH_WARM=0.5.
+/// Without a graphics card a frame takes seconds to draw, so a check on a server shortens the warm-up:
+/// LUCH_WARM=0.5.
 fn warm() -> f32 {
     std::env::var("LUCH_WARM").ok().and_then(|v| v.parse().ok()).unwrap_or(WARM)
 }
-/// Дольше спуск не бывает: предохранитель от застрявшего автопилота.
+/// No run lasts longer: a safeguard against a stuck autopilot.
 const LIMIT: f32 = 900.0;
 
 fn load(gpu: &Gpu, args: &Args) -> (Game, Settings) {
@@ -44,7 +46,7 @@ fn load(gpu: &Gpu, args: &Args) -> (Game, Settings) {
     g.strict = true;
     both!(eprintln!, "загрузка: {:.2} с", "loading: {:.2} s", t.elapsed().as_secs_f32());
     if let Some(lead) = args.ghost {
-        // Автопилот ездит одинаково: его спуск и есть призрак, только на другой секунде.
+        // The autopilot rides the same way every time: its run is the ghost too, only at another second.
         find(&mut g, At::Progress(1.0));
         g.ghost.echo();
         g.ghost.lead = lead;
@@ -53,7 +55,8 @@ fn load(gpu: &Gpu, args: &Args) -> (Game, Settings) {
     (g, settings)
 }
 
-/// Секунда автопилота, на которой он проходит точку. Физика детерминирована, поэтому спуск можно повторить.
+/// The second at which the autopilot passes the point. The physics is deterministic, so the run can be
+/// repeated.
 fn find(g: &mut Game, at: At) -> f32 {
     let p = match at {
         At::Seconds(s) => return s,
@@ -70,8 +73,9 @@ fn find(g: &mut Game, at: At) -> f32 {
     }
     t
 }
-/// Весь спуск сначала. Долгому для этого надо вернуть первый участок, и всегда заново: иначе часы физики пойдут с
-/// другого места, и на десяти минутах повтор разойдётся с первым разом.
+/// The whole run from the beginning. The long way down has to get its first section back for that, and always
+/// anew: otherwise the physics clock starts from another place, and over ten minutes the repeat drifts away
+/// from the first time.
 fn again(g: &mut Game) {
     match g.ride_info().trip {
         Some(id) => {
@@ -150,7 +154,7 @@ pub fn shot(gpu: &Gpu, args: &Args, out: &Path, at: At, screen: Option<Screen>) 
     );
 }
 
-/// Экран меню над настоящей игрой: тем же кодом, что в окне.
+/// A menu screen over the real game: with the same code as in the window.
 #[allow(clippy::too_many_arguments)]
 fn shot_ui(gpu: &Gpu, args: &Args, out: &Path, at: At, screen: Screen, mut game: Game, settings: Settings, t: &Texture) {
     if !matches!(screen, Screen::Title | Screen::Loading | Screen::Hero | Screen::Levels | Screen::Modes | Screen::Journal) {
@@ -160,17 +164,17 @@ fn shot_ui(gpu: &Gpu, args: &Args, out: &Path, at: At, screen: Screen, mut game:
             (0..600).for_each(|_| game.wait(DT));
         }
     }
-    // Без финиша итога нет: иначе на карте появился бы рекорд 0:00.
+    // Without a finish there is no outcome: otherwise the map would show a record of 0:00.
     let report = game.report().filter(|_| screen == Screen::Finish);
     let mut s = session(gpu, args, settings, if screen == Screen::Loading { None } else { Some(game) });
-    // Журналу и финишу для снимка нужны находки: каждая третья запись ещё впереди.
+    // For a shot the journal and the finish need finds: every third entry is still ahead.
     for (i, e) in quest::journal::ENTRIES.iter().enumerate().filter(|(i, _)| i % 3 != 2) {
         s.ui.menu.story.find(e.key);
         if i % 9 == 0 {
             s.ui.menu.finds.push(e);
         }
     }
-    // Новый наряд на снимке финиша один, как это и бывает в игре.
+    // There is one new outfit in a shot of the finish, as is usual in the game.
     s.ui.menu.closet = s.ui.menu.story.closet() & !(1 << 2);
     s.ui.menu.report = report.map(|mut r| {
         let record = s.ui.menu.story.record(&mut r);
@@ -194,7 +198,7 @@ fn shot_ui(gpu: &Gpu, args: &Args, out: &Path, at: At, screen: Screen, mut game:
     save(gpu, t, out);
 }
 
-/// Игра целиком без окна. Её настройки и прогресс живут отдельно от игрока.
+/// The whole game without a window. Its settings and progress live apart from the player's.
 fn session(gpu: &Gpu, args: &Args, settings: Settings, game: Option<Game>) -> Session {
     let (tx, rx) = mpsc::channel();
     let paths = Paths::at(std::env::temp_dir().join("luch-shot"));
@@ -211,7 +215,7 @@ fn session(gpu: &Gpu, args: &Args, settings: Settings, game: Option<Game>) -> Se
     s.ui.menu.story.wear(who, (args.outfit > 0).then_some(OUTFITS[args.outfit].key));
     if args.known {
         STORY.iter().for_each(|id| finished(&mut s, *id));
-        // Вчерашний спуск дня тоже пройден: на снимке меню видно, как он отмечен.
+        // Yesterday's run of the day is finished too: the shot of the menu shows how it is marked.
         if let Some(d) = args.day {
             let d = s.ui.menu.story.daily(Day(d.0 - 1));
             s.ui.menu.story.ridden(&d);
@@ -223,7 +227,7 @@ fn session(gpu: &Gpu, args: &Args, settings: Settings, game: Option<Game>) -> Se
     if let Some(g) = game {
         let _ = tx.send(g);
         s.tick(DT);
-        // В окне надписи готовы ещё в меню.
+        // In the window the captions are ready while still in the menu.
         while s.ui.warm() {}
     }
     s
@@ -234,8 +238,9 @@ fn finished(s: &mut Session, id: LevelId) {
     s.ui.menu.story.record(&mut r);
 }
 
-/// Все уровни истории подряд без рисования: каждая надпись, когда появилась и сколько держалась, и какую долю спуска
-/// занял текст. Едет автопилот, поэтому трюков и перил меньше, чем у человека.
+/// All the story levels in a row without drawing: every caption, when it appeared and how long it stayed, and
+/// what share of the run the text took. The autopilot rides, so there are fewer tricks and rails than a
+/// person would do.
 pub fn words(gpu: &Gpu, args: &Args) {
     const W: usize = 5;
     let ids: &[LevelId] = args.level.as_ref().map_or(&STORY, std::slice::from_ref);
@@ -248,12 +253,12 @@ pub fn words(gpu: &Gpu, args: &Args) {
         s.begin(false);
         let (mut t, mut lit, mut off, mut now, mut worst) = (0.0f32, 0.0f32, 0.0f32, None::<(String, f32)>, 0);
         println!("{id:?}");
-        // До финиша: дальше уже не езда.
+        // Until the finish: beyond it the ride is over.
         while s.ui.menu.screen() == Screen::Ride && s.ui.menu.report.is_none() && t < LIMIT {
             let before = system::allocations();
             s.touch();
             s.tick(DT);
-            // На финише прогресс пишется на диск, и это уже не езда.
+            // At the finish the progress is written to disk, and that is no longer the ride.
             if t > 1.0 && s.ui.menu.report.is_none() {
                 worst = worst.max(system::allocations() - before);
             }
@@ -261,7 +266,7 @@ pub fn words(gpu: &Gpu, args: &Args) {
             let line = s.ui.hud.line().map(|l| (story::brief(l.0), matches!(l.0, ui::Notice::Danger { .. })));
             if let Some((what, danger)) = &line {
                 lit += DT;
-                let g = s.game.as_ref().expect("игра");
+                let g = s.game.as_ref().expect("game");
                 off += if !danger && (g.grinding() || !g.state().contact.grounded) { DT } else { 0.0 };
                 if now.as_ref().is_none_or(|n| n.0 != **what) {
                     now = Some((what.to_string(), t));
@@ -274,7 +279,7 @@ pub fn words(gpu: &Gpu, args: &Args) {
     }
 }
 
-/// Как `film`, но едет вся игра: надписи, погоня, затемнения, взгляд назад.
+/// Like `film`, but the whole game rides: captions, the chase, fades, the look back.
 fn film_game(gpu: &Gpu, args: &Args, dir: &Path, from: At, to: At, fps: f32) {
     let (mut game, settings) = load(gpu, args);
     let (a, b) = (find(&mut game, from), find(&mut game, to));
@@ -314,7 +319,8 @@ pub fn film(gpu: &Gpu, args: &Args, dir: &Path, from: At, to: At, fps: f32, ui: 
     for _ in 0..(a.min(WARM) / DT).round() as u32 {
         r.frame(DT, &t);
     }
-    // Редкие кадры рисуются через промежуточные: иначе временное накопление увидит рывки, которых в игре нет.
+    // Sparse frames are drawn through intermediate ones: otherwise the temporal accumulation would see jumps
+    // the game does not have.
     let sub = (60.0 / fps).ceil().max(1.0) as u32;
     let count = ((b - a).max(0.0) * fps).round() as u32 + 1;
     for i in 0..count {
@@ -331,28 +337,28 @@ fn zone(z: f32) -> usize {
     if z < 1100.0 { 0 } else { 1 + (z >= 2500.0) as usize }
 }
 
-/// Что показал один уровень.
+/// What one level showed.
 struct Result {
     total: f32,
     gpu: Vec<Done>,
     cpu: [Series; 3],
-    /// Промежутки между готовыми кадрами, мс: ровная подача это ровно `STEP`.
+    /// Intervals between finished frames, ms: an even feed is exactly `STEP`.
     gaps: Summary,
     late: usize,
-    /// Отчего опоздали: проснулись поздно, главный поток, GPU, очередь системы.
+    /// Why they were late: woken up late, the main thread, the GPU, the system queue.
     why: [usize; 4],
-    /// Самые долгие кадры главного потока, начиная с худшего.
+    /// The longest frames of the main thread, starting with the worst.
     worst: Vec<Slow>,
     costs: Costs,
     allocs: Summary,
-    /// Конвейеры, собранные посреди спуска.
+    /// Pipelines built in the middle of the run.
     built: u64,
     video_mb: f64,
     busy: f64,
     spent: system::Work,
     frames: u32,
 }
-/// Готовый кадр: место на трассе, время GPU, номер кадра и когда он закончился, с.
+/// A finished frame: place on the course, GPU time, number of the frame and when it ended, s.
 #[derive(Clone, Copy)]
 struct Done {
     place: usize,
@@ -360,15 +366,15 @@ struct Done {
     frame: u32,
     at: f64,
 }
-/// Кадр главного потока: секунда спуска, время, на что ушло.
+/// A frame of the main thread: second of the run, time, what it went on.
 #[derive(Clone, Copy)]
 struct Slow {
     at: f32,
     ms: f32,
-    /// На сколько позже срока начали кадр: система разбудила не вовремя или не было свободного места в очереди.
+    /// How much later than planned the frame began: the system woke us up late.
     woke: f32,
     frame: u32,
-    /// Из `ms` поток правда считал столько, остальное ждал своей очереди.
+    /// How much of `ms` the thread really ran; the rest it waited for its turn.
     ran: Option<f32>,
     cost: Cost,
 }
@@ -378,17 +384,17 @@ fn gather<'a>(v: impl Iterator<Item = &'a f32>) -> Summary {
     s.summary()
 }
 
-/// Частота подачи кадров в замере.
+/// The rate at which the benchmark feeds frames.
 const STEP: f32 = 1.0 / 120.0;
-/// Пределы для `--bench check` при 3024×1964. Запасная графика выделяет внутри wgpu, поэтому там предел это
-/// измеренное число с запасом: он ловит ухудшение, а не требует нуля. Память там тоже больше: снимки вложений,
-/// несжатые текстуры и запас драйвера. На Mac она вся общая, а на компьютере с отдельной видеокартой большая часть
-/// лежит в видеопамяти.
+/// The limits for `--bench check` at 3024×1964. The portable graphics allocates inside wgpu, so there the
+/// limit is a measured number with a margin: it catches a regression rather than demanding zero. Memory is
+/// higher there too: attachment snapshots, uncompressed textures and the driver's reserve. On a Mac all of it
+/// is shared, while on a computer with a discrete graphics card most of it lies in video memory.
 const MEMORY_MB: f64 = if cfg!(metal) { 700.0 } else { 1050.0 };
 const ALLOCS: f32 = if cfg!(metal) { 0.0 } else { 1500.0 };
 
-/// Замер по всей трассе. С `all` по очереди все уровни в одном процессе, со сменой как в игре.
-/// С `check` заканчивается с ошибкой, если нарушен один из пределов.
+/// A benchmark over the whole course. With `all`, every level in turn in one process, changing them as the
+/// game does. With `check` it ends with an error if one of the limits is broken.
 pub fn bench(gpu: &Gpu, args: &Args, seconds: f32, all: bool, check: bool) {
     system::interactive();
     let started = Instant::now();
@@ -407,7 +413,7 @@ pub fn bench(gpu: &Gpu, args: &Args, seconds: f32, all: bool, check: bool) {
     for (i, id) in LEVELS.iter().map(|l| l.id).filter(|id| !id.is_trip()).enumerate() {
         if i > 0 {
             let t = Instant::now();
-            // Как в игре: мир прочитан впрок, пока показывают итоги прошлого спуска.
+            // As in the game: the world is read in advance while the results of the previous run are shown.
             game.prepare(id);
             std::thread::sleep(Duration::from_millis(1500));
             let t = t + Duration::from_millis(1500);
@@ -457,8 +463,9 @@ pub fn bench(gpu: &Gpu, args: &Args, seconds: f32, all: bool, check: bool) {
     }
 }
 
-/// Что мерить в долгом спуске: у каждой границы сборку следующего участка и сам въезд в него. Всю поездку в настоящем
-/// времени ждать незачем, участки по отдельности меряет обычный замер. (Вся длина, отрезки: начало, с, и кадров.)
+/// What to measure on the long way down: at each border, the assembly of the next section and the entry into
+/// it. There is no need to wait through the whole ride in real time, as the ordinary benchmark measures the
+/// sections one by one. (Full length, stretches: start, s, and frames.)
 fn seams(g: &mut Game) -> (f32, Vec<(f32, u32)>) {
     again(g);
     let (mut t, mut out, mut last, mut from) = (0.0, vec![], 0.0, 0);
@@ -466,7 +473,8 @@ fn seams(g: &mut Game) -> (f32, Vec<(f32, u32)>) {
         g.demo(DT);
         t += DT;
         let (part, now) = (g.ride_info().part(), g.journey() * g.ride_info().parts().len() as f32);
-        // Начало сборки, а у ворот три секунды до въезда и три после: у каждого участка ворота на своей доле пути.
+        // The start of the assembly, and at the gate three seconds before the entry and three after: each
+        // section has its gate at its own share of the way.
         if g.ride_info().onward().is_some() && last < part as f32 + 0.695 && now >= part as f32 + 0.695 {
             out.push((t, (8.0 / STEP) as u32));
         }
@@ -479,27 +487,28 @@ fn seams(g: &mut Game) -> (f32, Vec<(f32, u32)>) {
     (t, out)
 }
 
-/// Двенадцать равных отрезков трассы, между ними физика проматывается без рисования.
-/// Кадры подаются с частотой 120 Гц, как в игре: без пауз GPU разгоняется и показывает не те числа.
+/// Twelve equal stretches of the course, with the physics fast-forwarded between them without drawing. Frames
+/// are fed at 120 Hz, as in the game: without pauses the GPU clocks up and shows the wrong numbers.
 fn measure(gpu: &Gpu, args: &Args, game: &mut Game, settings: Settings, seconds: f32) -> Result {
     const PARTS: u32 = 12;
-    /// Первые кадры отрезка: перестраиваются тени и история, в игре такого не бывает.
+    /// The first frames of a stretch: the shadows and the history are rebuilt, which does not happen in the
+    /// game.
     const SETTLE: u32 = 24;
     let per = ((seconds / PARTS as f32 / STEP) as u32).max(30);
     let (total, spans) = if game.ride_info().trip.is_some() {
         seams(game)
     } else {
-        // Последний отрезок заканчивается у самого финиша.
+        // The last stretch ends right at the finish.
         let total = find(game, At::Progress(1.0));
         (total, (0..PARTS).map(|k| ((total - per as f32 * STEP).max(0.0) * k as f32 / (PARTS - 1) as f32, per)).collect())
     };
-    // Столько же картинок держит слой окна, поэтому память получается такой же, как в игре.
+    // The window layer holds as many images, so memory comes out the same as in the game.
     let targets: [Texture; 3] = std::array::from_fn(|_| target(gpu, args.size));
     let mut ui = Ui::new(gpu, settings);
     ui.menu.open(Screen::Ride);
     let goals = game.data().map_or(&[][..], |d| &d.goals);
     ui.set_level(game.world().iter().flat_map(|w| &w.landmarks).map(|l| l.name), std::iter::empty(), goals);
-    // С `--say` строка держится весь замер: так видна цена самой надписи.
+    // With `--say` the line stays for the whole benchmark: this shows the cost of the caption itself.
     if let Some(n) = args.say {
         ui.hud.hold(n);
     }
@@ -508,8 +517,8 @@ fn measure(gpu: &Gpu, args: &Args, game: &mut Game, settings: Settings, seconds:
 
     let clock = GpuClock::shared();
     let done = Arc::new(Mutex::new(Vec::<Done>::with_capacity(500_000)));
-    // На macOS замок выделяет память при первом захвате. Иначе это случалось бы в обработчике готового кадра и изредка
-    // попадало в счёт выделений самой игры.
+    // On macOS a lock allocates memory when first taken. Otherwise that would happen in the handler of a finished
+    // frame and now and then count as an allocation of the game itself.
     drop(done.lock());
     let mut cpu: [Series; 3] = std::array::from_fn(|_| Series::new(200_000));
     let mut costs = Costs::new(200_000);
@@ -534,8 +543,9 @@ fn measure(gpu: &Gpu, args: &Args, game: &mut Game, settings: Settings, seconds:
                 std::thread::sleep(Duration::from_micros(100));
             }
             next = (next + Duration::from_secs_f32(STEP)).max(Instant::now());
-            // Долгий сон система кончает с опозданием в миллисекунды, и кадр опаздывал бы из-за самого замера. Поэтому перед
-            // сроком дремлем коротко. Запасная графика ещё и сообщает о готовом кадре, только когда её спросят.
+            // The system ends a long sleep milliseconds late, and frames would be late because of the measurement
+            // itself. So before the deadline the naps are short. Besides, the portable graphics reports a finished
+            // frame only when it is asked.
             if cfg!(metal) {
                 std::thread::sleep((next - Duration::from_millis(3)).saturating_duration_since(Instant::now()));
             }
@@ -547,7 +557,7 @@ fn measure(gpu: &Gpu, args: &Args, game: &mut Game, settings: Settings, seconds:
                 std::hint::spin_loop();
             }
             let woke = next.elapsed().as_secs_f32() * 1e3;
-            // Две секунды едем, секунду отматываем назад.
+            // Two seconds of riding, one second of rewinding.
             game.hold_back(args.rewind && i % 360 >= 240);
 
             game.cost = Cost::default();
@@ -594,7 +604,8 @@ fn measure(gpu: &Gpu, args: &Args, game: &mut Game, settings: Settings, seconds:
                 spent.fast_cycles += w.fast_cycles - work.fast_cycles;
             }
         }
-        // Дождаться хвоста: иначе перемотка физики вошла бы во время последнего кадра.
+        // Wait for the tail: otherwise fast-forwarding the physics would count towards the time of the last
+        // frame.
         while clock.in_flight.load(Acquire) > 0 {
             gpu.poll();
             std::thread::sleep(Duration::from_micros(100));
@@ -606,7 +617,7 @@ fn measure(gpu: &Gpu, args: &Args, game: &mut Game, settings: Settings, seconds:
     for d in done.windows(2).filter(|d| d[1].frame == d[0].frame + 1) {
         gaps.push(((d[1].at - d[0].at) * 1e3) as f32);
     }
-    // Кадр опоздал, если экран на 120 Гц показал бы прошлый ещё раз.
+    // A frame is late if a 120 Hz screen would have shown the previous one again.
     let late = gaps.values().iter().filter(|g| **g > STEP * 1.5e3).count();
     let mut why = [0; 4];
     let main = |f: u32| slow.binary_search_by_key(&f, |s| s.frame).ok().map(|i| slow[i]);
@@ -639,7 +650,7 @@ fn measure(gpu: &Gpu, args: &Args, game: &mut Game, settings: Settings, seconds:
 
 fn print(gpu_name: &str, args: &Args, game: &Game, r: &Result, load_s: f32) {
     let on_gpu = |place: Option<usize>| gather(r.gpu.iter().filter(|g| place.is_none_or(|z| z == g.place)).map(|g| &g.ms));
-    // Хребет, лес и деревня есть только в свободном спуске.
+    // The ridge, the forest and the village are only in Free Ride.
     let zones: &[Text] = if args.level.unwrap_or_default() == LevelId::Free { &ZONES } else { &[] };
     let (total, spent, busy) = (r.total, r.spent, r.busy);
     let st = game.stats();
@@ -662,7 +673,7 @@ fn print(gpu_name: &str, args: &Args, game: &Game, r: &Result, load_s: f32) {
         both!(println!, "  отчего: поздно разбудили {wake}, главный поток {main}, GPU {gpu}, очередь системы {queue}", "  because of: late wake-up {wake}, main thread {main}, GPU {gpu}, system queue {queue}");
     }
     for w in &r.worst {
-        // Автопилот в счёт кадра не идёт.
+        // The autopilot does not count towards the frame.
         let (part, ms) = w.cost.heaviest();
         both!(print!, "  долгий кадр на {:.1} с: {:.2} мс, больше всего {part} {ms:.2}", "  long frame at {:.1} s: {:.2} ms, mostly {part} {ms:.2}", w.at, w.ms);
         if let Some(ran) = w.ran {
@@ -672,7 +683,7 @@ fn print(gpu_name: &str, args: &Args, game: &Game, r: &Result, load_s: f32) {
     }
     let n = r.frames.max(1) as f64;
     both!(print!, "CPU, все потоки: {:.2} мс на кадр", "CPU, all threads: {:.2} ms per frame", busy * 1e3 / n);
-    // Счётчики процессора отдаёт только macOS.
+    // Only macOS gives access to the processor counters.
     if spent.cycles > 0.0 {
         both!(
             print!,

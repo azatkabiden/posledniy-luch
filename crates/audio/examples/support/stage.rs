@@ -1,4 +1,5 @@
-//! Сцена для проверки: маленький мир и райдер, который едет по сценарию. Общая для тестов и примера.
+//! A scene for checks: a small world and a rider who follows a scenario. Shared by the tests and the
+//! example.
 #![allow(dead_code)]
 use core3d::actors::*;
 use core3d::frame::{BoardContact, Camera, FrameState};
@@ -61,7 +62,7 @@ pub fn world() -> World {
     }
 }
 
-/// Время суток по пройденному пути, как в `docs/DESIGN.md`.
+/// Time of day by distance covered, as in `docs/DESIGN.md`.
 pub fn tod(z: f32) -> f32 {
     let k = |a: f32, b: f32, x: f32, y: f32| x + (y - x) * ((z - a) / (b - a)).clamp(0.0, 1.0);
     if z < 1100.0 {
@@ -73,7 +74,7 @@ pub fn tod(z: f32) -> f32 {
     }
 }
 
-/// Что делает райдер в этот миг.
+/// What the rider is doing at this instant.
 #[derive(Clone, Copy)]
 pub struct Moment {
     pub speed: f32,
@@ -84,7 +85,7 @@ pub struct Moment {
     pub groomed: f32,
     pub powder: f32,
     pub ice: f32,
-    /// Высота над снегом; больше нуля значит в воздухе.
+    /// Height above the snow; above zero means in the air.
     pub air: f32,
     pub lift: f32,
     pub impact: f32,
@@ -127,7 +128,7 @@ pub fn frame(m: &Moment, t: f32, dt: f32, x: f32, z: f32, tod: f32) -> FrameStat
     }
 }
 
-/// Спуск на 60 с: разгон, дуги в целине, прыжок, лес, падение, вельвет.
+/// A 60 s run: run-up, arcs in powder, a jump, forest, a fall, corduroy.
 pub fn descent(t: f32) -> Moment {
     let turn = (t * 1.05).sin();
     let mut m = Moment { speed: 12.0 * (t / 5.0).min(1.0) + 2.5 * (t * 0.19).sin(), ..Default::default() };
@@ -159,14 +160,14 @@ pub fn descent(t: f32) -> Moment {
     m
 }
 
-/// Никого на сцене.
+/// Nobody on the scene.
 pub fn nobody() -> Actors {
     Actors::default()
 }
 fn bump(a: f32, b: f32, t: f32) -> bool {
     (a..b).contains(&t)
 }
-/// Медведь в галопе в `gap` метрах позади; `roar` в этом кадре.
+/// A bear galloping `gap` metres behind; `roar` in this frame.
 pub fn bear(t: f32, dt: f32, x: f32, z: f32, gap: f32, threat: f32, speed: f32, roar: bool) -> Bear {
     let pos = Vec3::new(x + 1.6 * (t * 0.7).sin(), slope(z - gap), z - gap);
     let turn = |s: f32| (s * (1.4 + 0.075 * speed)).rem_euclid(1.0);
@@ -178,11 +179,11 @@ pub fn bear(t: f32, dt: f32, x: f32, z: f32, gap: f32, threat: f32, speed: f32, 
     }
     Bear { bones: [Mat4::IDENTITY; BEAR_BONES], pos, vel: Vec3::new(0.0, -0.25, 1.0) * speed, gap, threat, steps, roar }
 }
-/// Сосна падает: трогается в `at`, ложится через `FALL` секунд.
+/// A pine falls: it starts at `at` and comes down in `FALL` seconds.
 pub const FALL: f32 = 2.6;
 pub fn pine(index: u16, base: Vec3, dir: Vec3, height: f32, at: f32, t: f32, dt: f32) -> FallingTree {
     let k = ((t - at) / FALL).clamp(0.0, 1.0);
-    // Наклон растёт почти по экспоненте, как у настоящего обратного маятника.
+    // The tilt grows almost exponentially, as with a real inverted pendulum.
     let angle = |k: f32| 1.5 * ((4.0 * k).exp() - 1.0) / (4f32.exp() - 1.0);
     let spin = if bump(at, at + FALL, t) { (angle(k) - angle((k - dt / FALL).max(0.0))) / dt } else { 0.0 };
     let q = Quat::from_axis_angle(Vec3::Y.cross(dir).normalize(), angle(k));

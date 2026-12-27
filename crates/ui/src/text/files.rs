@@ -1,4 +1,5 @@
-//! Свои шрифты: Source Serif 4 и Inter (лицензия SIL OFL, файлы без изменений в `crates/ui/fonts`).
+//! Bundled fonts: Source Serif 4 and Inter (SIL OFL licence, unmodified files in
+//! `crates/ui/fonts`).
 use super::{Face, Placed, Shaped, Style};
 use swash::{
     FontRef,
@@ -18,7 +19,7 @@ pub struct Engine {
     scaler: ScaleContext,
 }
 
-/// Файл и точка на осях насыщенности и оптического размера.
+/// The file and the point on the weight and optical size axes.
 fn font(face: Face, px: f32) -> (FontRef<'static>, [(&'static str, f32); 2]) {
     let (data, weight, sizes) = match face {
         Face::Title => (SERIF, 400.0, (8.0, 60.0)),
@@ -26,7 +27,7 @@ fn font(face: Face, px: f32) -> (FontRef<'static>, [(&'static str, f32); 2]) {
         Face::Text => (SANS, 400.0, (14.0, 32.0)),
         Face::Strong => (SANS, 500.0, (14.0, 32.0)),
     };
-    (FontRef::from_index(data, 0).expect("шрифт"), [("wght", weight), ("opsz", px.clamp(sizes.0, sizes.1))])
+    (FontRef::from_index(data, 0).expect("font"), [("wght", weight), ("opsz", px.clamp(sizes.0, sizes.1))])
 }
 
 impl Engine {
@@ -55,11 +56,12 @@ impl Engine {
             }
             width += tracking;
         });
-        // Разрядка добавляется и после последней буквы: для выравнивания она лишняя.
+        // Tracking is added after the last letter too: it is unwanted for alignment.
         Shaped { glyphs, width: width - tracking }
     }
 
-    /// Нарисовать глиф в `out` (серый, байт на пиксель). Возвращает сдвиг угла от точки на базовой линии и размер.
+    /// Draws a glyph into `out` (grey, a byte per pixel). Returns the shift of the corner from the point on the
+    /// baseline and the size.
     pub fn draw(&mut self, g: Placed, sub: u8, out: &mut Vec<u8>) -> Option<([f32; 2], [usize; 2])> {
         let (face, px) = self.fonts[g.font as usize];
         let (font, axes) = font(face, px);

@@ -1,7 +1,7 @@
-//! Просмотр моделей: лист ракурсов со светом заката, тенями и снегом под ногами.
-//! `./x run -p models --example view -- rider tree props ...` -> shots/models/*.png
-//! `имя!air` без снега под моделью. Дополнительно: `имя@az,el,dist[,y,x,z цели][;ещё ракурс]` крупные кадры;
-//! `имя!night` вечер с лампами, `имя!day` пасмурный день. `bear-quest` позы из настоящей походки `quest`, `bear-q0` одна из них.
+//! Model viewer: a sheet of angles in sunset light, with shadows and snow underfoot. `./x run -p models --example view
+//! -- rider tree props ...` -> shots/models/*.png `name!air` leaves out the snow under the model. Also:
+//! `name@az,el,dist[,y,x,z of the target][;another angle]` for close-ups; `name!night` is an evening with lamps,
+//! `name!day` an overcast day. `bear-quest` shows poses from the real gait in `quest`, `bear-q0` is one of them.
 use core3d::{actors::*, atmosphere::*, level::*, mesh::*, rig::*, scene::*};
 use glam::{Mat4, Quat, Vec3, Vec4};
 use gpu::{Gpu, mtl::*, *};
@@ -19,7 +19,7 @@ vertex SV svs(uint i [[vertex_id]], device const VertexIn *vb [[buffer(0)]], con
     VertexIn v = vb[i]; SV o; o.pos = u.light * float4(float3(v.pos), 1); o.uv = float2(half2(v.uv)); o.fl = v.wind[3]; return o; }
 fragment void sfs(SV v [[stage_in]], texture2d<float> atlas [[texture(1)]]) { constexpr sampler s(filter::linear, mip_filter::linear, address::clamp_to_edge); if (v.fl & 4 || (v.fl & 1 && atlas.sample(s, v.uv).a < .5)) discard_fragment(); }
 static float3 skyc(constant U &u, float3 d) { float e = max(d.y, 0.); return mix(u.hor.rgb, u.zen.rgb, smoothstep(0., .6, e)); }
-// Стекло: оттенок того, что за ним, отражение неба по Френелю и иней, как glass_fs в игре.
+// Glass: a tint of what is behind it, a Fresnel reflection of the sky and frost, as glass_fs does in the game.
 fragment float4 gs(V v [[stage_in]], float4 under [[color(0)]], constant U &u [[buffer(1)]]) {
     if (!(v.fl & 4)) discard_fragment();
     float3 n = normalize(v.n), e = normalize(u.eye.xyz - v.w); if (dot(n, e) < 0.) n = -n;
@@ -41,7 +41,7 @@ fragment float4 fs(V v [[stage_in]], bool front [[front_facing]], constant U &u 
     c += u.sunc.rgb * sh * (a / M_PI_F * w + D * F * .25 * max(nl, 0.) + v.p.b * fr * .35 * sqrt(a)) * mix(1., v.p.a, .4);
     float3 dl = u.lamp.xyz - v.w; float r2 = dot(dl, dl) + .02; c += a / M_PI_F * float3(1., .5, .18) * u.lamp.w * max(dot(n, dl) / sqrt(r2), 0.) / r2 * v.p.a;
     if (v.r < .2) { float3 rf = reflect(-e, n); c += skyc(u, float3(rf.x, abs(rf.y), rf.z)) * mix(a, float3(1), .2) * (.55 + fr); }
-    if (v.fl & 1 && u.misc.w > 0.) { // просвет шерсти против солнца и подсветка неба по краю, как в mesh.metal
+    if (v.fl & 1 && u.misc.w > 0.) { // fur lit through against the sun and the sky catching the edge, as in mesh.metal
         float b = max(dot(-e, l), 0.), k = 1. - abs(dot(n, e)); c += u.sunc.rgb * sh * k * k * (.07 + 1.05 * b * b * b) * float3(.54, .32, .16) + skyc(u, n) * k * k * k * .42 * sqrt(a); }
     c += a * v.p.g * 16. * u.misc.x;
     return float4(grade(c * u.misc.z), 1);
@@ -109,7 +109,7 @@ impl Viewer {
         }
         Self { g, pso, glass, spso, ds, gds, sds, atlas }
     }
-    /// Нарисовать лист cols×rows ракурсов одной модели на снегу.
+    /// Draws a cols×rows sheet of angles of one model on snow.
     fn sheet(&self, path: &str, meshes: &[&MeshData], casters: &[&MeshData], shots: &[Shot], cols: usize, tw: usize, th: usize, light: Light, ground: bool) {
         let night = light == Light::Night;
         let day = light == Light::Day;
@@ -135,7 +135,7 @@ impl Viewer {
         let cb = g.queue.commandBuffer().unwrap();
         for (si, s) in shots.iter().enumerate() {
             let mesh = meshes[si.min(meshes.len() - 1)];
-            // У зверя тень бросает упрощённая сетка, как в игре.
+            // The animal's shadow is cast by a simplified mesh, as in the game.
             let caster = if casters.is_empty() { mesh } else { casters[si.min(casters.len() - 1)] };
             let (lo, hi) = mesh.bounds();
             let (c, r) = ((lo + hi) * 0.5, (hi - lo).length() * 0.5);
@@ -222,7 +222,7 @@ impl Viewer {
         cb.waitUntilCompleted();
         let px = g.read_rgba8(&out);
         core3d::image::save_rgba8(path, w as u32, h as u32, &px).unwrap();
-        // Изнанка на рендере пурпурная: считаем её и показываем, где она в модели.
+        // Back faces render magenta: count them and show where they are in the model.
         let mut spots: std::collections::BTreeMap<String, usize> = Default::default();
         let mut alike = 0;
         for (i, _) in px.as_chunks::<4>().0.iter().enumerate().filter(|(_, c)| c[0].min(c[2]) as i32 - c[1] as i32 > 30) {
@@ -233,7 +233,8 @@ impl Viewer {
             let right = f.cross(Vec3::Y).normalize();
             let k = (s.fov * 0.5).tan();
             let ray = |u: f32, t: f32| f + right * ((2.0 * u / tw as f32 - 1.0) * k * tw as f32 / th as f32) + right.cross(f) * ((1.0 - 2.0 * t / th as f32) * k);
-            // Сглаживание задевает тонкие грани краем пикселя: ищем изнанку по его выборкам.
+            // Antialiasing touches thin faces with the edge of a pixel: look for back faces in its
+            // samples.
             let mut best = (f32::MAX, [0u8; 4], true);
             let mut d = f;
             for (du, dt) in [(0.0, 0.0), (-0.125, -0.375), (0.375, -0.125), (-0.375, 0.125), (0.125, 0.375), (0.45, 0.45), (-0.45, 0.45), (0.45, -0.45), (-0.45, -0.45)] {
@@ -252,17 +253,17 @@ impl Viewer {
                     }
                 }
             }
-            // Лицевые грани во всех выборках: пиксель просто сиреневый (отсвет линзы, закатное небо на кромке).
+            // Front faces in every sample: the pixel is just lilac (a lens glint, sunset sky on an edge).
             if best.2 {
                 alike += 1;
                 continue;
             }
             let p = ((s.eye + d * best.0) * 5.0).round() / 5.0;
             let key = format!("({:.1} {:.1} {:.1}) {:?}", p.x, p.y, p.z, best.1);
-            *spots.entry(format!("кадр {} {key}", si + 1)).or_default() += 1;
+            *spots.entry(format!("frame {} {key}", si + 1)).or_default() += 1;
         }
         let total: usize = spots.values().sum();
-        println!("ИЗНАНКА {path}: {total}, похожих по цвету {alike}");
+        println!("BACK FACES {path}: {total}, similar in colour {alike}");
         let mut spots: Vec<_> = spots.into_iter().collect();
         spots.sort_by_key(|s| std::cmp::Reverse(s.1));
         spots.iter().take(12).for_each(|(k, n)| println!("    {n:4} {k}"));
@@ -275,7 +276,7 @@ fn orbit(target: Vec3, az: f32, el: f32, dist: f32, fov: f32) -> Shot {
     Shot { eye: target + Vec3::new(a.sin() * e.cos(), e.sin(), a.cos() * e.cos()) * dist, target, fov }
 }
 
-/// Применить позу к модели на процессоре (то же делает вершинный шейдер).
+/// Applies a pose to the model on the CPU (the vertex shader does the same).
 fn skin(m: &SkinnedMesh, pose: &RiderPose) -> MeshData {
     let s = pose.skin_matrices();
     let mut o = m.mesh.clone();
@@ -290,7 +291,7 @@ fn skin(m: &SkinnedMesh, pose: &RiderPose) -> MeshData {
     }
     o
 }
-/// Поза из локальных поворотов вокруг суставов и сдвига таза.
+/// A pose from local rotations about the joints and a shift of the pelvis.
 fn pose(root: Vec3, rots: &[(Bone, Quat)]) -> RiderPose {
     let mut p = RiderPose::bind(Mat4::IDENTITY);
     for (i, &b) in Bone::ALL.iter().enumerate() {
@@ -305,7 +306,8 @@ fn poses() -> Vec<(&'static str, RiderPose)> {
     let z = |a: f32| Quat::from_rotation_z(a.to_radians());
     let x = |a: f32| Quat::from_rotation_x(a.to_radians());
     let y = |a: f32| Quat::from_rotation_y(a.to_radians());
-    // Стопы стоят на доске отдельно от ног: голени в позах подобраны так, чтобы приходить к ботинкам.
+    // The feet stand on the board apart from the legs: the shins in these poses are tuned to meet the
+    // boots.
     vec![
         ("bind", RiderPose::bind(Mat4::IDENTITY)),
         ("squat", pose(Vec3::new(0.10, -0.30, 0.0), &[(Pelvis, z(18.)), (Spine, z(14.)), (Chest, z(8.)), (Head, y(-55.)), (Neck, y(-20.)), (ThighF, z(-82.)), (ShinF, z(92.)), (ThighB, z(-82.)), (ShinB, z(92.)), (UpperArmF, x(-55.) * z(-10.)), (ForeArmF, x(-15.)), (UpperArmB, x(50.)), (ForeArmB, x(25.))])),
@@ -324,7 +326,7 @@ fn bear_skin(m: &SkinnedMesh, s: &[Mat4; BEAR_BONES]) -> MeshData {
     }
     o
 }
-/// Позы медведя: градусы вокруг X (плюс наклоняет вперёд-вниз) или Y у каждой кости.
+/// Bear poses: degrees around X (positive tilts forward and down) or Y for each bone.
 fn bear_poses() -> Vec<(&'static str, [Mat4; BEAR_BONES])> {
     use BearBone::*;
     let x = |a: f32| Quat::from_rotation_x(a.to_radians());
@@ -347,7 +349,7 @@ fn bear_poses() -> Vec<(&'static str, [Mat4; BEAR_BONES])> {
     ]
 }
 
-/// Ровное поле без препятствий.
+/// A flat field with no obstacles.
 fn flat() -> World {
     use glam::Vec2;
     let grid = |v: f32| core3d::grid::Grid::filled(Vec2::new(-400.0, -100.0), 100.0, 9, 9, v);
@@ -359,7 +361,7 @@ fn flat() -> World {
     }
 }
 
-/// Позы из настоящей походки: галоп по фазам, прыжок, поворот, шаг, рык, взгляд с места.
+/// Poses from the real gait: gallop by phase, jump, turn, walk, roar, a look while standing.
 fn quest_poses() -> Vec<[Mat4; BEAR_BONES]> {
     use glam::Vec2;
     use quest::gait::{Gait, Will};
@@ -384,7 +386,7 @@ fn quest_poses() -> Vec<[Mat4; BEAR_BONES]> {
             run(g, c, will, 1.01 / 240.0);
         }
     };
-    // Стоит и смотрит в сторону камеры трёх четвертей.
+    // Stands and looks towards the three-quarter camera.
     let mut g = Gait::new(&world, Vec2::ZERO, 0.0);
     let mut c = 0.0;
     run(&mut g, &mut c, Will { gaze: Some(Vec3::new(-7.2, 1.8, 5.4)), ..Default::default() }, 2.0);
@@ -415,7 +417,7 @@ fn quest_poses() -> Vec<[Mat4; BEAR_BONES]> {
     out
 }
 
-/// Галоп на ровном снегу по двенадцатым долям шага: видно, не прячутся ли лапы в мех.
+/// A gallop on flat snow in twelfths of a stride: shows whether the paws sink into the fur.
 fn gallop_poses() -> Vec<[Mat4; BEAR_BONES]> {
     use glam::Vec2;
     use quest::gait::{Gait, Will};
@@ -450,7 +452,7 @@ fn main() {
         let one = |m: &MeshData, shade: Option<&MeshData>, cam: &Option<Vec<Vec<f32>>>, base: Vec3, r: f32, file: &str, ground: bool| {
             let ground = ground && !air;
             let shade: Vec<&MeshData> = shade.into_iter().collect();
-            println!("{file}: {} треугольников, {} вершин, {:?}", m.triangles(), m.vertices.len(), m.bounds());
+            println!("{file}: {} triangles, {} vertices, {:?}", m.triangles(), m.vertices.len(), m.bounds());
             if let Some(c) = cam {
                 let s: Vec<Shot> = c.iter().map(|c| orbit(Vec3::new(*c.get(4).unwrap_or(&base.x), *c.get(3).unwrap_or(&base.y), *c.get(5).unwrap_or(&base.z)), c[0], c[1], c[2], 0.6)).collect();
                 let (cols, w, h) = if s.len() == 1 { (1, 1400, 1000) } else { (2, 960, 720) };
@@ -476,7 +478,8 @@ fn main() {
                 let shots: Vec<Shot> = views.iter().flat_map(|&(a, e)| ms.iter().map(move |m| { let (lo, hi) = m.bounds(); orbit(Vec3::new(0., (lo.y + hi.y).max(1.55) * 0.5, 0.), a, e, 6.0, 0.6) })).collect();
                 let refs: Vec<&MeshData> = views.iter().flat_map(|_| ms.iter()).collect();
                 let file = if p.starts_with('1') { "bear1-quest" } else { "bear-quest" };
-                // Ряды: поза сбоку, под ней та же поза спереди в три четверти.
+                // Rows: a pose from the side, and below it the same pose in three-quarter front
+                // view.
                 let n = ms.len();
                 let order: Vec<usize> = (0..n.div_ceil(4)).flat_map(|r| (0..2).flat_map(move |v| (0..4).map(move |c| v * n + (r * 4 + c).min(n - 1)))).collect();
                 let far = models::bear_lod1();
@@ -499,7 +502,7 @@ fn main() {
             }
         } else if let Some(p) = name.strip_prefix("skier") {
             let r = if p == "1" { models::skier_lod1() } else { models::skier() };
-            println!("лыжник: {} треугольников", r.mesh.triangles());
+            println!("skier: {} triangles", r.mesh.triangles());
             one(&r.mesh, None, &cam, Vec3::new(0., 0.85, 0.), 3.4, if p == "1" { "skier-1" } else { "skier" }, false);
         } else if let Some(p) = name.strip_prefix("rider") {
             let r = if p.starts_with("1") { models::rider_lod1() } else { models::rider() };
@@ -533,7 +536,7 @@ fn main() {
             one(&models::bulb(), None, &cam, Vec3::ZERO, 0.4, "bulb", false);
             one(&models::garland(&c), None, &cam, Vec3::new(0., 2.4, 0.), 12., "garland", true);
         } else if let Some(part) = name.strip_prefix("ski") {
-            // `ski` вся экипировка на своих местах, `ski-PoleL`, `ski-Helmet-1` детали.
+            // `ski` is all the gear in place, `ski-PoleL` and `ski-Helmet-1` are parts.
             let lod1 = part.ends_with("-1");
             let part = part.trim_end_matches("-1").trim_start_matches('-');
             if part.is_empty() {
@@ -556,7 +559,7 @@ fn main() {
         } else if name == "orb" {
             one(&models::light_orb(), None, &cam, Vec3::ZERO, 0.42, "orb", false);
         } else if let Some(kind) = [("steel", RailKind::Steel, 0.08), ("box", RailKind::Box, 0.44), ("log", RailKind::Log, 0.36)].iter().find(|r| r.0 == name) {
-            // Перила с поворотом и переломом уклона.
+            // A rail with a turn and a break in slope.
             let points = (0..10).map(|i| { let t = i as f32; Vec3::new(0.12 * (t * 0.5).sin() * t * 0.4, 1.5 - 0.10 * t - 0.012 * t * t, -5.0 + 1.15 * t) }).collect();
             one(&models::rail(&Rail { kind: kind.1, points, width: kind.2 }), None, &cam, Vec3::new(0.2, 0.6, 0.0), 9.0, name, true);
         } else if name == "atlas" {

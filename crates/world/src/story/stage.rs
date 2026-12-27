@@ -1,5 +1,5 @@
-//! Содержание уровня: перила, предметы, события, контрольные точки, огоньки, цели.
-//! Всё выводится из плана и готовой сетки высот, поэтому в кеше не хранится.
+//! The contents of a level: rails, props, events, checkpoints, lights, goals. Everything is derived
+//! from the plan and the finished height grid, so it is not kept in the cache.
 use super::plan::{CROSSINGS, Plan, RailSpec, Shape, number, start};
 use super::relief::Slope;
 use crate::curve::mix;
@@ -14,7 +14,8 @@ use glam::{Vec2, Vec3, vec2, vec3};
 
 pub(crate) const FIRE: Vec3 = Vec3::new(1.0, 0.42, 0.12);
 pub(crate) const LANTERN: Vec3 = Vec3::new(1.0, 0.50, 0.17);
-/// Эти огни горят всегда: чуть меньше нуля, чтобы и в начале суток лампа была полной.
+/// These lamps are always on: slightly below zero, so that a lamp is at full strength even at the
+/// start of the day.
 pub(crate) const ALWAYS: f32 = -0.1;
 
 pub struct Built {
@@ -26,7 +27,7 @@ pub(crate) fn ground(near: &Grid<f32>, p: Vec2) -> Vec3 {
     vec3(p.x, near.bspline(p).0, p.y)
 }
 
-/// Перила вдоль трассы: верх идёт за сглаженным снегом на заданной высоте, поэтому не бывает ни ступенек, ни провалов.
+/// A rail along the course: its top follows the smoothed snow at a given height, so there are never steps or dips.
 pub(crate) fn rail(spec: &RailSpec, axis: &Trail, near: &Grid<f32>) -> (Rail, Vec<Collider>) {
     let n = (spec.len / 1.1).ceil() as usize;
     let step = spec.len / n as f32;
@@ -38,7 +39,8 @@ pub(crate) fn rail(spec: &RailSpec, axis: &Trail, near: &Grid<f32>) -> (Rail, Ve
         snow.push(ground(near, vec2(axis.x.at(z), z) + vec2(1.0, -s) * (spec.off / l)));
         z += step / l;
     }
-    // Первые точки стоят над срезом заезда: их снег продолжаем от чистого места.
+    // The first points are above the cut of the ramp: their snow is extrapolated from the clean
+    // stretch.
     let mut y: Vec<f32> = snow.iter().map(|p| p.y).collect();
     let fall = (y[7.min(n)] - y[3]) / (7.min(n) - 3) as f32;
     for i in (0..3).rev() {
@@ -55,7 +57,8 @@ pub(crate) fn rail(spec: &RailSpec, axis: &Trail, near: &Grid<f32>) -> (Rail, Ve
             vec3(snow[i].x, smooth[i] + top, snow[i].z)
         })
         .collect();
-    // Стойки ниже верха: доска над ними проходит, а ехать сквозь перила нельзя.
+    // The posts are lower than the top: the board passes over them, but riding through a rail is
+    // not allowed.
     let posts = (spec.len / 4.5).ceil() as usize;
     let radius = if spec.kind == RailKind::Steel { 0.05 } else { 0.10 };
     let colliders = (0..=posts)
@@ -68,7 +71,8 @@ pub(crate) fn rail(spec: &RailSpec, axis: &Trail, near: &Grid<f32>) -> (Rail, Ve
     (Rail { kind: spec.kind, points, width: spec.width }, colliders)
 }
 
-/// Перила свободного спуска: три бревна в лесу и две трубы у деревни. Рельеф не тронут, запрыгивают с ходу.
+/// The rails of Free Ride: three logs in the forest and two pipes by the village. The terrain is untouched,
+/// you hop on at speed.
 pub fn free(w: &World) -> Built {
     let l = Layout::new();
     let mut out = Built { data: LevelData { id: LevelId::Free, ..Default::default() }, colliders: vec![] };
@@ -92,7 +96,7 @@ struct Stage<'a> {
 }
 
 pub fn build(s: &Slope, id: LevelId, near: &Grid<f32>, route: &[Vec3]) -> Built {
-    let k = number(id).expect("уровень истории");
+    let k = number(id).expect("a story level");
     let mut b = Stage { s, plan: &s.plan, near, route, k, out: Built { data: LevelData { id, ..Default::default() }, colliders: vec![] } };
     b.rails();
     b.items();
@@ -115,14 +119,14 @@ impl Stage<'_> {
     fn at(&self, d: f32, off: f32) -> Vec3 {
         ground(self.near, self.plan.point(self.z(d), off))
     }
-    /// Окно уровня с запасом: предметы соседа видны за воротами.
+    /// The level's window with a margin: the neighbour's props are visible beyond the gate.
     fn seen(&self, p: Vec2, r: f32) -> bool {
         (p - self.near.origin).min(self.near.origin + self.near.size() - p).min_element() > r + 4.0
     }
     fn mine(&self, z: f32) -> bool {
         z >= start(self.k) && z < start(self.k + 1)
     }
-    /// Доля маршрута в метрах от старта, та же, что `World::progress`.
+    /// The share of the route for metres from the start, the same as `World::progress`.
     fn progress(&self, d: f32) -> f32 {
         let z = self.z(d);
         let i = self.route.partition_point(|p| p.z <= z).clamp(1, self.route.len() - 1);
@@ -157,7 +161,7 @@ impl Stage<'_> {
     fn put(&mut self, kind: StageProp, pos: Vec3, yaw: f32, scale: f32) {
         self.out.data.stage.push(StageInstance { kind, pos, yaw, scale, lamp_dir: Vec3::Y, lamp: 0.0 });
     }
-    /// Навес; коллайдер только до карниза, чтобы по коньку можно было ехать.
+    /// A shed; its collider reaches only to the eaves, so that the ridge can be ridden.
     fn shed(&mut self, p: Vec2, yaw: f32, sunk: f32) -> Vec3 {
         let base = ground(self.near, p) - Vec3::Y * sunk;
         self.put(StageProp::SawmillShed, base, yaw, 1.0);
@@ -165,7 +169,7 @@ impl Stage<'_> {
         self.lamp(base + Vec3::Y * SHED_LAMP, LANTERN, 9.0, ALWAYS);
         base
     }
-    /// Проездной цех: две стены с помостами и всё, что над проездом.
+    /// A hall to ride through: two walls with platforms and everything above the passage.
     fn hall(&mut self, p: Vec2, yaw: f32) {
         let base = ground(self.near, p);
         self.put(StageProp::SawmillHall, base, yaw, 1.0);
@@ -174,7 +178,7 @@ impl Stage<'_> {
             let center = base + rotate(yaw, vec3(s * (HALL_PASS + side), HALL_LINTEL * 0.5, 0.0));
             self.out.colliders.push(Collider::Box { center, half: vec3(side, HALL_LINTEL * 0.5 + 1.0, HALL.z), yaw });
         }
-        // Щипцы над воротами с обеих сторон.
+        // Gables above the gates at both ends.
         for e in [1.0f32, -1.0] {
             let center = base + rotate(yaw, vec3(0.0, HALL_LINTEL + 1.0, e * (HALL.z - 0.2)));
             self.out.colliders.push(Collider::Box { center, half: vec3(HALL_PASS, 1.0, 0.2), yaw });
@@ -278,7 +282,7 @@ impl Stage<'_> {
             let pos = self.at(d, off);
             let yaw = self.plan.yaw(self.z(d));
             self.out.data.checkpoints.push(Checkpoint { pos, yaw, progress: self.progress(d) });
-            // Костёр сбоку, у самого края просеки.
+            // The fire is at the side, right by the edge of the clearing.
             let side = if d as i32 % 2 == 0 { 1.0 } else { -1.0 };
             let q = self.plan.half(self.z(d), side).min(11.0) - 0.8;
             let fire = self.at(d + 2.0, side * q);
@@ -294,7 +298,7 @@ impl Stage<'_> {
         match self.id() {
             LevelId::BearForest => {
                 let den = self.plan.items.iter().find(|i| i.kind == StageProp::Den).map(|i| (self.plan.point(i.z, i.off), self.plan.yaw(i.z) + i.turn));
-                let (p, yaw) = den.expect("берлога в плане");
+                let (p, yaw) = den.expect("a den in the plan");
                 let mouth = rotate(yaw, vec3(0.0, 0.0, DEN_BACK - DEN.z - 1.6));
                 let from = ground(self.near, p + vec2(mouth.x, mouth.z));
                 v.extend([
@@ -305,7 +309,7 @@ impl Stage<'_> {
                     let across = self.plan.point(f.z, 0.0) - self.plan.point(f.z, f.off * f.side);
                     let down = vec2(-across.y, across.x) * -f.side;
                     let dir = (across.normalize() + down.normalize() * f.lead).normalize();
-                    // Дерево ложится примерно за две с половиной секунды.
+                    // A tree comes down in about two and a half seconds.
                     v.push((f.z - start(1) - 48.0, TreeFall { tree: i as u16, dir }));
                 }
             }
@@ -332,7 +336,7 @@ impl Stage<'_> {
                 };
                 cross(0, StageProp::Groomer, (0.0, 27.0), (4.0, -34.0), 105.0);
                 cross(1, StageProp::Sleigh, (0.0, -30.0), (6.0, 34.0), 90.0);
-                // Этот ратрак едет вдоль улицы: его обгоняют.
+                // This snowcat drives along the street: you overtake it.
                 cross(2, StageProp::Groomer, (0.0, -4.5), (62.0, -5.5), 70.0);
                 v.extend([
                     (1900.0, Fireworks { at: self.at(2052.0, 4.0) }),
@@ -348,7 +352,7 @@ impl Stage<'_> {
 
     fn lights(&mut self) {
         let mut v: Vec<Vec3> = vec![];
-        // Над трамплинами огоньки лежат на дуге полёта при 16 м/с, на высоте груди.
+        // Above jumps the lights lie on the flight arc at 16 m/s, at chest height.
         for b in self.plan.bumps.iter().filter(|b| b.half > 3.0 && self.mine(b.z)) {
             let (delta, far) = match b.shape {
                 Shape::Kick { run, .. } if b.h > 0.9 => (1.75 * b.h / run, 5.0 + 2.6 * b.h),
@@ -376,7 +380,7 @@ impl Stage<'_> {
                 v.push(mid + Vec3::Y * 0.95);
             }
         }
-        // Смелые линии: боковые петли, теснины, крутая сторона скал.
+        // Daring lines: side loops, narrows, the steep side of the rocks.
         let extra: &[(f32, f32)] = match self.id() {
             LevelId::BearForest => &[(298.0, 8.0), (1000.0, -6.0)],
             LevelId::Avalanche => &[(335.0, 5.5), (605.0, 27.0), (640.0, 27.5), (850.0, -5.5), (1105.0, -28.0), (1145.0, -28.5), (1345.0, 5.5), (740.0, 6.0), (1226.0, -6.0), (1567.0, 6.0), (445.0, 8.0), (945.0, -8.0), (1447.0, 8.0)],

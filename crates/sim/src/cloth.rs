@@ -1,4 +1,5 @@
-//! Вторичное движение: шарф, помпон, фонарик, рюкзак с клапаном и стропами, полы куртки, прогиб доски.
+//! Secondary motion: scarf, pompom, lantern, backpack with its lid and webbing, the skirts of the
+//! jacket, the flex of the board.
 use crate::math::*;
 use crate::poles::{Aim, Poles};
 use crate::ride::G;
@@ -8,7 +9,7 @@ use core3d::glam::{Quat, Vec3};
 use core3d::rig::{BIND, Bone, SKIS};
 use core3d::scene::World;
 
-/// Груз на пружине, который отстаёт от ускорений точки крепления.
+/// A weight on a spring that lags behind the accelerations of its anchor.
 #[derive(Clone, Copy, Default)]
 struct Lag {
     at: Vec3,
@@ -33,7 +34,7 @@ impl Lag {
     }
 }
 
-/// Подвес: груз на конце нити.
+/// A pendant: a weight at the end of a thread.
 #[derive(Clone, Copy)]
 struct Swing {
     lag: Lag,
@@ -44,7 +45,8 @@ impl Swing {
     fn new(at: Vec3) -> Self {
         Self { lag: Lag::new(at), dir: -Vec3::Y, v: Vec3::ZERO }
     }
-    /// `len` длина маятника, `damp` затухание, `air` ускорение от потока; `keep` не пускает груз в соседей.
+    /// `len` is the length of the pendulum, `damp` the damping, `air` the acceleration from the flow;
+    /// `keep` holds the weight out of its neighbours.
     fn step(&mut self, at: Vec3, len: f32, damp: f32, air: Vec3, dt: f32, keep: impl Fn(Vec3) -> Vec3) -> Vec3 {
         let a = self.lag.accel(at, dt);
         self.v += ((air - Vec3::Y * G - a) / len - self.v * damp) * dt;
@@ -60,12 +62,12 @@ impl Swing {
     }
 }
 
-/// Лента шарфа: два края из точек, между ними ткань. Ширина и толщина настоящие, поэтому лента
-/// ложится плашмя, перекручивается и не режет углом то, чего касается.
+/// The ribbon of the scarf: two edges made of points with cloth between them. Width and thickness
+/// are real, so the ribbon lies flat, twists and does not cut into what it touches with a corner.
 #[derive(Clone)]
 struct Ribbon<const N: usize> {
     first: usize,
-    /// Ось ширины в bind-позе, полуширина у узла и у конца.
+    /// The width axis in the bind pose, the half-width at the knot and at the end.
     wide: Vec3,
     half: (f32, f32),
     p: [[Vec3; 2]; N],
@@ -88,7 +90,7 @@ impl<const N: usize> Ribbon<N> {
     fn half(&self, i: usize) -> f32 {
         lerp(self.half.0, self.half.1, smooth(i as f32 / (N - 1) as f32 / 0.7))
     }
-    /// Ряд `i` там, где он в bind-позе относительно шеи.
+    /// Row `i` where it is in the bind pose relative to the neck.
     fn rest(&self, s: &Skel, i: usize) -> [Vec3; 2] {
         let c = BIND[self.first] + self.link() * i as f32;
         [-1.0, 1.0].map(|k| s.point(Bone::Neck, c + self.wide * (k * self.half(i))))
@@ -103,42 +105,47 @@ impl<const N: usize> Ribbon<N> {
         let len = self.link().length();
         let speed = (wind - vel).length();
         self.phase += dt * (3.5 + 0.85 * speed.min(24.0));
-        // --- силы ---
+        // --- forces ---
         for i in 1..N {
-            // У тела воздух увлечён райдером: ближние звенья чувствуют поток слабее.
+            // Near the body the air is carried along by the rider: the nearer links feel the flow
+            // less.
             let k = i as f32 / (N - 1) as f32;
             let open = lerp(0.45, 0.95, k);
             let flow = vel * (1.0 - open) + (wind + gust * (0.35 + 0.07 * speed)) * open;
             let along = norm_or(self.mid(i) - self.mid(i - 1), Vec3::Y);
             let face = ortho(self.p[i][1] - self.p[i][0], along).cross(along);
-            // Волна бежит от узла к концу поперёк ленты, края чуть вразнобой, поэтому ткань ещё и закручивает.
+            // A wave runs from the knot to the end across the ribbon, the edges slightly out of step, so the
+            // cloth also twists.
             let ph = self.phase - i as f32 * 0.95;
             let swell = (0.05 + 0.42 * k) * speed;
             for (e, j) in [(0, -1.0f32), (1, 1.0)] {
                 let wave = face * (swell * (ph.sin() + 0.45 * (ph * 1.71 + 0.7 * j).sin()));
                 let rel = flow + wave - self.v[i][e];
-                // На слабом ветру шарф висит, на ходу вытягивается: сопротивление растёт со скоростью.
+                // In a light wind the scarf hangs, on the move it stretches out: the drag grows with
+                // speed.
                 self.v[i][e] += (rel * (1.4 + 0.5 * rel.length()).min(8.0) - Vec3::Y * G) * dt;
-                // Быстрее 9 м/с относительно тела ткань не движется, значит за шаг не проскочит ни сквозь руку, ни сквозь ремень.
+                // The cloth does not move faster than 9 m/s relative to the body, so in one step it cannot slip through
+                // an arm or a strap.
                 let own = (self.v[i][e] * dt - carry).clamp_length_max(9.0 * dt);
                 self.p[i][e] += carry + own;
             }
         }
-        // Узел держит начало ленты, ближнее звено само тянется туда, куда завязано.
+        // The knot holds the start of the ribbon, and the nearest link itself is drawn to where it
+        // is tied.
         self.p[0] = self.rest(s, 0);
         let lead = self.rest(s, 1);
         for e in 0..2 {
             self.p[1][e] = self.p[1][e].lerp(lead[e], ease(9.0, dt));
         }
 
-        // --- связи и касания ---
+        // --- constraints and contacts ---
         let near: [Near; N] = std::array::from_fn(|i| {
             let mid = self.mid(i);
             let mut near = body.near(mid, 0.12, false);
             body.side(&mut near, mid, &mut self.sides[i]);
             near
         });
-        // Свободно летящие ряды касаний не проверяют: за шаг ткань сдвигается меньше чем на 4 см.
+        // Rows flying free skip the contact check: in one step the cloth moves less than 4 cm.
         let mut gap = [0.0f32; N];
         for i in 0..N {
             gap[i] = body.touch(&near[i], self.mid(i)).d - self.half(i);
@@ -175,7 +182,7 @@ impl<const N: usize> Ribbon<N> {
                 let c = d * ((l - 2.0 * b) / l * 0.5);
                 self.p[i + 1][0] += c;
                 self.p[i + 1][1] -= c;
-                // Ткань не складывается острым углом.
+                // The cloth does not fold at a sharp angle.
                 if i + 2 < N {
                     let d = self.mid(i + 2) - self.mid(i);
                     let l = d.length().max(1e-5);
@@ -186,11 +193,12 @@ impl<const N: usize> Ribbon<N> {
                     }
                 }
             }
-            // Сначала лента расправляется, касания решают последние проходы.
+            // First the ribbon straightens out, the last passes settle the contacts.
             if pass < 2 {
                 continue;
             }
-            // Проверяем не только углы: середины рядов и звеньев тоже, иначе локоть вылез бы сквозь ленту.
+            // Not only the corners are checked: the middles of rows and links too, otherwise an elbow
+            // would poke through the ribbon.
             for i in (1..N).filter(|&i| !loose[i]) {
                 let r = thick(i);
                 for e in 0..2 {
@@ -201,7 +209,7 @@ impl<const N: usize> Ribbon<N> {
                         hit[i][e] = Some((t.n, t.shift, r - t.d));
                     }
                 }
-                // Углы важнее: середины хватает проверять через проход.
+                // Corners matter more: checking the middles every other pass is enough.
                 if pass == 2 {
                     continue;
                 }
@@ -214,7 +222,8 @@ impl<const N: usize> Ribbon<N> {
                     let q = (a[0] * k[0] + a[1] * k[1]) * (1.0 - back) + (b[0] * k[0] + b[1] * k[1]) * back;
                     let t = body.touch(&near[i], q);
                     if t.d < r {
-                        // Сдвиг раздаётся точкам по их вкладу, чтобы сама проверенная точка вышла на поверхность.
+                        // The shift is shared among the points by their contribution, so that the checked point
+                        // itself comes out onto the surface.
                         let sum = (k[0] * k[0] + k[1] * k[1]) * ((1.0 - back) * (1.0 - back) + if i > 1 { back * back } else { 0.0 });
                         let c = t.n * ((r - t.d) * t.gain / sum);
                         for e in 0..2 {
@@ -229,13 +238,15 @@ impl<const N: usize> Ribbon<N> {
                     }
                 }
             }
-            // Обычно хватает пяти проходов; зажатой между рукой и боком ленте нужно больше, пока это помогает.
+            // Five passes are usually enough; a ribbon caught between arm and side needs more, as long as it
+            // helps.
             if pass >= 4 && (deep < 0.008 || pass > 6 && deep > last * 0.97) {
                 break;
             }
             last = deep;
         }
-        // Палка может прижать ленту к рюкзаку: последнее слово за телом, а не за ней.
+        // A pole may press the ribbon against the backpack: the body has the last word, not the
+        // pole.
         for i in (1..N).filter(|&i| !loose[i]) {
             let Some(firm) = body.firm(&near[i]) else { continue };
             for e in 0..2 {
@@ -245,19 +256,19 @@ impl<const N: usize> Ribbon<N> {
                 }
             }
         }
-        // Зажатую ленту выдавливает не рывком, а за несколько шагов.
+        // A caught ribbon is squeezed out over several steps, not in one jerk.
         for i in 1..N {
             for e in 0..2 {
                 self.p[i][e] = old[i][e] + carry + (self.p[i][e] - old[i][e] - carry).clamp_length_max(20.0 * dt);
                 let p = &mut self.p[i][e];
                 p.y = p.y.max(world.height(p.x, p.z) + 0.015);
             }
-            // Как бы её ни зажало, ткань почти не тянется.
+            // However it is caught, the cloth hardly stretches.
             let d = self.mid(i) - self.mid(i - 1);
             let back = d - d.clamp_length_max(len * 1.3);
             self.p[i].iter_mut().for_each(|p| *p -= back);
         }
-        // --- скорости: трение о куртку ---
+        // --- velocities: friction against the jacket ---
         for i in 1..N {
             for e in 0..2 {
                 let mut v = (self.p[i][e] - old[i][e]) / dt;
@@ -267,7 +278,7 @@ impl<const N: usize> Ribbon<N> {
                     let up = rel.dot(n);
                     let slide = rel - n * up;
                     let grip = (0.5 * depth / dt / slide.length().max(1e-3) + 5.0 * dt).min(1.0);
-                    // Касание не отбрасывает ткань, она остаётся лежать.
+                    // Contact does not throw the cloth off, it stays lying there.
                     v = base + slide * (1.0 - grip) + n * up.min(0.15);
                 }
                 self.v[i][e] = v.clamp_length_max(60.0);
@@ -275,7 +286,8 @@ impl<const N: usize> Ribbon<N> {
         }
     }
 
-    /// Кости ленты: начало в середине ряда, ось вдоль звена, ширина по краям.
+    /// The bones of the ribbon: origin in the middle of a row, axis along the link, width by the
+    /// edges.
     fn pose(&mut self, s: &mut Skel, dt: f32) {
         let bind = basis(self.link().normalize(), self.wide).transpose();
         let mut dir = norm_or(self.mid(1) - self.mid(0), Vec3::Y);
@@ -283,7 +295,8 @@ impl<const N: usize> Ribbon<N> {
             dir = norm_or(self.mid(i + 1) - self.mid(i), dir);
             let wide = self.p[i][1] - self.p[i][0] + self.p[i + 1][1] - self.p[i + 1][0];
             s.pos[self.first + i] = self.mid(i);
-            // Перекрутиться быстрее 80 рад/с ткань не может: у зажатой ленты ряды перескакивают рывком.
+            // The cloth cannot twist faster than 80 rad/s: in a caught ribbon the rows flip over in a
+            // jerk.
             let now = Quat::from_mat3(&(basis(dir, wide) * bind)).normalize();
             let q = self.rot[i];
             let turn = shortest(now * q.inverse()).to_scaled_axis().clamp_length_max(80.0 * dt);
@@ -298,9 +311,9 @@ pub struct Cloth {
     time: f32,
     room: Room,
     body: Shapes,
-    /// Палки лыжника.
+    /// The skier's poles.
     poles: Option<Poles>,
-    /// Длинный хвост через заднее плечо и короткий на груди.
+    /// The long tail over the back shoulder and the short one on the chest.
     long: Ribbon<10>,
     short: Ribbon<6>,
     chest: Vec3,
@@ -339,7 +352,8 @@ impl Cloth {
         }
     }
 
-    /// Начался кувырок: он подхватил позу вместе с обходом рюкзака и поворотом кистей, второй раз их не добавлять.
+    /// A tumble has begun: it took over the pose together with the detour around the backpack and the turn of the
+    /// hands, so do not add them a second time.
     pub fn fall(&mut self) {
         if let Some(p) = &mut self.poles {
             p.fall();
@@ -355,26 +369,27 @@ impl Cloth {
         let blow = smooth(air.length() / 18.0);
 
         self.room.step(world, s, hold, dt);
-        // Обход рюкзака сдвинул кисти: рукоятки идут за ними.
+        // The detour around the backpack has moved the hands: the grips follow them.
         for (hand, pole) in [(Bone::HandF, Bone::PoleL), (Bone::HandB, Bone::PoleR)] {
             s.place(pole);
             s.rot[pole as usize] = s.q(hand);
         }
         if let Some(poles) = &mut self.poles {
             poles.step(world, s, aims, dt);
-            // Концы лыж.
+            // The ends of the skis.
             for (ski, tip, tail) in SKIS {
                 let q = s.q(ski);
                 s.rot[tip as usize] = q * Quat::from_rotation_z(-bend);
                 s.rot[tail as usize] = q * Quat::from_rotation_z(bend);
             }
         }
-        // Концы доски.
+        // The ends of the board.
         let qb = s.q(Bone::Board);
         s.rot[Bone::BoardNose as usize] = qb * Quat::from_rotation_x(-bend);
         s.rot[Bone::BoardTail as usize] = qb * Quat::from_rotation_x(bend);
 
-        // Рюкзак чуть запаздывает за грудью, клапан хлопает следом, помпон болтается, капюшон покачивается.
+        // The backpack lags slightly behind the chest, the lid flaps after it, the pompom dangles, the hood
+        // sways.
         let qc = s.q(Bone::Chest);
         let off = qc.inverse() * self.pack.step(s.p(Bone::Pack), 19.0, 0.35, dt);
         let qk = qc * Quat::from_rotation_z(tilt(-off.y * 1.6, 0.055)) * Quat::from_rotation_y(tilt(off.z * 1.6, 0.045)) * Quat::from_rotation_x(tilt(-off.z * 1.2, 0.04));
@@ -389,7 +404,8 @@ impl Cloth {
         let off = qc.inverse() * self.hood.step(s.p(Bone::HoodTip), 20.0, 0.3, dt);
         s.rot[Bone::HoodTip as usize] = qc * Quat::from_rotation_z(tilt(-off.y * 2.0, 0.07) + 0.02 * blow * wobble(t * 17.0, 3.0));
 
-        // Полы куртки отдувает встречным воздухом, а бёдра на поворотах мотают их вбок.
+        // The oncoming air blows the skirts of the jacket back, and the hips swing them sideways in
+        // turns.
         let qp = s.q(Bone::Pelvis);
         let local = qp.inverse() * air;
         let off = qp.inverse() * self.hip.step(s.p(Bone::Pelvis), 15.0, 0.25, dt);
@@ -398,36 +414,36 @@ impl Cloth {
         let side = self.hem_side.step(tilt(-local.z * 0.006 - off.z * 2.0, 0.10) + 0.03 * blow * wobble(t * 13.0, 2.0), 13.0, 0.35, dt).clamp(-0.12, 0.12);
         s.rot[Bone::BackHem as usize] = qp * Quat::from_rotation_z(out) * Quat::from_rotation_x(side);
 
-        // Передние половины подола висят от пояса, а в приседе ложатся на бёдра.
+        // The front halves of the hem hang from the waist and lie on the thighs in a crouch.
         for (i, b) in [Bone::HemF, Bone::HemB].into_iter().enumerate() {
             let (thigh, lift) = over_legs(s, b);
-            // Ветер и толчки: край то прижимает, то приподнимает.
+            // Wind and jolts: the edge is now pressed down, now lifted.
             let puff = 0.05 * blow * (1.0 + wobble(t * 19.0, 3.0 + i as f32)) + tilt(-off.y * 1.5, 0.12).max(0.0);
             let r = self.lap[i].step(lift, 45.0, 1.0, dt);
             s.rot[b as usize] = (qp * Quat::from_rotation_z(-puff) * Quat::from_scaled_axis(thigh * r)).normalize();
         }
 
-        // Свободные концы строп висят на груди и полощутся.
+        // The free ends of the webbing hang on the chest and flutter.
         for (w, (b, side)) in self.strops.iter_mut().zip([(Bone::StropF, 1.0f32), (Bone::StropB, -1.0)]) {
             let face = qc * Vec3::new(-0.72, 0.0, 0.69 * side);
             let hang = qc * -Vec3::Y;
             let flick = face.cross(Vec3::Y) * (wobble(t * 31.0, side) * 0.5 * air.length());
             let d = w.step(s.p(b), 0.06, 3.5, air * 0.9 + flick, dt, |free| {
                 let d = free;
-                // Грудь под лентой: ложится на неё, не проходит.
+                // The chest under the strap: it lies on it and does not go through.
                 let k = d.dot(face);
                 let d = if k < 0.04 { d + face * (0.04 - k) } else { d };
-                // И не задирается к ключице: короткая стропа жёсткая.
+                // And it does not ride up to the collarbone: short webbing is stiff.
                 let k = d.dot(hang);
                 let d = if k < 0.1 { d + hang * (0.1 - k) } else { d };
-                // Упирается за два-три шага: лента мягкая и не щёлкает.
+                // It settles in two or three steps: the strap is soft and does not snap.
                 norm_or(free.lerp(d, 0.5), free)
             });
             s.rot[b as usize] = (Quat::from_rotation_arc(qc * -Vec3::Y, d) * qc).normalize();
         }
 
         self.body.step(s);
-        // Фонарик: маятник под рюкзаком, стукается о него, о куртку и о бёдра.
+        // The lantern: a pendulum under the backpack that bumps into it, the jacket and the thighs.
         let at = s.p(Bone::Lantern);
         let near = self.body.near(at - Vec3::Y * 0.1, 0.25, true);
         let body = &self.body;
@@ -448,7 +464,8 @@ impl Cloth {
         let chest = s.p(Bone::Chest);
         let carry = chest - self.chest;
         self.chest = chest;
-        // В грэбе колено встаёт под мышку: поток из-под тела уносит хвост за спину, иначе его зажало бы рукой.
+        // In a grab the knee comes up under the armpit: the flow from below the body carries the tail behind
+        // the back, otherwise the arm would pin it.
         let lift = qc * Vec3::new(0.7, 0.7, 0.0) * (22.0 * hold * blow);
         self.long.step(world, s, &self.body, carry, vel, wind + lift, gust, dt);
         self.short.step(world, s, &self.body, carry, vel, wind, gust, dt);
@@ -457,8 +474,8 @@ impl Cloth {
     }
 }
 
-/// Пола поворачивается за бедром вокруг пояса ровно настолько, чтобы край лёг поверх обеих ног.
-/// Возвращает поворот бедра относительно таза и нужную его долю.
+/// The skirt turns with the thigh around the waist just enough for its edge to lie over both legs.
+/// Returns the rotation of the thigh relative to the pelvis and the share of it needed.
 fn over_legs(s: &Skel, hem: Bone) -> (Vec3, f32) {
     let front = hem == Bone::HemF;
     let (at, inv) = (s.p(hem), s.q(Bone::Pelvis).inverse());
@@ -489,9 +506,9 @@ fn over_legs(s: &Skel, hem: Bone) -> (Vec3, f32) {
     }
     (swing, b)
 }
-/// Толщина штанины у таза и у колена с запасом под подкладку.
+/// The thickness of a trouser leg at the pelvis and at the knee, with a margin for the lining.
 const HEM_LEG: (f32, f32) = (0.138, 0.122);
-/// Мягкое ограничение угла.
+/// A soft limit of an angle.
 fn tilt(x: f32, max: f32) -> f32 {
     max * (x / max).tanh()
 }

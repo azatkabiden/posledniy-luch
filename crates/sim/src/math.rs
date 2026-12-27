@@ -1,4 +1,4 @@
-//! Пружины и повороты. Пружины неявные: устойчивы при любой жёсткости и шаге.
+//! Springs and rotations. The springs are implicit: stable at any stiffness and step.
 use core3d::glam::{Mat3, Quat, Vec2, Vec3};
 
 pub fn smooth(x: f32) -> f32 {
@@ -8,11 +8,11 @@ pub fn smooth(x: f32) -> f32 {
 pub fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
-/// Доля пути к цели за шаг для экспоненциального сглаживания.
+/// The share of the way to the target per step for exponential smoothing.
 pub fn ease(rate: f32, dt: f32) -> f32 {
     1.0 - (-rate * dt).exp()
 }
-/// Гладкий минимум двух положительных величин.
+/// A smooth minimum of two positive values.
 pub fn soft_min(a: f32, b: f32) -> f32 {
     let (a, b) = (a.max(1e-4), b.max(1e-4));
     let r = a.min(b) / a.max(b);
@@ -25,16 +25,16 @@ pub fn norm_or(v: Vec3, or: Vec3) -> Vec3 {
     let l = v.length();
     if l > 1e-5 { v / l } else { or }
 }
-/// Часть `v`, перпендикулярная единичному `n`, нормированная.
+/// The part of `v` perpendicular to the unit `n`, normalised.
 pub fn ortho(v: Vec3, n: Vec3) -> Vec3 {
     norm_or(v - n * v.dot(n), n.any_orthonormal_vector())
 }
-/// Ортонормированная система: Y = up, Z ближе всего к `fwd`.
+/// An orthonormal frame: Y = up, Z closest to `fwd`.
 pub fn frame(up: Vec3, fwd: Vec3) -> Quat {
     let z = ortho(fwd, up);
     Quat::from_mat3(&Mat3::from_cols(up.cross(z), up, z)).normalize()
 }
-/// Система по направлению `d` и подсказке `a` (для костей).
+/// A frame from the direction `d` and the hint `a` (for bones).
 pub fn basis(d: Vec3, a: Vec3) -> Mat3 {
     let a = ortho(a, d);
     Mat3::from_cols(d, a, d.cross(a))
@@ -42,14 +42,14 @@ pub fn basis(d: Vec3, a: Vec3) -> Mat3 {
 pub fn shortest(q: Quat) -> Quat {
     if q.w < 0.0 { -q } else { q }
 }
-/// Ограничить поворот углом `max`.
+/// Limits a rotation to the angle `max`.
 pub fn limit_angle(q: Quat, max: f32) -> Quat {
     let v = shortest(q).to_scaled_axis();
     let l = v.length();
     if l > max { Quat::from_scaled_axis(v * (max / l)) } else { shortest(q) }
 }
 
-/// Мягкий предел: до 60% линейно, дальше плавно прижимается к `max` и никогда его не достигает.
+/// A soft limit: linear up to 60%, then smoothly pressed towards `max` without ever reaching it.
 pub fn soft_limit_angle(q: Quat, max: f32) -> Quat {
     let v = shortest(q).to_scaled_axis();
     let l = v.length();
@@ -94,18 +94,19 @@ impl S3 {
     }
 }
 
-/// Детерминированный плавный шум -1..1 (сумма несоизмеримых синусов).
+/// Deterministic smooth noise -1..1 (a sum of incommensurate sines).
 pub fn wobble(t: f32, seed: f32) -> f32 {
     ((t * 1.0 + seed * 1.7).sin() + (t * 1.63 + seed * 3.1).sin() * 0.7 + (t * 2.71 + seed * 5.3).sin() * 0.4) / 2.1
 }
 
-/// Плавно прижать к пределу: до `from` без изменений, дальше асимптота `to` (в любую сторону).
+/// Smoothly presses against a limit: unchanged up to `from`, then an asymptote to `to` (in either
+/// direction).
 pub fn soft_cap(x: f32, from: f32, to: f32) -> f32 {
     let r = to - from;
     if (x - from) * r <= 0.0 { x } else { from + r * (1.0 - (-(x - from) / r).exp()) }
 }
 
-/// Ближайшие точки двух отрезков.
+/// The nearest points of two segments.
 pub fn nearest(a: Vec3, b: Vec3, c: Vec3, d: Vec3) -> (Vec3, Vec3) {
     let (u, v, w) = (b - a, d - c, a - c);
     let (uu, uv, vv) = (u.length_squared().max(1e-9), u.dot(v), v.length_squared().max(1e-9));

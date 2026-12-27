@@ -1,4 +1,4 @@
-//! Простой просмотрщик модели в PNG: проверять геометрию без остального рендера.
+//! A simple model viewer that writes a PNG: check geometry without the rest of the renderer.
 use crate::{mtl::*, *};
 use core3d::mesh::MeshData;
 use glam::{Mat4, Vec3};
@@ -19,7 +19,7 @@ fragment float4 fs(V v [[stage_in]], constant U &u [[buffer(1)]]) {
 }
 "#;
 
-/// Нарисовать модель: камера в `eye`, смотрит в `target`.
+/// Draw a model: the camera at `eye` looks at `target`.
 pub fn render_mesh(gpu: &Gpu, mesh: &MeshData, eye: Vec3, target: Vec3, fov_y: f32, w: usize, h: usize) -> Vec<u8> {
     let lib = gpu.library("viewer", SRC);
     let d = MTLRenderPipelineDescriptor::new();

@@ -1,5 +1,5 @@
-//! Лес, камни, мелочи и свойства снега на горе истории. Случайность привязана к месту, а не к порядку,
-//! поэтому на стыке уровней оба окна показывают одно и то же.
+//! Forest, rocks, small things and snow properties on the story mountain. Randomness is tied to the
+//! place, not to the order, so at the seam between levels both windows show the same thing.
 use super::plan::{LAST, END, LEN, PISTE, Plan, STREET, start};
 use super::relief::{Slope, weights};
 use crate::curve::{bell, mix, smooth};
@@ -14,10 +14,11 @@ use glam::{Vec2, Vec3, vec2, vec3};
 use rayon::prelude::*;
 use std::f32::consts::{PI, TAU};
 
-/// Начало общей нумерации ячеек посева.
+/// The origin of the shared numbering of seeding cells.
 const BASE: Vec2 = Vec2::new(-448.0, -6560.0);
 
-/// Фонари лесопилки: (метры от старта уровня, смещение). Первые огни за весь спуск.
+/// Lamps of the sawmill: (metres from the level's start, offset). The first lamps of the whole
+/// descent.
 const YARD_LAMPS: &[(f32, f32)] = &[
     (150.0, -14.0), (235.0, 15.0), (300.0, -15.5), (380.0, 15.5), (455.0, -15.5), (535.0, 15.5), (600.0, -16.0), (700.0, 9.5), (765.0, 7.0), (835.0, -7.0), (900.0, 6.5), (960.0, -15.0),
     (1040.0, 15.5), (1120.0, -14.0), (1235.0, 9.5), (1325.0, -13.0), (1375.0, 13.0), (1450.0, -15.0), (1540.0, 15.0), (1620.0, -15.0), (1690.0, 14.0), (1850.0, -9.0), (1935.0, 9.5),
@@ -41,19 +42,20 @@ impl Woods for Slope {
         let grove = 0.62 * vn(p, 34.0, 221) + 0.38 * vn(p, 92.0, 222);
         let up = z + 70.0 * (vn(p, 120.0, 223) - 0.5);
         let wood = self.wooded(up);
-        // Перед лесом рощицы и одиночки, на скалах кулуара редкие ели.
+        // Groves and loners before the forest, sparse firs on the rocks of the couloir.
         let lone = 0.50 * smooth(0.52, 0.62, grove) * smooth(start(1) - 420.0, start(1) - 120.0, up) * (1.0 - smooth(start(2) + 100.0, start(2) + 330.0, up))
             + 0.30 * smooth(0.55, 0.66, grove) * smooth(start(3) - 480.0, start(3) - 300.0, up)
             + 0.016 * weights(z)[2];
         let clump = 0.62 * vn(p, 17.0, 224) + 0.38 * vn(p, 44.0, 225);
-        // Солнце светит только в верхнем лесу, дальше вечер: там стена сплошная.
+        // The sun shines only in the upper forest; after that it is evening, and the wall is solid.
         let lanes = if z < start(2) + 300.0 { sun_lanes(p, c, |q| self.plan.corridor(q)) } else { 1.0 };
         let wall = 0.92 * mix(0.14, 1.0, smooth(0.30, 0.40, clump)) * lanes;
         let deep = mix(0.08, 0.40, smooth(0.40, 0.54, grove)) * mix(1.0, 0.42, smooth(50.0, 120.0, c)) * mix(1.0, 0.45, smooth(230.0, 390.0, p.x.abs()));
         let forest = mix(wall, deep, smooth(15.0, 34.0, c));
         let out = smooth(140.0, 390.0, p.x.abs());
         let t = mix(0.52, mix(0.30, 0.57, out), smooth(48.0, 120.0, a));
-        // Дальше края сетки деревьев нет, поэтому к нему лес сходит на нет сам.
+        // There are no trees beyond the edge of the grid, so the forest thins out towards it by
+        // itself.
         let forest = forest * mix(1.0, 0.16, smooth(300.0, 440.0, p.x.abs()) * (1.0 - smooth(start(2), start(3), z)));
         let village = 0.42 * smooth(t, t + 0.17, grove);
         mix(mix(lone, forest, wood), village, smooth(start(LAST) + 200.0, start(LAST) + 460.0, z))
@@ -79,7 +81,7 @@ impl Woods for Slope {
         if r.f() < 0.16 {
             tall *= r.range(0.22, 0.5);
         }
-        // На границе леса и на скалах деревья низкие.
+        // At the forest boundary and on rocks the trees are low.
         tall *= mix(0.55, 1.0, self.wooded(p.y));
         Some(tall.clamp(1.6, 15.9))
     }
@@ -88,7 +90,7 @@ impl Woods for Slope {
     }
 }
 
-/// Радиус, который предмет уровня держит свободным от деревьев.
+/// The radius a level's prop keeps clear of trees.
 pub fn footprint(kind: core3d::level::StageProp) -> f32 {
     use core3d::level::StageProp::*;
     match kind {
@@ -106,7 +108,7 @@ pub fn footprint(kind: core3d::level::StageProp) -> f32 {
     }
 }
 
-/// Генератор случайности для ячейки: одинаков, из какого бы уровня на неё ни смотрели.
+/// The random generator for a cell: the same whichever level looks at it.
 fn cells(near: &Grid<f32>, step: f32, salt: u32) -> impl Iterator<Item = (Vec2, Rng)> {
     let (lo, hi) = (((near.origin - BASE) / step).ceil(), ((near.origin + near.size() - BASE) / step).floor());
     (lo.y as i32..hi.y as i32).flat_map(move |j| (lo.x as i32..hi.x as i32).map(move |i| (i, j))).map(move |(i, j)| {
@@ -146,7 +148,7 @@ pub fn scatter(s: &Slope, near: &Grid<f32>) -> Scatter {
     b.out
 }
 
-/// Привал на границе уровней: скамья и поленница напротив костра.
+/// A resting place at the border between levels: a bench and a woodpile opposite the fire.
 fn rests(b: &mut Build, plan: &Plan, inside: &dyn Fn(Vec2) -> bool) {
     for k in 1..5 {
         let z = start(k);
@@ -163,7 +165,7 @@ fn rests(b: &mut Build, plan: &Plan, inside: &dyn Fn(Vec2) -> bool) {
             }
         }
     }
-    // Указатели у развилок.
+    // Signposts at the forks.
     for (k, d, off) in [(1, 690.0, 7.6), (1, 1196.0, -7.6), (3, 1322.0, 9.0)] {
         let p = plan.point(start(k) + d, off);
         if inside(p) {
@@ -173,7 +175,7 @@ fn rests(b: &mut Build, plan: &Plan, inside: &dyn Fn(Vec2) -> bool) {
     }
 }
 
-/// Скальные ворота кулуара: по паре огромных камней с осколками у подножия.
+/// The rock gates of the couloir: a pair of huge rocks each, with fragments at the foot.
 fn gates(b: &mut Build, plan: &Plan, inside: &dyn Fn(Vec2) -> bool) {
     for (i, d) in [335.0f32, 850.0, 1345.0].into_iter().enumerate() {
         for side in [1.0f32, -1.0] {
@@ -217,7 +219,7 @@ fn near_stage(plan: &Plan, p: Vec2, r: f32) -> bool {
         || plan.fallers.iter().any(|f| (f.z - p.y).abs() < 16.0 && (plan.point(f.z, f.off * f.side) - p).length() < 3.0 + r)
 }
 
-/// Валежник и пни у края просек.
+/// Deadwood and stumps by the edge of the clearings.
 fn litter(b: &mut Build, s: &Slope) {
     let l: &Layout = b.l;
     let mut found = vec![];
@@ -274,7 +276,8 @@ pub fn surface(s: &Slope, near: &Grid<f32>, sky: &Grid<f32>) -> Grid<Surface> {
                     packed = packed.max(0.18 * (1.0 - smooth(2.0, 6.0, t.project(p.x, p.y).0.abs())));
                 }
             }
-            // Во дворах лесопилки снег укатан трелёвкой, в лесу набита колея.
+            // In the sawmill's yards the snow is packed by hauled logs, in the forest there is a
+            // worn track.
             packed = packed.max(0.42 * w[3] * (1.0 - smooth(9.0, 16.0, a))).max((0.20 * w[0] + 0.26 * w[1] + 0.12 * w[2]) * (1.0 - smooth(2.0, 9.0, a)));
             let rock = smooth(0.92, 1.30, slope + 0.42 * (vn(p, 9.0, 301) - 0.5) + 0.30 * (vn(p, 3.1, 302) - 0.5)) * smooth(-1.0, 7.0, s.plan.corridor(p).max(0.0) + island(&s.plan, d, p.y)) * (1.0 - w[4]);
             let bump = near.bilinear(p + vec2(6.0, 0.0)) + near.bilinear(p - vec2(6.0, 0.0)) + near.bilinear(p + vec2(0.0, 6.0)) + near.bilinear(p - vec2(0.0, 6.0)) - 4.0 * near.data[k];
@@ -287,7 +290,7 @@ pub fn surface(s: &Slope, near: &Grid<f32>, sky: &Grid<f32>) -> Grid<Surface> {
     Grid { origin: near.origin, cell: near.cell, w: near.w, h: near.h, data }
 }
 
-/// Скала острова стоит внутри коридора, но камнем быть обязана.
+/// The rock of the island stands inside the corridor but still has to be rock.
 fn island(plan: &Plan, d: f32, z: f32) -> f32 {
     plan.islands.iter().map(|i| 9.0 * (1.0 - smooth(0.9, 1.6, vec2((d - i.off) / i.r, (z - i.z) / i.long).length()))).fold(0.0, f32::max)
 }

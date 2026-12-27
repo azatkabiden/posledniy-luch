@@ -1,4 +1,4 @@
-//! Вся обработка звука. Один и тот же код работает в устройстве и в офлайн-проверке.
+//! All the sound processing. The same code runs in the device and in the offline checks.
 use crate::dsp::*;
 use crate::hits::Hits;
 use crate::ice::Ice;
@@ -14,7 +14,7 @@ use crate::wind::Wind;
 use std::sync::Arc;
 use std::sync::atomic::Ordering::*;
 
-/// Слои для прослушивания по отдельности.
+/// Layers for listening separately.
 pub mod layer {
     pub const SNOW: u32 = 1;
     pub const WIND: u32 = 2;
@@ -45,10 +45,10 @@ pub struct Engine {
     g_fx: Glide,
     g_ui: Glide,
     g_all: Glide,
-    /// Тише рядом с лавиной и почти тишина, когда накрыло.
+    /// Quieter near the avalanche, and almost silent when buried.
     duck: Glide,
     hush: Glide,
-    /// Вуаль на всём мире: провал в самой резкой полосе уха и мягкий верх.
+    /// A veil over the whole world: a dip in the ear's harshest band and a soft top.
     veil: [[Svf; 2]; 2],
     buried: f32,
     out: [Buf; 2],
@@ -84,7 +84,7 @@ impl Engine {
         })
     }
 
-    /// Заполнить стерео-буфер (левый, правый вперемежку) любой длины.
+    /// Fills a stereo buffer (left and right interleaved) of any length.
     pub fn render(&mut self, out: &mut [f32]) {
         flush_denormals();
         for f in out.chunks_exact_mut(2) {
@@ -100,7 +100,7 @@ impl Engine {
 
     fn block(&mut self) {
         let sh = &self.shared;
-        // SAFETY: движок живёт в единственном потоке звука, он же единственный читатель.
+        // SAFETY: the engine lives in the only audio thread, which is also the only reader.
         let (ctl, paused) = unsafe {
             let ctl = sh.ctl.read();
             while let Some(e) = sh.ring.pop() {
@@ -108,7 +108,7 @@ impl Engine {
                     Event::Cue(q) => {
                         self.hits.chime(q, self.music.now, self.music.grid(0.5), self.music.grid(0.25));
                         if q == Cue::Caught {
-                            // Под снегом не слышно ничего, медведь отпускает быстрее.
+                            // Nothing is heard under the snow; the bear lets go sooner.
                             self.buried = if ctl.slide > 0.0 { 2.6 } else { 1.3 };
                         }
                         self.music.cue(q);
@@ -137,11 +137,11 @@ impl Engine {
 
         self.music.run(c, paused, [&mut ml, &mut mr]);
         let g_fx = self.g_fx.to(if paused { 0.0 } else { sh.volume(2) });
-        // Эффекты заглушены: считать их незачем.
+        // The effects are muted: no point in computing them.
         if !g_fx.silent() {
             if on(layer::SNOW) {
                 if c.ice > 0.0 {
-                    // На льду снега почти нет: от него остаётся крошка из-под канта.
+                    // There is almost no snow on ice: only crumbs from under the edge remain.
                     let crumbs = Controls { ground: c.ground * (1.0 - 0.86 * c.ice), ..*c };
                     self.snow.run(&crumbs, [&mut l, &mut r], [&mut sl, &mut sr]);
                 } else {
@@ -158,7 +158,7 @@ impl Engine {
         }
         self.buried -= DT;
         let hush = self.hush.to(if self.buried > 0.0 { 0.0 } else { 1.0 });
-        // Всё негромкое тонет под лавиной; сама она и удары остаются.
+        // Everything soft drowns under the avalanche; the avalanche itself and impacts remain.
         let mask = self.wild.slide.mask;
         let duck = self.duck.to(1.0 - 0.62 * mask.min(1.0));
         if !g_fx.silent() {

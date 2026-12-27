@@ -1,12 +1,13 @@
-//! Кирпичики синтеза: шум, фильтры, сглаживание, линии задержки. Всё без выделений в обработке.
+//! Building blocks of synthesis: noise, filters, smoothing, delay lines. Nothing allocates while
+//! processing.
 
 pub const SR: f32 = 48_000.0;
-/// Управление обновляется раз в блок (1.3 мс), внутри блока громкости идут линейно.
+/// Controls are updated once per block (1.3 ms), and loudness runs linearly within a block.
 pub const BLOCK: usize = 64;
 pub const DT: f32 = BLOCK as f32 / SR;
 pub type Buf = [f32; BLOCK];
 
-/// xorshift: для звука важны скорость и отсутствие коротких циклов, а не качество.
+/// xorshift: for sound, speed and the absence of short cycles matter, not quality.
 #[derive(Clone)]
 pub struct Rng(u32);
 impl Rng {
@@ -40,14 +41,14 @@ impl Rng {
     pub fn chance(&mut self, p: f32) -> bool {
         self.unit() < p
     }
-    /// Колокол около нуля, [-1, 1]: человеческая неточность.
+    /// A bell around zero, [-1, 1]: human imprecision.
     #[inline]
     pub fn human(&mut self) -> f32 {
         (self.white() + self.white() + self.white()) * (1.0 / 3.0)
     }
 }
 
-/// Розовый шум (фильтр Келлета).
+/// Pink noise (Kellet's filter).
 #[derive(Clone, Default)]
 pub struct Pink([f32; 3]);
 impl Pink {
@@ -61,7 +62,8 @@ impl Pink {
     }
 }
 
-/// Синус от фазы в оборотах. Точности 1e-4 хватает для тембра, а стоит он в разы дешевле `f32::sin`.
+/// The sine of a phase in turns. A precision of 1e-4 is enough for timbre, and it costs several
+/// times less than `f32::sin`.
 #[inline(always)]
 pub fn sin_turn(x: f32) -> f32 {
     let x = x - x.round();
@@ -81,25 +83,25 @@ pub fn step(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
-/// Коэффициент однополюсного сглаживания с постоянной времени `t` секунд при шаге `dt`.
+/// The coefficient of one-pole smoothing with a time constant of `t` seconds at step `dt`.
 #[inline]
 pub fn pole(t: f32, dt: f32) -> f32 {
     1.0 - (-dt / t.max(1e-5)).exp()
 }
-/// Равномощная панорама: x от -1 (слева) до 1 (справа).
+/// Equal-power panning: x from -1 (left) to 1 (right).
 #[inline]
 pub fn pan(x: f32) -> (f32, f32) {
     let a = (x.clamp(-1.0, 1.0) + 1.0) * 0.125;
     (sin_turn(a + 0.25), sin_turn(a))
 }
-/// Мягкое насыщение, единичный наклон в нуле, предел ±1.
+/// Soft saturation, unit slope at zero, limit ±1.
 #[inline(always)]
 pub fn soft(x: f32) -> f32 {
     let x = x.clamp(-3.0, 3.0);
     x * (27.0 + x * x) / (27.0 + 9.0 * x * x)
 }
 
-/// Линейный отрезок значения внутри блока.
+/// A linear segment of a value within a block.
 #[derive(Clone, Copy)]
 pub struct Ramp {
     a: f32,
@@ -120,7 +122,7 @@ impl Ramp {
         Self { a, d: (b - a) / BLOCK as f32 }
     }
 }
-/// Параметр, который не умеет прыгать: разные времена на рост и на спад.
+/// A parameter that cannot jump: different times for rising and falling.
 #[derive(Clone)]
 pub struct Glide {
     pub v: f32,
@@ -142,7 +144,7 @@ impl Glide {
     }
 }
 
-/// Медленное случайное блуждание [-1, 1]: сглаженный шум с заданной частотой.
+/// A slow random walk in [-1, 1]: smoothed noise at a given frequency.
 #[derive(Clone)]
 pub struct Drift {
     a: f32,
@@ -158,7 +160,7 @@ impl Drift {
         let a = rng.white();
         Self { a, b: rng.white(), t: rng.unit(), rate: hz * DT, rng }
     }
-    /// Один шаг на блок.
+    /// One step per block.
     pub fn next(&mut self) -> f32 {
         self.advance(self.rate)
     }
@@ -173,7 +175,7 @@ impl Drift {
     }
 }
 
-/// Однополюсный ФНЧ.
+/// A one-pole low-pass.
 #[derive(Clone, Copy, Default)]
 pub struct Lp1 {
     pub z: f32,
@@ -199,7 +201,7 @@ impl Lp1 {
     }
 }
 
-/// Фильтр переменных состояния (TPT): устойчив при любой скорости модуляции частоты.
+/// A state variable filter (TPT): stable at any rate of frequency modulation.
 #[derive(Clone, Copy, Default)]
 pub struct Svf {
     s1: f32,
@@ -222,7 +224,7 @@ impl Svf {
         self.a2 = g * self.a1;
         self.a3 = g * self.a2;
     }
-    /// (нижние, полоса до нормировки)
+    /// (low, band before normalisation)
     #[inline(always)]
     fn run(&mut self, x: f32) -> (f32, f32) {
         let v3 = x - self.s2;
@@ -236,7 +238,7 @@ impl Svf {
     pub fn lp(&mut self, x: f32) -> f32 {
         self.run(x).0
     }
-    /// Полоса с единичным усилением в центре.
+    /// A band with unit gain at its centre.
     #[inline(always)]
     pub fn bp(&mut self, x: f32) -> f32 {
         self.run(x).1 * self.k
@@ -246,14 +248,14 @@ impl Svf {
         let (l, b) = self.run(x);
         x - self.k * b - l
     }
-    /// Колокол: `g` линейное усиление в центре.
+    /// A bell: `g` is the linear gain at the centre.
     #[inline(always)]
     pub fn bell(&mut self, x: f32, g: f32) -> f32 {
         x + self.bp(x) * (g - 1.0)
     }
 }
 
-/// Кольцевая задержка длиной в степень двойки.
+/// A ring delay whose length is a power of two.
 #[derive(Clone)]
 pub struct Delay {
     buf: Box<[f32]>,
@@ -270,7 +272,7 @@ impl Delay {
         self.pos = (self.pos + 1) & self.mask;
         self.buf[self.pos & self.mask] = x;
     }
-    /// Значение, записанное `d` тактов назад (0 = последнее).
+    /// The value written `d` samples ago (0 = the last one).
     #[inline(always)]
     pub fn tap(&self, d: usize) -> f32 {
         self.buf[self.pos.wrapping_sub(d) & self.mask]
@@ -284,7 +286,7 @@ impl Delay {
     }
 }
 
-/// Полюса с затуханием: удар по дереву, колокол, корпус доски.
+/// Decaying poles: a knock on wood, a bell, the body of the board.
 #[derive(Clone, Copy)]
 pub struct Modes<const N: usize> {
     c: [f32; N],
@@ -294,14 +296,14 @@ pub struct Modes<const N: usize> {
 }
 impl<const N: usize> Modes<N> {
     pub const SILENT: Self = Self { c: [0.0; N], s: [0.0; N], x: [0.0; N], y: [0.0; N] };
-    /// `t60` время спада на 60 дБ, с.
+    /// `t60` is the time to decay by 60 dB, s.
     pub fn tune(&mut self, k: usize, hz: f32, t60: f32) {
         let r = (-6.908 / (t60.max(1e-3) * SR)).exp();
         let w = std::f32::consts::TAU * hz.min(SR * 0.45) / SR;
         self.c[k] = r * w.cos();
         self.s[k] = r * w.sin();
     }
-    /// Толкнуть моду: выход стартует с нуля, щелчка нет.
+    /// Pushes a mode: the output starts from zero, so there is no click.
     pub fn hit(&mut self, k: usize, a: f32) {
         self.x[k] += a;
     }
@@ -322,10 +324,10 @@ impl<const N: usize> Modes<N> {
     }
 }
 
-/// Денормалы сбрасываются в ноль: хвосты фильтров не должны тормозить поток звука.
+/// Denormals are flushed to zero: filter tails must not slow down the audio thread.
 pub fn flush_denormals() {
     #[cfg(target_arch = "aarch64")]
-    // SAFETY: меняется только бит FZ (24) режима округления текущего потока.
+    // SAFETY: only the FZ bit (24) of the current thread's rounding mode changes.
     unsafe {
         let mut f: u64;
         std::arch::asm!("mrs {}, fpcr", out(reg) f);
@@ -333,7 +335,7 @@ pub fn flush_denormals() {
         std::arch::asm!("msr fpcr, {}", in(reg) f);
     }
     #[cfg(target_arch = "x86_64")]
-    // SAFETY: регистр режима есть у каждого x86_64; биты 15 и 6 сбрасывают денормалы на выходе и входе.
+    // SAFETY: every x86_64 has the mode register; bits 15 and 6 flush denormals on output and input.
     unsafe {
         let mut m = 0u32;
         std::arch::asm!("stmxcsr [{}]", in(reg) &mut m, options(nostack));

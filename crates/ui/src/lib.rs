@@ -1,7 +1,7 @@
-//! Интерфейс: текст, меню и тихая строка поверх кадра.
+//! The interface: text, menus and a quiet line over the frame.
 //!
-//! Порядок: ввод меняет [`Menu`] и [`Hud`], [`Ui::frame`] собирает список фигур,
-//! [`Ui::draw`] рисует его в последнем проходе кадра (BGRA8, без глубины).
+//! The order: input changes [`Menu`] and [`Hud`], [`Ui::frame`] builds the list of shapes,
+//! [`Ui::draw`] draws it in the last pass of the frame (BGRA8, no depth).
 #![cfg_attr(not(metal), allow(unused_unsafe))]
 pub mod draw;
 pub mod ending;
@@ -26,12 +26,12 @@ pub use settings::{Captions, Quality, Rate, Reach, Settings, View};
 pub struct Ui {
     pub menu: Menu,
     pub hud: Hud,
-    /// Затемнение кадра 0..1 (возвращение на маршрут).
+    /// The fade of the frame, 0..1 (the return to the route).
     pub veil: f32,
-    /// Имя уровня и доля готовности, пока он грузится в темноте.
+    /// The name of the level and the share that is ready while it loads in the dark.
     pub wait: Option<(Text, f32)>,
     waited: f32,
-    /// Вспышка затвора 0..1.
+    /// The shutter flash, 0..1.
     pub flash: f32,
     pub paint: paint::Paint,
     pass: paint::Pass,
@@ -40,15 +40,15 @@ pub struct Ui {
     size: Vec2,
     scale: f32,
     time: f32,
-    /// Строки, которые могут прозвучать в пути, и сколько из них уже подготовлено.
+    /// The lines that may come up on the way and how many of them are already prepared.
     words: Vec<Word>,
     warmed: usize,
-    /// На каком языке и крупно ли они подготовлены.
+    /// In which language they are prepared and whether large.
     lang: Lang,
     large: bool,
 }
 
-/// Строка и её начертание.
+/// A string and its face.
 #[derive(Clone, Copy)]
 enum Word {
     Said(Text),
@@ -56,12 +56,13 @@ enum Word {
     Line(Text),
     Key(Text),
     Goal(Goal),
-    /// Кусок названия трюка: по словам, с большой буквы и с маленькой.
+    /// A piece of a trick's name: by words, capitalised and not.
     Trick(Text),
     Number(u16),
 }
 
-/// Буквы обоих алфавитов: язык меняют и посреди спуска, с паузы.
+/// The letters of both alphabets: the language can be changed even in the middle of a run, from the
+/// pause.
 const LETTERS: [&str; 21] = [
     "абвгде", "ёжзийк", "лмнопр", "стуфхц", "чшщъыь", "эюяАБВ", "ГДЕЖЗИ", "КЛМНОП", "РСТУФХ", "ЦЧШЩЭЮ", "Я01234567", "89+.,:!?«»’", "abcdef", "ghijkl", "mnopqr", "stuvwx", "yzABCD", "EFGHIJ", "KLMNOP", "QRSTUV", "WXYZ",
 ];
@@ -89,17 +90,17 @@ impl Ui {
         }
     }
 
-    /// Нужны ли кадры с полной частотой ради самого интерфейса.
+    /// Whether full-rate frames are needed for the interface alone.
     pub fn animating(&self) -> bool {
         self.menu.animating() || self.hud_runs() && self.hud.busy() || self.veil > 0.0 || self.flash > 0.0
     }
 
-    /// На паузе надписи замирают вместе с миром и доигрывают после возвращения.
+    /// On pause the captions freeze together with the world and finish playing after the return.
     fn hud_runs(&self) -> bool {
         !matches!(self.menu.screen(), Screen::Pause | Screen::Settings | Screen::Camera | Screen::Controls)
     }
 
-    /// Что может прозвучать на этом уровне: названия мест и находок, фразы и цели.
+    /// What may come up on this level: names of places and finds, phrases and goals.
     pub fn set_level(&mut self, names: impl Iterator<Item = Text>, phrases: impl Iterator<Item = Phrase>, goals: &[Goal]) {
         self.words.clear();
         self.paint.text.tidy();
@@ -119,20 +120,21 @@ impl Ui {
         }
         self.warmed = 0;
     }
-    /// Из чего складываются названия трюков. Набирается по словам: всех сочетаний больше тысячи, а слов десятки.
+    /// What the names of tricks are made of. Set word by word: there are over a thousand combinations and only dozens
+    /// of words.
     pub fn set_tricks(&mut self, parts: impl Iterator<Item = Text>, numbers: impl Iterator<Item = u16>) {
         self.words.extend(parts.map(Word::Trick).chain(numbers.map(Word::Number)));
         self.warmed = 0;
     }
-    /// Цель спуска дня: узнаётся на старте, а не вместе с уровнем.
+    /// The goal of the Daily Run: known at the start, not along with the level.
     pub fn set_goal(&mut self, g: Goal) {
         if !self.words.iter().any(|w| matches!(w, Word::Goal(o) if *o == g)) {
             self.words.push(Word::Goal(g));
             self.warmed = 0;
         }
     }
-    /// Первая встреча со шрифтом стоит миллисекунды и памяти, поэтому всё, что может прозвучать в пути, готовится
-    /// заранее, по одной строке за кадр. Возвращает false, когда готово.
+    /// The first encounter with a font costs milliseconds and memory, so everything that may come up on the way
+    /// is prepared in advance, one line per frame. Returns false when ready.
     pub fn warm(&mut self) -> bool {
         let st = layout::RideStyles { v: layout::ride_unit(self.size, self.scale, self.menu.settings.large) };
         let text = &mut self.paint.text;
@@ -158,7 +160,7 @@ impl Ui {
                 }
             }
         } else if let Some(s) = LETTERS.get(i - self.words.len()) {
-            // Трюки собираются на ходу: им хватит готовых букв.
+            // Tricks are put together on the go: ready letters are enough for them.
             text.warm(s, st.said());
         } else {
             return false;
@@ -171,7 +173,8 @@ impl Ui {
         self.menu.pointer(&self.layout, p, what)
     }
 
-    /// Собрать кадр интерфейса. `size` в пикселях, `scale` это плотность экрана (2 на Retina).
+    /// Builds a frame of the interface. `size` is in pixels, `scale` is the screen density (2 on
+    /// Retina).
     pub fn frame(&mut self, dt: f32, size: Vec2, scale: f32) {
         if size != self.size || scale != self.scale {
             (self.size, self.scale) = (size, scale);
@@ -193,7 +196,8 @@ impl Ui {
         self.flash = (self.flash - dt / 0.35).max(0.0);
         let before = self.paint.text.generation;
         self.build();
-        // Атлас переполнился и начат заново: глифы из прежнего нарисовались бы мусором.
+        // The atlas overflowed and was started again: glyphs from the previous one would be drawn
+        // as garbage.
         if self.paint.text.generation != before {
             self.build();
         }
@@ -214,7 +218,7 @@ impl Ui {
         let slide = |k: f32| if menu.reduce_motion { Vec2::ZERO } else { Vec2::new(0.0, (1.0 - k) * 10.0 * layout.u) };
         let time = if menu.reduce_motion { 0.0 } else { self.time };
 
-        // Загрузка кончилась: небо-заглушка медленно открывает мир, название стоит на месте.
+        // Loading is over: the placeholder sky slowly reveals the world, the title stays in place.
         let curtain = match now {
             Screen::Loading => 1.0,
             _ if prev == Screen::Loading => 1.0 - core3d::atmosphere::smooth(age / 0.9),
@@ -242,18 +246,18 @@ impl Ui {
             draw::hud(paint, hud, size, scale, menu.settings.large, now == Screen::Photo);
         }
         draw::veil(paint, size, draw::VEIL, self.veil);
-        // Быстрая загрузка проходит в темноте молча: надпись мелькнула бы зря.
+        // A quick load passes silently in the dark: a caption would only flash by.
         if let Some((name, k)) = self.wait {
             draw::wait(paint, size, scale, name.get(), k, core3d::atmosphere::smooth((self.waited - 0.45) / 0.4));
         }
         draw::veil(paint, size, paint::Color::rgb(255, 246, 232), self.flash * self.flash * 0.7);
         if now == Screen::Journal {
-            // Прокрутка продолжается с того места, которое видно.
+            // Scrolling continues from the place that is visible.
             self.menu.top = self.layout.first;
         }
     }
 
-    /// Последнее, что рисуется в кадре. Размер вложения должен совпадать с `size` из `frame`.
+    /// The last thing drawn in a frame. The size of the attachment must match `size` from `frame`.
     pub fn draw(&mut self, enc: &RenderEncoder) {
         self.pass.draw(&self.paint, enc, self.size);
     }
