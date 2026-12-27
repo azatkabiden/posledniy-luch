@@ -4,7 +4,7 @@ use crate::{
     director::{self, Director, Glance, Shot, Swap, Veil},
     game::{Game, Progress},
     input::{Drive, Held, Pad, key},
-    notice,
+    moves, notice,
     paths::Paths,
     stats::Part,
 };
@@ -20,7 +20,7 @@ use core3d::{
     rig::Bone,
 };
 use gpu::{CommandBuffer, Gpu, Texture, mtl::*};
-use quest::{Carry, Caught, Entry, Order};
+use quest::{Carry, Caught, Entry, Order, Page, journal::ENTRIES};
 use std::{
     sync::{Arc, mpsc::Receiver},
     time::Instant,
@@ -73,6 +73,8 @@ pub struct Session {
     unwound: bool,
     /// Журнал пополнился, а на диске этого ещё нет.
     unsaved: bool,
+    /// Запись прогресса, начатая на финише.
+    saving: Option<std::thread::JoinHandle<()>>,
     /// Лавина шла и в прошлом кадре.
     chased: bool,
     /// Просьба системы «уменьшить движение»: действует, пока игрок не решил сам.
@@ -134,6 +136,7 @@ impl Session {
             glance: Glance::default(),
             unwound: false,
             unsaved: false,
+            saving: None,
             chased: false,
             calm: false,
             known: false,
@@ -328,10 +331,26 @@ impl Session {
     /// Игра закрывается.
     pub fn close(&mut self) {
         self.save_finds();
+        self.settle_disk();
     }
-    fn save_story(&self) {
-        if let Err(e) = self.ui.menu.story.save(&self.paths.progress()) {
-            both!(eprintln!, "прогресс не сохранился: {e}", "progress was not saved: {e}");
+    fn save_story(&mut self) {
+        self.settle_disk();
+        self.unsaved = false;
+        write_story(&self.ui.menu.story.text(), &self.paths.progress());
+    }
+    /// То же с финишной черты: диск отвечает десятки миллисекунд, а райдер ещё едет, поэтому пишет отдельный поток.
+    fn save_story_aside(&mut self) {
+        self.settle_disk();
+        let (text, path) = (self.ui.menu.story.text(), self.paths.progress());
+        match std::thread::Builder::new().name("прогресс".into()).spawn(move || write_story(&text, &path)) {
+            Ok(t) => (self.saving, self.unsaved) = (Some(t), false),
+            Err(_) => self.save_story(),
+        }
+    }
+    /// Дождаться записи с финиша: следующая не должна её обогнать.
+    fn settle_disk(&mut self) {
+        if let Some(t) = self.saving.take() {
+            let _ = t.join();
         }
     }
     /// Застрял или передумал: обратно на трассу.
@@ -470,7 +489,11 @@ impl Session {
             let parts = g.ride_info().parts();
             let names = w.landmarks.iter().map(|l| l.name).filter(|_| parts.is_empty());
             let along = PLACES.iter().filter(|p| parts.contains(&p.level)).map(|p| p.name);
-            self.ui.set_level(names.chain(along), phrases, if parts.is_empty() { &d.goals } else { &[] });
+            let here = |l: LevelId| l == d.id || d.id == LevelId::Free || parts.contains(&l);
+            let met = ENTRIES.iter().filter(|e| e.page == Page::Encounters && e.level().is_some_and(here)).map(|e| e.name);
+            self.ui.set_level(names.chain(along).chain(met), phrases, if parts.is_empty() { &d.goals } else { &[] });
+            let (tricks, numbers) = moves::words();
+            self.ui.set_tricks(tricks, numbers);
             // Сейчас темно или открыто меню: лучшее время встретиться со шрифтом.
             while self.ui.warm() {}
         }
@@ -513,7 +536,10 @@ impl Session {
             self.draw_lots();
         }
         self.agree();
-        self.save_finds();
+        // Возврат на трассу это всё ещё езда: находки подождут паузы или финиша.
+        if !matches!(s, Swap::Return(_) | Swap::Respawn) {
+            self.save_finds();
+        }
         let Some(g) = &mut self.game else { return };
         self.cut = true;
         self.glance.stop();
@@ -625,8 +651,7 @@ impl Session {
                     }
                     (menu.report, menu.asked) = (Some((r, record)), None);
                     self.finished = course.then_some(0.0);
-                    self.unsaved = false;
-                    self.save_story();
+                    self.save_story_aside();
                 }
             }
         }
@@ -853,6 +878,7 @@ impl Session {
         if self.arrived > 1.4 || self.finished.is_some_and(|t| t > 6.0) {
             menu.open(Screen::Finish);
             self.director.cut_to(Shot::Fire, true);
+            self.settle_disk();
         }
     }
 
@@ -908,6 +934,12 @@ impl Session {
             self.shutter = Some(Photo { texture: t, path: self.paths.next_photo() });
         }
         g.render(cb, v, Some(&mut self.ui), target);
+    }
+}
+
+fn write_story(text: &str, path: &std::path::Path) {
+    if let Err(e) = quest::Progress::write(text, path) {
+        both!(eprintln!, "прогресс не сохранился: {e}", "progress was not saved: {e}");
     }
 }
 

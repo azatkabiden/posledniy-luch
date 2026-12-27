@@ -118,6 +118,15 @@ impl Text {
         self.slots.clear();
     }
 
+    /// Звать между спусками: место в кеше есть на весь следующий, и посреди него он не вырастет и не очистится.
+    pub fn tidy(&mut self) {
+        if self.lines.len() > 500 {
+            self.lines.clear();
+        }
+        self.lines.reserve(500);
+        self.slots.reserve(1000);
+    }
+
     /// Набрать строку (из кеша, если она уже встречалась).
     pub fn shape(&mut self, text: &str, style: Style) -> &Shaped {
         let key = key(text, style);

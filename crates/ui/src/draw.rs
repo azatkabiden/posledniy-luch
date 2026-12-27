@@ -523,6 +523,8 @@ enum Piece<'a> {
     Key(&'a str),
     Stick(&'a str),
     Text(&'a str, Style),
+    /// Название трюка: набирается по словам, готовым заранее.
+    Words(&'a str, Style),
     /// Лампочки в ряд: выполненная цель или трюки комбо.
     Bulbs(u8),
     /// Гирлянда: горит первых столько из стольких.
@@ -572,7 +574,7 @@ pub fn hud(p: &mut Paint, h: &Hud, size: Vec2, scale: f32, large: bool, photo: b
             if *linked >= 3 {
                 row.push(Piece::Bulbs((*linked).min(8)));
             }
-            row.push(Piece::Text(name, st.said()));
+            row.push(Piece::Words(name, st.said()));
         }
         Notice::Fall => segs(fall_segments(h.pad)).for_each(|s| row.push(s)),
         Notice::Rewind(left) => row.push(Piece::Garland(*left, 8)),
@@ -588,10 +590,20 @@ impl Piece<'_> {
             Piece::Key(k) => (p.text.width(k, st.key()) + 12.0 * v).max(CAP * v),
             Piece::Stick(_) => CAP * v,
             Piece::Text(t, style) => p.text.width(t, *style),
+            Piece::Words(t, style) => words(p, t, *style, |_, _, _| ()),
             Piece::Bulbs(n) => (6.0 + 10.0 * n.saturating_sub(1) as f32) * v,
             Piece::Garland(_, n) => 9.5 * *n as f32 * v,
         }
     }
+}
+/// Пройти строку по словам: слово и его сдвиг от начала. Возвращает ширину строки.
+fn words(p: &mut Paint, s: &str, style: Style, mut each: impl FnMut(&mut Paint, &str, f32)) -> f32 {
+    let (space, mut x) = (p.text.width(" ", style), 0.0);
+    for w in s.split(' ') {
+        each(p, w, x);
+        x += p.text.width(w, style) + space;
+    }
+    x - space
 }
 /// Высота клавиши.
 const CAP: f32 = 23.0;
@@ -608,6 +620,11 @@ fn quiet_line(p: &mut Paint, st: RideStyles, row: &List<Piece, PIECES>, size: Ve
         let w = s.width(p, st);
         match s {
             Piece::Text(t, style) => _ = p.inked(t, vec2(x, y), *style, CREAM, INK, v),
+            Piece::Words(t, style) => {
+                // Сначала тень всей строки, потом буквы: тень слова не должна лечь на соседнее.
+                words(p, t, *style, |p, w, dx| p.shade_text(w, vec2(x + dx, y), *style, INK, v));
+                words(p, t, *style, |p, w, dx| _ = p.text(w, vec2(x + dx, y), *style, CREAM));
+            }
             Piece::Key(k) => cap(p, st, k, Rect::new(x, mid - CAP * 0.5 * v, w, CAP * v), 5.5 * v),
             Piece::Stick(k) => cap(p, st, k, Rect::new(x, mid - CAP * 0.5 * v, w, CAP * v), CAP * 0.5 * v),
             Piece::Bulbs(n) => (0..*n).for_each(|i| lamp(p, vec2(x + (3.0 + 10.0 * i as f32) * v, mid), 3.0 * v, 1.0, v)),

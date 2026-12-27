@@ -178,6 +178,11 @@ impl Paint {
     /// Строка с собственной тонкой тенью вместо подложки: те же буквы чернилами по двум кругам вокруг места.
     /// Ни размытия, ни отдельного шейдера. `v` это единица надписей в пути. Возвращает ширину.
     pub fn inked(&mut self, s: &str, at: Vec2, style: Style, c: Color, ink: Color, v: f32) -> f32 {
+        self.shade_text(s, at, style, ink, v);
+        self.text(s, at, style, c)
+    }
+    /// Только тень этой строки.
+    pub fn shade_text(&mut self, s: &str, at: Vec2, style: Style, ink: Color, v: f32) {
         let y = at.y + self.offset.y;
         // Тень и есть подложка этой строки: замер контраста должен её видеть.
         let backing = std::mem::take(&mut self.backing_only);
@@ -197,7 +202,6 @@ impl Paint {
             }
         }
         self.backing_only = backing;
-        self.text(s, at, style, c)
     }
     pub fn text_centered(&mut self, s: &str, center_x: f32, baseline: f32, style: Style, c: Color) {
         let w = self.text.width(s, style);

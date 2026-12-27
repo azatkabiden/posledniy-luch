@@ -9,7 +9,7 @@ use quest::{Entry, RideFacts, journal::entry};
 use sim::{Grab, Sim};
 use std::f32::consts::{PI, TAU};
 use std::fmt::Write;
-use ui::{line, story::Line};
+use ui::{line, story::{Line, capital}};
 
 /// Скольжение по перилам в этом кадре. Из него собираются искры, звук и метры для цели.
 #[derive(Clone, Copy, Debug)]
@@ -139,13 +139,13 @@ fn kinds(turns: Turns, grab: Option<Grab>, out: &mut List<&'static Entry, 8>) {
         add(true, grab_name(g).1);
     }
 }
-fn capital(s: &str) -> Line {
-    let mut out = Line::default();
-    let mut c = s.chars();
-    let _ = c.next().map_or(Ok(()), |f| f.to_uppercase().try_for_each(|f| out.write_char(f)));
-    let _ = out.write_str(c.as_str());
-    out
+/// Всё, из чего складывается название трюка: слова и числа (градусы и метры). Их готовят до спуска.
+pub fn words() -> (impl Iterator<Item = Text>, impl Iterator<Item = u16>) {
+    let grabs = [Grab::Indy, Grab::Melon, Grab::Nose, Grab::Tail, Grab::Safety].map(|g| grab_name(g).0);
+    (FRONT.into_iter().chain(BACK).chain(ROLL).chain(grabs).chain([RAILED]), (RAIL as u16..80).chain((1..8).map(|k| k * 180)))
 }
+/// Слова в названии перил.
+const RAILED: Text = t("По перилам м", "m on a rail");
 
 impl Moves {
     /// Звать после каждого шага физики. Вторая часть ответа приходит в кадре приземления или в конце перил.
@@ -248,6 +248,25 @@ mod tests {
         (0..(secs / STEP) as i32).filter_map(|_| m.step(0.0, Turns::default(), None, false, rail.map(|v| v * STEP), 0.0, STEP).1).last()
     }
 
+    /// Слова названий готовятся до спуска: ни одно сочетание не должно встретиться со шрифтом посреди него.
+    #[test]
+    fn every_name_is_made_of_ready_words() {
+        let (parts, numbers) = words();
+        let parts: Vec<Text> = parts.collect();
+        let mut ready: std::collections::HashSet<String> = numbers.map(|n| n.to_string()).chain(["+".into()]).collect();
+        for w in parts.iter().flat_map(|t| [t.ru, t.en]).flat_map(|t| t.split(' ')) {
+            ready.extend([w.to_string(), capital(w).to_string()]);
+        }
+        let angles = |n: i32| (-n..=n).map(|k| k as f32 * TAU);
+        let grabs = [None, Some(Grab::Indy), Some(Grab::Melon), Some(Grab::Nose), Some(Grab::Tail), Some(Grab::Safety)];
+        for (flip, roll) in angles(3).flat_map(|f| angles(3).map(move |r| (f, r))) {
+            for (spin, grab) in (0..8).flat_map(|k| grabs.map(|g| (k as f32 * PI, g))) {
+                let Some(n) = name(Turns { spin, flip, roll }, 1.0, grab) else { continue };
+                assert!(n.split(' ').all(|w| ready.contains(w)), "{}", &*n);
+            }
+        }
+        assert!("По перилам 14 м".split(' ').chain("14 m on a rail".split(' ')).all(|w| ready.contains(w)));
+    }
     #[test]
     fn tricks_are_named_and_counted() {
         let t = |spin, flip, roll| Turns { spin, flip, roll };

@@ -56,6 +56,9 @@ enum Word {
     Line(Text),
     Key(Text),
     Goal(Goal),
+    /// Кусок названия трюка: по словам, с большой буквы и с маленькой.
+    Trick(Text),
+    Number(u16),
 }
 
 /// Буквы обоих алфавитов: язык меняют и посреди спуска, с паузы.
@@ -99,6 +102,7 @@ impl Ui {
     /// Что может прозвучать на этом уровне: названия мест и находок, фразы и цели.
     pub fn set_level(&mut self, names: impl Iterator<Item = Text>, phrases: impl Iterator<Item = Phrase>, goals: &[Goal]) {
         self.words.clear();
+        self.paint.text.tidy();
         self.words.extend(names.map(Word::Said));
         for p in phrases {
             match p.short {
@@ -113,6 +117,11 @@ impl Ui {
                 hud::Seg::Text(t) => Word::Line(t),
             }));
         }
+        self.warmed = 0;
+    }
+    /// Из чего складываются названия трюков. Набирается по словам: всех сочетаний больше тысячи, а слов десятки.
+    pub fn set_tricks(&mut self, parts: impl Iterator<Item = Text>, numbers: impl Iterator<Item = u16>) {
+        self.words.extend(parts.map(Word::Trick).chain(numbers.map(Word::Number)));
         self.warmed = 0;
     }
     /// Цель спуска дня: узнаётся на старте, а не вместе с уровнем.
@@ -134,6 +143,11 @@ impl Ui {
                 Word::Warn(t) => text.warm(t.get(), st.warn()),
                 Word::Line(t) => text.warm(t.get(), st.line()),
                 Word::Key(t) => text.warm(t.get(), st.key()),
+                Word::Trick(t) => t.get().split(' ').chain([" ", "+"]).for_each(|w| {
+                    text.warm(w, st.said());
+                    text.warm(&story::capital(w), st.said());
+                }),
+                Word::Number(n) => text.warm(&line!("{n}"), st.said()),
                 Word::Goal(g) => {
                     if let Goal::Lights(n) = g {
                         text.warm(&story::of(n.div_ceil(2), n), st.line());
