@@ -204,4 +204,4 @@ The design is described in [docs/DESIGN.md](docs/DESIGN.md), the interface in [d
 ## Third-party work
 
 - The fonts [Inter](https://github.com/rsms/inter) and [Source Serif 4](https://github.com/adobe-fonts/source-serif) are under the SIL Open Font License 1.1. The licence texts are next to the fonts in [crates/ui/fonts](crates/ui/fonts).
-- Rust libraries are listed in [Cargo.lock](Cargo.lock). They come under their own open licences, mostly MIT and Apache 2.0.
+- Rust libraries are listed in [Cargo.lock](Cargo.lock). They come under their own open licences, mostly MIT and Apache 2.0. Every release archive has all the texts in `LICENSES.txt`.

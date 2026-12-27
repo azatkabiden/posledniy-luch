@@ -96,7 +96,7 @@ dependencies = [
 
 [[package]]
 name = "app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "audio",
  "block2 0.6.2",
@@ -164,7 +164,7 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
 name = "audio"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "core3d",
  "cpal",
@@ -364,7 +364,7 @@ dependencies = [
 
 [[package]]
 name = "core3d"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "glam",
@@ -658,7 +658,7 @@ dependencies = [
 
 [[package]]
 name = "fx"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "core3d",
@@ -694,7 +694,7 @@ dependencies = [
 
 [[package]]
 name = "gfx"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "block2 0.6.2",
  "bytemuck",
@@ -756,7 +756,7 @@ dependencies = [
 
 [[package]]
 name = "gpu"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "block2 0.6.2",
  "bytemuck",
@@ -1068,7 +1068,7 @@ dependencies = [
 
 [[package]]
 name = "models"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "core3d",
@@ -1868,7 +1868,7 @@ checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
 
 [[package]]
 name = "quest"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "core3d",
  "glam",
@@ -2127,7 +2127,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "sim"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "core3d",
@@ -2449,7 +2449,7 @@ checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 
 [[package]]
 name = "ui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "core3d",
@@ -3171,7 +3171,7 @@ dependencies = [
 
 [[package]]
 name = "world"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "core3d",
