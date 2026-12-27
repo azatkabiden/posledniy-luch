@@ -6,6 +6,7 @@ mod curve;
 pub mod dims;
 mod far;
 mod layout;
+mod levels;
 mod places;
 mod relief;
 mod scatter;

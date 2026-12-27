@@ -4,7 +4,8 @@ use crate::dsp::{Rng, step};
 use crate::link::*;
 use core3d::actors::Actors;
 use core3d::frame::FrameState;
-use core3d::level::{LevelData, StageProp};
+use core3d::level::{LevelData, LevelId, StageProp};
+use core3d::ride::Ride;
 use core3d::rig::Bone;
 use core3d::scene::{Collider, PropKind, World};
 use glam::{Vec2, Vec3};
@@ -105,6 +106,8 @@ struct Kind {
 }
 
 pub struct Tracker {
+    /// Что за спуск: погоду и сияние озвучат отсюда.
+    pub ride: Ride,
     forest: Forest,
     kinds: Vec<Kind>,
     village: (Vec3, f32),
@@ -176,7 +179,8 @@ impl Tracker {
             first: true,
             rng: Rng::new(71),
             cast: Cast::new(level),
-            ctl: Controls { level: level.map_or(0, |l| l.id as u8), ..Default::default() },
+            ride: Ride::default(),
+            ctl: Controls { level: level.map_or(LevelId::Free, |l| l.id), ..Default::default() },
         }
     }
 

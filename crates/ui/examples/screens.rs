@@ -3,7 +3,8 @@ use gpu::{Gpu, Texture, mtl::*};
 use core3d::{
     glam::{Vec3, vec2},
     lang::{self, Lang, t, tr},
-    level::{Character, LevelId},
+    level::{Character, LevelId, STORY},
+    ride::Mode,
 };
 use ui::*;
 
@@ -83,8 +84,8 @@ fn main() {
         ui.menu.begun = true;
         for id in [LevelId::Summit, LevelId::BearForest] {
             let mut goals = core3d::actors::List::default();
-            story::goals(id).iter().enumerate().for_each(|(i, g)| goals.push((*g, i != 1)));
-            let mut r = quest::Report { level: id, character: Character::Skier, time: 112.0, lights: 14, lights_total: 23, goals, falls: 1, returns: 0, best_time: None };
+            id.info().goals.iter().enumerate().for_each(|(i, g)| goals.push((*g, i != 1)));
+            let mut r = quest::Report { level: id, character: Character::Skier, mode: Default::default(), time: 112.0, lights: 14, lights_total: 23, goals, falls: 1, returns: 0, best_time: None };
             let record = ui.menu.story.record(&mut r);
             (ui.menu.playing, ui.menu.report) = (id, Some((r, record)));
         }
@@ -99,6 +100,16 @@ fn main() {
         ui.menu.nav(Nav::Down);
         ui.menu.nav(Nav::Down);
         shot("levels-locked", 1, &mut ui);
+        ui.menu.settings.mode = Mode::Zen;
+        ui.menu.open(Screen::Modes);
+        shot("modes", 1, &mut ui);
+        // Карта на двенадцать уровней: склон истории длиннее нынешнего.
+        let mut long = vec![Item::Level(LevelId::Free), Item::Level(LevelId::Free), Item::Modes, Item::Back];
+        (0..10).for_each(|i| long.insert(i, Item::Level(STORY[i % STORY.len()])));
+        let short = std::mem::replace(&mut ui.menu.map, long.leak());
+        ui.menu.open(Screen::Levels);
+        shot("levels-long", 1, &mut ui);
+        (ui.menu.map, ui.menu.settings.mode) = (short, Mode::Usual);
         ui.menu.open(Screen::Ride);
         let l = [core3d::scene::Landmark { pos: Vec3::ZERO, radius: 9.0, name: t("Тихая просека", "The Quiet Glade") }];
         ui.hud.ride(5.0, &RideInfo { speed: 9.0, lessons: true, ..Default::default() }, &l, &mut 0);

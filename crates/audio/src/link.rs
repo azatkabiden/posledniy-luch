@@ -2,6 +2,8 @@
 use std::cell::UnsafeCell;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering::*};
 
+use core3d::level::LevelId;
+
 /// Тройной буфер: писатель никогда не ждёт, читатель видит самый свежий целый снимок.
 pub struct Triple<T> {
     slots: [UnsafeCell<T>; 3],
@@ -202,8 +204,8 @@ pub struct Controls {
     pub body: f32,
     pub village: f32,
     pub src: [Source; SOURCES],
-    /// `LevelId` числом: у каждого уровня своя музыка.
-    pub level: u8,
+    /// Музыку и голоса места по нему подсказывает таблица уровней.
+    pub level: LevelId,
     /// Две лыжи вместо доски.
     pub ski: bool,
     /// Сколько длится полёт, с (на перилах 0).
@@ -238,7 +240,7 @@ impl Default for Controls {
         Self {
             tod: 0.0, speed: 0.0, ground: 1.0, edge: 0.0, lean: 0.0, skid: 0.0, depth: 0.1, load: 1.0, groomed: 0.0, powder: 0.6, tumble: 0.0,
             air: 0.0, air_side: 0.0, height: 0.0, forest: 0.0, near_l: 0.0, near_r: 0.0, body: 0.0, village: 0.0, src: [Source::default(); SOURCES],
-            level: 0, ski: false, flight: 0.0, bear: false, bear_threat: 0.0, bear_speed: 0.0, slide: 0.0, slide_threat: 0.0, slide_speed: 0.0, tip: [0.0; 2], lean_over: [0.0; 2],
+            level: LevelId::Free, ski: false, flight: 0.0, bear: false, bear_threat: 0.0, bear_speed: 0.0, slide: 0.0, slide_threat: 0.0, slide_speed: 0.0, tip: [0.0; 2], lean_over: [0.0; 2],
             logs: 0.0, log_speed: 0.0, groomer_speed: 0.0, sleigh_speed: 0.0, grind: false, rail: 0, rail_speed: 0.0, rail_len: 8.0, rail_at: 0.0, rail_side: 0.0, show: false,
         }
     }

@@ -106,6 +106,9 @@ pub fn build(s: &Slope, id: LevelId, near: &Grid<f32>, route: &[Vec3]) -> Built 
 }
 
 impl Stage<'_> {
+    fn id(&self) -> LevelId {
+        self.out.data.id
+    }
     fn z(&self, d: f32) -> f32 {
         start(self.k) + d
     }
@@ -263,12 +266,13 @@ impl Stage<'_> {
     }
 
     fn checkpoints(&mut self) {
-        let list: &[(f32, f32)] = match self.k {
-            0 => &[(430.0, 0.0), (770.0, 0.0), (1200.0, 0.0), (1530.0, 0.0)],
-            1 => &[(215.0, 0.0), (530.0, 0.0), (860.0, 0.0), (1175.0, 0.0), (1530.0, 0.0)],
-            2 => &[(240.0, 0.0), (570.0, 0.0), (1080.0, 0.0), (1505.0, 0.0)],
-            3 => &[(250.0, 0.0), (640.0, 0.0), (1110.0, 0.0), (1500.0, 0.0)],
-            _ => &[(120.0, 0.0), (420.0, 0.0), (800.0, 0.0), (1240.0, 0.0), (1522.0, 0.0)],
+        let list: &[(f32, f32)] = match self.id() {
+            LevelId::Summit => &[(430.0, 0.0), (770.0, 0.0), (1200.0, 0.0), (1530.0, 0.0)],
+            LevelId::BearForest => &[(215.0, 0.0), (530.0, 0.0), (860.0, 0.0), (1175.0, 0.0), (1530.0, 0.0)],
+            LevelId::Avalanche => &[(240.0, 0.0), (570.0, 0.0), (1080.0, 0.0), (1505.0, 0.0)],
+            LevelId::Sawmill => &[(250.0, 0.0), (640.0, 0.0), (1110.0, 0.0), (1500.0, 0.0)],
+            LevelId::Village => &[(120.0, 0.0), (420.0, 0.0), (800.0, 0.0), (1240.0, 0.0), (1522.0, 0.0)],
+            _ => &[],
         };
         for &(d, off) in list {
             let pos = self.at(d, off);
@@ -287,8 +291,8 @@ impl Stage<'_> {
     fn events(&mut self) {
         use EventKind::*;
         let mut v: Vec<(f32, EventKind)> = vec![];
-        match self.k {
-            1 => {
+        match self.id() {
+            LevelId::BearForest => {
                 let den = self.plan.items.iter().find(|i| i.kind == StageProp::Den).map(|i| (self.plan.point(i.z, i.off), self.plan.yaw(i.z) + i.turn));
                 let (p, yaw) = den.expect("берлога в плане");
                 let mouth = rotate(yaw, vec3(0.0, 0.0, DEN_BACK - DEN.z - 1.6));
@@ -305,11 +309,11 @@ impl Stage<'_> {
                     v.push((f.z - start(1) - 48.0, TreeFall { tree: i as u16, dir }));
                 }
             }
-            2 => v.extend([
+            LevelId::Avalanche => v.extend([
                 (240.0, AvalancheStart { gap: 95.0 }),
                 (1790.0, AvalancheStop),
             ]),
-            3 => {
+            LevelId::Sawmill => {
                 let roll = |d: f32, off: f32, count: u8| {
                     let from = self.at(d, off);
                     let aim = self.at(d + 14.0, -0.6 * off);
@@ -321,7 +325,7 @@ impl Stage<'_> {
                     (1402.0, b),
                 ]);
             }
-            _ => {
+            LevelId::Village => {
                 let mut cross = |i: usize, prop: StageProp, a: (f32, f32), b: (f32, f32), lead: f32| {
                     let (d, speed) = CROSSINGS[i];
                     v.push((d - lead, Crossing { prop, from: self.at(d + a.0, a.1), to: self.at(d + b.0, b.1), speed }));
@@ -334,8 +338,9 @@ impl Stage<'_> {
                     (1900.0, Fireworks { at: self.at(2052.0, 4.0) }),
                 ]);
             }
+            _ => {}
         }
-        v.extend(super::words::hints(self.k).iter().map(|(d, text)| (*d, Hint(*text))));
+        v.extend(super::words::hints(self.id()).iter().map(|(d, text)| (*d, Hint(*text))));
         let mut events: Vec<Event> = v.into_iter().map(|(d, kind)| Event { at: self.progress(d), kind }).collect();
         events.sort_by(|a, b| a.at.total_cmp(&b.at));
         self.out.data.events = events;
@@ -347,12 +352,12 @@ impl Stage<'_> {
         for b in self.plan.bumps.iter().filter(|b| b.half > 3.0 && self.mine(b.z)) {
             let (delta, far) = match b.shape {
                 Shape::Kick { run, .. } if b.h > 0.9 => (1.75 * b.h / run, 5.0 + 2.6 * b.h),
-                Shape::Drop { .. } if self.k != 2 => (0.0, 9.0),
+                Shape::Drop { .. } if self.id() != LevelId::Avalanche => (0.0, 9.0),
                 _ => continue,
             };
             let lip = ground(self.near, self.plan.point(b.z, b.off));
             let fall = self.plan.fall(b.z - 6.0) - delta;
-            let count = if self.k == 0 { 2 } else { 1 };
+            let count = if self.id() == LevelId::Summit { 2 } else { 1 };
             for i in 0..count {
                 let t = far * (0.8 + 1.0 * i as f32);
                 let p = self.plan.point(b.z + t, b.off);
@@ -360,29 +365,29 @@ impl Stage<'_> {
                 v.push(vec3(p.x, y.max(ground(self.near, p).y + 1.2), p.y));
             }
         }
-        let on_rails: usize = match self.k {
-            3 | 4 => 1,
+        let on_rails: usize = match self.id() {
+            LevelId::Sawmill | LevelId::Village => 1,
             _ => 9,
         };
         for (i, r) in self.out.data.rails.iter().enumerate() {
             let mid = r.points[r.points.len() / 2];
             let roof = r.kind == RailKind::Edge;
-            if self.mine(mid.z) && (self.k == 0 || self.k == 1 || roof || i % 2 == on_rails) {
+            if self.mine(mid.z) && (matches!(self.id(), LevelId::Summit | LevelId::BearForest) || roof || i % 2 == on_rails) {
                 v.push(mid + Vec3::Y * 0.95);
             }
         }
         // Смелые линии: боковые петли, теснины, крутая сторона скал.
-        let extra: &[(f32, f32)] = match self.k {
-            1 => &[(298.0, 8.0), (1000.0, -6.0)],
-            2 => &[(335.0, 5.5), (605.0, 27.0), (640.0, 27.5), (850.0, -5.5), (1105.0, -28.0), (1145.0, -28.5), (1345.0, 5.5), (740.0, 6.0), (1226.0, -6.0), (1567.0, 6.0), (445.0, 8.0), (945.0, -8.0), (1447.0, 8.0)],
-            3 => &[(868.0, 12.6), (1500.0, -21.0)],
-            4 => &[(560.0, -8.0), (1960.0, 0.0)],
+        let extra: &[(f32, f32)] = match self.id() {
+            LevelId::BearForest => &[(298.0, 8.0), (1000.0, -6.0)],
+            LevelId::Avalanche => &[(335.0, 5.5), (605.0, 27.0), (640.0, 27.5), (850.0, -5.5), (1105.0, -28.0), (1145.0, -28.5), (1345.0, 5.5), (740.0, 6.0), (1226.0, -6.0), (1567.0, 6.0), (445.0, 8.0), (945.0, -8.0), (1447.0, 8.0)],
+            LevelId::Sawmill => &[(868.0, 12.6), (1500.0, -21.0)],
+            LevelId::Village => &[(560.0, -8.0), (1960.0, 0.0)],
             _ => &[],
         };
         for &(d, off) in extra {
             v.push(self.at(d, off) + Vec3::Y * 1.1);
         }
-        if self.k == 1 {
+        if self.id() == LevelId::BearForest {
             for t in &self.plan.l.trails {
                 for f in [0.32, 0.5, 0.68] {
                     let z = mix(t.x.z0, t.x.z1(), f);
@@ -395,13 +400,6 @@ impl Stage<'_> {
     }
 
     fn goals(&mut self) {
-        use Goal::*;
-        self.out.data.goals = match self.k {
-            0 => vec![Lights(12), Flips(1), Air(9.0)],
-            1 => vec![Lights(10), Clean, Lead(9.0)],
-            2 => vec![Lights(9), Air(9.0), Lead(30.0)],
-            3 => vec![Lights(10), Grind(120.0), Clean],
-            _ => vec![Lights(10), Grind(90.0), Time(150.0)],
-        };
+        self.out.data.goals = self.id().info().goals.to_vec();
     }
 }

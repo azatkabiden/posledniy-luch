@@ -1,6 +1,6 @@
 //! Рельеф горы истории. Одна непрерывная форма от острия вершины до площади, уровни вырезают из неё окна,
 //! поэтому конец одного уровня и начало следующего это один и тот же снег.
-use super::plan::{END, GATE, LEN, Plan, STREET, TOP, start};
+use super::plan::{LAST, SITES, END, GATE, LEN, Plan, STREET, TOP, start};
 use crate::curve::{Table, bell, mix, smax, smooth};
 use crate::layout::{House, LAMP_SIDE};
 use crate::relief::vn;
@@ -14,18 +14,18 @@ pub struct Slope {
     crest: Table,
 }
 
-/// Доли пяти уровней в точке Z; сумма единица, переходы растянуты вокруг границ.
-pub fn weights(z: f32) -> [f32; 5] {
+/// Доли участков в точке Z; сумма единица, переходы растянуты вокруг границ.
+pub fn weights(z: f32) -> [f32; SITES.len()] {
     let edge = [(-260.0, 120.0), (-60.0, 320.0), (-150.0, 260.0), (-120.0, 260.0)];
-    let mut w = [0.0; 5];
+    let mut w = [0.0; SITES.len()];
     let mut left = 1.0;
-    for k in 0..4 {
+    for k in 0..LAST {
         let s = start(k + 1);
         let on = smooth(s + edge[k].0, s + edge[k].1, z);
         w[k] = left * (1.0 - on);
         left *= on;
     }
-    w[4] = left;
+    w[LAST] = left;
     w
 }
 

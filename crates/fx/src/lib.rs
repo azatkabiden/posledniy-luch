@@ -15,6 +15,7 @@ use core3d::{
     frame::{BoardContact, FrameState},
     grid::Grid,
     level::LevelData,
+    ride::Ride,
     noise::Rng,
     rig::Bone,
     scene::{PropKind, World},
@@ -146,6 +147,8 @@ pub struct Fx {
     pub quality: f32,
     /// Множитель силы снегопада (настройка вкуса, 0 выключает).
     pub snowfall: f32,
+    /// Что за спуск: сюда смотрят эффекты погоды.
+    pub ride: Ride,
     /// Сила снежных струй на скорости (настройка вкуса, 0 выключает).
     pub speed_lines: f32,
     /// Биты: 1 дым, 2 позёмка, 4 пыль, 8 крупинки, 16 костёр, 32 снегопад, 64 тень облака, 128 лавина, 256 залпы, 512 струи. Только для замеров.
@@ -232,6 +235,7 @@ impl Fx {
         Self {
             quality: 1.0,
             snowfall: 1.0,
+            ride: Ride::default(),
             speed_lines: 1.0,
             parts: !0,
             gpu: gpu.clone(),
@@ -290,6 +294,11 @@ impl Fx {
         self.avalanche = None;
     }
 
+    /// Условия спуска: погода и сияние.
+    pub fn set_ride(&mut self, r: &Ride) {
+        self.ride = *r;
+        self.snowfall = r.conditions.snowfall();
+    }
     /// Предметы уровня: маяки контрольных точек и снежные пушки. Звать после `new` и при смене уровня.
     pub fn level(&mut self, l: &LevelData) {
         self.events.level(l);

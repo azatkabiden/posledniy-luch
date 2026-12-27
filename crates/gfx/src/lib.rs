@@ -26,7 +26,7 @@ pub use timing::{PASS_NAMES, PASSES, Pass, Stats};
 
 use actors::{ActorInst, BearSkin, Cast};
 use assets::{BankBuilder, MeshRef, Skinned, Span};
-use core3d::{atmosphere::Atmosphere, frame::FrameState, level::*, rig::{BONES, Bone}, scene::World};
+use core3d::{atmosphere::Atmosphere, frame::FrameState, level::*, ride::Ride, rig::{BONES, Bone}, scene::World};
 use cull::Frustum;
 use glam::{Mat4, Vec2, Vec3, Vec4, vec2, vec4};
 use gpu::{mtl::*, *};
@@ -71,6 +71,8 @@ struct Targets {
 
 pub struct Renderer {
     gpu: Gpu,
+    /// Что за спуск: погода и сияние для неба, тумана и света. Время суток уже лежит в `FrameState`.
+    pub ride: Ride,
     pub config: RenderConfig,
     p: Pipelines,
     tiles: bake::Tiles,
@@ -178,6 +180,7 @@ impl Renderer {
             vol_on: false,
             boxes: gpu.buffer(&impostors.boxes),
             riders: [hero(&a.rider, &a.rider_shadow), hero(&story.skier, &story.skier_shadow)],
+            ride: Ride::default(),
             who: Character::Snowboarder,
             bear: hero(&story.bear, &story.bear_shadow),
             no_trail: level::blank(gpu),
@@ -246,6 +249,11 @@ impl Renderer {
         self.prev_vp = None;
         self.prev_skin = None;
         self.vol_on = false;
+    }
+    /// Герой и условия спуска.
+    pub fn set_ride(&mut self, r: &Ride) {
+        self.set_rider(r.hero);
+        self.ride = *r;
     }
     /// Кто едет. Без меша лыжника остаётся сноубордист.
     pub fn set_rider(&mut self, c: Character) {

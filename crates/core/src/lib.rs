@@ -7,8 +7,10 @@ pub mod grid;
 pub mod image;
 pub mod lang;
 pub mod level;
+pub mod levels;
 pub mod mesh;
 pub mod noise;
+pub mod ride;
 pub mod rig;
 pub mod scene;
 

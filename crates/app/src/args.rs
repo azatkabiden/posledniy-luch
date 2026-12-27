@@ -2,7 +2,8 @@
 use core3d::{
     both,
     lang::{Lang, Text, t},
-    level::{Character, LevelId, STORY},
+    level::{Character, LEVELS, LevelId, STORY},
+    ride::{self, Conditions, MODES, Weather},
 };
 use std::path::PathBuf;
 
@@ -31,7 +32,10 @@ pub struct Args {
     pub size: (usize, usize),
     /// Плотность экрана для интерфейса на снимках.
     pub scale: f32,
-    pub tod: Option<f32>,
+    /// Погода, сияние и время суток спуска.
+    pub conditions: Conditions,
+    /// Режим спуска: обычный или дзен.
+    pub way: Option<ride::Mode>,
     pub level: Option<LevelId>,
     pub rider: Option<Character>,
     pub quality: Option<ui::Quality>,
@@ -62,10 +66,16 @@ pub const HELP: Text = t(
   --bench 30                            замер по всей трассе, 30 секунд рендера
   --bench all                           таблица по всем уровням
 
-Уровень и герой (и для игры, и для проверки): --level 1..5|free, --rider board|ski.
+Спуск (и для игры, и для проверки):
+  --level 3, --level sawmill            номер в истории или имя; вся гора зовётся free
+  --rider board|ski                     сноубордист или лыжник
+  --mode usual|zen                      как обычно или без погони, целей и надписей
+  --weather clear|snow|fog|storm        погода; сила после двоеточия: snow:0.5
+  --aurora 0..1                         полярное сияние
+  --tod 0..1                            застывшее время суток: 0 закат, 1 вечер
 Для всех трёх: --size 1920x1080, --quality quiet|balanced|beautiful.
-Для --shot ещё: --tod 0..1 (время суток), --scale 2,
-  --ui title|hero|levels|ride|pause|settings|controls|photo|finish.
+Для --shot ещё: --scale 2,
+  --ui title|hero|levels|modes|ride|pause|settings|controls|photo|finish.
 --film с --ui ride снимает игру целиком: с надписями, погоней и взглядом камеры.
 ",
     "\
@@ -84,10 +94,16 @@ Checks without a window (the autopilot rides):
   --bench 30                            measure the whole route, 30 seconds of rendering
   --bench all                           a table of all levels
 
-Level and rider (for playing and for checks): --level 1..5|free, --rider board|ski.
+The run (for playing and for checks):
+  --level 3, --level sawmill            number in the story or a name; the whole mountain is free
+  --rider board|ski                     snowboarder or skier
+  --mode usual|zen                      as usual, or no chase, goals or words
+  --weather clear|snow|fog|storm        weather, with its strength after a colon: snow:0.5
+  --aurora 0..1                         northern lights
+  --tod 0..1                            time of day held still: 0 sunset, 1 evening
 For all three: --size 1920x1080, --quality quiet|balanced|beautiful.
-For --shot also: --tod 0..1 (time of day), --scale 2,
-  --ui title|hero|levels|ride|pause|settings|controls|photo|finish.
+For --shot also: --scale 2,
+  --ui title|hero|levels|modes|ride|pause|settings|controls|photo|finish.
 --film with --ui ride records the whole game: words, chase and camera glances.
 ",
 );
@@ -118,6 +134,7 @@ fn screen(s: &str) -> Result<ui::Screen, String> {
         "title" => Title,
         "hero" => Hero,
         "levels" => Levels,
+        "modes" => Modes,
         "ride" => Ride,
         "pause" => Pause,
         "settings" => Settings,
@@ -129,11 +146,20 @@ fn screen(s: &str) -> Result<ui::Screen, String> {
 }
 
 fn level(s: &str) -> Result<LevelId, String> {
-    if s == "free" {
-        return Ok(LevelId::Free);
-    }
     let i = s.parse::<usize>().ok().and_then(|n| n.checked_sub(1));
-    i.and_then(|i| STORY.get(i).copied()).ok_or_else(|| both!(format!, "нет уровня «{s}»: 1..5 или free", "there is no level {s:?}: 1..5 or free"))
+    i.and_then(|i| STORY.get(i).copied()).or_else(|| LevelId::from_key(s)).ok_or_else(|| {
+        let (n, names) = (STORY.len(), LEVELS.iter().map(|l| l.key).collect::<Vec<_>>().join(", "));
+        both!(format!, "нет уровня «{s}»: 1..{n} или {names}", "there is no level {s:?}: 1..{n} or {names}")
+    })
+}
+/// «snow» или «snow:0.5»: без числа погода в полную силу.
+fn weather(s: &str) -> Result<(Weather, f32), String> {
+    let (name, power) = s.split_once(':').unwrap_or((s, "1"));
+    let w = Weather::from_key(name).ok_or_else(|| {
+        let names = Weather::ALL.map(Weather::key).join(", ");
+        both!(format!, "нет погоды «{name}»: {names}", "there is no weather {name:?}: {names}")
+    })?;
+    Ok((w, number(power)?.clamp(0.0, 1.0)))
 }
 
 /// «2:space 3:+right 4.5:-right»: без знака клавиша нажимается и отпускается.
@@ -158,7 +184,7 @@ fn script(s: &str) -> Result<Vec<(f32, u16, bool)>, String> {
 
 impl Args {
     pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Self, String> {
-        let mut a = Self { mode: Mode::Play, size: (1920, 1080), scale: 1.0, tod: None, level: None, rider: None, quality: None, windowed: None, mute: false, auto: false, exit_after: None, script: vec![] };
+        let mut a = Self { mode: Mode::Play, size: (1920, 1080), scale: 1.0, conditions: Conditions::default(), way: None, level: None, rider: None, quality: None, windowed: None, mute: false, auto: false, exit_after: None, script: vec![] };
         let (mut from, mut to, mut point, mut fps, mut over) = (At::Progress(0.0), At::Progress(1.0), None, 30.0, None);
         let mut it = args.into_iter();
         while let Some(k) = it.next() {
@@ -193,7 +219,16 @@ impl Args {
                 "--ui" => over = Some(screen(&v()?)?),
                 "--size" => a.size = size(&v()?)?,
                 "--scale" => a.scale = number(&v()?)?.clamp(0.5, 4.0),
-                "--tod" => a.tod = Some(number(&v()?)?.clamp(0.0, 1.0)),
+                "--weather" => (a.conditions.weather, a.conditions.power) = weather(&v()?)?,
+                "--aurora" => a.conditions.aurora = number(&v()?)?.clamp(0.0, 1.0),
+                "--mode" => {
+                    let m = v()?;
+                    a.way = Some(ride::Mode::from_key(&m).ok_or_else(|| {
+                        let names = MODES.iter().map(|m| m.key).collect::<Vec<_>>().join(", ");
+                        both!(format!, "нет режима «{m}»: {names}", "there is no mode {m:?}: {names}")
+                    })?);
+                }
+                "--tod" => a.conditions.tod = Some(number(&v()?)?.clamp(0.0, 1.0)),
                 "--windowed" => a.windowed = Some(size(&v()?)?),
                 "--mute" => a.mute = true,
                 "--auto" => a.auto = true,
@@ -234,7 +269,7 @@ mod tests {
         assert_eq!(p("").unwrap().mode, Mode::Play);
         let a = p("--shot a.png --at 0.5 --size 1280x720 --tod 0.7").unwrap();
         assert_eq!(a.mode, Mode::Shot { out: "a.png".into(), at: At::Progress(0.5), ui: None });
-        assert_eq!((a.size, a.tod), ((1280, 720), Some(0.7)));
+        assert_eq!((a.size, a.conditions.tod), ((1280, 720), Some(0.7)));
         // Порядок ключей не важен.
         assert_eq!(p("--at 42 --shot a.png").unwrap().mode, Mode::Shot { out: "a.png".into(), at: At::Seconds(42.0), ui: None });
         assert_eq!(p("--shot a.png --at 0.8s").unwrap().mode, Mode::Shot { out: "a.png".into(), at: At::Seconds(0.8), ui: None });
@@ -244,6 +279,10 @@ mod tests {
         let a = p("--shot a.png --level 3 --rider ski").unwrap();
         assert_eq!((a.level, a.rider), (Some(LevelId::Avalanche), Some(Character::Skier)));
         assert_eq!(p("--level free").unwrap().level, Some(LevelId::Free));
+        assert_eq!(p("--level bear-forest").unwrap().level, Some(LevelId::BearForest));
+        let a = p("--weather snow:0.5 --aurora 0.8 --mode zen").unwrap();
+        assert_eq!((a.conditions, a.way), (Conditions { tod: None, weather: Weather::Snow, power: 0.5, aurora: 0.8 }, Some(ride::Mode::Zen)));
+        assert_eq!(p("--weather storm").unwrap().conditions.power, 1.0);
         assert_eq!(Args::parse(["--script".into(), "1:+left 2:-left 3:esc".into()]).unwrap().script.len(), 4);
         assert!(p("--lang en").is_ok());
         assert_eq!(p("--windowed 1440x900").unwrap().windowed, Some((1440, 900)));
@@ -251,7 +290,7 @@ mod tests {
 
     #[test]
     fn mistakes_are_explained() {
-        for bad in ["--shot", "--size 10", "--size axb", "--size 0x0", "--at -1", "--wat", "--at x", "--ui x", "--tod nan", "--level 0", "--level 6", "--rider cat", "--bench x", "--lang de"] {
+        for bad in ["--shot", "--size 10", "--size axb", "--size 0x0", "--at -1", "--wat", "--at x", "--ui x", "--tod nan", "--level 0", "--level 6", "--rider cat", "--weather rain", "--weather snow:x", "--aurora", "--mode race", "--bench x", "--lang de"] {
             assert!(p(bad).is_err(), "{bad}");
         }
         assert!(p("-psn_0_12345").is_ok());

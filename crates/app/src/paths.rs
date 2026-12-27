@@ -81,7 +81,9 @@ impl Paths {
     /// Через временный файл: выключение посреди записи не оставит пустых настроек.
     pub fn save_settings(&self, s: &Settings) {
         let (to, tmp) = (self.settings_file(), self.cache().join("settings.tmp"));
-        if let Err(e) = std::fs::write(&tmp, s.to_text()).and_then(|()| std::fs::rename(&tmp, &to)) {
+        // Ключи, которых эта сборка не знает, остаются: настройки могла писать версия новее.
+        let rest = std::fs::read(&to).map(|b| Settings::rest(&String::from_utf8_lossy(&b))).unwrap_or_default();
+        if let Err(e) = std::fs::write(&tmp, s.to_text() + &rest).and_then(|()| std::fs::rename(&tmp, &to)) {
             both!(eprintln!, "настройки не сохранились: {e}", "settings were not saved: {e}");
         }
     }
@@ -111,6 +113,10 @@ mod tests {
         std::fs::write(p.cache().join("settings.txt"), b"volume = 3\n\xff\xfe\nmusic = 1\n").unwrap();
         let s = p.load_settings();
         assert_eq!((s.master, s.music), (3, 1));
+        std::fs::write(p.cache().join("settings.txt"), "volume = 3\nmoon = full   # из новой версии\n").unwrap();
+        (0..2).for_each(|_| p.save_settings(&s));
+        let text = std::fs::read_to_string(p.cache().join("settings.txt")).unwrap();
+        assert_eq!((text.matches("moon = full").count(), text.matches("volume").count()), (1, 1));
         assert_ne!(p.next_photo(), p.next_photo(), "первый снимок ещё пишется");
         let _ = std::fs::remove_dir_all(&p.root);
     }

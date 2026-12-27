@@ -11,7 +11,8 @@ use core3d::{
     both,
     glam::vec2,
     lang::{self, Text, t, tr},
-    level::{LevelId, STORY},
+    level::{LEVELS, LevelId},
+    ride::Ride,
     rig::Bone,
 };
 use gpu::{Gpu, Texture, mtl::*};
@@ -34,8 +35,9 @@ const LIMIT: f32 = 900.0;
 
 fn load(gpu: &Gpu, args: &Args) -> (Game, Settings) {
     let t = Instant::now();
-    let settings = Settings { lang: lang::now(), quality: args.quality.unwrap_or(Settings::default().quality), seen: u16::MAX, ..Settings::default() };
-    let g = Game::load(gpu, &Paths::find().cache(), &settings, args.level.unwrap_or_default(), args.rider.unwrap_or_default(), args.size, true, &Progress::default());
+    let settings = Settings { lang: lang::now(), quality: args.quality.unwrap_or(Settings::default().quality), mode: args.way.unwrap_or_default(), seen: u16::MAX, ..Settings::default() };
+    let ride = Ride { mode: settings.mode, conditions: args.conditions, ..Ride::new(args.level.unwrap_or_default(), args.rider.unwrap_or_default()) };
+    let g = Game::load(gpu, &Paths::find().cache(), &settings, ride, args.size, true, &Progress::default());
     both!(eprintln!, "загрузка: {:.2} с", "loading: {:.2} s", t.elapsed().as_secs_f32());
     (g, settings)
 }
@@ -82,14 +84,12 @@ fn save(gpu: &Gpu, t: &Texture, path: &Path) {
 struct Runner<'a> {
     gpu: &'a Gpu,
     game: Game,
-    tod: Option<f32>,
     first: bool,
 }
 impl Runner<'_> {
     fn frame(&mut self, dt: f32, t: &Texture) {
         self.game.demo(dt);
         let mut v = *self.game.state();
-        v.tod = self.tod.unwrap_or(v.tod);
         v.camera.cut |= std::mem::take(&mut self.first);
         draw(self.gpu, |cb| self.game.render(cb, &v, None, t));
     }
@@ -105,7 +105,7 @@ pub fn shot(gpu: &Gpu, args: &Args, out: &Path, at: At, screen: Option<Screen>) 
     let when = find(&mut game, at);
     let warm = warm();
     skip_to(&mut game, when - warm);
-    let mut r = Runner { gpu, game, tod: args.tod, first: true };
+    let mut r = Runner { gpu, game, first: true };
     for _ in 0..(when.min(warm) / DT).round().max(12.0) as u32 {
         r.frame(DT, &t);
     }
@@ -120,7 +120,7 @@ pub fn shot(gpu: &Gpu, args: &Args, out: &Path, at: At, screen: Option<Screen>) 
         g.progress(),
         p.x,
         p.z,
-        args.tod.unwrap_or(s.tod),
+        s.tod,
         s.velocity.length(),
         g.stats().gpu_ms
     );
@@ -129,7 +129,7 @@ pub fn shot(gpu: &Gpu, args: &Args, out: &Path, at: At, screen: Option<Screen>) 
 /// Экран меню над настоящей игрой: тем же кодом, что в окне.
 #[allow(clippy::too_many_arguments)]
 fn shot_ui(gpu: &Gpu, args: &Args, out: &Path, at: At, screen: Screen, mut game: Game, settings: Settings, t: &Texture) {
-    if !matches!(screen, Screen::Title | Screen::Loading | Screen::Hero | Screen::Levels) {
+    if !matches!(screen, Screen::Title | Screen::Loading | Screen::Hero | Screen::Levels | Screen::Modes) {
         let when = find(&mut game, if screen == Screen::Finish { At::Progress(1.0) } else { at });
         skip_to(&mut game, when);
         if screen == Screen::Finish {
@@ -159,6 +159,7 @@ fn session(gpu: &Gpu, args: &Args, settings: Settings, game: Option<Game>) -> Se
     let _ = std::fs::remove_file(paths.progress());
     let mut s = Session::new(gpu, paths, Settings { seen: 0, ..settings }, (rx, Arc::default()));
     s.resize(args.size.0, args.size.1, args.scale);
+    s.conditions = args.conditions;
     s.ui.menu.begun = true;
     s.ui.menu.asked = args.level;
     s.ui.menu.story.character = args.rider.unwrap_or_default();
@@ -201,7 +202,7 @@ pub fn film(gpu: &Gpu, args: &Args, dir: &Path, from: At, to: At, fps: f32, ui: 
     let (a, b) = (find(&mut game, from), find(&mut game, to));
     skip_to(&mut game, a - WARM);
     let t = target(gpu, args.size);
-    let mut r = Runner { gpu, game, tod: args.tod, first: true };
+    let mut r = Runner { gpu, game, first: true };
     for _ in 0..(a.min(WARM) / DT).round() as u32 {
         r.frame(DT, &t);
     }
@@ -243,7 +244,7 @@ fn gather<'a>(v: impl Iterator<Item = &'a f32>) -> Summary {
 pub fn bench(gpu: &Gpu, args: &Args, seconds: f32, all: bool) {
     system::interactive();
     let started = Instant::now();
-    let first = Args { level: if all { Some(STORY[0]) } else { args.level }, ..args.clone() };
+    let first = Args { level: if all { Some(LEVELS[0].id) } else { args.level }, ..args.clone() };
     let (mut game, settings) = load(gpu, &first);
     let load_s = started.elapsed().as_secs_f32();
     if !all {
@@ -259,7 +260,7 @@ pub fn bench(gpu: &Gpu, args: &Args, seconds: f32, all: bool) {
         )
     );
     let mut change = load_s;
-    for (i, id) in STORY.into_iter().chain([LevelId::Free]).enumerate() {
+    for (i, id) in LEVELS.iter().map(|l| l.id).enumerate() {
         if i > 0 {
             let t = Instant::now();
             // Как в игре: мир прочитан впрок, пока показывают итоги прошлого спуска.

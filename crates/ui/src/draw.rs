@@ -3,7 +3,7 @@ use crate::{
     hud::{Hud, Seg},
     layout::{self, CONTROL_STEP, Cap, CONTROLS, DETAIL_STEP, HILL, Layout, Styles},
     line,
-    menu::{Item, Kind, Menu, Screen},
+    menu::{Item, Kind, MAX_ROWS, Menu, Screen},
     paint::{Color, NIGHT, Paint, Rect, cord_at},
     story,
 };
@@ -11,7 +11,7 @@ use core3d::{
     actors::List,
     both,
     lang::{GAME, tr},
-    level::{Character, Goal, LevelId, STORY},
+    level::{Character, Goal},
 };
 use glam::{Vec2, vec2};
 
@@ -85,7 +85,7 @@ pub fn menu(p: &mut Paint, l: &Layout, m: &Menu, current: bool) {
         p.text(layout::heading(m, l.screen), l.heading, st.heading(), CREAM);
         if let Some(last) = l.rows.last() {
             // На карте провод заменяет сам спуск, а к последним пунктам он уходит из его конца.
-            let from = if l.screen == Screen::Levels { l.rows[layout::LAMPS.len()].bulb } else { vec2(last.bulb.x, -4.0 * u) };
+            let from = if l.screen == Screen::Levels { l.rows[l.lamps].bulb } else { vec2(last.bulb.x, -4.0 * u) };
             p.line(from, last.bulb, 1.6 * u, WIRE);
         }
     }
@@ -95,12 +95,13 @@ pub fn menu(p: &mut Paint, l: &Layout, m: &Menu, current: bool) {
             hill(p, l, m, st, current);
             card(p, l, m, st);
         }
+        Screen::Modes => modes(p, l, m, st),
         Screen::Finish => result(p, l, m, st),
         _ => {}
     }
     for (i, r) in l.rows.iter().enumerate() {
         // Уровни и герои рисуются по-своему.
-        if matches!(r.item, Item::Level(id) if id != LevelId::Free) || r.item == Item::Who {
+        if i < l.lamps || r.item == Item::Who {
             continue;
         }
         let lit = if current { m.lit(i) } else { (l.rows.len() == 1) as u8 as f32 };
@@ -111,9 +112,15 @@ pub fn menu(p: &mut Paint, l: &Layout, m: &Menu, current: bool) {
             _ if l.screen == Screen::Settings => st.row(),
             _ => st.item(),
         };
-        let w = p.text(r.item.label(), r.label, style, color);
-        if r.item == Item::Continue {
-            p.text(m.target().title().get(), r.label + vec2(w + 16.0 * u, 0.0), st.note(), MUTED);
+        let shut = matches!(r.item, Item::Level(id) if !m.story.is_open(id));
+        let w = p.text(r.item.label(), r.label, style, color.alpha(if shut { SHUT } else { 1.0 }));
+        let note = match r.item {
+            Item::Continue => Some(m.target().title()),
+            Item::Modes => Some(m.settings.mode.info().title),
+            _ => None,
+        };
+        if let Some(note) = note {
+            p.text(note.get(), r.label + vec2(w + 16.0 * u, 0.0), st.note(), MUTED);
         }
         match r.item.kind() {
             Kind::Button => {}
@@ -181,12 +188,31 @@ fn hero(p: &mut Paint, l: &Layout, m: &Menu, st: Styles) {
         let at = vec2(r.options[k].x + 10.0 * u, r.label.y);
         let w = p.text(name.get(), at, st.place(), if on { AMBER } else { MUTED });
         if on {
-            let (a, b, sag) = (at + vec2(0.0, 13.0 * u), at + vec2(w, 13.0 * u), 6.0 * u);
-            p.cord(a, b, sag, 1.4 * u, WIRE);
-            for i in 0..5 {
-                bulb(p, cord_at(a, b, sag, (i as f32 + 0.5) / 5.0) + vec2(0.0, 2.4 * u), 2.6 * u, 1.0);
-            }
+            chosen(p, at, w, u);
         }
+    }
+}
+/// Гирлянда под выбранным.
+fn chosen(p: &mut Paint, at: Vec2, w: f32, u: f32) {
+    let (a, b, sag) = (at + vec2(0.0, 13.0 * u), at + vec2(w, 13.0 * u), 6.0 * u);
+    p.cord(a, b, sag, 1.4 * u, WIRE);
+    for i in 0..5 {
+        bulb(p, cord_at(a, b, sag, (i as f32 + 0.5) / 5.0) + vec2(0.0, 2.4 * u), 2.6 * u, 1.0);
+    }
+}
+
+/// «Как едем?»: под заголовком пара слов о режиме в фокусе, под нынешним висит гирлянда.
+fn modes(p: &mut Paint, l: &Layout, m: &Menu, st: Styles) {
+    let u = st.u;
+    let now = m.settings.mode;
+    let looked = match m.focused() {
+        Some(Item::Mode(mode)) if m.screen() == Screen::Modes => mode,
+        _ => now,
+    };
+    p.text(looked.info().about.get(), vec2(l.heading.x, l.heading.y + 38.0 * u), st.note(), MUTED);
+    if let Some(r) = l.rows.iter().find(|r| r.item == Item::Mode(now)) {
+        let w = p.text.width(r.item.label(), st.item());
+        chosen(p, r.label, w, u);
     }
 }
 
@@ -208,23 +234,31 @@ fn trace(p: &mut Paint, points: &[Vec2], width: f32, c: Color) {
     }
 }
 
-/// Контур горы в единицах от левого края и от первого фонаря.
+/// Закрытый уровень едва виден.
+const SHUT: f32 = 0.72;
+/// Контур горы в единицах от левого края и от первого фонаря, для склона высотой `HILL_HEIGHT`.
 const LEFT: [(f32, f32); 9] = [(60.0, -40.0), (47.0, -20.0), (42.0, -16.0), (31.0, 18.0), (33.0, 30.0), (20.0, 82.0), (14.0, 104.0), (8.0, 176.0), (-4.0, 262.0)];
 const RIGHT: [(f32, f32); 9] = [(60.0, -40.0), (71.0, -21.0), (77.0, -19.0), (87.0, 12.0), (86.0, 26.0), (98.0, 74.0), (103.0, 92.0), (112.0, 170.0), (HILL + 4.0, 262.0)];
 
-/// Склон с пятью фонарями: пройденный горит, открытый ждёт, закрытый едва виден.
+/// Склон с фонарями: пройденный горит, открытый ждёт, закрытый едва виден.
 fn hill(p: &mut Paint, l: &Layout, m: &Menu, st: Styles, current: bool) {
     let u = st.u;
-    let left = l.rows[0].bulb.x - layout::LAMPS[0] * u;
-    let top = l.rows[0].bulb.y;
+    let (left, top) = (l.rows[0].hit.x, l.rows[0].bulb.y);
+    // Контур тянется вместе со склоном, вершина над первым фонарём остаётся как есть.
+    let tall = (l.rows[l.lamps - 1].bulb.y - top) / (layout::HILL_HEIGHT * u);
     for side in [LEFT, RIGHT] {
-        let at = |i: usize| vec2(left + side[i].0 * u, top + side[i].1 * u);
+        let at = |i: usize| vec2(left + side[i].0 * u, top + side[i].1 * if side[i].1 > 0.0 { tall } else { 1.0 } * u);
         (0..side.len() - 1).for_each(|i| p.line(at(i), at(i + 1), 1.5 * u, WIRE.mix(MUTED, 0.18)));
     }
-    let lamps: [Vec2; 5] = std::array::from_fn(|i| l.rows[i].bulb);
-    let free = l.rows[STORY.len()].bulb;
-    trace(p, &[vec2(left + 60.0 * u, top - 40.0 * u), lamps[0], lamps[1], lamps[2], lamps[3], lamps[4], vec2(free.x - 40.0 * u, free.y - 26.0 * u), free], 1.6 * u, WIRE.mix(MUTED, 0.35));
-    for (i, id) in STORY.into_iter().enumerate() {
+    let after = l.rows[l.lamps].bulb;
+    let mut way = [after; MAX_ROWS + 3];
+    way[0] = vec2(left + 60.0 * u, top - 40.0 * u);
+    l.rows[..l.lamps].iter().zip(&mut way[1..]).for_each(|(r, w)| *w = r.bulb);
+    way[l.lamps + 1] = after - vec2(40.0, 26.0) * u;
+    trace(p, &way[..l.lamps + 3], 1.6 * u, WIRE.mix(MUTED, 0.35));
+    let hours = l.rows[0].hit.h >= layout::HOUR_STEP * u;
+    for i in 0..l.lamps {
+        let Item::Level(id) = l.rows[i].item else { continue };
         let (r, lit) = (&l.rows[i], if current { m.lit(i) } else { 0.0 });
         let (open, done) = (m.story.is_open(id), m.story.best(id).done);
         if lit > 0.01 {
@@ -237,9 +271,11 @@ fn hill(p: &mut Paint, l: &Layout, m: &Menu, st: Styles, current: bool) {
         } else {
             p.dot(r.bulb, (3.0 + lit) * u, DARK_BULB);
         }
-        let quiet = if open { 1.0 } else { 0.72 };
+        let quiet = if open { 1.0 } else { SHUT };
         p.text(id.title().get(), r.label, st.item(), MUTED.mix(AMBER, lit).alpha(quiet));
-        p.text(story::hour(id).get(), r.label + vec2(0.0, 20.0 * u), st.note(), MUTED.alpha(quiet));
+        if hours {
+            p.text(id.info().hour.get(), r.label + vec2(0.0, 20.0 * u), st.note(), MUTED.alpha(quiet));
+        }
     }
 }
 
@@ -261,19 +297,19 @@ fn card(p: &mut Paint, l: &Layout, m: &Menu, st: Styles) {
         at.y += k * DETAIL_STEP * u;
         at
     };
-    p.text(story::intro(id).get(), down(0.0), st.note(), CREAM);
-    if id == LevelId::Free {
-        p.text(tr("Без погони и целей", "No chase, no goals"), down(1.0), st.note(), MUTED);
+    p.text(id.info().intro.get(), down(0.0), st.note(), CREAM);
+    if let Some(before) = id.opener().filter(|_| !m.story.is_open(id)) {
+        p.text(&both!(line!, "Сначала «{}»", "First, finish {}", before.title()), down(1.0), st.note(), MUTED);
         return;
     }
-    if !m.story.is_open(id) {
-        let before = STORY.iter().position(|s| *s == id).map_or(id, |i| STORY[i - 1]);
-        p.text(&both!(line!, "Сначала «{}»", "First, finish {}", before.title()), down(1.0), st.note(), MUTED);
+    let mode = m.settings.mode.info();
+    if !mode.goals || id.info().goals.is_empty() {
+        p.text(if mode.goals { tr("Без погони и целей", "No chase, no goals") } else { mode.about.get() }, down(1.0), st.note(), MUTED);
         return;
     }
     let best = m.story.best(id);
     down(0.3);
-    for (i, g) in story::goals(id).iter().enumerate() {
+    for (i, g) in id.info().goals.iter().enumerate() {
         goal(p, down(1.0), st, *g, best.goals >> i & 1 == 1);
     }
     down(0.3);
@@ -287,7 +323,7 @@ fn card(p: &mut Paint, l: &Layout, m: &Menu, st: Styles) {
 
 /// Итог уровня: цели, время, огоньки.
 fn result(p: &mut Paint, l: &Layout, m: &Menu, st: Styles) {
-    let Some((r, record)) = &m.report else { return };
+    let Some((r, record)) = m.report.as_ref().filter(|(r, _)| r.mode.info().goals) else { return };
     let u = st.u;
     let goals: &List<(Goal, bool), { quest::MAX_GOALS }> = &r.goals;
     let mut at = vec2(l.details.x, l.details.y + DETAIL_STEP * 0.6 * u);

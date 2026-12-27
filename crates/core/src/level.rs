@@ -1,52 +1,11 @@
 //! Уровни истории: что лежит на трассе и что на ней происходит.
 //! `world` строит `Level`, `quest` ведёт события, `sim` скользит по перилам, `models`/`gfx` рисуют.
+pub use crate::levels::*;
 use crate::{
-    lang::{Text, t},
+    lang::Text,
     scene::{Lamp, TreeInstance, World},
 };
 use glam::{Vec2, Vec3};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
-#[repr(u8)]
-pub enum LevelId {
-    /// Свободный спуск: первоначальная гора целиком, без событий.
-    #[default]
-    Free,
-    Summit,
-    BearForest,
-    Avalanche,
-    Sawmill,
-    Village,
-}
-pub const STORY: [LevelId; 5] = [LevelId::Summit, LevelId::BearForest, LevelId::Avalanche, LevelId::Sawmill, LevelId::Village];
-
-impl LevelId {
-    pub fn title(self) -> Text {
-        match self {
-            Self::Free => t("Свободный спуск", "Free ride"),
-            Self::Summit => t("Вершина", "The Summit"),
-            Self::BearForest => t("Медвежий лес", "Bear Woods"),
-            Self::Avalanche => t("Лавина", "Avalanche"),
-            Self::Sawmill => t("Старая лесопилка", "The Old Sawmill"),
-            Self::Village => t("Огни деревни", "Village Lights"),
-        }
-    }
-    /// Время суток в начале и в конце. Уровни продолжают друг друга.
-    pub fn tod(self) -> (f32, f32) {
-        match self {
-            Self::Free => (0.0, 1.0),
-            Self::Summit => (0.0, 0.20),
-            Self::BearForest => (0.20, 0.44),
-            Self::Avalanche => (0.44, 0.62),
-            Self::Sawmill => (0.62, 0.80),
-            Self::Village => (0.80, 1.0),
-        }
-    }
-    pub fn next(self) -> Option<Self> {
-        let i = STORY.iter().position(|l| *l == self)?;
-        STORY.get(i + 1).copied()
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[repr(u8)]
@@ -54,6 +13,19 @@ pub enum Character {
     #[default]
     Snowboarder,
     Skier,
+}
+impl Character {
+    pub const ALL: [Self; 2] = [Self::Snowboarder, Self::Skier];
+    /// Имя в сохранениях.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Snowboarder => "snowboarder",
+            Self::Skier => "skier",
+        }
+    }
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|c| c.key() == key)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

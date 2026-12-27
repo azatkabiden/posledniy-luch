@@ -1,16 +1,20 @@
-//! План горы истории: один спуск с вершины в деревню, пять уровней по два километра.
+//! План горы: один спуск с вершины в деревню, участки по два километра.
 //! Все места заданы как (номер уровня, метры от его старта, смещение от оси; + это −экранное право).
 use crate::curve::{Table, bell, mix, smooth};
 use crate::dims::*;
 use crate::layout::{Kicker, Layout, PISTE_HALF, Street, Trail};
 use crate::relief::vn;
-use core3d::level::{LevelId, RailKind, STORY, StageProp};
+use core3d::level::{LevelId, RailKind, StageProp};
 use glam::{Vec2, vec2};
 
+/// Участки горы сверху вниз. Это география, а не порядок истории: его задаёт таблица уровней в `core`.
+pub const SITES: [LevelId; 5] = [LevelId::Summit, LevelId::BearForest, LevelId::Avalanche, LevelId::Sawmill, LevelId::Village];
+/// Нижний участок с деревней.
+pub const LAST: usize = SITES.len() - 1;
 /// Z вершины и длина уровня. Деревня остаётся там же, где в свободном спуске.
 pub const TOP: f32 = -6400.0;
 pub const LEN: f32 = 2000.0;
-pub const END: f32 = TOP + 5.0 * LEN;
+pub const END: f32 = TOP + SITES.len() as f32 * LEN;
 /// Ворота стоят по обе стороны границы: сначала финиш одного уровня, потом старт другого.
 pub const GATE: f32 = 13.0;
 
@@ -18,7 +22,7 @@ pub fn start(k: usize) -> f32 {
     TOP + LEN * k as f32
 }
 pub fn number(id: LevelId) -> Option<usize> {
-    STORY.iter().position(|l| *l == id)
+    SITES.iter().position(|l| *l == id)
 }
 /// Прямоугольник сетки уровня, кратен шагу дальней.
 pub fn window(k: usize) -> (Vec2, Vec2) {
@@ -148,7 +152,7 @@ pub struct Plan {
 }
 
 /// Уклон вдоль пути: ключи внутри уровней. Перед трамплинами положе, за ними круче.
-const SLOPE: [&[(f32, f32)]; 5] = [
+const SLOPE: [&[(f32, f32)]; SITES.len()] = [
     &[
         (40.0, 0.25), (180.0, 0.31), (310.0, 0.26), (365.0, 0.37), (490.0, 0.32), (608.0, 0.26), (670.0, 0.38), (800.0, 0.33), (910.0, 0.26), (985.0, 0.40), (1120.0, 0.32),
         (1262.0, 0.29), (1335.0, 0.43), (1480.0, 0.30), (1612.0, 0.25), (1690.0, 0.47), (1800.0, 0.34), (1900.0, 0.22),
@@ -171,7 +175,7 @@ const SLOPE: [&[(f32, f32)]; 5] = [
     ],
 ];
 
-const ROUTE: [&[(f32, f32)]; 5] = [
+const ROUTE: [&[(f32, f32)]; SITES.len()] = [
     &[(0.0, 0.0), (250.0, -26.0), (520.0, 26.0), (800.0, -28.0), (1060.0, 18.0), (1290.0, -4.0), (1500.0, -2.0), (1640.0, 0.0), (1790.0, 2.0)],
     // Змейка: трамплины стоят на перегибах, где путь прямой.
     &[
@@ -193,7 +197,7 @@ impl Plan {
     pub fn new() -> Self {
         use RailKind::*;
         use StageProp::*;
-        let keys = |set: &[&[(f32, f32)]; 5]| -> Vec<(f32, f32)> { set.iter().enumerate().flat_map(|(k, v)| v.iter().map(move |(d, x)| (start(k) + d, *x))).collect() };
+        let keys = |set: &[&[(f32, f32)]; SITES.len()]| -> Vec<(f32, f32)> { set.iter().enumerate().flat_map(|(k, v)| v.iter().map(move |(d, x)| (start(k) + d, *x))).collect() };
         let mut x = keys(&ROUTE);
         x.insert(0, (TOP - 1200.0, 0.0));
         let route = Trail { x: Table::spline(&x), half: 11.0 };
@@ -292,7 +296,7 @@ impl Plan {
         // Локальные расширения: у брёвен, берлоги, островов, поляны под солнце.
         let mut rooms: Vec<(f32, f32, f32, f32)> = vec![];
         for r in &rails {
-            if r.z < start(2) || r.z > start(4) - 200.0 {
+            if r.z < start(2) || r.z > start(LAST) - 200.0 {
                 rooms.push((r.z + 0.4 * r.len, r.off.signum(), 5.0, 26.0));
             }
         }
@@ -470,10 +474,10 @@ impl Plan {
             }
         }
         // Дома не занимают крыши для катания, перила двора и путь ратрака.
-        let mut keep: Vec<(Vec2, f32)> = plan.roofs.iter().filter(|r| r.z > start(4)).flat_map(|r| (-2..5).map(|i| (r.z + i as f32 * 11.0, r.off))).map(|(z, off)| (plan.point(z, off), 5.0)).collect();
-        keep.extend(plan.items.iter().filter(|i| i.z > start(4)).map(|i| (plan.point(i.z, i.off), 4.0)));
+        let mut keep: Vec<(Vec2, f32)> = plan.roofs.iter().filter(|r| r.z > start(LAST)).flat_map(|r| (-2..5).map(|i| (r.z + i as f32 * 11.0, r.off))).map(|(z, off)| (plan.point(z, off), 5.0)).collect();
+        keep.extend(plan.items.iter().filter(|i| i.z > start(LAST)).map(|i| (plan.point(i.z, i.off), 4.0)));
         for (z, _) in CROSSINGS {
-            keep.extend((-6..=6).map(|i| (plan.point(start(4) + z, i as f32 * 7.0), 4.5)));
+            keep.extend((-6..=6).map(|i| (plan.point(start(LAST) + z, i as f32 * 7.0), 4.5)));
         }
         plan.l.houses = plan.l.village((START_STREET, START_STREET + 18.0), &keep);
         plan

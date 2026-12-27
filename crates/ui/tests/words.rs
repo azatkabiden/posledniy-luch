@@ -3,7 +3,8 @@
 use core3d::{
     glam::vec2,
     lang::{self, Lang},
-    level::{Character, LevelId, STORY},
+    level::{Character, LEVELS, LevelId},
+    ride::MODES,
 };
 use std::path::{Path, PathBuf};
 use ui::{
@@ -198,8 +199,8 @@ const SIZES: [(f32, f32, f32); 7] = [(1280.0, 800.0, 1.0), (3024.0, 1964.0, 2.0)
 fn menu(id: LevelId) -> Menu {
     let mut m = Menu::new(Settings::default());
     let mut goals = core3d::actors::List::default();
-    story::goals(id).iter().for_each(|g| goals.push((*g, true)));
-    let r = quest::Report { level: id, character: Character::Skier, time: 754.0, lights: 24, lights_total: 24, goals, falls: 1, returns: 0, best_time: Some(599.0) };
+    id.info().goals.iter().for_each(|g| goals.push((*g, true)));
+    let r = quest::Report { level: id, character: Character::Skier, mode: Default::default(), time: 754.0, lights: 24, lights_total: 24, goals, falls: 1, returns: 0, best_time: Some(599.0) };
     (m.begun, m.playing, m.report) = (true, id, Some((r, false)));
     m
 }
@@ -210,13 +211,13 @@ fn both_languages_fit_every_screen() {
     for l in Lang::ALL {
         lang::set(l);
         let mut seen: Vec<String> = vec![];
-        for id in STORY.into_iter().chain([LevelId::Free]) {
+        for id in LEVELS.iter().map(|l| l.id) {
             let m = menu(id);
-            for t in [id.title(), story::hour(id), story::intro(id), story::finish(id)] {
+            for t in [id.title(), id.info().hour, id.info().intro, id.info().finish] {
                 seen.push(t.get().into());
             }
-            seen.extend(story::goals(id).iter().map(|g| story::goal(*g).to_string()));
-            for s in [Screen::Title, Screen::Hero, Screen::Levels, Screen::Pause, Screen::Settings, Screen::Controls, Screen::Finish] {
+            seen.extend(id.info().goals.iter().map(|g| story::goal(*g).to_string()));
+            for s in [Screen::Title, Screen::Hero, Screen::Levels, Screen::Modes, Screen::Pause, Screen::Settings, Screen::Controls, Screen::Finish] {
                 seen.push(layout::heading(&m, s).into());
                 for (w, h, k) in SIZES {
                     let mut lay = Layout::default();
@@ -231,12 +232,13 @@ fn both_languages_fit_every_screen() {
                     let detail = |t: &str, room: f32| assert!(width(t, st.note()) * 0.92 <= room, "{at}: «{t}» шире {room:.0}");
                     match s {
                         Screen::Levels => {
-                            detail(story::intro(id).get(), w - lay.details.x);
-                            story::goals(id).iter().for_each(|g| detail(&story::goal(*g), lay.details.w - 22.0 * lay.u));
+                            detail(id.info().intro.get(), w - lay.details.x);
+                            id.info().goals.iter().for_each(|g| detail(&story::goal(*g), lay.details.w - 22.0 * lay.u));
                         }
                         Screen::Finish => {
-                            story::goals(id).iter().for_each(|g| detail(&story::goal(*g), lay.details.w - 22.0 * lay.u));
+                            id.info().goals.iter().for_each(|g| detail(&story::goal(*g), lay.details.w - 22.0 * lay.u));
                         }
+                        Screen::Modes => MODES.iter().for_each(|m| detail(m.about.get(), w - lay.heading.x)),
                         Screen::Controls => {
                             // Три колонки те же, что в `draw::controls`.
                             let (x, right) = (lay.heading.x, lay.column.right());
@@ -254,6 +256,7 @@ fn both_languages_fit_every_screen() {
                         _ => {}
                     }
                 }
+                seen.extend(MODES.iter().map(|m| m.about.get().to_string()));
                 seen.extend(m.items_of(s).iter().map(|i| i.label().to_string()));
             }
         }

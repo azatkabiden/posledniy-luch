@@ -1,8 +1,8 @@
-//! Слова истории: уровни, цели, герои, время. Рисования здесь нет.
+//! Слова истории: цели, герои, время. Слова об уровнях лежат в таблице `core3d::level::LEVELS`. Рисования здесь нет.
 use core3d::{
     both,
     lang::{self, Lang, Text, t},
-    level::{Character, Goal, LevelId},
+    level::{Character, Goal},
 };
 use std::fmt::{self, Write};
 
@@ -69,19 +69,6 @@ pub fn plural(n: u32, [one, few, many]: [&'static str; 3]) -> &'static str {
     }
 }
 
-/// Цели уровней. Мир выбранного уровня ещё не загружен, а карта уже их показывает;
-/// с настоящими уровнями таблицу сверяет тест приложения.
-pub fn goals(id: LevelId) -> &'static [Goal] {
-    use Goal::*;
-    match id {
-        LevelId::Free => &[],
-        LevelId::Summit => &[Lights(12), Flips(1), Air(9.0)],
-        LevelId::BearForest => &[Lights(10), Clean, Lead(9.0)],
-        LevelId::Avalanche => &[Lights(9), Air(9.0), Lead(30.0)],
-        LevelId::Sawmill => &[Lights(10), Grind(120.0), Clean],
-        LevelId::Village => &[Lights(10), Grind(90.0), Time(150.0)],
-    }
-}
 /// Слово при числе на текущем языке: у русского три формы, у английского две.
 fn count(n: u32, ru: [&'static str; 3], en: [&'static str; 2]) -> &'static str {
     match lang::now() {
@@ -108,37 +95,6 @@ pub fn clock(s: f32) -> Line {
     line!("{}:{:02}", n / 60, n % 60)
 }
 
-pub fn hour(id: LevelId) -> Text {
-    match id {
-        LevelId::Free => t("от заката до вечера", "from sunset to evening"),
-        LevelId::Summit => t("последнее солнце", "the last of the sun"),
-        LevelId::BearForest => t("лучи сквозь сосны", "light through the pines"),
-        LevelId::Avalanche => t("розовый снег", "pink snow"),
-        LevelId::Sawmill => t("сумерки", "dusk"),
-        LevelId::Village => t("вечер в огнях", "an evening of lights"),
-    }
-}
-pub fn intro(id: LevelId) -> Text {
-    match id {
-        LevelId::Free => t("Вся гора одним спуском", "The whole mountain in one run"),
-        LevelId::Summit => t("Облака внизу, первые прыжки", "Clouds below, first jumps"),
-        LevelId::BearForest => t("Узкие просеки. Кто-то не спит", "Narrow trails. Someone is awake"),
-        LevelId::Avalanche => t("Кулуар, обрывы и гул за спиной", "A couloir, drops, a rumble behind"),
-        LevelId::Sawmill => t("Перила, брёвна, коньки крыш", "Rails, logs and rooftops"),
-        LevelId::Village => t("Вельвет, гирлянды и праздник", "Corduroy, garlands, a feast"),
-    }
-}
-/// Заголовок финиша.
-pub fn finish(id: LevelId) -> Text {
-    match id {
-        LevelId::Free | LevelId::Village => t("Вот и деревня", "Home in the village"),
-        LevelId::Summit => t("Вершина позади", "The summit is behind"),
-        LevelId::BearForest => t("Лес позади", "Out of the woods"),
-        LevelId::Avalanche => t("Снова тихо", "Quiet again"),
-        LevelId::Sawmill => t("Уже видно огни", "Lights in sight"),
-    }
-}
-
 pub fn hero(c: Character) -> Text {
     match c {
         Character::Snowboarder => t("Сноубордист", "Snowboarder"),
@@ -149,11 +105,12 @@ pub fn hero(c: Character) -> Text {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use core3d::{level::LevelId, ride::Mode};
     /// Итог для проверки финиша.
     pub fn report() -> quest::Report {
         let mut goals = core3d::actors::List::default();
-        super::goals(LevelId::BearForest).iter().enumerate().for_each(|(i, g)| goals.push((*g, i != 1)));
-        quest::Report { level: LevelId::BearForest, character: Character::Skier, time: 112.0, lights: 14, lights_total: 23, goals, falls: 1, returns: 0, best_time: Some(112.0) }
+        LevelId::BearForest.info().goals.iter().enumerate().for_each(|(i, g)| goals.push((*g, i != 1)));
+        quest::Report { level: LevelId::BearForest, character: Character::Skier, mode: Mode::Usual, time: 112.0, lights: 14, lights_total: 23, goals, falls: 1, returns: 0, best_time: Some(112.0) }
     }
     #[test]
     fn words() {

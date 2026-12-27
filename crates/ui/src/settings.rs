@@ -1,5 +1,10 @@
-//! Настройки игрока. Хранятся простым текстом «ключ = значение»; незнакомое и испорченное молча пропускается.
-use core3d::lang::{Lang, tr};
+//! Настройки игрока. Хранятся простым текстом «ключ = значение». Испорченное молча пропускается, незнакомые ключи
+//! переживают запись (`Settings::rest`).
+use core3d::{
+    lang::{Lang, tr},
+    level::LevelId,
+    ride::{MODES, Mode},
+};
 use std::fmt::Write;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -31,14 +36,16 @@ pub struct Settings {
     /// при «уменьшить движение» выключены.
     pub blur: Option<u8>,
     pub shake: Option<bool>,
-    /// В прошлый раз катались в свободном спуске: «Продолжить» ведёт туда.
-    pub free: bool,
+    /// Как едем: выбирают на карте горы.
+    pub mode: Mode,
+    /// В прошлый раз катались на уровне вне истории: «Продолжить» ведёт туда.
+    pub aside: Option<LevelId>,
     /// Уже показанные подсказки, по биту на каждую (`hud::Hint`).
     pub seen: u16,
 }
 impl Default for Settings {
     fn default() -> Self {
-        Self { lang: Lang::Ru, quality: Quality::Balanced, rate: Rate::Auto, fullscreen: true, master: 8, music: 7, effects: 8, invert: false, blur: None, shake: None, free: false, seen: 0 }
+        Self { lang: Lang::Ru, quality: Quality::Balanced, rate: Rate::Auto, fullscreen: true, master: 8, music: 7, effects: 8, invert: false, blur: None, shake: None, mode: Mode::Usual, aside: None, seen: 0 }
     }
 }
 
@@ -54,32 +61,44 @@ impl Settings {
     }
     pub fn parse(text: &str) -> Self {
         let mut s = Self::default();
-        for line in text.lines() {
-            let Some((k, v)) = line.split('#').next().unwrap().split_once('=') else { continue };
-            let v = v.trim();
-            let flag = |old: bool| match v {
-                "yes" => true,
-                "no" => false,
-                _ => old,
-            };
-            let level = |old: u8| v.parse().map_or(old, |n: u8| n.min(10));
-            match k.trim() {
-                "language" => s.lang = Lang::from_tag(v).unwrap_or(s.lang),
-                "quality" => s.quality = QUALITY.iter().position(|q| *q == v).map_or(s.quality, |i| Quality::ALL[i]),
-                "rate" => s.rate = RATE.iter().position(|q| *q == v).map_or(s.rate, |i| Rate::ALL[i]),
-                "fullscreen" => s.fullscreen = flag(s.fullscreen),
-                "volume" => s.master = level(s.master),
-                "music" => s.music = level(s.music),
-                "effects" => s.effects = level(s.effects),
-                "invert_look" => s.invert = flag(s.invert),
-                "speed_blur" => s.blur = v.parse().ok().map(|n: u8| n.min(10)).or(s.blur),
-                "camera_shake" => s.shake = Some(flag(s.shake.unwrap_or(true))),
-                "free_ride" => s.free = flag(s.free),
-                "hints_seen" => s.seen = v.parse().unwrap_or(s.seen),
-                _ => {}
-            }
-        }
+        text.lines().for_each(|l| _ = s.take(l));
         s
+    }
+    /// Строки с ключами, которых эта сборка не знает: их дописывают при сохранении, чтобы не стереть чужое.
+    pub fn rest(text: &str) -> String {
+        let mut s = Self::default();
+        text.lines().filter(|l| !s.take(l)).flat_map(|l| [l.trim_end(), "\n"]).collect()
+    }
+    /// Прочитать строку; false, если ключ незнаком.
+    fn take(&mut self, line: &str) -> bool {
+        let s = self;
+        let Some((k, v)) = line.split('#').next().and_then(|l| l.split_once('=')) else { return true };
+        let v = v.trim();
+        let flag = |old: bool| match v {
+            "yes" => true,
+            "no" => false,
+            _ => old,
+        };
+        let level = |old: u8| v.parse().map_or(old, |n: u8| n.min(10));
+        match k.trim() {
+            "language" => s.lang = Lang::from_tag(v).unwrap_or(s.lang),
+            "quality" => s.quality = QUALITY.iter().position(|q| *q == v).map_or(s.quality, |i| Quality::ALL[i]),
+            "rate" => s.rate = RATE.iter().position(|q| *q == v).map_or(s.rate, |i| Rate::ALL[i]),
+            "fullscreen" => s.fullscreen = flag(s.fullscreen),
+            "volume" => s.master = level(s.master),
+            "music" => s.music = level(s.music),
+            "effects" => s.effects = level(s.effects),
+            "invert_look" => s.invert = flag(s.invert),
+            "speed_blur" => s.blur = v.parse().ok().map(|n: u8| n.min(10)).or(s.blur),
+            "camera_shake" => s.shake = Some(flag(s.shake.unwrap_or(true))),
+            "mode" => s.mode = Mode::from_key(v).unwrap_or(s.mode),
+            "last_ride" => s.aside = LevelId::from_key(v).filter(|l| !l.info().story),
+            // Так это писалось, пока уровень вне истории был один.
+            "free_ride" => s.aside = flag(false).then_some(LevelId::Free),
+            "hints_seen" => s.seen = v.parse().unwrap_or(s.seen),
+            _ => return false,
+        }
+        true
     }
     pub fn to_text(&self) -> String {
         let yes = |b| if b { "yes" } else { "no" };
@@ -101,7 +120,10 @@ impl Settings {
         if let Some(b) = self.shake {
             let _ = writeln!(t, "camera_shake = {}", yes(b));
         }
-        let _ = writeln!(t, "free_ride = {}", yes(self.free));
+        let _ = writeln!(t, "mode = {}   # {}", self.mode.info().key, MODES.iter().map(|m| m.key).collect::<Vec<_>>().join(", "));
+        if let Some(l) = self.aside {
+            let _ = writeln!(t, "last_ride = {}", l.info().key);
+        }
         let _ = writeln!(t, "hints_seen = {}   # {}", self.seen, tr("0 покажет подсказки заново", "0 shows the hints again"));
         t
     }
@@ -118,13 +140,15 @@ mod tests {
     use super::*;
     #[test]
     fn roundtrip_and_tolerance() {
-        let s = Settings { lang: Lang::En, quality: Quality::Beautiful, rate: Rate::Fps60, fullscreen: false, master: 3, music: 0, effects: 10, invert: true, blur: Some(4), shake: Some(false), free: true, seen: 517 };
+        let s = Settings { lang: Lang::En, quality: Quality::Beautiful, rate: Rate::Fps60, fullscreen: false, master: 3, music: 0, effects: 10, invert: true, blur: Some(4), shake: Some(false), mode: Mode::Zen, aside: Some(LevelId::Free), seen: 517 };
         assert_eq!(Settings::parse(&s.to_text()), s);
         assert_eq!(Settings::parse(""), Settings::default());
         // Нетронутое зависит от системы, выбранное игроком уже нет.
         let d = Settings::parse(&Settings::default().to_text());
         assert_eq!((d.blur(true), d.shake(true), d.blur(false) > 0, d.shake(false)), (0, false, true, true));
         assert_eq!((s.blur(true), s.shake(false)), (4, false));
+        assert_eq!(Settings::parse("free_ride = yes").aside, Some(LevelId::Free));
+        assert_eq!(Settings::rest(&format!("{}free_ride = no\nколдовство\nglow = 3  # из новой версии\n", s.to_text())), "glow = 3  # из новой версии\n");
         let broken = Settings::parse("quality=ужас\nvolume = 99\nmusic=-1\nчто-то\nrate = 120 # быстро");
         assert_eq!((broken.quality, broken.master, broken.music, broken.rate), (Quality::Balanced, 10, 7, Rate::Fps120));
     }

@@ -27,7 +27,7 @@ mod stats;
 mod system;
 
 use args::{Args, Mode};
-use core3d::{lang::Lang, level::LevelId};
+use core3d::{lang::Lang, ride::Ride};
 use game::{Game, Progress};
 use std::sync::{Arc, mpsc};
 
@@ -83,18 +83,20 @@ fn play(args: &Args) {
     let (g, cache, p, mute) = (gpu.clone(), paths.cache(), progress.clone(), args.mute);
     // Старт сразу там, куда ведёт «Продолжить».
     let story = quest::Progress::load(&paths.progress());
+    settings.mode = args.way.unwrap_or(settings.mode);
     let who = args.rider.unwrap_or(story.character);
-    let id = args.level.unwrap_or(if settings.free { LevelId::Free } else { story.current() });
+    let id = args.level.or(settings.aside.filter(|l| story.is_open(*l))).unwrap_or_else(|| story.current());
+    let ride = Ride { mode: settings.mode, conditions: args.conditions, ..Ride::new(id, who) };
     std::thread::Builder::new()
         .name("загрузка".into())
         .stack_size(16 << 20)
         .spawn(move || {
-            let _ = tx.send(Game::load(&g, &cache, &settings, id, who, (1920, 1200), mute, &p));
+            let _ = tx.send(Game::load(&g, &cache, &settings, ride, (1920, 1200), mute, &p));
             Game::fill_cache(cache);
         })
         .expect("поток загрузки");
     let mut session = session::Session::new(&gpu, paths, settings, (rx, progress));
-    session.auto = args.auto;
+    (session.auto, session.conditions) = (args.auto, args.conditions);
     session.ui.menu.story.character = who;
     session.ui.menu.asked = args.level;
     host::run(gpu, session, args);

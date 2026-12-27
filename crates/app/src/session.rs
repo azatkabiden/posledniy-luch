@@ -13,6 +13,7 @@ use core3d::{
     glam::{Vec2, vec2},
     lang::{Text, t, tr},
     level::LevelId,
+    ride::{Conditions, Ride},
     rig::Bone,
 };
 use gpu::{CommandBuffer, Gpu, Texture, mtl::*};
@@ -80,6 +81,8 @@ pub struct Session {
     pub shutter: Option<Photo>,
     /// Вместо игрока едет автопилот (`--auto`).
     pub auto: bool,
+    /// Погода, сияние и время суток спуска.
+    pub conditions: Conditions,
 }
 /// Снимок, который ждёт GPU: когда командный буфер завершится, его можно записать.
 pub struct Photo {
@@ -120,6 +123,7 @@ impl Session {
             armed: false,
             shutter: None,
             auto: false,
+            conditions: Conditions::default(),
         }
     }
 
@@ -239,6 +243,10 @@ impl Session {
         }
     }
 
+    /// Спуск, каким его сейчас выбрал игрок. Уровень игра знает сама.
+    fn choice(&self) -> Ride {
+        Ride { hero: self.ui.menu.story.character, mode: self.ui.menu.settings.mode, conditions: self.conditions, ..Ride::default() }
+    }
     fn enter_photo(&mut self) {
         self.ui.menu.open(Screen::Photo);
         self.act(Some(Action::EnterPhoto));
@@ -273,9 +281,9 @@ impl Session {
         }
         match a {
             Action::Play(id) => {
-                let free = id == LevelId::Free;
-                if self.ui.menu.settings.free != free {
-                    self.ui.menu.settings.free = free;
+                let aside = (!id.info().story).then_some(id);
+                if self.ui.menu.settings.aside != aside {
+                    self.ui.menu.settings.aside = aside;
                     self.save();
                 }
                 match &mut self.game {
@@ -313,6 +321,9 @@ impl Session {
             }
             Action::Changed(item) => {
                 self.save();
+                if matches!(item, Item::Mode(_)) {
+                    self.agree();
+                }
                 match item {
                     Item::Fullscreen => self.commands.push(Command::Fullscreen(self.ui.menu.settings.fullscreen)),
                     Item::Rate => self.commands.push(Command::Rate),
@@ -357,6 +368,13 @@ impl Session {
         }
         self.cut = true;
     }
+    /// Донести выбор игрока до всех частей игры.
+    fn agree(&mut self) {
+        let ride = self.choice();
+        if let Some(g) = &mut self.game {
+            g.set_ride(ride);
+        }
+    }
     /// Поехали с места старта.
     fn begin(&mut self, soft: bool) {
         self.ui.hud.restart();
@@ -370,8 +388,8 @@ impl Session {
     }
     /// Подмена в полной темноте.
     fn swap(&mut self, s: Swap) {
+        self.agree();
         let Some(g) = &mut self.game else { return };
-        g.set_character(self.ui.menu.story.character);
         self.cut = true;
         self.glance.stop();
         match s {
@@ -403,7 +421,7 @@ impl Session {
         let Some(g) = &mut self.game else { return };
         if g.arrive() {
             self.veil.hold = false;
-            g.set_character(self.ui.menu.story.character);
+            self.agree();
             self.settle();
             // Пока грузилось, игрок мог уйти в главное меню и дальше в настройки.
             if self.ui.menu.screen() == Screen::Ride || self.ui.menu.resting() {
@@ -419,10 +437,11 @@ impl Session {
     fn listen(&mut self) {
         let Some(g) = &mut self.game else { return };
         let hud = &mut self.ui.hud;
-        if let Some(t) = g.take_trick() {
+        let words = g.ride_info().mode.info().words;
+        if let Some(t) = g.take_trick().filter(|_| words) {
             hud.news(t, false);
         }
-        if g.actors().light_picked.is_some() {
+        if words && g.actors().light_picked.is_some() {
             hud.light(g.lights());
         }
         while let Some(o) = g.take_order() {
@@ -445,7 +464,8 @@ impl Session {
                         Caught::Avalanche => Some(t("Накрыло. Есть секунда форы", "Buried. Here’s a second’s head start")),
                         Caught::Tree => Some(t("Придавило. Попробуем ещё раз", "Pinned down. Let’s try again")),
                         Caught::Off => None,
-                    };
+                    }
+                    .filter(|_| words);
                     self.veil.start(Swap::Return(c.progress));
                 }
                 Order::Finished(mut r) => {
@@ -465,7 +485,7 @@ impl Session {
     /// Сразу открыть экран для снимка: без переходов и ввода.
     pub fn stage(&mut self, s: Screen) {
         let shot = match s {
-            Screen::Title | Screen::Levels => Shot::Top,
+            Screen::Title | Screen::Levels | Screen::Modes => Shot::Top,
             Screen::Hero => Shot::Hero,
             Screen::Finish => Shot::Fire,
             _ => Shot::Ride,
@@ -555,7 +575,7 @@ impl Session {
     /// Меню: камера следует за экраном, а уровень, на котором задержался выбор, читается заранее.
     fn browse(&mut self, screen: Screen, dt: f32) {
         let shot = match screen {
-            Screen::Title | Screen::Levels => Shot::Top,
+            Screen::Title | Screen::Levels | Screen::Modes => Shot::Top,
             Screen::Hero => Shot::Hero,
             _ => self.director.shot(),
         };
@@ -606,14 +626,15 @@ impl Session {
             grabbing: drive.grab,
             looking: drive.look.length() > 0.004,
             tumbling: s.tumbling,
-            lessons: matches!(g.level(), Some(LevelId::Summit | LevelId::Free)),
+            lessons: g.ride_info().level.info().lessons,
             barrels: crate::moves::BARRELS,
             threat: if slide.level > bear.level { slide } else { bear },
             pad: drive.pad,
         };
         let parked = g.at_finish();
+        let words = g.ride_info().mode.info().words;
         let menu = &mut self.ui.menu;
-        if self.ui.hud.ride(dt, &info, &world.landmarks, &mut menu.settings.seen) {
+        if words && self.ui.hud.ride(dt, &info, &world.landmarks, &mut menu.settings.seen) {
             self.paths.save_settings(&menu.settings);
         }
         self.arrived = if parked { self.arrived + dt } else { 0.0 };
@@ -680,7 +701,7 @@ impl Session {
 
 /// Широкие списки: райдер отходит из-под них вправо.
 fn menu_over(s: Screen) -> bool {
-    matches!(s, Screen::Pause | Screen::Settings | Screen::Controls | Screen::Levels)
+    matches!(s, Screen::Pause | Screen::Settings | Screen::Controls | Screen::Levels | Screen::Modes)
 }
 
 /// Пока мира нет, интерфейс рисуется сам, поверх пустого кадра.
@@ -708,8 +729,8 @@ mod tests {
         let root = std::env::temp_dir().join(name);
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("cache")).unwrap();
-        let settings = Settings { free: id == LevelId::Free, ..Settings::default() };
-        let game = Game::load(&gpu, &Paths::find().cache(), &settings, id, Character::default(), (640, 400), true, &Progress::default());
+        let settings = Settings { aside: (!id.info().story).then_some(id), ..Settings::default() };
+        let game = Game::load(&gpu, &Paths::find().cache(), &settings, Ride::new(id, Character::default()), (640, 400), true, &Progress::default());
         let (tx, rx) = mpsc::channel();
         tx.send(game).unwrap_or_else(|_| panic!());
         let mut s = Session::new(&gpu, Paths::at(root.clone()), settings, (rx, Arc::default()));
@@ -915,13 +936,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    /// Карта показывает цели до загрузки уровня, поэтому хранит их сама.
+    /// Карта показывает цели до загрузки уровня: они в таблице, и в прочитанном мире те же.
     #[test]
     #[ignore = "собирает мир"]
     fn map_knows_the_goals() {
         for id in STORY {
             let level = world::load_level(&Paths::find().cache(), id);
-            assert_eq!(level.data.goals, story::goals(id), "{id:?}");
+            assert_eq!(level.data.goals, id.info().goals, "{id:?}");
         }
     }
 }
