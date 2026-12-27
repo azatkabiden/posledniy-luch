@@ -103,7 +103,8 @@ impl Scatter {
             q.hi = q.hi.max(c + r);
             items.push(Item { c, r, scale: i.scale, group: *g, hidden: false });
         }
-        let lists = (0..groups.len() * 8).map(|_| Vec::with_capacity(256)).collect();
+        // С запасом на самый широкий вид с вершины: в кадре память не выделяется.
+        let lists = (0..groups.len() * 8).map(|_| Vec::with_capacity(1024)).collect();
         (Self { inst: raw.into_iter().map(|(_, i)| i).collect(), items, cells, lists }, place)
     }
     /// Убрать дерево из леса или вернуть. Правда, если что-то изменилось.
