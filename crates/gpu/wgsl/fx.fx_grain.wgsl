@@ -370,18 +370,17 @@ fn occlusion_0( _S27 : vec4<f32>,  _S28 : vec3<f32>,  _S29 : vec3<f32>,  _S30 : 
 fn relight_0( _S35 : ptr<function, Particle_0>,  _S36 : u32,  _S37 : u32,  _S38 : vec3<f32>,  _S39 : f32)
 {
     var _S40 : u32 = ((*_S35).seed_0 + u32(f_0.jitter_0.z)) % _S37;
-    if(bool(_S40))
+    if(_S40 == u32(0))
     {
-        return;
+        var s_6 : u32 = (*_S35).seed_0 + u32(f_0.jitter_0.z) * u32(31);
+        var _S41 : f32 = (*_S35).age_0 / (*_S35).life_0;
+        var _S42 : vec3<f32> = f_0.sun_dir_0.xyz;
+        var _S43 : f32 = rnd_0(&(s_6));
+        var o_1 : vec2<f32> = self_shade_0((*_S35).kind_0, (*_S35).seed_0, _S41, occlusion_0(u_0.grid_prev_0, _S38, _S42, _S43));
+        var m_0 : f32 = 1.0f - exp(- _S39 * 13.0f * f32(_S37));
+        (*_S35).sun_0 = mix((*_S35).sun_0, o_1.x, m_0);
+        (*_S35).sky_0 = mix((*_S35).sky_0, o_1.y, m_0);
     }
-    var s_6 : u32 = (*_S35).seed_0 + u32(f_0.jitter_0.z) * u32(31);
-    var _S41 : f32 = (*_S35).age_0 / (*_S35).life_0;
-    var _S42 : vec3<f32> = f_0.sun_dir_0.xyz;
-    var _S43 : f32 = rnd_0(&(s_6));
-    var o_1 : vec2<f32> = self_shade_0((*_S35).kind_0, (*_S35).seed_0, _S41, occlusion_0(u_0.grid_prev_0, _S38, _S42, _S43));
-    var m_0 : f32 = 1.0f - exp(- _S39 * 13.0f * f32(_S37));
-    (*_S35).sun_0 = mix((*_S35).sun_0, o_1.x, m_0);
-    (*_S35).sky_0 = mix((*_S35).sky_0, o_1.y, m_0);
     return;
 }
 
@@ -420,7 +419,6 @@ fn fx_grain(@builtin(global_invocation_id) thread_id_0 : vec3<u32>)
     p_4.age_0 = p_4.age_0 + dt_3;
     if(((p_4.grow_0) >= 0.0f))
     {
-        var _S47 : bool;
         var k_3 : f32;
         if((p_4.kind_0) == u32(6))
         {
@@ -434,6 +432,7 @@ fn fx_grain(@builtin(global_invocation_id) thread_id_0 : vec3<u32>)
             }
             else
             {
+                var _S47 : bool;
                 if((p_4.kind_0) == u32(4))
                 {
                     _S47 = true;
@@ -470,68 +469,17 @@ fn fx_grain(@builtin(global_invocation_id) thread_id_0 : vec3<u32>)
                 var n_0 : vec3<f32> = normalize(vec3<f32>(- g_1.x, 1.0f, - g_1.y));
                 var vn_0 : f32 = dot(v_4, n_0);
                 x_2[i32(1)] = h_1 + p_4.size_0 * 0.40000000596046448f;
-                if((p_4.kind_0) == u32(6))
-                {
-                    var _S51 : vec3<f32> = n_0 * vec3<f32>(vn_0);
-                    v_4 = (v_4 - _S51) * vec3<f32>(0.60000002384185791f) - _S51 * vec3<f32>(0.34999999403953552f);
-                    p_4.life_0 = min(p_4.life_0, p_4.age_0 + 0.34999999403953552f);
-                }
-                else
-                {
-                    if((p_4.kind_0) == u32(4))
-                    {
-                        _S47 = true;
-                    }
-                    else
-                    {
-                        _S47 = (p_4.kind_0) == u32(5);
-                    }
-                    if(_S47)
-                    {
-                        _S47 = true;
-                    }
-                    else
-                    {
-                        _S47 = (p_4.kind_0) == u32(8);
-                    }
-                    if(_S47)
-                    {
-                        if((vn_0 > -1.2000000476837158f))
-                        {
-                            p_4.grow_0 = -1.0f;
-                            p_4.life_0 = min(p_4.life_0, p_4.age_0 + 1.6000000238418579f);
-                            v_4 = vec3<f32>(0.0f);
-                        }
-                        else
-                        {
-                            var _S52 : vec3<f32> = n_0 * vec3<f32>(vn_0);
-                            v_4 = (v_4 - _S52) * vec3<f32>(0.40000000596046448f) - _S52 * vec3<f32>(0.20000000298023224f);
-                        }
-                    }
-                    else
-                    {
-                        if((vn_0 > -1.6000000238418579f))
-                        {
-                            _S47 = true;
-                        }
-                        else
-                        {
-                            _S47 = ((p_4.size_0) < 0.0040000001899898052f);
-                        }
-                        if(_S47)
-                        {
-                            p_4.grow_0 = -1.0f;
-                            p_4.life_0 = min(p_4.life_0, p_4.age_0 + 0.05000000074505806f + 0.30000001192092896f * p_4.size_0 / 0.0099999997764825821f);
-                            p_4.sun_0 = p_4.sun_0 * (1.0f - 0.80000001192092896f * saturate(_S50 * 4.0f));
-                            v_4 = vec3<f32>(0.0f);
-                        }
-                        else
-                        {
-                            var _S53 : vec3<f32> = n_0 * vec3<f32>(vn_0);
-                            v_4 = (v_4 - _S53) * vec3<f32>(0.44999998807907104f) - _S53 * vec3<f32>(0.2199999988079071f);
-                        }
-                    }
-                }
+                var spark_0 : f32 = f32((p_4.kind_0) == u32(6));
+                var chip_0 : f32 = f32((((((p_4.kind_0) == u32(4)) | (((p_4.kind_0) == u32(5))))) | (((p_4.kind_0) == u32(8)))));
+                var _S51 : f32 = 1.0f - chip_0;
+                var rest_0 : f32 = (1.0f - spark_0) * max(f32((vn_0 > (mix(-1.6000000238418579f, -1.2000000476837158f, chip_0)))), f32(((p_4.size_0) < 0.0040000001899898052f)) * _S51);
+                var keep_0 : vec2<f32> = mix(mix(vec2<f32>(0.44999998807907104f, 0.2199999988079071f), vec2<f32>(0.40000000596046448f, 0.20000000298023224f), vec2<f32>(chip_0)), vec2<f32>(0.60000002384185791f, 0.34999999403953552f), vec2<f32>(spark_0));
+                var left_0 : f32 = mix(mix(0.05000000074505806f + 0.30000001192092896f * p_4.size_0 / 0.0099999997764825821f, 1.6000000238418579f, chip_0), 0.34999999403953552f, spark_0);
+                var _S52 : vec3<f32> = n_0 * vec3<f32>(vn_0);
+                v_4 = ((v_4 - _S52) * vec3<f32>(keep_0.x) - _S52 * vec3<f32>(keep_0.y)) * vec3<f32>((1.0f - rest_0));
+                p_4.life_0 = mix(p_4.life_0, min(p_4.life_0, p_4.age_0 + left_0), max(spark_0, rest_0));
+                p_4.sun_0 = p_4.sun_0 * (1.0f - 0.80000001192092896f * saturate(_S50 * 4.0f) * rest_0 * _S51);
+                p_4.grow_0 = mix(p_4.grow_0, -1.0f, rest_0);
             }
         }
     }
@@ -541,23 +489,23 @@ fn fx_grain(@builtin(global_invocation_id) thread_id_0 : vec3<u32>)
     }
     p_4.pos_0 = PF3_x24init_0(x_2);
     p_4.vel_0 = PF3_x24init_0(v_4);
-    var _S54 : u32 = ((r_0.first_0 + id_0) & ((r_0.mask_0)));
-    ps_0[_S54].pos_0.x_0 = p_4.pos_0.x_0;
-    ps_0[_S54].pos_0.y_0 = p_4.pos_0.y_0;
-    ps_0[_S54].pos_0.z_0 = p_4.pos_0.z_0;
-    ps_0[_S54].age_0 = p_4.age_0;
-    ps_0[_S54].vel_0.x_0 = p_4.vel_0.x_0;
-    ps_0[_S54].vel_0.y_0 = p_4.vel_0.y_0;
-    ps_0[_S54].vel_0.z_0 = p_4.vel_0.z_0;
-    ps_0[_S54].life_0 = p_4.life_0;
-    ps_0[_S54].size_0 = p_4.size_0;
-    ps_0[_S54].grow_0 = p_4.grow_0;
-    ps_0[_S54].mass_0 = p_4.mass_0;
-    ps_0[_S54].seed_0 = p_4.seed_0;
-    ps_0[_S54].sun_0 = p_4.sun_0;
-    ps_0[_S54].sky_0 = p_4.sky_0;
-    ps_0[_S54].r0_0 = p_4.r0_0;
-    ps_0[_S54].kind_0 = p_4.kind_0;
+    var _S53 : u32 = ((r_0.first_0 + id_0) & ((r_0.mask_0)));
+    ps_0[_S53].pos_0.x_0 = p_4.pos_0.x_0;
+    ps_0[_S53].pos_0.y_0 = p_4.pos_0.y_0;
+    ps_0[_S53].pos_0.z_0 = p_4.pos_0.z_0;
+    ps_0[_S53].age_0 = p_4.age_0;
+    ps_0[_S53].vel_0.x_0 = p_4.vel_0.x_0;
+    ps_0[_S53].vel_0.y_0 = p_4.vel_0.y_0;
+    ps_0[_S53].vel_0.z_0 = p_4.vel_0.z_0;
+    ps_0[_S53].life_0 = p_4.life_0;
+    ps_0[_S53].size_0 = p_4.size_0;
+    ps_0[_S53].grow_0 = p_4.grow_0;
+    ps_0[_S53].mass_0 = p_4.mass_0;
+    ps_0[_S53].seed_0 = p_4.seed_0;
+    ps_0[_S53].sun_0 = p_4.sun_0;
+    ps_0[_S53].sky_0 = p_4.sky_0;
+    ps_0[_S53].r0_0 = p_4.r0_0;
+    ps_0[_S53].kind_0 = p_4.kind_0;
     return;
 }
 

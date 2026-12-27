@@ -291,18 +291,17 @@ fn occlusion_0( _S15 : vec4<f32>,  _S16 : vec3<f32>,  _S17 : vec3<f32>,  _S18 : 
 fn relight_0( _S23 : ptr<function, Particle_0>,  _S24 : u32,  _S25 : u32,  _S26 : vec3<f32>,  _S27 : f32)
 {
     var _S28 : u32 = ((*_S23).seed_0 + u32(f_0.jitter_0.z)) % _S25;
-    if(bool(_S28))
+    if(_S28 == u32(0))
     {
-        return;
+        var s_4 : u32 = (*_S23).seed_0 + u32(f_0.jitter_0.z) * u32(31);
+        var _S29 : f32 = (*_S23).age_0 / (*_S23).life_0;
+        var _S30 : vec3<f32> = f_0.sun_dir_0.xyz;
+        var _S31 : f32 = rnd_0(&(s_4));
+        var o_1 : vec2<f32> = self_shade_0((*_S23).kind_0, (*_S23).seed_0, _S29, occlusion_0(u_0.grid_prev_0, _S26, _S30, _S31));
+        var m_0 : f32 = 1.0f - exp(- _S27 * 13.0f * f32(_S25));
+        (*_S23).sun_0 = mix((*_S23).sun_0, o_1.x, m_0);
+        (*_S23).sky_0 = mix((*_S23).sky_0, o_1.y, m_0);
     }
-    var s_4 : u32 = (*_S23).seed_0 + u32(f_0.jitter_0.z) * u32(31);
-    var _S29 : f32 = (*_S23).age_0 / (*_S23).life_0;
-    var _S30 : vec3<f32> = f_0.sun_dir_0.xyz;
-    var _S31 : f32 = rnd_0(&(s_4));
-    var o_1 : vec2<f32> = self_shade_0((*_S23).kind_0, (*_S23).seed_0, _S29, occlusion_0(u_0.grid_prev_0, _S26, _S30, _S31));
-    var m_0 : f32 = 1.0f - exp(- _S27 * 13.0f * f32(_S25));
-    (*_S23).sun_0 = mix((*_S23).sun_0, o_1.x, m_0);
-    (*_S23).sky_0 = mix((*_S23).sky_0, o_1.y, m_0);
     return;
 }
 

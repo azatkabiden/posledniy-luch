@@ -122,9 +122,10 @@ struct Span { uint first, mask; };
 
 // Свет меняется медленно: каждая частица обновляет его раз в `every` кадров, по очереди.
 inline void relight(thread Particle &p, uint id, uint every, float3 x, float dt, constant Frame &f, constant FxU &u, const device atomic_uint *grid) {
-    if ((p.seed + uint(f.jitter.z)) % every) return;
-    uint s = p.seed + uint(f.jitter.z) * 31u; float2 o = self_shade(p.kind, p.seed, p.age / p.life, occlusion(grid, u.grid_prev, x, f.sun_dir.xyz, rnd(s)));
-    float m = 1. - exp(-dt * 13. * float(every)); p.sun = mix(p.sun, o.x, m); p.sky = mix(p.sky, o.y, m);
+    if ((p.seed + uint(f.jitter.z)) % every == 0u) {
+        uint s = p.seed + uint(f.jitter.z) * 31u; float2 o = self_shade(p.kind, p.seed, p.age / p.life, occlusion(grid, u.grid_prev, x, f.sun_dir.xyz, rnd(s)));
+        float m = 1. - exp(-dt * 13. * float(every)); p.sun = mix(p.sun, o.x, m); p.sky = mix(p.sky, o.y, m);
+    }
 }
 
 // ---- снежная пыль ----
@@ -169,10 +170,15 @@ kernel void fx_grain(uint id [[thread_position_in_grid]], constant Span &r [[buf
             if (x.y < h) {
                 float3 n = normalize(float3(-g.x, 1., -g.y)); float vn = dot(v, n);
                 x.y = h + p.size * .4;
-                if (p.kind == SPARK) { v = (v - n * vn) * .6 - n * vn * .35; p.life = min(p.life, p.age + .35); }
-                else if (p.kind == CHIP || p.kind == NEEDLE || p.kind == BARK) { if (vn > -1.2) { p.grow = -1.; p.life = min(p.life, p.age + 1.6); v = 0.; } else v = (v - n * vn) * .4 - n * vn * .2; }
-                else if (vn > -1.6 || p.size < .004) { p.grow = -1.; p.life = min(p.life, p.age + .05 + .30 * p.size / .01); p.sun *= 1. - .8 * saturate(t.r * 4.); v = 0.; }
-                else { float3 vt = v - n * vn; v = vt * .45 - n * vn * .22; }
+                // Искра скачет, щепки скользят, мелочь остаётся лежать. Без ветвлений: на вложенных падает DirectX 12.
+                float spark = float(p.kind == SPARK), chip = float((p.kind == CHIP) | (p.kind == NEEDLE) | (p.kind == BARK)), small = float(p.size < .004);
+                float rest = (1. - spark) * max(float(vn > mix(-1.6, -1.2, chip)), small * (1. - chip));
+                float2 keep = mix(mix(float2(.45, .22), float2(.4, .2), chip), float2(.6, .35), spark);
+                float left = mix(mix(.05 + .30 * p.size / .01, 1.6, chip), .35, spark);
+                v = ((v - n * vn) * keep.x - n * vn * keep.y) * (1. - rest);
+                p.life = mix(p.life, min(p.life, p.age + left), max(spark, rest));
+                p.sun *= 1. - .8 * saturate(t.r * 4.) * rest * (1. - chip);
+                p.grow = mix(p.grow, -1., rest);
             }
         }
     }
