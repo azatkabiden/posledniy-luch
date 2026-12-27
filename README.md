@@ -1,64 +1,95 @@
 <p align="center">
-  <img src="docs/images/header.jpg" alt="Последний луч: сноубордист стоит на закатном склоне, слева меню игры" width="100%">
+  <img src="docs/images/menu.jpg" alt="The Last Light menu: a snowboarder stands on a sunset slope, the main menu is on the left" width="100%">
+</p>
+
+<h1 align="center">Last Light</h1>
+
+<p align="center">
+  Ride from a sunset summit down to a village with its lamps lit, on a snowboard or on skis.<br>
+  You can't lose: fall, get up, ride on.
 </p>
 
 <p align="center">
-  Спуск с закатной вершины в вечернюю деревню с фонарями, на сноуборде или на лыжах.<br>
-  Проиграть нельзя: упал, встал, поехал.
+  The game speaks English and Russian. In Russian it is called «Последний луч».
 </p>
 
 <p align="center">
-  <a href="https://github.com/azatkabiden/posledniy-luch/releases/latest"><b>Скачать для Windows, macOS и Linux</b></a>
-  &nbsp;·&nbsp; <a href="#управление">Управление</a>
-  &nbsp;·&nbsp; <a href="#собрать-самому">Собрать самому</a>
+  <a href="https://github.com/azatkabiden/posledniy-luch/releases/latest"><b>Download for Windows, macOS and Linux</b></a>
+  &nbsp;·&nbsp; <a href="#controls">Controls</a>
+  &nbsp;·&nbsp; <a href="#build-it-yourself">Build it yourself</a>
 </p>
 
-| | |
-| :---: | :---: |
-| ![Сноубордист режет дугу по целине](docs/images/ride.jpg) | ![Лыжник оставляет след на закатном склоне](docs/images/ski.jpg) |
+## About the game
 
-## Об игре
+The sun sets while you ride. At the top there is still light and the clouds are below you. In the forest the rays come in between the firs, and by the time you reach the valley the windows and fairy lights are on.
 
-За один спуск солнце успевает сесть. Наверху ещё светло и под ногами облака, в лесу лучи идут сквозь ели, а у подножия уже горят окна и гирлянды.
+It is a quiet game. There are no points, no lives and very few words on the screen. Snow sprays from under the edge, the track stays behind you on the slope, and the lo-fi music only gets nervous when there is a bear at your back.
 
-- **Два режима.** «История» из шести уровней с погонями и целями, после неё тихий спуск с факелами, или «Свободный спуск» по всей горе без спешки.
-- **Два героя.** Сноубордист и лыжник едут по-разному: у каждого своя стойка, свои дуги и грэбы.
-- **Трюки.** Сальто вперёд и назад, вращения, бочки и грэбы сочетаются друг с другом. По перилам и бревну можно проехать прямо или боком.
-- **Живой снег.** Доска режет канавку, из-под канта летит пыль, след остаётся на склоне.
-- **Режим фото.** Мир замирает, камера летает свободно.
-- **Музыка и звук** рождаются прямо во время игры: спокойный зимний lo-fi становится тревожнее, когда за спиной медведь.
-
-Игра написана на Rust с нуля, без готового движка. Гора, деревья, герои, медведь и вся музыка построены кодом: в репозитории нет ни одной готовой модели, текстуры или записи звука.
-
-## Семь уровней
+The game is written in Rust without an engine. The mountain, the trees, the riders, the bear and all the music are made by code: there are no ready-made models, textures or sound recordings in the repository.
 
 | | |
 | :---: | :---: |
-| ![Склон над облаками](docs/images/level-1.jpg)<br>**1. Вершина**<br>Облака внизу, первые прыжки | ![Солнце сквозь синий лёд грота](docs/images/glacier.jpg)<br>**2. Ледник**<br>Синие стены, грот и замёрзшее озеро |
-| ![Медведь поднялся на задние лапы у берлоги](docs/images/level-2.jpg)<br>**3. Медвежий лес**<br>Лучи сквозь ели, и кто-то проснулся | ![Лавина нависает над сноубордистом](docs/images/level-3.jpg)<br>**4. Лавина**<br>Узкий кулуар, сзади гудит склон |
-| ![Фонари ведут сквозь метель](docs/images/pass.jpg)<br>**5. Перевал**<br>Метель, цепочка фонарей и чистое небо в конце | ![Прыжок с перил в сумерках](docs/images/level-4.jpg)<br>**6. Старая лесопилка**<br>Сумерки, перила, брёвна и крыши |
-| ![Лыжник едет мимо домиков с горящими окнами](docs/images/level-5.jpg)<br>**7. Огни деревни**<br>Вельвет, гирлянды, дым из труб | ![Финишные ворота и фейерверк](docs/images/finish.jpg)<br>**Финиш**<br>Фейерверк над площадью |
-| ![Гирлянды делят три линии парка](docs/images/park.jpg)<br>**Вечерний парк**<br>Вне истории: прыжки, перила и спокойная линия | |
+| ![A snowboarder in the air above the sunset slope](docs/images/summit.jpg)<br>The Summit | ![A skier rides out of a blue ice grotto](docs/images/glacier.jpg)<br>The Glacier |
+| ![A bear runs after the snowboarder between the pines](docs/images/bear.jpg)<br>Bear Woods | ![A lantern and a fire show the way through a snowstorm](docs/images/pass.jpg)<br>The Pass |
+| ![A snowboarder rides between strings of lamps in the park](docs/images/park.jpg)<br>The Evening Park | ![A skier jumps between cabins with lit windows](docs/images/village.jpg)<br>Village Lights |
+| ![Riders with torches go down through a night forest](docs/images/torchlight.jpg)<br>Torchlight | ![Northern lights over a night slope](docs/images/aurora.jpg)<br>Night with the northern lights |
 
-На каждом уровне есть огоньки и три-четыре необязательные цели. Медведь или лавина догнали: короткое затемнение, и вы снова едете от контрольной точки. А можно просто отмотать последние секунды назад. Места, трюки и встречи остаются в журнале.
+## Eleven levels
 
-## Скачать и играть
+The story is one long way down, split into eight levels.
 
-Откройте [последний выпуск](https://github.com/azatkabiden/posledniy-luch/releases/latest) и возьмите архив для своей системы. Ставить ничего не нужно.
+| | Level | What to expect |
+| :---: | --- | --- |
+| 1 | **The Summit** | clouds below, first jumps |
+| 2 | **The Glacier** | crevasses, an ice grotto and a great frozen lake |
+| 3 | **Bear Woods** | narrow trails, falling pines, and someone is awake |
+| 4 | **Avalanche** | a couloir, drops and a rumble behind you |
+| 5 | **The Pass** | a snowstorm, a chain of lanterns and a clear sky at the end |
+| 6 | **The Old Sawmill** | dusk, rails, logs and rooftops |
+| 7 | **Village Lights** | groomed snow, fairy lights and fireworks at the finish |
+| 8 | **Torchlight** | a night ride with ten others, each with a torch, down to a fire |
 
-### Windows 10 и 11
+Three more are outside the story:
 
-1. Скачайте `posledniy-luch-windows.zip` и распакуйте его целиком.
-2. Откройте `Posledniy Luch.exe`.
-3. Если появится окно «Система Windows защитила ваш компьютер», нажмите «Подробнее», затем «Выполнить в любом случае». Так Windows встречает любую игру без платной подписи.
+- **The Evening Park**: jumps, rails and an easy line side by side. Open from the start.
+- **Free Ride**: the whole mountain in one run, with no hurry. Open from the start.
+- **The Long Way Down**: from the summit to the village in about ten minutes without a stop. No chase, no goals. It opens after Village Lights.
 
-### macOS 14 и новее
+![The mountain map with all levels](docs/images/map.jpg)
 
-Один архив подходит и для Apple Silicon, и для Intel.
+Story levels 1 to 7 and the park have lights to gather and three or four optional goals. If the bear or the avalanche catches you, the screen goes dark for a moment and you are riding again from the last checkpoint.
 
-1. Скачайте `posledniy-luch-macos.zip`, распакуйте и перетащите «Последний луч» в «Программы».
-2. Откройте игру. macOS скажет, что не может её проверить: закройте это окно.
-3. Зайдите в «Системные настройки» → «Конфиденциальность и безопасность», внизу нажмите «Всё равно открыть». Дальше игра будет запускаться как обычно.
+## What you can do
+
+- **Two riders.** The snowboarder and the skier each have their own stance, turns and grabs.
+- **Tricks.** Front and back flips, spins, barrel rolls and grabs can be combined in one jump. Rails and logs can be ridden straight or sideways.
+- **Rewind.** Hold a button to take back up to nine and a half seconds, as often as you like. The clock keeps the time you spent.
+- **How we ride.** Play as usual, or in zen, with no chase, goals or words. Choose clear sky, snow, clouds, fog or a storm. Night opens once you reach the village, and some nights have northern lights.
+- **Today.** Every date has its own level, sky and small goal, the same on every computer. It works offline, you can go back to past days, and missing one costs nothing.
+- **Ghost.** Your best run of a level rides beside you. It is off until you turn it on in "How we ride".
+- **Journal.** 43 places, 15 tricks and 8 encounters to find.
+- **Outfits.** Six for each rider. Goals, journal finds and an evening by the village fire open them.
+- **Photo mode.** The world stops and the camera flies freely.
+
+## Download and play
+
+Open the [latest release](https://github.com/azatkabiden/posledniy-luch/releases/latest) and take the archive for your system. There is nothing to install.
+
+The game is not signed with a paid developer certificate, so Windows and macOS will ask you to confirm the first launch.
+
+### Windows 10 and 11
+
+1. Download `posledniy-luch-windows.zip` and unpack all of it.
+2. Open `Posledniy Luch.exe`.
+3. If you see "Windows protected your PC", click **More info**, then **Run anyway**.
+
+### macOS 14 and later
+
+One archive works on both Apple Silicon and Intel.
+
+1. Download `posledniy-luch-macos.zip`, unpack it and drag «Последний луч» to Applications.
+2. Open the game. macOS will say it cannot check it: close that window.
+3. Go to **System Settings** → **Privacy & Security**, scroll down and click **Open Anyway**. After that the game starts as usual.
 
 ### Linux
 
@@ -68,7 +99,7 @@ cd posledniy-luch-linux
 ./posledniy-luch
 ```
 
-Нужна 64-битная система с glibc 2.35 или новее (Ubuntu 22.04, Debian 12, Fedora 36 и свежее) и драйвер Vulkan. Если игра не находит видеокарту:
+You need a 64-bit x86 system with glibc 2.35 or later (Ubuntu 22.04, Debian 12, Fedora 36 and newer) and a Vulkan driver. If the game does not find your graphics card:
 
 ```sh
 sudo apt install mesa-vulkan-drivers libasound2 libudev1   # Ubuntu, Debian
@@ -76,95 +107,101 @@ sudo dnf install mesa-vulkan-drivers alsa-lib systemd-libs # Fedora
 sudo pacman -S vulkan-icd-loader vulkan-radeon alsa-lib    # Arch
 ```
 
-На Arch пакет `vulkan-radeon` нужен для AMD, для Intel это `vulkan-intel`, для NVIDIA `nvidia-utils`.
+On Arch, `vulkan-radeon` is for AMD. Take `vulkan-intel` for Intel or `nvidia-utils` for NVIDIA.
 
-### Что нужно от компьютера
+### What your computer needs
 
-Видеокарта с Vulkan или DirectX 12 (на Mac с Metal) и около 1 ГБ свободной памяти. На встроенной видеокарте игра сама начинает с качества «Тихо», его можно поменять в настройках. Первый запуск дольше остальных: игра строит гору, и это занимает от нескольких секунд до минуты.
+A graphics card with Vulkan or DirectX 12 (Metal on a Mac) and about 1 GB of free memory. On integrated graphics the game starts at "Quiet" quality, and you can change that in the settings. The first launch takes longer than the rest, from a few seconds to a minute, because the game is building the mountain.
 
-## Управление
+## Controls
 
-| | Клавиатура и мышь | Геймпад |
+| | Keyboard and mouse | Gamepad |
 | --- | --- | --- |
-| Поворот | <kbd>A</kbd> <kbd>D</kbd> или <kbd>←</kbd> <kbd>→</kbd> | левый стик |
-| Быстрее, медленнее | <kbd>W</kbd> <kbd>S</kbd> или <kbd>↑</kbd> <kbd>↓</kbd> | триггеры |
-| Прыжок, соскок с перил | <kbd>Пробел</kbd>: удержать и отпустить | A |
-| Сальто в полёте | <kbd>W</kbd> <kbd>S</kbd> или <kbd>↑</kbd> <kbd>↓</kbd> | левый стик |
-| Вращение в полёте, баланс на перилах | <kbd>A</kbd> <kbd>D</kbd> или <kbd>←</kbd> <kbd>→</kbd> | левый стик |
-| Бочка в полёте | <kbd>Q</kbd> <kbd>E</kbd> | LB RB |
-| Грэб в полёте | <kbd>Shift</kbd> | X |
-| Обзор | мышь или два пальца на трекпаде | правый стик |
-| Отмотать назад | <kbd>Tab</kbd>: удержать | B |
-| Вернуться на трассу | <kbd>R</kbd> | Y |
-| Режим фото | <kbd>F</kbd> | крестовина вверх |
-| Пауза | <kbd>Esc</kbd> | Menu |
-| Полный экран | <kbd>F11</kbd>, на Mac <kbd>⌃</kbd><kbd>⌘</kbd><kbd>F</kbd> | |
+| Turn | <kbd>A</kbd> <kbd>D</kbd> or <kbd>←</kbd> <kbd>→</kbd> | left stick |
+| Faster, slower | <kbd>W</kbd> <kbd>S</kbd> or <kbd>↑</kbd> <kbd>↓</kbd> | triggers |
+| Jump, hop off a rail | <kbd>Space</kbd>: hold and release | A |
+| Flip in the air | <kbd>W</kbd> <kbd>S</kbd> or <kbd>↑</kbd> <kbd>↓</kbd> | left stick |
+| Spin in the air, balance on a rail | <kbd>A</kbd> <kbd>D</kbd> or <kbd>←</kbd> <kbd>→</kbd> | left stick |
+| Barrel roll in the air | <kbd>Q</kbd> <kbd>E</kbd> | LB RB |
+| Grab in the air | <kbd>Shift</kbd> | X |
+| Look around | mouse or two fingers on a trackpad | right stick |
+| Rewind | <kbd>Tab</kbd>: hold | B: hold |
+| Back to the trail | <kbd>R</kbd> | Y |
+| Photo mode | <kbd>F</kbd> | D-pad up |
+| Pause | <kbd>Esc</kbd> | Menu |
+| Full screen | <kbd>F11</kbd>, on a Mac <kbd>⌃</kbd><kbd>⌘</kbd><kbd>F</kbd> | |
 
-В режиме фото летают на <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> (<kbd>Q</kbd> ниже, <kbd>E</kbd> выше), а снимок делает <kbd>Пробел</kbd>. Он ложится в «Изображения», в папку «Последний луч».
+In photo mode, fly with <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> (<kbd>Q</kbd> down, <kbd>E</kbd> up) and take the picture with <kbd>Space</kbd>, or with A on a gamepad. It goes to the "Last Light" folder in your Pictures.
 
-Если укачивает, включите в настройках «Уменьшить движение». Расстояние до камеры, угол обзора и тряска лежат там же, в разделе «Камера».
+If you get motion sick, turn on "Reduce motion" in the settings. Camera distance, field of view and shake are there too, under "Camera".
 
-## Собрать самому
+## Build it yourself
 
-Нужны [Git](https://git-scm.com) и свежий стабильный [Rust](https://rustup.rs). Первая сборка занимает несколько минут, готовая игра и все её файлы остаются в папке проекта.
+You need [Git](https://git-scm.com) and a recent stable [Rust](https://rustup.rs). The first build takes a few minutes. The game and all its files stay in the project folder.
 
 ```sh
 git clone --depth 1 https://github.com/azatkabiden/posledniy-luch.git
 cd posledniy-luch
 ```
 
-| Система | Подготовка | Запуск |
+| System | Install first | Run |
 | --- | --- | --- |
-| Windows | [Build Tools для C++](https://visualstudio.microsoft.com/visual-cpp-build-tools/), их предложит установщик Rust | `play.cmd` |
+| Windows | [Build Tools for C++](https://visualstudio.microsoft.com/visual-cpp-build-tools/), which the Rust installer offers | `play.cmd` |
 | macOS | `xcode-select --install` | `./play` |
 | Ubuntu, Debian | `sudo apt install build-essential pkg-config libasound2-dev libudev-dev mesa-vulkan-drivers` | `./play` |
 | Fedora | `sudo dnf install gcc pkgconf alsa-lib-devel systemd-devel mesa-vulkan-drivers` | `./play` |
 | Arch | `sudo pacman -S base-devel alsa-lib systemd-libs vulkan-icd-loader` | `./play` |
 
-К команде запуска можно добавить параметры:
+You can add options:
 
 ```sh
-./play --windowed 1440x900    # в окне
-./play --level 4 --rider ski  # сразу четвёртый уровень на лыжах
-./play --auto                 # едет автопилот, можно просто смотреть
-./play --mute                 # без звука
+./play --windowed 1440x900    # in a window
+./play --level 4 --rider ski  # straight to level four, on skis
+./play --auto                 # the autopilot rides, just watch
+./play --mode zen             # no chase, goals or words
+./play --lang en              # English, or ru for Russian
+./play --mute                 # no sound
 ```
 
-Уровни: от `1` до `6` и `free`. Герои: `board` и `ski`. Спокойный спуск без погони и целей: `--mode zen`.
+A level is a number from `1` to `8` or a name such as `park`, `free` or `long-descent`. `./play --help` lists everything.
 
-На Mac `./bundle` собирает «Последний луч.app» в этой папке.
+On a Mac, `./bundle` builds «Последний луч.app» in this folder.
 
-## Если что-то пошло не так
+## If something goes wrong
 
-| Что видно | Что сделать |
+| What you see | What to do |
 | --- | --- |
-| Картинка дёргается | «Настройки» → качество «Тихо» |
-| «Не нашлось видеокарты» | Обновите драйвер видеокарты, на Linux поставьте пакет Vulkan из списка выше |
-| В ноутбуке две видеокарты, игра взяла не ту | Запустите с переменной `LUCH_GPU`, например `LUCH_GPU=nvidia ./posledniy-luch` |
-| Хочется начать с чистого листа | Удалите папку с данными игры |
+| The picture stutters | Settings → Quality → Quiet |
+| "No graphics card with Vulkan or DirectX 12 was found" | Update your graphics driver; on Linux, install the Vulkan package from the list above |
+| A laptop with two graphics cards, and the game took the wrong one | Start it with the `LUCH_GPU` variable, for example `LUCH_GPU=nvidia ./posledniy-luch` |
+| You want a clean start | Delete the game data folder. This also deletes your progress |
 
-Данные игры (настройки, прогресс и построенная гора) лежат здесь:
+Settings, progress and the built mountain are kept here:
 
 - Windows: `%LOCALAPPDATA%\Последний луч`
 - macOS: `~/Library/Application Support/Последний луч`
 - Linux: `~/.local/share/Последний луч`
-- при сборке из исходников: `cache/` в папке проекта
+- built from source: `cache/` in the project folder
 
-## Как устроено
+## How it works
 
-На Mac с Apple Silicon игра рисует напрямую через Metal, на остальных системах через [wgpu](https://wgpu.rs) поверх Vulkan и DirectX 12. Шейдеры общие.
+On a Mac with Apple Silicon the game draws directly through Metal, on other systems through [wgpu](https://wgpu.rs) on top of Vulkan and DirectX 12. The shaders are shared.
 
-| Крейт | За что отвечает |
+| Crate | What it does |
 | --- | --- |
-| `world` | рельеф, леса, деревня и уровни |
-| `sim` | физика кантов, прыжки, перила, анимация тела |
-| `quest` | медведь, лавина, падающие сосны, цели и контрольные точки |
-| `models` | все модели, построенные кодом |
-| `gfx`, `fx`, `gpu` | свет, снег, туман, частицы и работа с видеокартой |
-| `audio` | музыка и звуки |
-| `ui` | меню и надписи |
-| `app` | окно, ввод, геймпад и сохранения |
+| `core` | shared types, the level table, languages |
+| `world` | terrain, forests, the village and the levels |
+| `sim` | edge physics, jumps, rails, body animation |
+| `quest` | the bear, the avalanche, falling pines, goals, checkpoints and the journal |
+| `models` | every model, built by code |
+| `gfx`, `fx`, `gpu` | light, snow, fog, particles and the graphics card |
+| `audio` | music and sound |
+| `ui` | menus and captions |
+| `app` | window, input, gamepad and saves |
 
-Подробности в [docs/DESIGN.md](docs/DESIGN.md), а кадры, замеры и проверки без окна описаны в [docs/TOOLS.md](docs/TOOLS.md).
+The design is described in [docs/DESIGN.md](docs/DESIGN.md), the interface in [docs/UI.md](docs/UI.md), and frames, measurements and checks without a window in [docs/TOOLS.md](docs/TOOLS.md).
 
-Шрифты [Inter](https://github.com/rsms/inter) и [Source Serif 4](https://github.com/adobe-fonts/source-serif) распространяются по лицензии SIL OFL.
+## Third-party work
+
+- The fonts [Inter](https://github.com/rsms/inter) and [Source Serif 4](https://github.com/adobe-fonts/source-serif) are under the SIL Open Font License 1.1. The licence texts are next to the fonts in [crates/ui/fonts](crates/ui/fonts).
+- Rust libraries are listed in [Cargo.lock](Cargo.lock). They come under their own open licences, mostly MIT and Apache 2.0.
