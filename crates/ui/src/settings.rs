@@ -57,12 +57,14 @@ pub struct Settings {
     pub weather: Weather,
     /// В прошлый раз катались на уровне вне истории: «Продолжить» ведёт туда.
     pub aside: Option<LevelId>,
+    /// Рядом едет лучший спуск.
+    pub ghost: bool,
     /// Уже показанные подсказки, по биту на каждую (`hud::Hint`).
     pub seen: u16,
 }
 impl Default for Settings {
     fn default() -> Self {
-        Self { lang: Lang::Ru, quality: Quality::Balanced, rate: Rate::Auto, fullscreen: true, master: 8, music: 7, effects: 8, invert: false, blur: None, shake: None, still: None, captions: Captions::All, large: false, mode: Mode::Usual, night: false, weather: Weather::Clear, aside: None, seen: 0 }
+        Self { lang: Lang::Ru, quality: Quality::Balanced, rate: Rate::Auto, fullscreen: true, master: 8, music: 7, effects: 8, invert: false, blur: None, shake: None, still: None, captions: Captions::All, large: false, mode: Mode::Usual, night: false, weather: Weather::Clear, aside: None, ghost: false, seen: 0 }
     }
 }
 
@@ -115,6 +117,7 @@ impl Settings {
             "mode" => s.mode = Mode::from_key(v).unwrap_or(s.mode),
             "night" => s.night = flag(s.night),
             "weather" => s.weather = Weather::from_key(v).unwrap_or(s.weather),
+            "ghost" => s.ghost = flag(s.ghost),
             "last_ride" => s.aside = LevelId::from_key(v).filter(|l| !l.info().story),
             // Так это писалось, пока уровень вне истории был один.
             "free_ride" => s.aside = flag(false).then_some(LevelId::Free),
@@ -151,6 +154,7 @@ impl Settings {
         let _ = writeln!(t, "mode = {}   # {}", self.mode.info().key, MODES.iter().map(|m| m.key).collect::<Vec<_>>().join(", "));
         let _ = writeln!(t, "night = {}", yes(self.night));
         let _ = writeln!(t, "weather = {}   # {}", self.weather.key(), Weather::ALL.map(Weather::key).join(", "));
+        let _ = writeln!(t, "ghost = {}", yes(self.ghost));
         if let Some(l) = self.aside {
             let _ = writeln!(t, "last_ride = {}", l.info().key);
         }
@@ -173,7 +177,7 @@ mod tests {
     use super::*;
     #[test]
     fn roundtrip_and_tolerance() {
-        let s = Settings { lang: Lang::En, quality: Quality::Beautiful, rate: Rate::Fps60, fullscreen: false, master: 3, music: 0, effects: 10, invert: true, blur: Some(4), shake: Some(false), still: Some(true), captions: Captions::Important, large: true, mode: Mode::Zen, night: true, weather: Weather::Fog, aside: Some(LevelId::Free), seen: 517 };
+        let s = Settings { lang: Lang::En, quality: Quality::Beautiful, rate: Rate::Fps60, fullscreen: false, master: 3, music: 0, effects: 10, invert: true, blur: Some(4), shake: Some(false), still: Some(true), captions: Captions::Important, large: true, mode: Mode::Zen, night: true, weather: Weather::Fog, aside: Some(LevelId::Free), ghost: true, seen: 517 };
         assert_eq!(Settings::parse(&s.to_text()), s);
         assert_eq!(Settings::parse(""), Settings::default());
         // Нетронутое зависит от системы, выбранное игроком уже нет.

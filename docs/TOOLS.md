@@ -8,6 +8,7 @@
 ./play --shot shots/меню.png --ui pause --at 0.3 --scale 2 --size 3024x1964
 ./play --film shots/film --from 0.20 --to 0.24 --fps 30   # последовательность кадров
 ./play --film shots/film --ui ride --level bear-forest --from 20s --to 40s   # вся игра: надписи, погоня, камера
+./play --shot shots/ghost.png --at 0.45 --ghost 0.5       # рядом призрак того же спуска, на полсекунды впереди
 ./play --bench 30 --size 3024x1964                        # время кадра и память по всей трассе
 ./play --bench all --size 3024x1964                       # таблица по всем уровням
 ./play --bench check --size 3024x1964                     # минутная проверка на ухудшение

@@ -6,6 +6,7 @@ mod ahead;
 mod args;
 mod director;
 mod game;
+mod ghost;
 mod headless;
 #[cfg(metal)]
 mod host;

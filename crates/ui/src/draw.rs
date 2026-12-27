@@ -119,7 +119,7 @@ pub fn menu(p: &mut Paint, l: &Layout, m: &Menu, current: bool) {
         bulb(p, r.bulb, (3.2 + 1.6 * lit) * u, if ridden { 0.7 + 0.3 * lit } else if entry { if edge { 0.3 } else { 0.7 + 0.3 * lit } } else { lit });
         let style = match r.item {
             Item::Begin | Item::Continue => st.prompt(),
-            Item::Hour | Item::Sky => st.row(),
+            Item::Hour | Item::Sky | Item::Ghost => st.row(),
             _ if l.screen == Screen::Settings => st.row(),
             _ => st.item(),
         };
@@ -270,7 +270,7 @@ fn modes(p: &mut Paint, l: &Layout, m: &Menu, st: Styles) {
     let now = m.settings.mode;
     let about = match m.focused().filter(|_| m.screen() == Screen::Modes) {
         Some(Item::Mode(mode)) => mode.info().about,
-        Some(item @ (Item::Hour | Item::Sky)) => about_ride(m, item),
+        Some(item @ (Item::Hour | Item::Sky | Item::Ghost)) => about_ride(m, item),
         _ => now.info().about,
     };
     p.text(about.get(), vec2(l.heading.x, l.heading.y + 38.0 * u), st.note(), MUTED);
@@ -286,6 +286,9 @@ pub fn about_ride(m: &Menu, item: Item) -> Text {
         (Item::Hour, _) if !m.night_open() => t("Ночь откроется, когда доедешь до деревни", "Night opens once you reach the village"),
         (Item::Hour, 0) => t("От заката до огней", "From sunset to the lights"),
         (Item::Hour, _) => t("Луна, фонарь на груди, иногда сияние", "The moon, a lamp on your chest, sometimes the aurora"),
+        (Item::Ghost, 0) => t("Едешь один", "You ride alone"),
+        (Item::Ghost, _) if !m.settings.mode.info().goals => t("В дзене его не будет", "Not there in zen"),
+        (Item::Ghost, _) => t("Рядом едет твой лучший спуск", "Your best run rides beside you"),
         (_, 0) => t("Видно всю гору", "You can see the whole mountain"),
         (_, 1) => t("Крупный мягкий снег", "Big soft flakes"),
         (_, 2) => t("Нырнуть в облако и выйти под ним", "Dive into a cloud and come out below"),

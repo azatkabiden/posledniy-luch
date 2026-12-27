@@ -1,6 +1,7 @@
 //! Мир, физика, рендер, эффекты и звук вместе. Остальное приложение видит только это.
 use crate::{
     ahead::Ahead,
+    ghost::{self, Ghost},
     input::Drive,
     moves::{self, Moves, Trick},
     rewind::{Parts, Rewind, Turn},
@@ -124,6 +125,11 @@ pub struct Game {
     paused: bool,
     frozen: bool,
     tape: Rewind,
+    pub ghost: Ghost,
+    /// Во что герой одет: с этим его призрак и запомнит.
+    outfit: usize,
+    /// Время последнего кадра езды или меню, с.
+    dt: f32,
     /// Кнопку перемотки держат.
     held: bool,
     /// Первый кадр после перемотки: звук не должен принять перестановку за рывок.
@@ -247,6 +253,9 @@ impl Game {
             paused: false,
             frozen: false,
             tape,
+            ghost: Ghost::new(ride.level, ride.hero),
+            outfit: 0,
+            dt: 0.0,
             held: false,
             resumed: false,
             trick: None,
@@ -254,6 +263,7 @@ impl Game {
         };
         g.resize(out.0, out.1);
         g.apply(settings, false, false);
+        g.summon();
         g
     }
 
@@ -320,6 +330,7 @@ impl Game {
         }
         stage.release();
         self.stage = Some(stage);
+        self.summon();
         self.step(&Input::default(), 1.0 / 60.0);
         true
     }
@@ -384,7 +395,11 @@ impl Game {
     }
     /// Просьбы уровня. Забирать до `None` после каждого шага.
     pub fn take_order(&mut self) -> Option<Order> {
-        self.stage.as_mut()?.quest.take_order()
+        let o = self.stage.as_mut()?.quest.take_order();
+        if let Some(Order::Finished(r)) = &o {
+            self.ghost.finish(r.time, self.outfit);
+        }
+        o
     }
     pub fn take_trick(&mut self) -> Option<Trick> {
         self.trick.take()
@@ -406,6 +421,7 @@ impl Game {
         }
         self.renderer.set_still(reduce_motion);
         self.still = reduce_motion;
+        self.ghost.on = s.ghost;
         self.renderer.calm = reduce_motion;
         self.quality(s.quality, blur);
         if let Some(a) = &mut self.audio {
@@ -465,6 +481,9 @@ impl Game {
     }
     /// Во что герой одет. Мир и лента перемотки об этом не знают, поэтому это не часть `Ride`.
     pub fn dress(&mut self, l: Look) {
+        if !l.shut {
+            self.outfit = l.outfit as usize;
+        }
         self.renderer.set_look(l);
     }
     pub fn ride_info(&self) -> &Ride {
@@ -482,12 +501,22 @@ impl Game {
             a.set_ride(&ride);
         }
         if let Some(s) = &mut self.stage {
-            if (was.hero, was.mode, was.goal) != (ride.hero, ride.mode, ride.goal) {
+            let anew = (was.hero, was.mode, was.goal) != (ride.hero, ride.mode, ride.goal);
+            if anew {
                 s.quest = Quest::with(&s.level, &ride);
             }
             // Прошлое было с другим героем или при другом небе.
             self.tape.clear();
             s.set_ride(&ride);
+            if anew {
+                self.summon();
+            }
+        }
+    }
+    /// Спуск с начала: своя запись чиста, а лучший спуск этого героя здесь поедет рядом.
+    fn summon(&mut self) {
+        if let Some(s) = &self.stage {
+            self.ghost.start(ghost::place(&s.level.world), s.level.data.id, self.ride.hero, self.ride.mode.info().goals);
         }
     }
 
@@ -504,6 +533,7 @@ impl Game {
         let grind = moves::grind(&st.sim);
         let (facts, trick) = st.moves.update(&st.sim, grind.as_ref(), progress, dt);
         self.cost.time(Part::Quest, || st.quest.update(&st.level, &s, &facts, dt));
+        self.ghost.step(&s, st.quest.time(), st.quest.finished(), dt);
         s.wind += st.quest.gust();
         self.trick = trick.or(self.trick.take());
         let actors = st.quest.actors();
@@ -547,6 +577,7 @@ impl Game {
     }
     /// Кадр перемотки. `None`: лента показала своё, ехать не надо. Иначе время, на которое ехать.
     fn turn(&mut self, dt: f32) -> Option<f32> {
+        self.dt = dt;
         let Some(st) = &mut self.stage else { return Some(dt) };
         let was = self.tape.active();
         let second = st.sim.ski_contact(&self.state);
@@ -557,6 +588,7 @@ impl Game {
             Turn::Ride(dt) => {
                 if was {
                     st.fx.rewind(None);
+                    self.ghost.jump();
                     self.resumed = true;
                 }
                 Some(dt)
@@ -579,6 +611,8 @@ impl Game {
     /// Тронуться со старта. `rolling`: спуск продолжает прошлый уровень, поэтому из темноты выезжают уже на ходу.
     pub fn launch(&mut self, rolling: bool) {
         self.push = PUSH;
+        // Призрака могли попросить, пока стояли на старте.
+        self.summon();
         if rolling && self.ride.level.info().rolling {
             self.put(0.0, ROLL_SPEED);
         }
@@ -644,6 +678,7 @@ impl Game {
         self.tape.clear();
         s.fresh = true;
         (self.trick, self.push) = (None, 0.0);
+        self.summon();
     }
     /// Кадр автопилота.
     pub fn autopilot(&mut self, dt: f32) {
@@ -679,6 +714,9 @@ impl Game {
             }
             return;
         };
+        let hero = view.pose.pos(Bone::Pelvis);
+        let shade = self.ghost.shade(hero, view.camera.eye, self.tape.active(), std::mem::take(&mut self.dt));
+        self.renderer.set_ghost(shade.as_ref().map(|s| (&s.pose, s.who, &s.dyes, s.seen)));
         let (start, mut fx, mut drawn) = (Instant::now(), Timed { fx: stage.fx.over(&stage.level.world), cost: Cost::default() }, Cost::default());
         match ui {
             Some(ui) => self.renderer.render(cb, view, Some(&mut fx), Some(&mut |e| drawn.time(Part::UiDraw, || ui.draw(e))), target),

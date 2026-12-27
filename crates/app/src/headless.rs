@@ -37,11 +37,18 @@ const LIMIT: f32 = 900.0;
 
 fn load(gpu: &Gpu, args: &Args) -> (Game, Settings) {
     let t = Instant::now();
-    let settings = Settings { lang: lang::now(), quality: args.quality.unwrap_or(Settings::default().quality), mode: args.way.unwrap_or_default(), seen: u16::MAX, captions: args.captions, large: args.large, still: Some(args.still), ..Settings::default() };
+    let settings = Settings { lang: lang::now(), quality: args.quality.unwrap_or(Settings::default().quality), mode: args.way.unwrap_or_default(), seen: u16::MAX, captions: args.captions, large: args.large, still: Some(args.still), ghost: args.ghost.is_some(), ..Settings::default() };
     let ride = Ride { mode: settings.mode, conditions: args.conditions, ..Ride::new(args.level.unwrap_or_default(), args.rider.unwrap_or_default()) };
     let mut g = Game::load(gpu, &Paths::find().cache(), &settings, ride, args.size, true, &Progress::default());
     g.dress(Look { outfit: args.outfit as u8, shut: false });
     both!(eprintln!, "загрузка: {:.2} с", "loading: {:.2} s", t.elapsed().as_secs_f32());
+    if let Some(lead) = args.ghost {
+        // Автопилот ездит одинаково: его спуск и есть призрак, только на другой секунде.
+        find(&mut g, At::Progress(1.0));
+        g.ghost.echo();
+        g.ghost.lead = lead;
+        g.restart();
+    }
     (g, settings)
 }
 

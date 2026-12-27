@@ -228,7 +228,7 @@ impl Layout {
             let style = match (item, wide) {
                 (Item::Begin | Item::Continue, _) => st.prompt(),
                 (Item::Who, _) => st.place(),
-                (_, true) | (Item::Hour | Item::Sky, _) => st.row(),
+                (_, true) | (Item::Hour | Item::Sky | Item::Ghost, _) => st.row(),
                 _ => st.item(),
             };
             let label_w = measure(item.label(), style);

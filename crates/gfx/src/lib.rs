@@ -26,7 +26,7 @@ pub use timing::{PASS_NAMES, PASSES, Pass, Stats};
 
 use actors::{ActorInst, BearSkin, Cast};
 use assets::{BankBuilder, MeshRef, Skinned, Span};
-use core3d::{atmosphere::{Atmosphere, MOON}, frame::FrameState, level::*, mesh::DYES, outfits::{self, Look}, ride::{Ride, Weather}, rig::{BONES, Bone}, scene::World};
+use core3d::{atmosphere::{Atmosphere, MOON}, frame::FrameState, level::*, mesh::DYES, outfits::{self, Look}, ride::{Ride, Weather}, rig::{BONES, Bone, RiderPose}, scene::World};
 use cull::Frustum;
 use glam::{Mat4, Vec2, Vec3, Vec4, vec2, vec4};
 use gpu::{mtl::*, *};
@@ -114,6 +114,9 @@ pub struct Renderer {
     vol_on: bool,
     frames: Ring,
     skins: Ring,
+    ghosts: Ring,
+    /// Призрак этого кадра: матрицы костей, кто это и насколько видно.
+    ghost: Option<Shade>,
     ids_ring: Ring,
     nodes_ring: Ring,
     actor_ring: Ring,
@@ -145,6 +148,14 @@ pub struct Renderer {
 
 const VERTEX_TEX: [usize; 10] = [0, 1, 7, 8, 9, 10, 11, 12, 14, 19];
 const IDS_CAP: usize = 1 << 18;
+struct Shade {
+    skin: [Mat4; BONES],
+    dyes: [Vec4; DYES],
+    who: Character,
+    seen: f32,
+}
+/// Свет призрака на экране: янтарь фонаря.
+const GHOST: Vec3 = Vec3::new(0.80, 0.33, 0.07);
 /// За столько секунд новый наряд проступает на две трети.
 const DRESS: f32 = 0.07;
 
@@ -210,6 +221,8 @@ impl Renderer {
             bear: hero(&story.bear, &story.bear_shadow),
             no_trail: level::blank(gpu),
             frames: Ring::new(gpu, cell),
+            ghosts: Ring::new(gpu, BONES * 64 + DYES * 16 + 16),
+            ghost: None,
             skins: Ring::new(gpu, BONES * 128 + 2 * std::mem::size_of::<ClothU>() + DYES * 16),
             ids_ring: Ring::new(gpu, IDS_CAP * 4),
             nodes_ring: Ring::new(gpu, 8192 * 16),
@@ -300,8 +313,15 @@ impl Renderer {
             self.dyes = outfits::dyes(self.who, l);
         }
     }
+    /// Призрак рядом с героем: поза, чей он, краски наряда и насколько виден. Действует на следующий кадр.
+    pub fn set_ghost(&mut self, g: Option<(&RiderPose, Character, &[Vec4; DYES], f32)>) {
+        self.ghost = g.map(|(pose, who, dyes, seen)| Shade { skin: pose.skin_matrices(), dyes: *dyes, who, seen });
+    }
     fn hero(&self) -> &[Skinned; 2] {
-        let r = &self.riders[self.who as usize];
+        self.model(self.who)
+    }
+    fn model(&self, who: Character) -> &[Skinned; 2] {
+        let r = &self.riders[who as usize];
         if r[0].is_empty() { &self.riders[0] } else { r }
     }
     /// Всё живое в этом кадре. Зовётся перед `render`; без вызова остаётся прошлое состояние.
@@ -699,6 +719,25 @@ impl Renderer {
             strips(&self.p.spark, &lv.terrain.sparks, (0, lv.terrain.spark_count), 4);
         }
         strips(&self.p.halo[(air.fog > 0.0 || festive) as usize], &lv.halos.0, halos, 4);
+        if let Some(g) = &self.ghost {
+            // Делим на выдержку: и ночью, и на солнце он одинаково тихий.
+            let tone = (GHOST / atm.exposure.max(1e-3)).extend(g.seen);
+            // Порядок как в GhostU.
+            let bones = self.ghosts.write(slot, &g.skin);
+            write(bones, BONES * 64, &g.dyes);
+            write(bones, BONES * 64 + DYES * 16, &[tone]);
+            let m = &self.model(g.who)[0];
+            e.setRenderPipelineState(&self.p.ghost);
+            unsafe {
+                e.setVertexBuffer_offset_atIndex(Some(&m.vertices), 0, 0);
+                e.setVertexBuffer_offset_atIndex(Some(bones), 0, 3);
+                e.setVertexBuffer_offset_atIndex(Some(&m.skin), 0, 4);
+                e.setFragmentBuffer_offset_atIndex(Some(bones), 0, 3);
+                e.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset(MTLPrimitiveType::Triangle, m.solid.count, MTLIndexType::UInt32, &m.indices, m.solid.first * 4);
+            }
+            info.draws += 1;
+            info.triangles += m.solid.count / 3;
+        }
         strips(&self.p.orb, &self.orb_ring.buffers[slot], (0, self.cast.orbs.len()), 4);
         self.draw_glass(e, &lv, slot, &ids, &mut info);
         if let Some(fx) = effects {

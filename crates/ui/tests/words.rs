@@ -6,7 +6,7 @@ use core3d::{
     lang::{self, Lang},
     level::{Character, LEVELS, LevelId},
     outfits::OUTFITS,
-    ride::MODES,
+    ride::{MODES, Mode},
 };
 use quest::{Page, journal::ENTRIES};
 use std::path::{Path, PathBuf};
@@ -225,6 +225,10 @@ fn about(m: &ui::Menu) -> Vec<&'static str> {
         for night in [false, true] {
             n.settings.night = night;
             out.push(ui::draw::about_ride(&n, ui::Item::Hour).get());
+        }
+        for (ghost, mode) in [(false, Mode::Usual), (true, Mode::Usual), (true, Mode::Zen)] {
+            (n.settings.ghost, n.settings.mode) = (ghost, mode);
+            out.push(ui::draw::about_ride(&n, ui::Item::Ghost).get());
         }
         for w in core3d::ride::Weather::ALL {
             n.settings.weather = w;

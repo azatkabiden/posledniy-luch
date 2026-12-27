@@ -57,6 +57,8 @@ pub enum Item {
     /// Час спуска: свой у каждого уровня или глубокая ночь.
     Hour,
     Sky,
+    /// Лучший спуск едет рядом.
+    Ghost,
     Settings,
     Quit,
     Resume,
@@ -105,6 +107,7 @@ impl Item {
             Item::Modes => t("Как едем", "How we ride"),
             Item::Hour => t("Время", "Time"),
             Item::Sky => t("Погода", "Weather"),
+            Item::Ghost => t("Призрак", "Ghost"),
             Item::Begin => t("Начать спуск", "Start the run"),
             Item::Continue => t("Продолжить", "Continue"),
             Item::Today => t("Сегодня", "Today"),
@@ -152,7 +155,7 @@ impl Item {
             Item::Hour => Kind::Choice(const { &[t("Обычное", "Usual"), t("Ночь", "Night")] }),
             // Порядок как в `Weather::ALL`.
             Item::Sky => Kind::Choice(const { &[t("Ясно", "Clear"), t("Снег", "Snow"), t("Облака", "Clouds"), t("Туман", "Fog"), t("Метель", "Storm")] }),
-            Item::Fullscreen | Item::Invert | Item::Shake | Item::Large | Item::Still => Kind::Choice(const { &[t("Нет", "Off"), t("Да", "On")] }),
+            Item::Ghost | Item::Fullscreen | Item::Invert | Item::Shake | Item::Large | Item::Still => Kind::Choice(const { &[t("Нет", "Off"), t("Да", "On")] }),
             // Язык называет себя сам: так его найдёт и тот, кто не читает на текущем.
             Item::Language => Kind::Choice(const { &[same("Русский"), same("English")] }),
             Item::Master | Item::Music | Item::Effects | Item::Blur => Kind::Level,
@@ -250,14 +253,14 @@ const MAP: [Item; LEVELS.len() + 2] = {
     out[n] = Item::Modes;
     out
 };
-const WAYS: [Item; MODES.len() + 3] = {
-    let mut out = [Item::Back; MODES.len() + 3];
+const WAYS: [Item; MODES.len() + 4] = {
+    let mut out = [Item::Back; MODES.len() + 4];
     let mut i = 0;
     while i < MODES.len() {
         out[i] = Item::Mode(MODES[i].mode);
         i += 1;
     }
-    (out[i], out[i + 1]) = (Item::Hour, Item::Sky);
+    (out[i], out[i + 1], out[i + 2]) = (Item::Hour, Item::Sky, Item::Ghost);
     out
 };
 const _: () = assert!(MAP.len() <= MAX_ROWS && WAYS.len() <= MAX_ROWS, "меню длиннее, чем умеет экран");
@@ -649,6 +652,7 @@ impl Menu {
             Item::Outfit => self.look(self.story.character).outfit as usize,
             Item::Hour => (s.night && self.night_open()) as usize,
             Item::Sky => s.weather as usize,
+            Item::Ghost => s.ghost as usize,
             _ => 0,
         }
     }
@@ -682,6 +686,7 @@ impl Menu {
             Item::Outfit => self.tried = Some(v),
             Item::Hour => s.night = v == 1,
             Item::Sky => s.weather = Weather::ALL[v],
+            Item::Ghost => s.ghost = v == 1,
             _ => {}
         }
     }

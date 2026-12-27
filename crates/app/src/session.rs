@@ -432,6 +432,7 @@ impl Session {
         let Ok(mut g) = rx.try_recv() else { return };
         *p = 1.0;
         g.resize(self.size.x as usize, self.size.y as usize);
+        g.ghost.home = Some(self.paths.cache());
         self.game = Some(g);
         self.loading = None;
         self.settle();
