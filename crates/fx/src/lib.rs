@@ -369,7 +369,7 @@ impl Fx {
         self.near_smoke.sort_unstable_by(|a, b| b.truncate().distance_squared(eye).total_cmp(&a.truncate().distance_squared(eye)));
         self.near_smoke.truncate(48);
         self.near_fires.clear();
-        self.near_fires.extend(self.fires.iter().chain(&self.events.beacons).filter(|p| p.truncate().distance(eye) < 260.0).take(12));
+        self.near_fires.extend(self.fires.iter().copied().chain((0..self.events.beacons.len()).map(|i| self.events.fire(i))).filter(|p| p.truncate().distance(eye) < 260.0).take(12));
         // Отрицательный размер: пламени нет, только тёплый свет.
         self.near_fires.extend(self.events.glows.iter().flatten().map(|(p, t)| p.extend(-(1.0 - t / 0.9).max(0.0).powi(2))));
     }

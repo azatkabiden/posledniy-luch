@@ -1,8 +1,8 @@
 //! Все экраны поверх референсов в `shots/ui/`: `./x run -p ui --example screens [часть имени]`
 use gpu::{Gpu, Texture, mtl::*};
 use core3d::{
-    glam::{Vec3, vec2},
-    lang::{self, Lang, t, tr},
+    glam::vec2,
+    lang::{self, Lang, t},
     level::{Character, LevelId, STORY},
     ride::Mode,
 };
@@ -111,28 +111,37 @@ fn main() {
         shot("levels-long", 1, &mut ui);
         (ui.menu.map, ui.menu.settings.mode) = (short, Mode::Usual);
         ui.menu.open(Screen::Ride);
-        let l = [core3d::scene::Landmark { pos: Vec3::ZERO, radius: 9.0, name: t("Тихая просека", "The Quiet Glade") }];
-        ui.hud.ride(5.0, &RideInfo { speed: 9.0, lessons: true, ..Default::default() }, &l, &mut 0);
-        shot("ride", 0, &mut ui);
         ui.hud.restart();
-        let chased = |side, snow| RideInfo { speed: 9.0, threat: Threat { level: 0.95, side, snow }, ..Default::default() };
-        for (name, side, snow, bg) in [("bear", 0.7, false, 1), ("slide", 0.1, true, 0)] {
-            (0..90).for_each(|_| _ = ui.hud.ride(0.02, &chased(side, snow), &[], &mut 0));
-            if snow {
-                ui.hud.news(story::goal(core3d::level::Goal::Flips(1)), true);
-                ui.hud.tell(t("Гребень. Здесь она не достанет", "The ridge. It can’t reach you here"));
-            } else {
-                ui.hud.news(tr("Сальто назад + 360", "Backflip + 360").into(), false);
+        for (name, n) in Notice::samples() {
+            for (side, bg) in [("light", 0), ("dusk", 2)] {
+                ui.hud.hold(n);
+                shot(&format!("say-{name}-{side}"), bg, &mut ui);
             }
-            ui.hud.light(7);
+        }
+        ui.hud.pad = true;
+        ui.hud.hold(Notice::Lesson(Hint::Jump));
+        shot("say-pad", 0, &mut ui);
+        ui.menu.settings.large = true;
+        ui.hud.hold(Notice::samples()[8].1);
+        shot("say-large", 0, &mut ui);
+        ui.menu.settings.large = false;
+        ui.hud.restart();
+        let chased = |side, snow, tod| RideInfo { speed: 9.0, threat: Threat { level: 0.95, side, snow }, tod, ..Default::default() };
+        for (name, side, snow, tod, bg) in [("bear", 0.7, false, 0.3, 1), ("bear-dusk", -0.7, false, 0.8, 2), ("slide", 0.1, true, 0.5, 0)] {
+            (0..200).for_each(|_| _ = ui.hud.ride(0.02, &chased(side, snow, tod), &mut 0));
             shot(name, bg, &mut ui);
             ui.hud.restart();
         }
+        ui.menu.open(Screen::Photo);
+        ui.hud.enter_photo();
+        shot("photo", 2, &mut ui);
         ui.hud.say(t("Снимок сохранён в папку «Снимки»", "Photo saved to the Photos folder"));
         shot("saved", 1, &mut ui);
+        ui.hud.leave_photo();
         (ui.veil, ui.wait) = (1.0, Some((LevelId::Avalanche.title(), 0.4)));
         shot("wait", 1, &mut ui);
         (ui.veil, ui.wait) = (0.0, None);
+        ui.menu.tally = Some((7, 23));
         ui.menu.open(Screen::Pause);
         shot("pause", 1, &mut ui);
         ui.menu.open(Screen::Settings);
@@ -142,10 +151,6 @@ fn main() {
         shot("settings", 0, &mut ui);
         ui.menu.open(Screen::Controls);
         shot("controls", 0, &mut ui);
-        ui.menu.open(Screen::Photo);
-        ui.hud.restart();
-        ui.hud.show(Hint::Photo);
-        shot("photo", 2, &mut ui);
         ui.menu.open(Screen::Finish);
         shot("finish", 2, &mut ui);
     }

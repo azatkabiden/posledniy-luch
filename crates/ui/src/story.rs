@@ -1,4 +1,5 @@
 //! Слова истории: цели, герои, время. Слова об уровнях лежат в таблице `core3d::level::LEVELS`. Рисования здесь нет.
+use crate::hud::{Notice, Seg, fall_segments};
 use core3d::{
     both,
     lang::{self, Lang, Text, t},
@@ -7,7 +8,7 @@ use core3d::{
 use std::fmt::{self, Write};
 
 /// Короткая строка на стеке: меню и надписи в пути собирают текст, не трогая память. Лишнее отбрасывается.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Line {
     bytes: [u8; Self::CAP],
     len: usize,
@@ -49,6 +50,11 @@ impl std::ops::Deref for Line {
         std::str::from_utf8(&self.bytes[..self.len]).unwrap_or("")
     }
 }
+impl fmt::Debug for Line {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{:?}", &**self)
+    }
+}
 impl fmt::Display for Line {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.write_str(self)
@@ -87,6 +93,48 @@ pub fn goal(g: Goal) -> Line {
         Goal::Time(s) => both!(line!, "Спуститься быстрее {}", "Get down in under {}", clock(s)),
         Goal::Lead(m) => both!(line!, "Держать погоню дальше {m:.0} м", "Stay {m:.0} m ahead of the chase"),
     }
+}
+
+/// Та же цель, когда она выполнена. Пусто у тех, что решаются на финише: в пути о них молчат.
+pub fn goal_done(g: Goal) -> Option<Line> {
+    Some(match g {
+        Goal::Lights(n) => both!(line!, "{n} {}", "{n} {} gathered", count(n as u32, ["огонёк собран", "огонька собрано", "огоньков собрано"], ["light", "lights"])),
+        Goal::Grind(m) => both!(line!, "{m:.0} м по перилам", "{m:.0} m on rails"),
+        Goal::Air(s) => both!(line!, "{s:.0} {} в полёте", "{s:.0} {} in the air", count(s as u32, ["секунда", "секунды", "секунд"], ["second", "seconds"])),
+        Goal::Flips(1) => both!(line!, "Переворот удался", "Flip landed"),
+        Goal::Flips(n) => both!(line!, "{n} {}", "{n} {} landed", count(n as u32, ["переворот", "переворота", "переворотов"], ["flip", "flips"])),
+        Goal::Clean | Goal::Time(_) | Goal::Lead(_) => return None,
+    })
+}
+
+/// Сообщение одной строкой: для журналов проверки.
+pub fn brief(n: &Notice) -> Line {
+    let keys = |s: &[Seg]| {
+        let mut out = Line::default();
+        for s in s {
+            let _ = match s {
+                Seg::Key(t) | Seg::Stick(t) => write!(out, "[{t}] "),
+                Seg::Text(t) => write!(out, "{t} "),
+            };
+        }
+        out
+    };
+    match n {
+        Notice::Danger { text, .. } => line!("! {text}"),
+        Notice::Half { have, of: n } => line!("~ {}", of(*have, *n)),
+        Notice::Goal(g) => line!("* {}", goal_done(*g).unwrap_or_default()),
+        Notice::Trick { name, linked } => line!("{linked}x {name}"),
+        Notice::Find(t) | Notice::Place(t) => line!("« {t} »"),
+        Notice::Advice(t) => line!("{t}"),
+        Notice::Fall => keys(fall_segments(false)),
+        Notice::Rewind(left) => line!("<< {left:.2}"),
+        Notice::Lesson(h) => keys(h.segments(false)),
+    }
+}
+
+/// Гирлянда на половине цели: «6 из 12».
+pub fn of(have: u8, of: u8) -> Line {
+    both!(line!, "{have} из {of}", "{have} of {of}")
 }
 
 /// Время как на часах: 1:52.

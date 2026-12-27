@@ -44,6 +44,14 @@ const LIT: usize = 3;
 /// Дальше огонёк не виден.
 const LIGHT_RANGE: f32 = 260.0;
 const LIGHT_COLOR: Vec3 = vec3(1.0, 0.52, 0.16);
+/// Собранный огонёк летит в фонарь на рюкзаке: сколько секунд, как высоко дугой, сколько искр тянется следом.
+const FLIGHT: f32 = 0.35;
+const ARC: f32 = 0.45;
+const TAIL: usize = 3;
+/// Огоньки, их хвосты (вместе с последним подбором летят два-три) и ореол фонаря.
+/// Доля собранного, при которой фонарь светит как в свободном спуске, где собирать нечего.
+const LIT_SHARE: f32 = 0.5;
+pub const MAX_ORBS: usize = MAX_LIGHTS + 4 * TAIL + 1;
 
 pub struct Cast {
     pub now: Box<Actors>,
@@ -58,8 +66,13 @@ pub struct Cast {
     trees: [Option<Mat4>; MAX_FALLING],
     moving: [Option<(StageProp, Mat4)>; MAX_MOVING],
     prev_bear: Option<[Mat4; BEAR_BONES]>,
-    /// Огонёк гаснет плавно: 1 горит, 0 собран.
+    /// Огонёк: 1 горит на месте, 0 уже в фонаре, между ними летит.
     glow: [f32; MAX_LIGHTS],
+    /// Фонарь теплеет от каждого огонька и успокаивается; его ровный свет растёт с долей собранного.
+    warm: f32,
+    share: f32,
+    /// «Уменьшить движение»: огоньки не летят, а гаснут на месте.
+    pub still: bool,
     slide: Option<Avalanche>,
     slide_k: f32,
     busy: bool,
@@ -70,7 +83,7 @@ impl Cast {
             now: Default::default(),
             inst: Vec::with_capacity(MAX_INST),
             draws: Vec::with_capacity(MAX_INST),
-            orbs: Vec::with_capacity(MAX_LIGHTS),
+            orbs: Vec::with_capacity(MAX_ORBS),
             bear: None,
             threat: 0.0,
             stirred: false,
@@ -78,6 +91,9 @@ impl Cast {
             moving: [None; MAX_MOVING],
             prev_bear: None,
             glow: [1.0; MAX_LIGHTS],
+            warm: 0.0,
+            share: LIT_SHARE,
+            still: false,
             slide: None,
             slide_k: 0.0,
             busy: false,
@@ -86,7 +102,7 @@ impl Cast {
 
     /// Разложить `Actors` по спискам. Дерево, которое ещё стоит, остаётся в лесу.
     #[allow(clippy::too_many_arguments)]
-    pub fn gather(&mut self, lv: &mut LevelScene, kit: &Kit, orb: &MeshRef, fr: &Frustum, eye: Vec3, lod: f32, time: f32, dt: f32, cut: bool) {
+    pub fn gather(&mut self, lv: &mut LevelScene, kit: &Kit, orb: &MeshRef, fr: &Frustum, lantern: Vec3, eye: Vec3, lod: f32, time: f32, dt: f32, cut: bool) {
         self.inst.clear();
         self.draws.clear();
         self.orbs.clear();
@@ -135,22 +151,53 @@ impl Cast {
         }
         self.moving[a.moving.len()..].fill(None);
 
+        self.warm = if cut { 0.0 } else { self.warm * (-dt * 3.2).exp() };
+        if !lv.lights.is_empty() {
+            let share = (a.lights_taken.count_ones() as f32 / lv.lights.len() as f32).min(1.0);
+            self.share = if cut { share } else { self.share + (share - self.share) * (1.0 - (-dt * 2.0).exp()) };
+        }
         for (i, p) in lv.lights.iter().enumerate() {
             let on = &mut self.glow[i];
             let taken = a.lights_taken >> i & 1 == 1;
-            // Собранный вспыхивает и гаснет; при возврате к контрольной точке загорается снова.
-            *on = if taken { (*on - dt * 2.6).max(0.0) } else if cut { 1.0 } else { (*on + dt * 1.5).min(1.0) };
+            // Долетел: дальше его свет живёт в фонаре.
+            if taken && *on > 0.0 {
+                *on = if cut { 0.0 } else { (*on - dt / FLIGHT).max(0.0) };
+                if *on == 0.0 && !cut {
+                    self.warm = 1.0;
+                }
+            } else if !taken {
+                *on = if cut { 1.0 } else { (*on + dt * 1.5).min(1.0) };
+            }
             if *on <= 0.0 {
                 continue;
             }
             let (s, d) = (i as f32 * 2.39, p.distance(eye));
             let mut at = *p + vec3((time * 0.61 + s).sin() * 0.16, (time * 1.13 + s * 1.7).sin() * 0.13, (time * 0.47 + s * 0.6).cos() * 0.14);
-            at.y += (1.0 - *on) * 1.2;
+            // Низкая дуга от места к фонарю, который в это время едет дальше.
+            let home = at;
+            let along = |left: f32| {
+                let k = 1.0 - left;
+                home.lerp(lantern, k * k * (3.0 - 2.0 * k)) + Vec3::Y * (ARC * 4.0 * k * left)
+            };
+            let flies = taken && !self.still;
+            if flies {
+                at = along(*on);
+            }
             if d > LIGHT_RANGE || !fr.sphere(at, 4.0) {
                 continue;
             }
             let breath = 0.86 + 0.14 * (time * 2.1 + s * 3.0).sin();
-            self.orbs.push(GpuPoint { pos: at.to_array(), on_at: s, color: (LIGHT_COLOR * breath * (1.0 - d / LIGHT_RANGE).min(0.25) * 4.0).to_array(), power: *on });
+            // В полёте огонёк виден до самого стекла, но у спины светит тише, чтобы не залить героя.
+            let power = if flies { 0.45 + 0.55 * *on } else { *on };
+            self.orbs.push(GpuPoint { pos: at.to_array(), on_at: s, color: (LIGHT_COLOR * breath * (1.0 - d / LIGHT_RANGE).min(0.25) * 4.0).to_array(), power });
+            if flies {
+                for j in 1..=TAIL {
+                    let left = *on + 0.09 * j as f32;
+                    if left < 1.0 && self.orbs.len() + 1 < MAX_ORBS {
+                        self.orbs.push(GpuPoint { pos: along(left).to_array(), on_at: s, color: (LIGHT_COLOR * breath).to_array(), power: 0.35 * (1.0 - j as f32 / (TAIL + 1) as f32) });
+                    }
+                }
+            }
             if d < 45.0 && orb.solid.count > 0 {
                 let m = Mat4::from_scale_rotation_translation(Vec3::splat(0.3 + 0.7 * *on), glam::Quat::from_rotation_y(time * 0.8 + s), at);
                 self.inst.push(ActorInst { cur: m, prev: m, p: Vec4::new(crate::scatter::PLAIN, 0.0, 1.0, breath * *on) });
@@ -194,7 +241,7 @@ impl Cast {
     }
 
     /// Огоньки и фары рядом с камерой светят на снег: дописываются в конец ближних ламп кадра.
-    pub fn light(&self, f: &mut Frame, eye: Vec3) -> usize {
+    pub fn light(&mut self, f: &mut Frame, eye: Vec3) -> usize {
         let mut best = [(f32::MAX, GpuLamp { pos: Vec4::ZERO, color: Vec4::ZERO }); LIT];
         let mut add = |d: f32, l: GpuLamp| {
             let at = best.partition_point(|b| b.0 <= d);
@@ -203,11 +250,11 @@ impl Cast {
                 best[at] = (d, l);
             }
         };
-        for o in &self.orbs {
+        for o in self.orbs.iter().filter(|o| o.power > 0.38) {
             let p = Vec3::from(o.pos);
             let d = p.distance(eye);
             if d < 34.0 {
-                add(d, GpuLamp { pos: p.extend(3.2 * o.power * ((34.0 - d) / 10.0).min(1.0)), color: LIGHT_COLOR.extend(0.0) });
+                add(d, GpuLamp { pos: p.extend(3.2 * o.power * o.power * ((34.0 - d) / 10.0).min(1.0)), color: LIGHT_COLOR.extend(0.0) });
             }
         }
         for m in self.now.moving.iter() {
@@ -227,11 +274,19 @@ impl Cast {
             f.near_lamps[have + k] = *l;
         }
         f.wind.w = (have + n) as f32;
+
+        // Фонарь первым в списке: от трёх четвертей прежнего света с пустыми руками до четверти сверху со всеми огоньками.
+        let lamp = &mut f.near_lamps[0].pos;
+        lamp.w *= (0.7 + 0.6 * self.share) * (1.0 + 0.35 * self.warm);
+        if self.warm > 0.02 && self.orbs.len() < MAX_ORBS {
+            // Днём свет на снегу не виден, теплеет сам фонарь.
+            self.orbs.push(GpuPoint { pos: lamp.truncate().to_array(), on_at: 0.0, color: LIGHT_COLOR.to_array(), power: 0.55 * self.warm });
+        }
         n
     }
     pub fn reset(&mut self) {
-        let now = std::mem::take(&mut self.now);
-        *self = Self::new();
+        let (now, still) = (std::mem::take(&mut self.now), self.still);
+        *self = Self { still, ..Self::new() };
         // Коробка уже есть, второй раз выделять незачем.
         self.now = now;
         *self.now = Actors::default();

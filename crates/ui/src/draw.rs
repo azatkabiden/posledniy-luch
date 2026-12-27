@@ -1,11 +1,12 @@
 //! Рисование экранов. Мотив один: гирлянда. Она показывает загрузку, фокус и громкость.
 use crate::{
-    hud::{Hud, Seg},
-    layout::{self, CONTROL_STEP, Cap, CONTROLS, DETAIL_STEP, HILL, Layout, Styles},
+    hud::{Hud, Notice, Seg, fall_segments},
+    layout::{self, CONTROL_STEP, Cap, CONTROLS, DETAIL_STEP, HILL, Layout, RideStyles, Styles},
     line,
     menu::{Item, Kind, MAX_ROWS, Menu, Screen},
     paint::{Color, NIGHT, Paint, Rect, cord_at},
     story,
+    text::Style,
 };
 use core3d::{
     actors::List,
@@ -97,6 +98,12 @@ pub fn menu(p: &mut Paint, l: &Layout, m: &Menu, current: bool) {
         }
         Screen::Modes => modes(p, l, m, st),
         Screen::Finish => result(p, l, m, st),
+        // Счёт огоньков во время езды живёт в фонаре, а точное число здесь.
+        Screen::Pause => {
+            if let Some((have, of)) = m.tally {
+                p.text(&both!(line!, "Огоньков {have} из {of}", "Lights: {have} of {of}"), vec2(l.heading.x, l.heading.y + 38.0 * u), st.note(), MUTED);
+            }
+        }
         _ => {}
     }
     for (i, r) in l.rows.iter().enumerate() {
@@ -379,95 +386,165 @@ fn controls(p: &mut Paint, l: &Layout, st: Styles) {
     }
 }
 
-pub fn hud(p: &mut Paint, h: &Hud, size: Vec2, scale: f32, still: bool) {
-    let u = layout::unit(size, scale);
-    let st = Styles { u };
-    let cx = size.x * 0.5;
+/// Чернила вокруг букв: цвет тени на снегу.
+const INK: Color = Color::rgb(40, 30, 74);
+
+/// Кусок строки в пути, уже на текущем языке.
+#[derive(Clone, Copy)]
+enum Piece<'a> {
+    Key(&'a str),
+    Stick(&'a str),
+    Text(&'a str, Style),
+    /// Лампочки в ряд: выполненная цель или трюки комбо.
+    Bulbs(u8),
+    /// Гирлянда: горит первых столько из стольких.
+    Garland(f32, u8),
+}
+const PIECES: usize = 8;
+
+/// Строка в пути: одна, внизу по центру, без подложки.
+pub fn hud(p: &mut Paint, h: &Hud, size: Vec2, scale: f32, large: bool, photo: bool) {
+    let st = RideStyles { v: layout::ride_unit(size, scale, large) };
+    let segs = |segs: &'static [Seg]| {
+        segs.iter().map(move |s| match s {
+            Seg::Key(k) => Piece::Key(k.get()),
+            Seg::Stick(k) => Piece::Stick(k.get()),
+            Seg::Text(t) => Piece::Text(t.get(), st.line()),
+        })
+    };
+    let mut row: List<Piece, PIECES> = List::default();
+    if photo {
+        if let Some((keys, said, a)) = h.photo() {
+            segs(keys).for_each(|s| row.push(s));
+            said.iter().for_each(|w| row.push(Piece::Text(w.get(), st.line())));
+            quiet_line(p, st, &row, size, a);
+        }
+        return;
+    }
     if let Some(t) = h.threat() {
-        chase(p, t, size, u, still);
+        chase(p, t, size, st.v);
     }
-    if let Some((name, a)) = h.place() {
-        // Дощечка на двух верёвках, как указатель на трассе: опускается сверху и поднимается обратно.
-        p.alpha = if still { a } else { (a * 3.0).min(1.0) };
-        let w = p.text.width(name.get(), st.place()) + 56.0 * u;
-        let plate = Rect::new((cx - w * 0.5).round(), (if still { 40.0 } else { -76.0 + 116.0 * a } * u).round(), w.round(), (62.0 * u).round());
-        for x in [plate.x + 26.0 * u, plate.right() - 26.0 * u] {
-            p.line(vec2(x, -4.0 * u), vec2(x, plate.y + 9.0 * u), 1.8 * u, Color::rgb(74, 50, 54));
+    let Some((what, a)) = h.line() else { return };
+    let words: story::Line;
+    match what {
+        Notice::Danger { text, short } => row.push(Piece::Text(if h.brief() { short.get() } else { text.get() }, st.warn())),
+        Notice::Advice(t) => row.push(Piece::Text(t.get(), st.line())),
+        Notice::Place(t) | Notice::Find(t) => row.push(Piece::Text(t.get(), st.said())),
+        Notice::Half { have, of } => {
+            words = story::of(*have, *of);
+            row.push(Piece::Garland(*have as f32 / (*of).max(1) as f32, (*of).min(12)));
+            row.push(Piece::Text(&words, st.line()));
         }
-        self::plate(p, plate, 14.0 * u, u);
-        p.text_centered(name.get(), cx, plate.y + 41.0 * u, st.place(), CREAM);
-    }
-    let y = size.y - 64.0 * u;
-    if let Some((text, a)) = h.toast() {
-        p.alpha = a;
-        line(p, st, &[Seg::Text(text)], cx, y);
-    } else if let Some((text, a)) = h.told() {
-        p.alpha = a;
-        line(p, st, &[Seg::Text(text)], cx, y);
-    } else if let Some((hint, a)) = h.hint() {
-        p.alpha = a;
-        line(p, st, hint.segments(h.pad), cx, y);
-    }
-    if let Some((n, a)) = h.latest() {
-        // Тёплая строка над подсказками, без рамки: сделал и поехал дальше.
-        p.alpha = a;
-        let (style, y) = (st.place(), size.y - 138.0 * u);
-        let bulb_w = if n.goal { 34.0 * u } else { 0.0 };
-        let w = p.text.width(&n.text, style) + bulb_w;
-        let x = (cx - w * 0.5).round();
-        p.scrim(Rect::new(x - 6.0 * u, y - 26.0 * u, w + 12.0 * u, 34.0 * u), 17.0 * u, 52.0 * u, 1.0);
-        if n.goal {
-            bulb(p, vec2(x + 8.0 * u, y - 10.0 * u), 5.0 * u, 1.0);
+        Notice::Goal(g) => {
+            words = story::goal_done(*g).unwrap_or_default();
+            row.push(Piece::Bulbs(1));
+            row.push(Piece::Text(&words, st.line()));
         }
-        p.text(&n.text, vec2(x + bulb_w, y), style, AMBER);
+        Notice::Trick { name, linked } => {
+            if *linked >= 3 {
+                row.push(Piece::Bulbs((*linked).min(8)));
+            }
+            row.push(Piece::Text(name, st.said()));
+        }
+        Notice::Fall => segs(fall_segments(h.pad)).for_each(|s| row.push(s)),
+        Notice::Rewind(left) => row.push(Piece::Garland(*left, 8)),
+        Notice::Lesson(hint) => segs(hint.segments(h.pad)).for_each(|s| row.push(s)),
     }
-    if let Some((n, a, pop)) = h.lights() {
-        p.alpha = a;
-        let text = line!("{n}");
-        let w = p.text.width(&text, st.prompt());
-        let (right, y) = (size.x - 52.0 * u, 62.0 * u);
-        p.scrim(Rect::new(right - w - 40.0 * u, y - 24.0 * u, w + 48.0 * u, 32.0 * u), 16.0 * u, 34.0 * u, 1.0);
-        bulb(p, vec2(right - w - 22.0 * u, y - 9.0 * u), (5.0 + if still { 0.0 } else { 3.0 * pop }) * u, 1.0);
-        p.text(&text, vec2(right - w, y), st.prompt(), CREAM);
+    quiet_line(p, st, &row, size, a);
+}
+
+impl Piece<'_> {
+    fn width(&self, p: &mut Paint, st: RideStyles) -> f32 {
+        let v = st.v;
+        match self {
+            Piece::Key(k) => (p.text.width(k, st.key()) + 12.0 * v).max(CAP * v),
+            Piece::Stick(_) => CAP * v,
+            Piece::Text(t, style) => p.text.width(t, *style),
+            Piece::Bulbs(n) => (6.0 + 10.0 * n.saturating_sub(1) as f32) * v,
+            Piece::Garland(_, n) => 9.5 * *n as f32 * v,
+        }
+    }
+}
+/// Высота клавиши.
+const CAP: f32 = 23.0;
+
+fn quiet_line(p: &mut Paint, st: RideStyles, row: &List<Piece, PIECES>, size: Vec2, alpha: f32) {
+    let v = st.v;
+    let gap = 7.0 * v;
+    let width = row.iter().map(|s| s.width(p, st) + gap).sum::<f32>() - gap;
+    let (mut x, y) = ((size.x * 0.5 - width * 0.5).round(), (size.y - 34.0 * v).round());
+    // Середина строчных букв: по ней стоят лампочки и клавиши.
+    let mid = y - st.line().px * 0.34;
+    p.alpha = alpha;
+    for s in row.iter() {
+        let w = s.width(p, st);
+        match s {
+            Piece::Text(t, style) => _ = p.inked(t, vec2(x, y), *style, CREAM, INK, v),
+            Piece::Key(k) => cap(p, st, k, Rect::new(x, mid - CAP * 0.5 * v, w, CAP * v), 5.5 * v),
+            Piece::Stick(k) => cap(p, st, k, Rect::new(x, mid - CAP * 0.5 * v, w, CAP * v), CAP * 0.5 * v),
+            Piece::Bulbs(n) => (0..*n).for_each(|i| lamp(p, vec2(x + (3.0 + 10.0 * i as f32) * v, mid), 3.0 * v, 1.0, v)),
+            Piece::Garland(lit, n) => garland(p, vec2(x, mid - 2.5 * v), w, *lit, *n, v),
+        }
+        x += w + gap;
     }
     p.alpha = 1.0;
 }
 
-/// Погоня за спиной. Не шкала: у самой нижней кромки теплится отсвет с той стороны, откуда догоняют, и дышит вместе с ней.
-/// Картинку не затемняет: снег внизу кадра должен оставаться чистым.
-fn chase(p: &mut Paint, (k, side, snow, breath): (f32, f32, bool, f32), size: Vec2, u: f32, still: bool) {
-    let pulse = if still { 1.0 } else { 0.8 + 0.2 * (breath * std::f32::consts::TAU).sin() };
-    // Зверь догоняет с одной стороны, лавина идёт во всю ширину.
-    let (x, half, color) = if snow { (0.5, 0.5, CREAM) } else { (0.5 + 0.40 * side.clamp(-1.0, 1.0), 0.13, GLOW) };
-    let r = Rect::new(size.x * (x - half), size.y - 2.0 * u, size.x * half * 2.0, 12.0 * u);
-    p.shadow(r, 6.0 * u, (26.0 + 22.0 * k) * u, color.alpha(0.75 * k * pulse));
+/// Клавиша или стик: тёмная, как на экране «Управление», со светлой кромкой.
+fn cap(p: &mut Paint, st: RideStyles, k: &str, r: Rect, radius: f32) {
+    let v = st.v;
+    p.rect(r.grow(1.2 * v), radius + 1.2 * v, INK.alpha(0.30));
+    p.rect(r, radius, Color::rgb(62, 46, 66).alpha(0.92));
+    p.border(r, radius, 1.2 * v, MUTED.alpha(0.70));
+    p.text_centered(k, r.x + r.w * 0.5, r.y + r.h * 0.5 + st.key().px * 0.35, st.key(), CREAM);
 }
 
-/// Табличка: сквозь неё чуть видно картинку, под ней мягкая тень.
-fn plate(p: &mut Paint, r: Rect, radius: f32, u: f32) {
-    p.shadow(Rect::new(r.x, r.y + 6.0 * u, r.w, r.h), radius, 26.0 * u, NIGHT.alpha(0.30));
-    p.scrim(r, radius, 1.0, 1.0);
-    p.border(r, radius, 1.2 * u, AMBER.alpha(0.16));
-}
-
-fn line(p: &mut Paint, st: Styles, segs: &[Seg], cx: f32, y: f32) {
-    let u = st.u;
-    let mut width = -10.0 * u;
-    for s in segs {
-        width += match s {
-            Seg::Key(k) => key_width(p, st, k.get()) + 10.0 * u,
-            Seg::Text(t) => p.text.width(t.get(), st.note()) + 10.0 * u,
-        };
+/// Лампочка на снегу: чернила под ней держат край, свет поверх.
+fn lamp(p: &mut Paint, at: Vec2, r: f32, lit: f32, v: f32) {
+    for (d, a) in [(3.6, 0.12), (2.2, 0.18), (1.0, 0.30)] {
+        p.dot(at, r + d * v, INK.alpha(a));
     }
-    let mut x = (cx - width * 0.5).round();
-    let mid = y - st.note().px * 0.34;
-    plate(p, Rect::new(x - 20.0 * u, mid - 24.0 * u, width + 40.0 * u, 48.0 * u), 24.0 * u, u);
-    for s in segs {
-        x += 10.0 * u
-            + match s {
-                Seg::Key(k) => key(p, st, k.get(), x, mid),
-                Seg::Text(t) => p.text(t.get(), vec2(x, y), st.note(), CREAM),
-            };
+    p.glow(at, 5.0 * r, GLOW.alpha(0.6 * lit));
+    p.dot(at, r, DARK_BULB.mix(BULB, lit));
+}
+fn garland(p: &mut Paint, at: Vec2, w: f32, lit: f32, n: u8, v: f32) {
+    let (a, b, sag) = (at, at + vec2(w, 0.0), 3.5 * v);
+    for (width, c) in [(4.0, INK.alpha(0.16)), (2.2, INK.alpha(0.30)), (1.2, WIRE)] {
+        p.cord(a, b, sag, width * v, c);
+    }
+    let lit = lit * n as f32;
+    for i in 0..n {
+        let on = (lit - i as f32).clamp(0.0, 1.0);
+        let at = cord_at(a, b, sag, (i as f32 + 0.5) / n as f32) + vec2(0.0, 1.8 * v);
+        lamp(p, at, (2.1 + 0.7 * on) * v, on, v * 0.7);
+    }
+}
+
+/// Погоня за спиной. Не шкала: самую кромку кадра накрывает тень с той стороны, откуда догоняют.
+/// Не дышит и слов не добавляет: погоню держат зверь, снег, камера и звук.
+fn chase(p: &mut Paint, (k, side, snow, tod): (f32, f32, bool, f32), size: Vec2, v: f32) {
+    const SHADE: Color = Color([54, 44, 138, 28]);
+    let big = 0.2 * size.y;
+    if snow {
+        // Лавина идёт во всю ширину, над тенью белеет пыль.
+        p.shade(Rect::new(-0.1 * size.x, size.y - 2.0 * v, 1.2 * size.x, big), 0.0, 0.027 * size.y * (0.7 + 0.5 * k), SHADE, 0.8 * k);
+        for i in 0..9 {
+            p.glow(vec2(size.x * (i as f32 + 0.5) / 9.0, size.y + 14.0 * v), 0.075 * size.x, Color::rgb(196, 190, 255).alpha(0.3 * k));
+        }
+        return;
+    }
+    let (x, half) = (size.x * (0.5 + 0.40 * side.clamp(-1.0, 1.0)), 0.065 * size.x);
+    // В сумерках тень на тёмном снегу не видна: там тлеют угли.
+    let dusk = core3d::atmosphere::smooth((tod - 0.5) / 0.2);
+    // Три слоя, чем уже, тем выше: холм с мягкими боками, а не плашка.
+    for (w, up) in [(1.0, 0.0), (0.7, 0.5), (0.4, 1.0)] {
+        let soft = 0.03 * size.y * (1.0 + 0.4 * k);
+        p.shade(Rect::new(x - half * w, size.y + (4.0 - 6.0 * up) * v, 2.0 * half * w, big), half * w, soft * 1.5, SHADE, (0.55 - 0.3 * dusk) * k);
+    }
+    if dusk > 0.0 {
+        for i in 0..5 {
+            p.glow(vec2(x + half * (i as f32 - 2.0) * 0.4, size.y + 4.0 * v), 30.0 * v, GLOW.alpha(0.8 * k * dusk));
+        }
     }
 }
 

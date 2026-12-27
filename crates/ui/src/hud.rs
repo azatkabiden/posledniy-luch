@@ -1,80 +1,176 @@
-//! Тихие надписи поверх спуска: подсказки управления, названия мест, трюки, огоньки, погоня за спиной.
-//! Каждая подсказка по управлению появляется один раз за всю жизнь настроек, когда может пригодиться.
+//! Тихая строка во время езды. Всегда одна, внизу кадра, без подложки; большую часть спуска её нет.
+//!
+//! Вход для остальной игры один: [`Hud::post`] с [`Notice`]. Когда сообщение появится и появится ли, решает очередь:
+//! опасность и перемотка приходят сразу, остальное ждёт спокойной минуты, а не дождавшись, пропадает.
 use crate::{
     layout::{MOUSE, SPACE},
-    story::Line,
+    settings::Captions,
+    story::{self, Line},
 };
 use core3d::{
     atmosphere::smooth,
-    glam::Vec3,
-    lang::{GAME, Text as Words, same, t},
-    scene::Landmark,
+    lang::{Text as Words, same, t},
+    level::Goal,
 };
 
+/// Уроки управления и строка режима фото. Номер это бит в `Settings::seen`, поэтому пропуски не занимать:
+/// 3, 4, 7 и 8 были подсказками прежних версий.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
 pub enum Hint {
-    Steer,
-    Jump,
-    Grab,
-    Look,
-    Return,
-    Photo,
-    Flip,
-    Roll,
-    Spin,
-    Balance,
+    Steer = 0,
+    Jump = 1,
+    Grab = 2,
+    Photo = 5,
+    Flip = 6,
+    Balance = 9,
 }
 
+/// Кусок строки.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Seg {
     Key(Words),
+    /// Стик геймпада: буква в кольце.
+    Stick(Words),
     Text(Words),
 }
-use Seg::{Key, Text};
+use Seg::{Key, Stick, Text};
 const fn key(s: &'static str) -> Seg {
     Key(same(s))
 }
-const JUMP: Seg = Text(t("удержать и отпустить: прыжок", "hold and let go: jump"));
+const LEFT: Seg = Stick(same("L"));
+const TURN: Seg = Text(t("поворот", "turn"));
+const JUMP: Seg = Text(t("удержать и отпустить", "hold and release"));
+const FLIP: Seg = Text(t("в полёте: сальто", "in the air: flip"));
 const GRAB: Seg = Text(t("в полёте: грэб", "in the air: grab"));
-const ROLL: Seg = Text(t("в полёте: бочка", "in the air: barrel roll"));
-const HOP: Seg = Text(t("спрыгнуть", "hop off"));
-const RETURN: Seg = Text(t("вернуться на трассу", "back to the trail"));
+const BALANCE: Seg = Text(t("на перилах: баланс", "on rails: balance"));
 const SNAP: Seg = Text(t("снимок", "take a photo"));
 const BACK: Seg = Text(t("назад", "back"));
+const REWIND: Seg = Text(t("удержать: отмотать", "hold to rewind"));
 
 impl Hint {
-    /// В том порядке, в каком учат: сначала ехать, потом летать.
-    pub const ALL: [Self; 10] = [Self::Return, Self::Balance, Self::Steer, Self::Jump, Self::Flip, Self::Grab, Self::Roll, Self::Spin, Self::Look, Self::Photo];
+    /// В том порядке, в каком учат.
+    pub const LESSONS: [Self; 5] = [Self::Steer, Self::Balance, Self::Jump, Self::Flip, Self::Grab];
     fn bit(self) -> u16 {
         1 << self as u8
     }
-    /// Эти появляются только там, где есть время учиться.
-    fn lesson(self) -> bool {
-        !matches!(self, Hint::Return | Hint::Balance | Hint::Photo)
-    }
     pub fn segments(self, pad: bool) -> &'static [Seg] {
         match (self, pad) {
-            (Hint::Steer, false) => const { &[key("A"), key("D"), Text(t("поворот", "turn"))] },
-            (Hint::Steer, true) => const { &[Text(t("Левый стик: поворот", "Left stick: turn"))] },
+            (Hint::Steer, false) => const { &[key("A"), key("D"), TURN] },
+            (Hint::Steer, true) => const { &[LEFT, TURN] },
             (Hint::Jump, false) => const { &[Key(SPACE), JUMP] },
             (Hint::Jump, true) => const { &[key("A"), JUMP] },
-            (Hint::Flip, false) => const { &[key("W"), key("S"), Text(t("в полёте: сальто", "in the air: flip"))] },
-            (Hint::Flip, true) => const { &[Text(t("Левый стик вверх или вниз в полёте: сальто", "Left stick up or down in the air: flip"))] },
+            (Hint::Flip, false) => const { &[key("W"), key("S"), FLIP] },
+            (Hint::Flip, true) => const { &[LEFT, FLIP] },
             (Hint::Grab, false) => const { &[key("Shift"), GRAB] },
             (Hint::Grab, true) => const { &[key("X"), GRAB] },
-            (Hint::Roll, false) => const { &[key("Q"), key("E"), ROLL] },
-            (Hint::Roll, true) => const { &[key("LB"), key("RB"), ROLL] },
-            (Hint::Spin, false) => const { &[key("A"), key("D"), Text(t("в полёте: вращение", "in the air: spin"))] },
-            (Hint::Spin, true) => const { &[Text(t("Левый стик вбок в полёте: вращение", "Left stick sideways in the air: spin"))] },
-            (Hint::Balance, false) => const { &[key("A"), key("D"), Text(t("баланс", "balance")), Key(SPACE), HOP] },
-            (Hint::Balance, true) => const { &[Text(t("Левый стик: баланс", "Left stick: balance")), key("A"), HOP] },
-            (Hint::Look, false) => const { &[Key(MOUSE), Text(t("оглядеться", "look around"))] },
-            (Hint::Look, true) => const { &[Text(t("Правый стик: оглядеться", "Right stick: look around"))] },
-            (Hint::Return, false) => const { &[key("R"), RETURN] },
-            (Hint::Return, true) => const { &[key("Y"), RETURN] },
+            (Hint::Balance, false) => const { &[key("A"), key("D"), BALANCE] },
+            (Hint::Balance, true) => const { &[LEFT, BALANCE] },
             (Hint::Photo, false) => const { &[Key(MOUSE), Text(t("обзор", "look")), key("W A S D"), Text(t("полёт", "fly")), Key(SPACE), SNAP, key("Esc"), BACK] },
-            (Hint::Photo, true) => const { &[Text(t("Стики: полёт и обзор", "Sticks: fly and look")), key("A"), SNAP, key("B"), BACK] },
+            (Hint::Photo, true) => const { &[LEFT, Stick(same("R")), Text(t("полёт и обзор", "fly and look")), key("A"), SNAP, key("B"), BACK] },
         }
+    }
+}
+/// Упал: чем отмотать назад.
+pub fn fall_segments(pad: bool) -> &'static [Seg] {
+    if pad { const { &[key("Y"), REWIND] } } else { const { &[key("R"), REWIND] } }
+}
+
+/// Всё, о чём игра может сказать во время езды.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Notice {
+    /// Появляется сразу, даже в полёте. На знакомом уровне только `short`.
+    Danger { text: Words, short: Words },
+    /// Огоньки собираются: половина цели. Второй раз за спуск не покажется.
+    Half { have: u8, of: u8 },
+    /// Цель выполнена. Цели, которые решаются на финише, молчат сами.
+    Goal(Goal),
+    /// Новый для журнала трюк или комбо: `linked` это сколько трюков связано. Меньше трёх показывается только имя.
+    Trick { name: Line, linked: u8 },
+    /// Первая находка: её имя.
+    Find(Words),
+    /// Первый раз в этом месте.
+    Place(Words),
+    /// Совет уровня.
+    Advice(Words),
+    /// Райдер упал, и спуск можно отмотать. Звать один раз на падение.
+    Fall,
+    /// Идёт перемотка: сколько запаса осталось, 0..1. Звать каждый кадр, пока держат кнопку.
+    Rewind(f32),
+    /// Урок управления. Очередь выбирает его сама.
+    Lesson(Hint),
+}
+impl Notice {
+    /// Чем меньше, тем важнее.
+    fn rank(&self) -> u8 {
+        match self {
+            Self::Danger { .. } => 0,
+            Self::Rewind(_) => 1,
+            Self::Fall => 2,
+            Self::Goal(_) => 3,
+            Self::Lesson(_) => 4,
+            Self::Trick { .. } => 5,
+            Self::Find(_) => 6,
+            Self::Advice(_) => 7,
+            Self::Half { .. } => 8,
+            Self::Place(_) => 9,
+        }
+    }
+    /// Сколько секунд согласно ждать спокойной минуты.
+    fn patience(&self) -> f32 {
+        match self {
+            Self::Danger { .. } => 1.0,
+            Self::Advice(_) => 4.0,
+            Self::Trick { .. } | Self::Place(_) => 5.0,
+            Self::Half { .. } => 6.0,
+            Self::Find(_) => 8.0,
+            _ => f32::MAX,
+        }
+    }
+    fn allowed(&self, c: Captions, known: bool) -> bool {
+        match c {
+            Captions::None => false,
+            Captions::Important => self.rank() <= 4,
+            Captions::All => match self {
+                Self::Advice(_) | Self::Place(_) => !known,
+                Self::Trick { linked, .. } => !known || *linked < 3,
+                _ => true,
+            },
+        }
+    }
+    /// Появление, показ, уход, с.
+    fn times(&self, known: bool) -> (f32, f32, f32) {
+        match self {
+            Self::Danger { .. } => (0.25, if known { 0.85 } else { 1.65 }, 0.5),
+            Self::Goal(_) => (0.4, 1.7, 0.5),
+            Self::Half { .. } | Self::Trick { .. } => (0.4, 1.2, 0.5),
+            Self::Place(_) | Self::Find(_) => (0.4, 1.5, 0.5),
+            Self::Advice(s) => (0.4, 0.3 + 0.045 * s.get().chars().count() as f32, 0.5),
+            Self::Lesson(_) => (0.4, LESSON.1, 0.5),
+            Self::Fall => (0.3, 4.7, 0.3),
+            Self::Rewind(_) => (0.3, f32::MAX, 0.3),
+        }
+    }
+    /// По одному сообщению каждого вида, самые длинные: для проверок и `--say`.
+    #[doc(hidden)]
+    pub fn samples() -> [(&'static str, Self); 14] {
+        let trick = |name: core3d::lang::Text| Line::from(name.get());
+        [
+            ("danger", Self::Danger { text: t("Сосны падают! Ищи просвет", "Falling pines! Find the gap"), short: t("Сосны падают!", "Falling pines!") }),
+            ("half", Self::Half { have: 6, of: 12 }),
+            ("goal", Self::Goal(Goal::Lights(12))),
+            ("air", Self::Goal(Goal::Air(9.0))),
+            ("trick", Self::Trick { name: trick(t("Двойное сальто назад + 180", "Double backflip + 180")), linked: 1 }),
+            ("combo", Self::Trick { name: trick(t("Сальто назад + 360", "Backflip + 360")), linked: 4 }),
+            ("find", Self::Find(t("Сова на сосне", "An owl on a pine"))),
+            ("place", Self::Place(t("Фонарная улица", "Lantern Street"))),
+            ("advice", Self::Advice(t("С перил на перила: прыжок в конце", "Rail to rail: jump at the end"))),
+            ("fall", Self::Fall),
+            ("rewind", Self::Rewind(0.6)),
+            ("jump", Self::Lesson(Hint::Jump)),
+            ("flip", Self::Lesson(Hint::Flip)),
+            ("balance", Self::Lesson(Hint::Balance)),
+        ]
     }
 }
 
@@ -89,354 +185,666 @@ pub struct Threat {
     pub snow: bool,
 }
 
-/// Что происходит на склоне: из этого выбирается подходящая минута для подсказки.
-#[derive(Clone, Copy, Debug, Default)]
+/// Что происходит на склоне: из этого выбирается подходящая минута.
+#[derive(Clone, Copy, Debug)]
 pub struct RideInfo {
-    pub pos: Vec3,
     pub speed: f32,
     pub airborne: bool,
     pub grinding: bool,
+    pub tumbling: bool,
     pub steering: bool,
     pub pitching: bool,
-    pub rolling: bool,
     pub jumping: bool,
     pub grabbing: bool,
-    pub looking: bool,
-    pub tumbling: bool,
-    /// Спокойный уровень: здесь можно учить.
+    /// Спокойный уровень: здесь учат повороту, прыжку и первому сальто.
     pub lessons: bool,
-    /// Герой умеет бочку: пока не умеет, о ней молчим.
-    pub barrels: bool,
+    /// На уровне важны перила: здесь учат балансу.
+    pub rails: bool,
+    /// В ближайшие секунды прыжок, перила или препятствие.
+    pub ahead: bool,
+    /// Секунд до финиша при нынешнем ходе.
+    pub left: f32,
+    /// Уровень уже пройден раньше.
+    pub known: bool,
+    pub captions: Captions,
     pub threat: Threat,
+    pub tod: f32,
     /// Управляют геймпадом.
     pub pad: bool,
 }
+impl Default for RideInfo {
+    fn default() -> Self {
+        Self {
+            speed: 0.0,
+            airborne: false,
+            grinding: false,
+            tumbling: false,
+            steering: false,
+            pitching: false,
+            jumping: false,
+            grabbing: false,
+            lessons: false,
+            rails: false,
+            ahead: false,
+            left: f32::MAX,
+            known: false,
+            captions: Captions::All,
+            threat: Threat::default(),
+            tod: 0.0,
+            pad: false,
+        }
+    }
+}
 
-const HINT_MIN: f32 = 1.6;
-const HINT_MAX: f32 = 7.0;
-const FADE: f32 = 0.35;
+/// Урок держится не меньше первого и не дольше второго.
+const LESSON: (f32, f32) = (1.5, 2.5);
 /// Погоня заметна с этой близости.
 const NOTICE: f32 = 0.3;
+/// С этой близости погоне не мешают.
+const TENSE: f32 = 0.35;
+/// Полёт короче этого это кочка.
+const HOP: f32 = 0.12;
+const CAPACITY: usize = 8;
+/// Сколько прошлых надписей помнить: за сорок секунд больше не бывает.
+const PAST: usize = 16;
+const WINDOW: f32 = 40.0;
 
-/// Тёплая строка о только что сделанном.
-#[derive(Clone, Copy)]
-pub struct News {
-    pub text: Line,
-    /// Выполнена цель: перед строкой горит лампочка.
-    pub goal: bool,
+struct Shown {
+    what: Notice,
+    age: f32,
+    known: bool,
+    /// Когда начала таять и за сколько растает.
+    out: Option<(f32, f32)>,
+}
+impl Shown {
+    fn new(what: Notice, known: bool) -> Self {
+        Self { what, age: 0.0, known, out: None }
+    }
+    fn alpha(&self) -> f32 {
+        let gone = self.out.map_or(0.0, |(at, len)| smooth((self.age - at) / len));
+        smooth(self.age / self.what.times(self.known).0) * (1.0 - gone)
+    }
+    /// Уйти за `len` секунд, если сама не уходит быстрее.
+    fn leave(&mut self, len: f32) {
+        let end = self.age + len;
+        if self.out.is_none_or(|(at, l)| at + l > end) {
+            // Уже тает: новый ход подхватывает нынешнюю видимость, а не начинает с полной.
+            let done = self.out.map_or(0.0, |(at, l)| ((self.age - at) / l).clamp(0.0, 0.95));
+            let whole = len / (1.0 - done);
+            self.out = Some((self.age - whole * done, whole));
+        }
+    }
+    fn gone(&self) -> bool {
+        self.out.is_some_and(|(at, len)| self.age >= at + len)
+    }
 }
 
 #[derive(Default)]
 pub struct Hud {
-    hint: Option<(Hint, f32)>,
-    /// Момент, когда подсказка начала таять.
-    leaving: f32,
-    since_hint: f32,
-    ride_time: f32,
-    stuck: f32,
-    /// Был прыжок, после которого ещё ничему не учили.
+    shown: Option<Shown>,
+    queue: [Option<(Notice, f32)>; CAPACITY],
+    clock: f32,
+    /// Когда надписи были на экране: начало и конец.
+    past: [(f32, f32); PAST],
+    last: usize,
+    /// Конец последней надписи.
+    ended: f32,
+    /// Секунд на снегу, в полёте и на снегу лёжа.
+    ground: f32,
+    air: f32,
+    down: f32,
+    /// Секунд с начала погони; отрицательно, пока её нет.
+    chase: f32,
+    /// Сколько прыжков было с последнего урока.
     jumped: bool,
+    half: bool,
+    /// Падения за всё время, пока игра открыта.
+    falls: u8,
+    /// Перемотка подтверждена столько секунд назад.
+    held: Option<f32>,
     pub pad: bool,
-    place: Option<(Words, f32)>,
-    last_place: Option<Words>,
-    toast: Option<(Words, f32)>,
-    /// Фраза уровня и та, что ждёт за ней.
-    told: Option<(Words, f32)>,
-    tell_next: Option<Words>,
-    news: Vec<News>,
-    news_age: f32,
-    /// Огоньки: собрано, сколько ещё показывать, видимость, вспышка подбора.
-    lights: u8,
-    lights_for: f32,
-    lights_seen: f32,
-    lights_pop: f32,
+    known: bool,
     threat: Threat,
-    breath: f32,
+    tod: f32,
+    /// Режим фото: своя строка, спуск под ней ждёт.
+    photo: Option<(Photo, f32)>,
+    /// Показать и держать: снимки и замеры.
+    pinned: bool,
 }
-
-fn window(t: f32, rise: f32, hold: f32, fall: f32) -> f32 {
-    smooth(t / rise) * (1.0 - smooth((t - rise - hold) / fall))
-}
-/// Сколько держать фразу, чтобы её успели прочитать, не отрываясь от склона.
-fn reading(text: &str) -> f32 {
-    1.8 + text.chars().count() as f32 * 0.05
+#[derive(Clone, Copy)]
+enum Photo {
+    Keys,
+    Said(Words),
 }
 
 impl Hud {
-    /// Новый спуск: места снова назовутся, а подсказки помнит `seen`.
+    pub fn new() -> Self {
+        let mut h = Self::default();
+        h.restart();
+        h
+    }
+    /// Новый спуск. Падения помнятся: про перемотку говорят только первые два раза.
     pub fn restart(&mut self) {
-        let mut news = std::mem::take(&mut self.news);
-        news.clear();
-        news.reserve(8);
-        *self = Self { pad: self.pad, news, ..Self::default() };
+        *self = Self { pad: self.pad, falls: self.falls, chase: -1.0, ended: -100.0, past: [(-100.0, -100.0); PAST], ..Self::default() };
     }
 
-    /// Вызывать только во время езды. `seen` хранится в настройках; возвращает true, если он изменился.
-    pub fn ride(&mut self, dt: f32, info: &RideInfo, landmarks: &[Landmark], seen: &mut u16) -> bool {
-        self.pad = info.pad;
-        self.ride_time += dt;
-        self.since_hint += dt;
-        self.stuck = if info.speed < 0.7 && !info.airborne { self.stuck + dt } else { 0.0 };
-        self.jumped |= info.airborne && info.jumping;
-        let k = 1.0 - (-dt / 0.35).exp();
+    /// Единственный вход: сказать игроку о чём-то.
+    pub fn post(&mut self, n: Notice) {
+        if self.pinned {
+            return;
+        }
+        match n {
+            Notice::Rewind(left) => {
+                if self.held.replace(0.0).is_none() {
+                    self.queue = [None; CAPACITY];
+                }
+                if let Some(Shown { what: Notice::Rewind(now), out: None, .. }) = &mut self.shown {
+                    *now = left;
+                    return;
+                }
+                // Прежний запас в очереди устарел.
+                self.drop(|q| matches!(q, Notice::Rewind(_)));
+            }
+            Notice::Half { .. } => {
+                if std::mem::replace(&mut self.half, true) {
+                    return;
+                }
+            }
+            Notice::Goal(g) => {
+                if story::goal_done(g).is_none() {
+                    return;
+                }
+                // Одно событие, одна строка.
+                self.drop(|q| match g {
+                    Goal::Lights(_) => matches!(q, Notice::Half { .. }),
+                    Goal::Flips(_) => matches!(q, Notice::Trick { .. }),
+                    _ => false,
+                });
+            }
+            Notice::Fall => {
+                self.falls = self.falls.saturating_add(1);
+                self.drop(|q| matches!(q, Notice::Fall));
+            }
+            _ => {}
+        }
+        // Полная очередь теряет самое неважное.
+        let slot = self.queue.iter().position(Option::is_none).or_else(|| {
+            let worst = (0..CAPACITY).max_by_key(|i| self.queue[*i].map_or(0, |q| q.0.rank()))?;
+            self.queue[worst].is_some_and(|q| q.0.rank() > n.rank()).then_some(worst)
+        });
+        if let Some(i) = slot {
+            self.queue[i] = Some((n, 0.0));
+        }
+    }
+    fn drop(&mut self, f: impl Fn(&Notice) -> bool) {
+        for q in &mut self.queue {
+            if q.is_some_and(|q| f(&q.0)) {
+                *q = None;
+            }
+        }
+    }
+
+    /// Вызывать каждый кадр езды. `seen` хранится в настройках; возвращает true, если он изменился.
+    pub fn ride(&mut self, dt: f32, info: &RideInfo, seen: &mut u16) -> bool {
+        (self.pad, self.known, self.tod) = (info.pad, info.known, info.tod);
+        self.clock += dt;
+        self.air = if info.airborne { self.air + dt } else { 0.0 };
+        self.down = if info.tumbling { self.down + dt } else { 0.0 };
+        let off = self.air > HOP || info.grinding || info.tumbling;
+        self.ground = if off { 0.0 } else { self.ground + dt };
+        self.jumped |= self.air > 0.3;
+
+        let k = 1.0 - (-dt / 0.6).exp();
         self.threat.level += (info.threat.level - self.threat.level) * k;
         if info.threat.level > 0.0 {
             self.threat.side += (info.threat.side - self.threat.side) * k;
             self.threat.snow = info.threat.snow;
+            self.chase = self.chase.max(0.0) + dt;
+        } else {
+            self.chase = -1.0;
+        }
+        if self.pinned {
+            return false;
         }
 
-        if self.place.is_none()
-            && let Some(l) = landmarks.iter().find(|l| l.pos.distance_squared(info.pos) < l.radius * l.radius)
-            && self.last_place != Some(l.name)
-            // Вершина названа как сама игра, а её название только что было на экране.
-            && l.name != GAME
-        {
-            (self.place, self.last_place) = (Some((l.name, 0.0)), Some(l.name));
+        self.held = self.held.map(|t| t + dt).filter(|t| *t < 0.1);
+        for q in &mut self.queue {
+            if let Some((n, t)) = q {
+                *t += dt;
+                if *t > n.patience() || matches!(n, Notice::Fall) && *t > 0.5 && !info.tumbling || matches!(n, Notice::Rewind(_)) && self.held.is_none() {
+                    *q = None;
+                }
+            }
         }
 
-        if let Some((h, t)) = self.hint {
-            let done = match h {
-                Hint::Steer => info.steering,
-                Hint::Jump => info.jumping,
-                Hint::Grab => info.grabbing,
-                Hint::Flip => info.airborne && info.pitching,
-                Hint::Roll => info.airborne && info.rolling,
-                Hint::Spin => info.airborne && info.steering,
-                Hint::Balance => !info.grinding && t > 3.0,
-                Hint::Look => info.looking,
-                Hint::Return => info.speed > 3.0,
-                Hint::Photo => false,
+        // --- то, что на экране ---
+        let down = self.down;
+        if let Some(s) = &mut self.shown {
+            if !s.what.allowed(info.captions, info.known) {
+                self.shown = None;
+            } else {
+                let done = match s.what {
+                    Notice::Rewind(_) => self.held.is_none(),
+                    Notice::Fall => down == 0.0,
+                    Notice::Danger { .. } => false,
+                    _ => off,
+                };
+                if done {
+                    s.leave(0.3);
+                }
+                if let Notice::Lesson(h) = s.what
+                    && s.out.is_none()
+                    && s.age > 0.4 + LESSON.0
+                    && match h {
+                        Hint::Steer | Hint::Balance => info.steering,
+                        Hint::Jump => info.jumping,
+                        Hint::Flip => info.pitching,
+                        Hint::Grab => info.grabbing,
+                        Hint::Photo => false,
+                    }
+                {
+                    s.leave(0.5);
+                }
+            }
+        }
+
+        // --- что дальше ---
+        let mut best: Option<(u8, usize)> = None;
+        for (i, q) in self.queue.iter().enumerate() {
+            let Some((n, _)) = q else { continue };
+            let ready = match n {
+                Notice::Danger { .. } | Notice::Rewind(_) => true,
+                Notice::Fall => info.tumbling && (self.falls <= 2 || self.down > 3.0),
+                _ => self.calm(info, n),
             };
-            if self.leaving == 0.0 && (t > HINT_MAX || (done && t > HINT_MIN)) {
-                self.leaving = t;
+            if ready && n.allowed(info.captions, info.known) && best.is_none_or(|b| n.rank() < b.0) {
+                best = Some((n.rank(), i));
+            }
+        }
+        if let Some(s) = &mut self.shown {
+            // Срочное вытесняет обычное и более раннее срочное; две строки сразу не горят никогда.
+            if best.is_some_and(|b| b.0 <= 2 && s.what.rank() >= b.0) {
+                s.leave(0.12);
             }
             return false;
         }
-        // Фраза уровня важнее урока, а во время погони не учат.
-        if self.told.is_some() || self.tell_next.is_some() || info.threat.level > NOTICE {
-            return false;
-        }
-        let quiet = self.since_hint > 4.0;
-        let next = Hint::ALL.into_iter().filter(|h| *seen & h.bit() == 0 && (info.lessons || !h.lesson()) && (info.barrels || *h != Hint::Roll)).find(|h| match h {
-            Hint::Steer => self.ride_time > 1.2,
-            Hint::Jump => quiet && self.ride_time > 9.0 && info.speed > 7.0 && !info.airborne,
-            Hint::Flip | Hint::Grab | Hint::Roll | Hint::Spin => quiet && self.jumped && !info.airborne && !info.tumbling,
-            Hint::Balance => info.grinding,
-            Hint::Look => quiet && self.ride_time > 40.0 && !info.airborne,
-            Hint::Return => self.stuck > 5.0 && self.ride_time > 8.0,
-            Hint::Photo => false,
-        });
-        if let Some(h) = next {
+        let lesson = self.lesson(info, *seen).map(Notice::Lesson);
+        if let (Some(n @ Notice::Lesson(h)), true) = (lesson, lesson.is_some_and(|l| best.is_none_or(|b| l.rank() < b.0))) {
             *seen |= h.bit();
-            self.show(h);
+            self.jumped = false;
+            self.show(n);
             return true;
+        }
+        if let Some((n, _)) = best.and_then(|b| self.queue[b.1].take()) {
+            self.show(n);
         }
         false
     }
-    pub fn show(&mut self, h: Hint) {
-        (self.hint, self.leaving, self.since_hint, self.jumped) = (Some((h, 0.0)), 0.0, 0.0, false);
-    }
-    pub fn hide_hint(&mut self) {
-        if let Some((_, t)) = self.hint
-            && self.leaving == 0.0
-        {
-            self.leaving = t.max(0.01);
-        }
-    }
-    pub fn say(&mut self, text: Words) {
-        self.toast = Some((text, 0.0));
-    }
-    /// Фраза уровня. Подсказка по управлению уступает ей место.
-    pub fn tell(&mut self, text: Words) {
-        self.tell_next = Some(text);
-        self.hide_hint();
-        if let Some((s, t)) = &mut self.told {
-            *t = t.max(reading(s.get()) - 0.6);
-        }
-    }
-    /// Трюк или выполненная цель.
-    pub fn news(&mut self, text: Line, goal: bool) {
-        if self.news.len() < 8 {
-            self.news.push(News { text, goal });
-        }
-    }
-    pub fn light(&mut self, count: u8) {
-        (self.lights, self.lights_for, self.lights_pop) = (count, 2.2, 1.0);
-    }
 
-    /// Двигает времена надписей; вызывать каждый кадр, кроме паузы.
-    pub fn update(&mut self, dt: f32) {
-        if let Some((h, t)) = &mut self.hint {
-            *t += dt;
-            if self.leaving == 0.0 && *h == Hint::Photo && *t > HINT_MAX {
-                self.leaving = *t;
-            }
-            if self.leaving > 0.0 && *t > self.leaving + FADE {
-                (self.hint, self.leaving, self.since_hint) = (None, 0.0, 0.0);
-            }
-        }
-        let tick = |slot: &mut Option<(Words, f32)>, life: f32| {
-            if let Some((_, t)) = slot {
-                *t += dt;
-                if *t > life {
-                    *slot = None;
+    /// Урок, для которого сейчас подходящая минута.
+    fn lesson(&self, info: &RideInfo, seen: u16) -> Option<Hint> {
+        Hint::LESSONS.into_iter().find(|h| {
+            seen & h.bit() == 0
+                && match h {
+                    Hint::Steer => info.lessons,
+                    Hint::Jump => info.lessons && self.clock > 9.0 && info.speed > 7.0,
+                    Hint::Flip | Hint::Grab => info.lessons && self.jumped && seen & Hint::Jump.bit() != 0,
+                    Hint::Balance => info.rails,
+                    Hint::Photo => false,
                 }
-            }
-        };
-        tick(&mut self.place, 5.4);
-        tick(&mut self.toast, 3.0);
-        let life = self.told.map_or(0.0, |t| reading(t.0.get()));
-        tick(&mut self.told, life);
-        if self.told.is_none() && self.hint.is_none() && self.toast.is_none() {
-            self.told = self.tell_next.take().map(|t| (t, 0.0));
-        }
-
-        if !self.news.is_empty() {
-            self.news_age += dt;
-            if self.news_age > self.news_life() {
-                self.news.remove(0);
-                self.news_age = 0.0;
-            }
-        }
-        self.lights_for -= dt;
-        self.lights_seen = (self.lights_seen + if self.lights_for > 0.0 { dt / 0.18 } else { -dt / 0.9 }).clamp(0.0, 1.0);
-        self.lights_pop *= (-dt * 5.0).exp();
-        self.breath += dt * (0.8 + 1.4 * self.threat.level);
-    }
-    /// Если новостей несколько, каждая короче.
-    fn news_life(&self) -> f32 {
-        if self.news.len() > 1 { 1.5 } else { 2.8 }
+                && Notice::Lesson(*h).allowed(info.captions, info.known)
+                && self.calm(info, &Notice::Lesson(*h))
+        })
     }
 
-    pub fn hint(&self) -> Option<(Hint, f32)> {
-        self.hint.map(|(h, t)| (h, window(t, FADE, if self.leaving > 0.0 { self.leaving - FADE } else { 1e9 }, FADE).clamp(0.0, 1.0)))
+    /// Можно ли сейчас отвлечь игрока этой строкой.
+    fn calm(&self, info: &RideInfo, n: &Notice) -> bool {
+        let (gap, budget) = if info.known { (6.0, 4.0) } else { (4.0, 8.0) };
+        let (rise, hold, fall) = n.times(info.known);
+        // После приземления нужна передышка, а на старте снег под доской с самого начала.
+        self.ground >= 0.5
+            && self.air == 0.0
+            && !info.ahead
+            && info.threat.level < TENSE
+            && (self.chase < 0.0 || self.chase > 4.0)
+            && self.clock > 2.0
+            && info.left > 6.0
+            && self.clock - self.ended >= gap
+            && self.spoken() + rise + hold + fall <= budget
     }
-    pub fn place(&self) -> Option<(Words, f32)> {
-        self.place.map(|(n, t)| (n, window(t, 1.1, 2.9, 1.4)))
+    /// Сколько из последних сорока секунд на экране был текст.
+    fn spoken(&self) -> f32 {
+        let from = self.clock - WINDOW;
+        self.past.iter().map(|(a, b)| (b - a.max(from)).max(0.0)).sum()
     }
-    pub fn toast(&self) -> Option<(Words, f32)> {
-        self.toast.map(|(n, t)| (n, window(t, 0.2, 2.2, 0.6)))
+    fn show(&mut self, n: Notice) {
+        self.shown = Some(Shown::new(n, self.known));
+        self.last = (self.last + 1) % PAST;
+        self.past[self.last] = (self.clock, self.clock);
     }
-    pub fn told(&self) -> Option<(Words, f32)> {
-        self.told.map(|(n, t)| (n, window(t, 0.3, reading(n.get()) - 0.8, 0.5)))
+
+    /// Двигает времена; вызывать каждый кадр, кроме паузы. В режиме фото строка спуска ждёт.
+    pub fn update(&mut self, dt: f32, photo: bool) {
+        if let Some((what, t)) = &mut self.photo {
+            *t += dt;
+            if *t > what.life() {
+                self.photo = None;
+            }
+        }
+        if photo || self.pinned {
+            return;
+        }
+        if let Some(s) = &mut self.shown {
+            s.age += dt;
+            let (rise, hold, fall) = s.what.times(s.known);
+            if s.out.is_none() && s.age >= rise + hold {
+                s.out = Some((s.age, fall));
+            }
+            self.past[self.last].1 = self.clock;
+            self.ended = self.clock;
+            if s.gone() {
+                self.shown = None;
+            }
+        }
     }
-    pub fn latest(&self) -> Option<(&News, f32)> {
-        self.news.first().map(|n| (n, window(self.news_age, 0.16, self.news_life() - 0.66, 0.5)))
+
+    /// Показать сразу и держать, пока не скажут другое: снимки, замеры и проверки вида.
+    #[doc(hidden)]
+    pub fn hold(&mut self, n: Notice) {
+        self.shown = Some(Shown { age: 0.8, ..Shown::new(n, self.known) });
+        self.pinned = true;
     }
-    /// Собрано, видимость, вспышка.
-    pub fn lights(&self) -> Option<(u8, f32, f32)> {
-        (self.lights_seen > 0.0).then_some((self.lights, smooth(self.lights_seen), self.lights_pop))
+
+    /// Строка этого кадра и её видимость.
+    pub fn line(&self) -> Option<(&Notice, f32)> {
+        self.shown.as_ref().map(|s| (&s.what, s.alpha())).filter(|s| s.1 > 0.004)
     }
-    /// Погоня: сила 0..1 после порога, сторона, снег ли это, и ход дыхания.
+    /// На знакомом уровне опасность называют одним словом.
+    pub fn brief(&self) -> bool {
+        self.shown.as_ref().is_some_and(|s| s.known)
+    }
+
+    /// Режим фото: клавиши полёта.
+    pub fn enter_photo(&mut self) {
+        self.photo = Some((Photo::Keys, 0.0));
+    }
+    pub fn leave_photo(&mut self) {
+        self.photo = None;
+    }
+    /// Ответ режима фото: записался ли снимок.
+    pub fn say(&mut self, text: Words) {
+        self.photo = Some((Photo::Said(text), 0.0));
+    }
+    pub fn photo(&self) -> Option<(&'static [Seg], Option<Words>, f32)> {
+        self.photo.map(|(what, t)| {
+            let a = smooth(t / 0.3) * (1.0 - smooth((t - what.life() + 0.5) / 0.5));
+            match what {
+                Photo::Keys => (Hint::Photo.segments(self.pad), None, a),
+                Photo::Said(w) => (&[][..], Some(w), a),
+            }
+        })
+    }
+
+    /// Погоня: сила 0..1 после порога, сторона, снег ли это, время суток.
     pub fn threat(&self) -> Option<(f32, f32, bool, f32)> {
         let k = smooth((self.threat.level - NOTICE) / (1.0 - NOTICE));
-        (k > 0.004).then_some((k, self.threat.side, self.threat.snow, self.breath))
+        (k > 0.004).then_some((k, self.threat.side, self.threat.snow, self.tod))
     }
     pub fn busy(&self) -> bool {
-        self.hint.is_some() || self.place.is_some() || self.toast.is_some() || self.told.is_some() || !self.news.is_empty() || self.lights_seen > 0.0
+        self.shown.is_some() || self.photo.is_some()
+    }
+}
+impl Photo {
+    fn life(&self) -> f32 {
+        match self {
+            Self::Keys => 7.0,
+            Self::Said(_) => 3.0,
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    const DT: f32 = 1.0 / 60.0;
+    const RIDE: RideInfo = RideInfo {
+        speed: 12.0,
+        airborne: false,
+        grinding: false,
+        tumbling: false,
+        steering: false,
+        pitching: false,
+        jumping: false,
+        grabbing: false,
+        lessons: false,
+        rails: false,
+        ahead: false,
+        left: 100.0,
+        known: false,
+        captions: Captions::All,
+        threat: Threat { level: 0.0, side: 0.0, snow: false },
+        tod: 0.0,
+        pad: false,
+    };
+    const ALL_SEEN: u16 = u16::MAX;
+    const PINE: Notice = Notice::Place(t("Опушка", "Forest Edge"));
+    const LOGS: Notice = Notice::Danger { text: t("Брёвна! Держись правее", "Logs! Keep to the right"), short: t("Брёвна!", "Logs!") };
 
-    fn run(h: &mut Hud, secs: f32, info: RideInfo, l: &[Landmark], seen: &mut u16) {
-        for _ in 0..(secs * 60.0) as i32 {
-            h.ride(1.0 / 60.0, &info, l, seen);
-            h.update(1.0 / 60.0);
+    fn new() -> Hud {
+        Hud::new()
+    }
+    /// Сколько секунд из `secs` на экране был текст.
+    fn run(h: &mut Hud, secs: f32, info: RideInfo, seen: &mut u16) -> f32 {
+        let mut lit = 0.0;
+        for _ in 0..(secs / DT).round() as i32 {
+            h.ride(DT, &info, seen);
+            h.update(DT, false);
+            lit += if h.line().is_some() { DT } else { 0.0 };
+        }
+        lit
+    }
+    fn is(h: &Hud, f: impl Fn(&Notice) -> bool) -> bool {
+        h.line().is_some_and(|l| f(l.0) && l.1 > 0.9)
+    }
+
+    #[test]
+    fn lessons_come_once_one_per_jump() {
+        let (mut h, mut seen) = (new(), 0);
+        let still = RideInfo { lessons: true, ..RIDE };
+        run(&mut h, 2.6, still, &mut seen);
+        assert!(is(&h, |n| matches!(n, Notice::Lesson(Hint::Steer))));
+        run(&mut h, 2.5, RideInfo { steering: true, ..still }, &mut seen);
+        assert!(h.line().is_none(), "повернул, урок ушёл");
+        run(&mut h, 5.5, still, &mut seen);
+        assert!(is(&h, |n| matches!(n, Notice::Lesson(Hint::Jump))));
+        assert!(run(&mut h, 60.0, still, &mut seen) < 2.5, "пока не прыгал, про сальто рано");
+        for want in [Hint::Flip, Hint::Grab] {
+            assert_eq!(run(&mut h, 0.8, RideInfo { airborne: true, ..still }, &mut seen), 0.0, "в полёте не до чтения");
+            run(&mut h, 1.0, still, &mut seen);
+            assert!(is(&h, |n| matches!(n, Notice::Lesson(h) if *h == want)));
+            run(&mut h, 40.0, still, &mut seen);
+        }
+        let mut again = new();
+        assert_eq!(run(&mut again, 30.0, still, &mut seen), 0.0, "увиденное не повторяется");
+        let mut h = new();
+        run(&mut h, 2.6, RideInfo { rails: true, ..RIDE }, &mut 0);
+        assert!(is(&h, |n| matches!(n, Notice::Lesson(Hint::Balance))));
+    }
+
+    #[test]
+    fn everything_waits_for_a_calm_moment() {
+        let busy = [
+            RideInfo { airborne: true, ..RIDE },
+            RideInfo { grinding: true, ..RIDE },
+            RideInfo { tumbling: true, ..RIDE },
+            RideInfo { ahead: true, ..RIDE },
+            RideInfo { left: 5.0, ..RIDE },
+            RideInfo { threat: Threat { level: 0.5, ..Default::default() }, ..RIDE },
+        ];
+        for b in busy {
+            let (mut h, mut seen) = (new(), ALL_SEEN);
+            run(&mut h, 10.0, RIDE, &mut seen);
+            h.post(Notice::Goal(Goal::Lights(12)));
+            h.post(PINE);
+            assert_eq!(run(&mut h, 6.0, b, &mut seen), 0.0, "{b:?}");
+            run(&mut h, 1.2, RIDE, &mut seen);
+            assert!(is(&h, |n| matches!(n, Notice::Goal(_))), "цель дождалась");
+            assert!(run(&mut h, 20.0, RIDE, &mut seen) < 2.5, "место не дождалось");
+            h.post(LOGS);
+            run(&mut h, 0.5, b, &mut seen);
+            assert!(is(&h, |n| matches!(n, Notice::Danger { .. })), "опасность не ждёт: {b:?}");
+        }
+        // Погоня только началась: первые секунды принадлежат ей.
+        let (mut h, mut seen) = (new(), ALL_SEEN);
+        run(&mut h, 10.0, RIDE, &mut seen);
+        h.post(Notice::Goal(Goal::Lights(12)));
+        let far = RideInfo { threat: Threat { level: 0.1, ..Default::default() }, ..RIDE };
+        assert_eq!(run(&mut h, 3.8, far, &mut seen), 0.0);
+        assert!(run(&mut h, 1.0, far, &mut seen) > 0.5);
+    }
+
+    #[test]
+    fn take_off_puts_the_line_out() {
+        let (mut h, mut seen) = (new(), ALL_SEEN);
+        run(&mut h, 5.0, RIDE, &mut seen);
+        h.post(PINE);
+        run(&mut h, 0.8, RIDE, &mut seen);
+        assert!(h.line().is_some());
+        // Кочка строку не гасит, прыжок гасит за треть секунды.
+        run(&mut h, 0.1, RideInfo { airborne: true, ..RIDE }, &mut seen);
+        run(&mut h, 0.4, RIDE, &mut seen);
+        assert!(is(&h, |_| true));
+        run(&mut h, 0.5, RideInfo { airborne: true, ..RIDE }, &mut seen);
+        assert!(h.line().is_none());
+        assert_eq!(run(&mut h, 10.0, RIDE, &mut seen), 0.0, "и не возвращается");
+    }
+
+    #[test]
+    fn danger_takes_the_line() {
+        let (mut h, mut seen) = (new(), ALL_SEEN);
+        run(&mut h, 5.0, RIDE, &mut seen);
+        h.post(PINE);
+        run(&mut h, 1.0, RIDE, &mut seen);
+        h.post(LOGS);
+        run(&mut h, 0.45, RIDE, &mut seen);
+        assert!(is(&h, |n| matches!(n, Notice::Danger { .. })));
+        assert!((run(&mut h, 10.0, RIDE, &mut seen) - 2.05).abs() < 0.1);
+        // Знакомый уровень: одно слово и вдвое короче.
+        let known = RideInfo { known: true, ..RIDE };
+        run(&mut h, 0.1, known, &mut seen);
+        h.post(LOGS);
+        run(&mut h, 0.4, known, &mut seen);
+        assert!(h.brief());
+        assert!(run(&mut h, 10.0, known, &mut seen) < 1.3);
+    }
+
+    #[test]
+    fn important_first_and_never_too_much() {
+        let (mut h, mut seen) = (new(), ALL_SEEN);
+        run(&mut h, 5.0, RIDE, &mut seen);
+        for i in 0..20 {
+            h.post(if i % 2 == 0 { PINE } else { Notice::Find(t("Сова", "An owl")) });
+        }
+        h.post(Notice::Goal(Goal::Grind(120.0)));
+        run(&mut h, 0.6, RIDE, &mut seen);
+        assert!(is(&h, |n| matches!(n, Notice::Goal(_))), "полная очередь уступает место цели");
+        for known in [false, true] {
+            let (mut h, info) = (new(), RideInfo { known, ..RIDE });
+            let mut lit = 0.0;
+            for _ in 0..100 {
+                h.post(Notice::Find(t("Сова", "An owl")));
+                lit += run(&mut h, 2.0, info, &mut seen);
+            }
+            assert!(lit / 200.0 < if known { 0.11 } else { 0.21 }, "{known}: {lit}");
         }
     }
 
     #[test]
-    fn hints_come_once_and_leave_when_done() {
-        let (mut h, mut seen) = (Hud::default(), 0);
-        let still = RideInfo { speed: 10.0, lessons: true, ..Default::default() };
-        run(&mut h, 2.0, still, &[], &mut seen);
-        assert_eq!(h.hint().unwrap().0, Hint::Steer);
-        run(&mut h, 2.0, RideInfo { steering: true, ..still }, &[], &mut seen);
-        assert!(h.hint().is_none(), "повернул, подсказка ушла");
-        run(&mut h, 6.0, still, &[], &mut seen);
-        assert_eq!(h.hint().unwrap().0, Hint::Jump);
-        run(&mut h, 60.0, RideInfo { looking: true, ..still }, &[], &mut seen);
-        let mut again = Hud::default();
-        run(&mut again, 8.0, still, &[], &mut seen);
-        assert!(again.hint().is_none(), "увиденное не повторяется");
+    fn goals_absorb_what_they_repeat() {
+        let (mut h, mut seen) = (new(), ALL_SEEN);
+        run(&mut h, 5.0, RideInfo { ahead: true, ..RIDE }, &mut seen);
+        h.post(Notice::Half { have: 6, of: 12 });
+        h.post(Notice::Trick { name: "Сальто назад".into(), linked: 1 });
+        h.post(Notice::Goal(Goal::Lights(12)));
+        h.post(Notice::Goal(Goal::Flips(1)));
+        h.post(Notice::Goal(Goal::Clean));
+        h.post(Notice::Half { have: 6, of: 12 });
+        assert_eq!(h.queue.iter().flatten().count(), 2);
+        assert!((run(&mut h, 30.0, RIDE, &mut seen) - 5.2).abs() < 0.2);
     }
 
     #[test]
-    fn place_is_named_once() {
-        let l = [Landmark { pos: Vec3::ZERO, radius: 30.0, name: t("Тихая просека", "The Quiet Glade") }];
-        let (mut h, mut seen) = (Hud::default(), u16::MAX);
-        let here = RideInfo::default();
-        run(&mut h, 2.0, here, &l, &mut seen);
-        assert!(h.place().is_some_and(|p| p.0.ru == "Тихая просека" && p.1 > 0.9));
-        run(&mut h, 20.0, here, &l, &mut seen);
-        assert!(h.place().is_none());
-    }
-
-    #[test]
-    fn tricks_are_taught_one_per_jump() {
-        let (mut h, mut seen) = (Hud::default(), Hint::Steer.bit() | Hint::Jump.bit() | Hint::Look.bit());
-        let ride = RideInfo { speed: 10.0, lessons: true, barrels: true, ..Default::default() };
-        run(&mut h, 20.0, ride, &[], &mut seen);
-        assert!(h.hint().is_none(), "пока не прыгал, про сальто рано");
-        for want in [Hint::Flip, Hint::Grab, Hint::Roll, Hint::Spin] {
-            run(&mut h, 0.5, RideInfo { airborne: true, jumping: true, ..ride }, &[], &mut seen);
-            assert!(h.hint().is_none(), "в полёте не до чтения");
-            run(&mut h, 0.5, ride, &[], &mut seen);
-            assert_eq!(h.hint().map(|h| h.0), Some(want));
-            run(&mut h, 20.0, ride, &[], &mut seen);
-            assert!(h.hint().is_none());
+    fn captions_can_be_fewer_or_none() {
+        for (captions, want) in [(Captions::All, 1.0), (Captions::Important, 0.0), (Captions::None, 0.0)] {
+            let (mut h, info) = (new(), RideInfo { captions, lessons: true, ..RIDE });
+            run(&mut h, 5.0, info, &mut ALL_SEEN.clone());
+            h.post(PINE);
+            assert_eq!(run(&mut h, 8.0, info, &mut ALL_SEEN.clone()).min(1.0), want, "{captions:?}");
+            h.post(LOGS);
+            assert_eq!(run(&mut h, 5.0, info, &mut ALL_SEEN.clone()) > 0.0, captions != Captions::None);
+            let mut seen = 0;
+            run(&mut h, 60.0, info, &mut seen);
+            assert_eq!(seen != 0, captions != Captions::None, "непоказанный урок не считается пройденным");
         }
-        let mut seen = 0;
-        let mut h = Hud::default();
-        run(&mut h, 30.0, RideInfo { lessons: false, ..ride }, &[], &mut seen);
-        assert!(h.hint().is_none(), "на трудных уровнях уроков нет");
-        run(&mut h, 1.0, RideInfo { lessons: false, grinding: true, ..ride }, &[], &mut seen);
-        assert_eq!(h.hint().map(|h| h.0), Some(Hint::Balance), "кроме первых перил");
+        // Выключили посреди фразы: гаснет сразу.
+        let mut h = new();
+        run(&mut h, 3.0, RIDE, &mut ALL_SEEN.clone());
+        h.post(LOGS);
+        run(&mut h, 0.5, RIDE, &mut ALL_SEEN.clone());
+        run(&mut h, DT, RideInfo { captions: Captions::None, ..RIDE }, &mut ALL_SEEN.clone());
+        assert!(h.line().is_none());
     }
 
     #[test]
-    fn level_phrase_takes_the_line() {
-        let (mut h, mut seen) = (Hud::default(), 0);
-        let ride = RideInfo { speed: 10.0, lessons: true, ..Default::default() };
-        run(&mut h, 2.0, ride, &[], &mut seen);
-        assert!(h.hint().is_some());
-        h.tell(t("Медведь!", "A bear!"));
-        run(&mut h, 1.0, ride, &[], &mut seen);
-        assert!(h.hint().is_none() && h.told().is_some_and(|t| t.0.ru == "Медведь!" && t.1 > 0.9));
-        run(&mut h, 3.0, ride, &[], &mut seen);
-        assert!(h.told().is_none());
+    fn fall_and_rewind() {
+        let (mut h, mut seen) = (new(), ALL_SEEN);
+        let down = RideInfo { tumbling: true, speed: 0.0, ..RIDE };
+        for fall in 1..=3 {
+            run(&mut h, 6.0, RIDE, &mut seen);
+            h.post(Notice::Fall);
+            run(&mut h, 1.0, down, &mut seen);
+            assert_eq!(is(&h, |n| matches!(n, Notice::Fall)), fall <= 2, "падение {fall}");
+            run(&mut h, 2.8, down, &mut seen);
+            assert!(is(&h, |n| matches!(n, Notice::Fall)), "лежит долго: подсказать");
+            run(&mut h, 0.4, RIDE, &mut seen);
+            assert!(h.line().is_none(), "встал: подсказка ушла");
+        }
+        h.post(PINE);
+        for i in 0..90 {
+            h.post(Notice::Rewind(1.0 - i as f32 / 90.0));
+            run(&mut h, DT, down, &mut seen);
+        }
+        assert!(is(&h, |n| matches!(n, Notice::Rewind(left) if *left < 0.05)));
+        assert!(run(&mut h, 10.0, RIDE, &mut seen) < 0.5, "отпустил: погасла, а очередь пуста");
     }
 
     #[test]
-    fn news_wait_in_line_and_lights_melt() {
-        let mut h = Hud::default();
-        h.news("Бочка".into(), false);
-        h.news("Сделать сальто или бочку".into(), true);
-        (0..60).for_each(|_| h.update(1.0 / 60.0));
-        assert!(h.latest().is_some_and(|n| !n.0.goal));
-        (0..60).for_each(|_| h.update(1.0 / 60.0));
-        assert!(h.latest().is_some_and(|n| n.0.goal));
-        (0..200).for_each(|_| h.update(1.0 / 60.0));
-        assert!(h.latest().is_none());
-        h.light(3);
-        h.update(0.2);
-        assert!(h.lights().is_some_and(|l| l.0 == 3 && l.1 > 0.9));
-        (0..240).for_each(|_| h.update(1.0 / 60.0));
-        assert!(h.lights().is_none() && !h.busy());
+    fn pause_and_photo_keep_the_line() {
+        let (mut h, mut seen) = (new(), ALL_SEEN);
+        run(&mut h, 5.0, RIDE, &mut seen);
+        h.post(PINE);
+        run(&mut h, 1.0, RIDE, &mut seen);
+        h.enter_photo();
+        (0..60).for_each(|_| h.update(DT, true));
+        assert!(h.photo().is_some_and(|p| p.0.len() == 8 && p.2 > 0.9));
+        h.say(t("Снимок сохранён", "Photo saved"));
+        (0..60).for_each(|_| h.update(DT, true));
+        assert!(h.photo().is_some_and(|p| p.1.is_some()));
+        h.leave_photo();
+        assert!(is(&h, |n| matches!(n, Notice::Place(_))), "строка спуска ждала");
+        run(&mut h, 3.0, RIDE, &mut seen);
+        assert!(!h.busy());
     }
 
     #[test]
     fn chase_is_felt_only_when_close() {
-        let (mut h, mut seen) = (Hud::default(), 0);
-        let near = |level| RideInfo { speed: 10.0, threat: Threat { level, side: 0.6, snow: false }, ..Default::default() };
-        run(&mut h, 3.0, near(0.28), &[], &mut seen);
+        let (mut h, mut seen) = (new(), ALL_SEEN);
+        let near = |level| RideInfo { threat: Threat { level, side: 0.6, snow: false }, ..RIDE };
+        run(&mut h, 4.0, near(0.28), &mut seen);
         assert!(h.threat().is_none());
-        run(&mut h, 3.0, near(0.9), &[], &mut seen);
+        run(&mut h, 4.0, near(0.9), &mut seen);
         assert!(h.threat().is_some_and(|t| t.0 > 0.6 && t.1 > 0.5));
-        run(&mut h, 3.0, near(0.0), &[], &mut seen);
+        run(&mut h, 4.0, near(0.0), &mut seen);
         assert!(h.threat().is_none());
     }
 }

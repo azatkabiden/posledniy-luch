@@ -83,7 +83,7 @@ pub fn forest() -> Level {
         log(&mut w, winding(z), z, 0.1);
     }
     let den = on(&w, winding(120.0) + 9.0, 120.0);
-    data.events.push(Event { at: at(20.0), kind: EventKind::Hint(core3d::lang::same("Не останавливайся")) });
+    data.events.push(Event { at: at(20.0), kind: EventKind::Hint(core3d::lang::same("Не останавливайся").into()) });
     data.events.push(Event { at: at(95.0), kind: EventKind::BearStart { from: den, gap: 14.0 } });
     data.events.push(Event { at: at(740.0), kind: EventKind::BearStop });
     data.events.push(Event { at: at(760.0), kind: EventKind::LogRoll { from: on(&w, winding(800.0) - 14.0, 790.0), dir: Vec2::new(0.6, 1.0), count: 9 } });

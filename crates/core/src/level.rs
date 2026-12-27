@@ -72,7 +72,19 @@ pub enum EventKind {
     Crossing { prop: StageProp, from: Vec3, to: Vec3, speed: f32 },
     Fireworks { at: Vec3 },
     /// Короткая фраза на экране (один раз за уровень).
-    Hint(Text),
+    Hint(Phrase),
+}
+/// Что говорит уровень: совет или предупреждение.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Phrase {
+    pub text: Text,
+    /// Есть только у опасности: одно слово для тех, кто уже знает этот уровень.
+    pub short: Option<Text>,
+}
+impl From<Text> for Phrase {
+    fn from(text: Text) -> Self {
+        Self { text, short: None }
+    }
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Event {

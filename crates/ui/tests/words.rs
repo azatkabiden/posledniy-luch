@@ -9,7 +9,8 @@ use core3d::{
 use std::path::{Path, PathBuf};
 use ui::{
     Item, Menu, Screen, Settings,
-    layout::{self, Cap, Layout, Styles},
+    hud::Seg,
+    layout::{self, Cap, Layout, RideStyles, Styles},
     story,
     text::Style,
 };
@@ -261,16 +262,34 @@ fn both_languages_fit_every_screen() {
                 seen.extend(m.items_of(s).iter().map(|i| i.label().to_string()));
             }
         }
-        for h in ui::Hint::ALL {
-            for pad in [false, true] {
-                let u = 0.82;
-                let words: Vec<_> = h.segments(pad).iter().map(|s| match s {
-                    ui::hud::Seg::Key(t) => (t.get(), 34.0),
-                    ui::hud::Seg::Text(t) => (t.get(), 10.0),
-                }).collect();
-                let wide: f32 = words.iter().map(|(t, gap)| width(t, Styles { u }.note()) * 0.92 + gap * u).sum::<f32>() + 40.0 * u;
-                assert!(wide <= 640.0, "{l:?}: подсказка {h:?} не помещается в маленькое окно, {wide:.0}");
-                seen.extend(words.iter().map(|w| w.0.to_string()));
+        // Строка в пути: одна, не шире маленького окна даже крупной.
+        for (w, h, k) in SIZES {
+            for large in [false, true] {
+                let st = RideStyles { v: layout::ride_unit(vec2(w, h), k, large) };
+                let mut fits = |parts: &[Seg]| {
+                    let wide: f32 = parts.iter().map(|s| match s {
+                        Seg::Key(t) | Seg::Stick(t) => (width(t.get(), st.key()) * 0.96 + 12.0 * st.v).max(23.0 * st.v),
+                        Seg::Text(t) => width(t.get(), st.line()) * 0.96,
+                    } + 7.0 * st.v).sum();
+                    assert!(wide <= w, "{l:?} {w}×{h} {large}: строка шире окна, {wide:.0}: {parts:?}");
+                    seen.extend(parts.iter().map(|s| match s { Seg::Key(t) | Seg::Stick(t) | Seg::Text(t) => t.get().to_string() }));
+                };
+                for pad in [false, true] {
+                    ui::Hint::LESSONS.iter().for_each(|h| fits(h.segments(pad)));
+                    fits(ui::hud::fall_segments(pad));
+                    if !large {
+                        fits(ui::Hint::Photo.segments(pad));
+                    }
+                }
+                for (name, n) in ui::Notice::samples() {
+                    let s = story::brief(&n);
+                    assert!(s.chars().count() <= 40 && width(&s, st.said()) <= w, "{l:?} {w}×{h}: {name} «{s}»");
+                    seen.push(s.to_string());
+                }
+                for g in LEVELS.iter().flat_map(|l| l.goals).filter_map(|g| story::goal_done(*g)) {
+                    assert!(g.chars().count() <= 34, "{g}");
+                    seen.push(g.to_string());
+                }
             }
         }
         assert!(l == Lang::Ru || seen.iter().all(|s| !russian(s)), "русское осталось: {:?}", seen.iter().filter(|s| russian(s)).collect::<Vec<_>>());

@@ -23,6 +23,8 @@ pub enum Mode {
     /// `all`: по очереди все уровни, `seconds` на каждый.
     /// `check`: то же короче и с кодом ошибки, если нарушены пределы памяти и выделений.
     Bench { seconds: f32, all: bool, check: bool },
+    /// Спуск без рисования: какие надписи появлялись и какую долю времени.
+    Words,
     Icon { out: PathBuf },
     Help,
 }
@@ -40,6 +42,13 @@ pub struct Args {
     pub level: Option<LevelId>,
     pub rider: Option<Character>,
     pub quality: Option<ui::Quality>,
+    /// Надписи в пути: какие, крупно ли, спокойно ли движение, пройден ли уровень раньше.
+    pub captions: ui::Captions,
+    pub large: bool,
+    pub still: bool,
+    pub known: bool,
+    /// Держать на экране один образец надписи (`ui::Notice::samples`).
+    pub say: Option<ui::Notice>,
     pub windowed: Option<(usize, usize)>,
     pub mute: bool,
     /// В обычной игре едет автопилот.
@@ -67,6 +76,7 @@ pub const HELP: Text = t(
   --bench 30                            замер по всей трассе, 30 секунд рендера
   --bench all                           таблица по всем уровням
   --bench check                         минутная проверка: нет выделений и рывков сборки, память в пределе
+  --words                               какие надписи появляются за спуск и какую долю времени
 
 Спуск (и для игры, и для проверки):
   --level 3, --level sawmill            номер в истории или имя; вся гора зовётся free
@@ -79,6 +89,8 @@ pub const HELP: Text = t(
 Для --shot ещё: --scale 2,
   --ui title|hero|levels|modes|ride|pause|settings|controls|photo|finish.
 --film с --ui ride снимает игру целиком: с надписями, погоней и взглядом камеры.
+Надписи: --captions all|important|none, --large, --still (уменьшить движение),
+  --known (уровень уже пройден), --say goal|combo|rewind|... (держать образец).
 ",
     "\
 Last Light
@@ -96,6 +108,7 @@ Checks without a window (the autopilot rides):
   --bench 30                            measure the whole route, 30 seconds of rendering
   --bench all                           a table of all levels
   --bench check                         a one minute check: no allocations or late pipelines, memory in its limit
+  --words                               which captions a run shows and for how much of it
 
 The run (for playing and for checks):
   --level 3, --level sawmill            number in the story or a name; the whole mountain is free
@@ -108,6 +121,8 @@ For all three: --size 1920x1080, --quality quiet|balanced|beautiful.
 For --shot also: --scale 2,
   --ui title|hero|levels|modes|ride|pause|settings|controls|photo|finish.
 --film with --ui ride records the whole game: words, chase and camera glances.
+Captions: --captions all|important|none, --large, --still (reduced motion),
+  --known (the level was finished before), --say goal|combo|rewind|... (hold a sample).
 ",
 );
 
@@ -187,7 +202,7 @@ fn script(s: &str) -> Result<Vec<(f32, u16, bool)>, String> {
 
 impl Args {
     pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Self, String> {
-        let mut a = Self { mode: Mode::Play, size: (1920, 1080), scale: 1.0, conditions: Conditions::default(), way: None, level: None, rider: None, quality: None, windowed: None, mute: false, auto: false, exit_after: None, script: vec![] };
+        let mut a = Self { mode: Mode::Play, size: (1920, 1080), scale: 1.0, conditions: Conditions::default(), way: None, level: None, rider: None, quality: None, captions: ui::Captions::All, large: false, still: false, known: false, say: None, windowed: None, mute: false, auto: false, exit_after: None, script: vec![] };
         let (mut from, mut to, mut point, mut fps, mut over) = (At::Progress(0.0), At::Progress(1.0), None, 30.0, None);
         let mut it = args.into_iter();
         while let Some(k) = it.next() {
@@ -201,6 +216,26 @@ impl Args {
                         "check" => Mode::Bench { seconds: 3.0, all: true, check: true },
                         s => Mode::Bench { seconds: number(s)?.clamp(1.0, 3600.0), all: false, check: false },
                     }
+                }
+                "--words" => a.mode = Mode::Words,
+                "--captions" => {
+                    a.captions = match v()?.as_str() {
+                        "all" => ui::Captions::All,
+                        "important" => ui::Captions::Important,
+                        "none" => ui::Captions::None,
+                        c => return Err(both!(format!, "«{c}»: нужно all, important или none", "{c:?} should be all, important or none")),
+                    }
+                }
+                "--large" => a.large = true,
+                "--still" => a.still = true,
+                "--known" => a.known = true,
+                "--say" => {
+                    let s = v()?;
+                    let all = ui::Notice::samples();
+                    a.say = Some(all.iter().find(|n| n.0 == s).map(|n| n.1).ok_or_else(|| {
+                        let names = all.map(|n| n.0).join(", ");
+                        both!(format!, "нет надписи «{s}»: {names}", "there is no caption {s:?}: {names}")
+                    })?);
                 }
                 "--level" => a.level = Some(level(&v()?)?),
                 "--rider" => {
@@ -295,7 +330,7 @@ mod tests {
 
     #[test]
     fn mistakes_are_explained() {
-        for bad in ["--shot", "--size 10", "--size axb", "--size 0x0", "--at -1", "--wat", "--at x", "--ui x", "--tod nan", "--level 0", "--level 6", "--rider cat", "--weather rain", "--weather snow:x", "--aurora", "--mode race", "--bench x", "--lang de"] {
+        for bad in ["--shot", "--size 10", "--size axb", "--size 0x0", "--at -1", "--wat", "--at x", "--ui x", "--tod nan", "--level 0", "--level 6", "--rider cat", "--weather rain", "--weather snow:x", "--aurora", "--mode race", "--say x", "--captions few", "--bench x", "--lang de"] {
             assert!(p(bad).is_err(), "{bad}");
         }
         assert!(p("-psn_0_12345").is_ok());

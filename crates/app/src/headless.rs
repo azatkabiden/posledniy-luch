@@ -11,7 +11,7 @@ use core3d::{
     both,
     glam::vec2,
     lang::{self, Text, t, tr},
-    level::{LEVELS, LevelId},
+    level::{LEVELS, LevelId, STORY},
     ride::Ride,
     rig::Bone,
 };
@@ -21,7 +21,7 @@ use std::{
     sync::{Arc, Mutex, atomic::Ordering::*, mpsc},
     time::{Duration, Instant},
 };
-use ui::{RideInfo, Screen, Settings, Ui};
+use ui::{RideInfo, Screen, Settings, Ui, story};
 
 const DT: f32 = 1.0 / 60.0;
 /// Столько секунд перед снимком рисуется вхолостую: наполняются след, частицы и временное накопление.
@@ -35,7 +35,7 @@ const LIMIT: f32 = 900.0;
 
 fn load(gpu: &Gpu, args: &Args) -> (Game, Settings) {
     let t = Instant::now();
-    let settings = Settings { lang: lang::now(), quality: args.quality.unwrap_or(Settings::default().quality), mode: args.way.unwrap_or_default(), seen: u16::MAX, ..Settings::default() };
+    let settings = Settings { lang: lang::now(), quality: args.quality.unwrap_or(Settings::default().quality), mode: args.way.unwrap_or_default(), seen: u16::MAX, captions: args.captions, large: args.large, still: Some(args.still), ..Settings::default() };
     let ride = Ride { mode: settings.mode, conditions: args.conditions, ..Ride::new(args.level.unwrap_or_default(), args.rider.unwrap_or_default()) };
     let g = Game::load(gpu, &Paths::find().cache(), &settings, ride, args.size, true, &Progress::default());
     both!(eprintln!, "загрузка: {:.2} с", "loading: {:.2} s", t.elapsed().as_secs_f32());
@@ -157,17 +157,69 @@ fn session(gpu: &Gpu, args: &Args, settings: Settings, game: Option<Game>) -> Se
     let paths = Paths::at(std::env::temp_dir().join("luch-shot"));
     let _ = std::fs::create_dir_all(paths.cache());
     let _ = std::fs::remove_file(paths.progress());
-    let mut s = Session::new(gpu, paths, Settings { seen: 0, ..settings }, (rx, Arc::default()));
+    let mut s = Session::new(gpu, paths, Settings { seen: if args.known { u16::MAX } else { 0 }, ..settings }, (rx, Arc::default()));
+    s.reduce_motion(args.still);
     s.resize(args.size.0, args.size.1, args.scale);
     s.conditions = args.conditions;
     s.ui.menu.begun = true;
     s.ui.menu.asked = args.level;
     s.ui.menu.story.character = args.rider.unwrap_or_default();
+    if args.known {
+        STORY.iter().for_each(|id| finished(&mut s, *id));
+    }
+    if let Some(n) = args.say {
+        s.ui.hud.hold(n);
+    }
     if let Some(g) = game {
         let _ = tx.send(g);
         s.tick(DT);
     }
     s
+}
+
+fn finished(s: &mut Session, id: LevelId) {
+    let mut r = quest::Report { level: id, character: Default::default(), mode: Default::default(), time: 600.0, lights: 0, lights_total: 0, goals: Default::default(), falls: 0, returns: 0, best_time: None };
+    s.ui.menu.story.record(&mut r);
+}
+
+/// Все уровни истории подряд без рисования: каждая надпись, когда появилась и сколько держалась, и какую долю спуска
+/// занял текст. Едет автопилот, поэтому трюков и перил меньше, чем у человека.
+pub fn words(gpu: &Gpu, args: &Args) {
+    const W: usize = 5;
+    let ids: &[LevelId] = args.level.as_ref().map_or(&STORY, std::slice::from_ref);
+    for id in ids {
+        let args = Args { level: Some(*id), ..args.clone() };
+        let (game, settings) = load(gpu, &args);
+        let mut s = session(gpu, &args, settings, Some(game));
+        s.auto = true;
+        s.stage(Screen::Ride);
+        s.begin(false);
+        let (mut t, mut lit, mut off, mut now, mut worst) = (0.0f32, 0.0f32, 0.0f32, None::<(String, f32)>, 0);
+        println!("{id:?}");
+        // До финиша: дальше уже не езда.
+        while s.ui.menu.screen() == Screen::Ride && s.ui.menu.report.is_none() && t < LIMIT {
+            let before = system::allocations();
+            s.touch();
+            s.tick(DT);
+            // На финише прогресс пишется на диск, и это уже не езда.
+            if t > 1.0 && s.ui.menu.report.is_none() {
+                worst = worst.max(system::allocations() - before);
+            }
+            t += DT;
+            let line = s.ui.hud.line().map(|l| (story::brief(l.0), matches!(l.0, ui::Notice::Danger { .. })));
+            if let Some((what, danger)) = &line {
+                lit += DT;
+                let g = s.game.as_ref().expect("игра");
+                off += if !danger && (g.grinding() || !g.state().contact.grounded) { DT } else { 0.0 };
+                if now.as_ref().is_none_or(|n| n.0 != **what) {
+                    now = Some((what.to_string(), t));
+                }
+            } else if let Some((what, from)) = now.take() {
+                println!("  {from:>6.1} +{:.1}  {what}", t - from);
+            }
+        }
+        both!(println!, "  {:>W$.1}% из {t:.0} с; в полёте и на перилах {off:.1} с; выделений памяти за кадр не больше {worst}", "  {:>W$.1}% of {t:.0} s; in the air and on rails {off:.1} s; at most {worst} allocations a frame", lit / t * 100.0);
+    }
 }
 
 /// Как `film`, но едет вся игра: надписи, погоня, затемнения, взгляд назад.
@@ -353,7 +405,12 @@ fn measure(gpu: &Gpu, args: &Args, game: &mut Game, settings: Settings, seconds:
     let targets: [Texture; 3] = std::array::from_fn(|_| target(gpu, args.size));
     let mut ui = Ui::new(gpu, settings);
     ui.menu.open(Screen::Ride);
-    ui.set_places(game.world().iter().flat_map(|w| &w.landmarks).map(|l| l.name));
+    let goals = game.data().map_or(&[][..], |d| &d.goals);
+    ui.set_level(game.world().iter().flat_map(|w| &w.landmarks).map(|l| l.name), std::iter::empty(), goals);
+    // С `--say` строка держится весь замер: так видна цена самой надписи.
+    if let Some(n) = args.say {
+        ui.hud.hold(n);
+    }
     ui.frame(0.0, vec2(args.size.0 as f32, args.size.1 as f32), args.scale);
     while ui.warm() {}
 
@@ -400,8 +457,9 @@ fn measure(gpu: &Gpu, args: &Args, game: &mut Game, settings: Settings, seconds:
             v.camera.cut |= i == 0;
             let pos = v.pose.pos(Bone::Board);
             let place = zone(pos.z);
-            let info = RideInfo { pos, speed: v.velocity.length(), ..Default::default() };
-            ui.hud.ride(STEP, &info, game.world().map_or(&[], |w| &w.landmarks), &mut ui.menu.settings.seen);
+            let (ahead, left) = game.outlook();
+            let info = RideInfo { speed: v.velocity.length(), ahead, left, tod: v.tod, ..Default::default() };
+            ui.hud.ride(STEP, &info, &mut ui.menu.settings.seen);
             let building = Instant::now();
             ui.frame(STEP, vec2(args.size.0 as f32, args.size.1 as f32), args.scale);
             game.cost.add(Part::Ui, building);

@@ -365,10 +365,11 @@ fn events_come_in_order() {
     for l in levels() {
         let (w, d) = (&l.world, &l.data);
         assert!(d.events.windows(2).all(|e| e[0].at <= e[1].at) && d.events.iter().all(|e| (0.0..1.0).contains(&e.at)));
-        assert!(d.events.iter().any(|e| matches!(e.kind, EventKind::Hint(_))));
+        // Деревне слова не нужны: её огни видно и так.
+        assert_eq!(d.events.iter().any(|e| matches!(e.kind, EventKind::Hint(_))), d.id != LevelId::Village);
         for e in &d.events {
             match e.kind {
-                EventKind::Hint(s) => assert!([s.ru, s.en].iter().all(|s| s.chars().count() < 70), "{s}"),
+                EventKind::Hint(p) => assert!([Some(p.text), p.short].iter().flatten().flat_map(|t| [t.ru, t.en]).all(|s| (4..=34).contains(&s.chars().count())), "{p:?}"),
                 EventKind::TreeFall { tree, dir } => {
                     // Верхушка не достаёт до другого края: остаётся проезд.
                     let t = &d.loose_trees[tree as usize];
