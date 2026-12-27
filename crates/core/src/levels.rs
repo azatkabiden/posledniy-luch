@@ -21,6 +21,7 @@ pub enum LevelId {
     Glacier,
     /// Все участки горы истории одной поездкой.
     Long,
+    Torchlight,
 }
 
 /// Музыка уровня.
@@ -66,6 +67,8 @@ pub struct LevelInfo {
     pub gully: bool,
     /// Салют на финише.
     pub fireworks: bool,
+    /// Сколько спутников с факелами едет вместе с игроком.
+    pub mates: u8,
     /// Долгий спуск: из каких участков он сложен, сверху вниз. Своего мира у такой строки нет.
     pub parts: &'static [LevelId],
 }
@@ -88,6 +91,7 @@ const PLAIN: LevelInfo = LevelInfo {
     cloud_sea: false,
     gully: false,
     fireworks: false,
+    mates: 0,
     parts: &[],
 };
 
@@ -172,9 +176,23 @@ pub const LEVELS: &[LevelInfo] = &[
         finish: t("Вот и деревня", "Home in the village"),
         tod: (0.80, 1.0),
         goals: &[Goal::Lights(10), Goal::Grind(90.0), Goal::Time(150.0)],
-        opens: &[LevelId::Long],
+        opens: &[LevelId::Torchlight, LevelId::Long],
         theme: Theme::Lanterns,
         fireworks: true,
+        ..PLAIN
+    },
+    LevelInfo {
+        id: LevelId::Torchlight,
+        key: "torchlight",
+        title: t("Спуск с факелами", "Torchlight"),
+        hour: t("ночь, огни цепочкой", "night, a line of lights"),
+        intro: t("Ехать вместе. Спешить некуда", "Ride along. There is no hurry"),
+        finish: t("Все у костра", "Everyone by the fire"),
+        // Глубокая ночь: светят луна и факелы.
+        tod: (1.5, 1.5),
+        rolling: false,
+        theme: Theme::Lanterns,
+        mates: 10,
         ..PLAIN
     },
     LevelInfo {

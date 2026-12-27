@@ -18,6 +18,7 @@ core3d::moment! {
         slide: Option<Slide>,
         pines: Pines,
         things: Moving,
+        pack: Pack,
         pending: u64,
         show: Option<(Vec3, f32)>,
         reached: Option<u8>,
@@ -33,7 +34,7 @@ core3d::moment! {
         rumble: f32,
     } but {
         // Устройство уровня.
-        character, rules, trip, onward, chase, before, route, field, lanes, slab, lights, lights_total, start,
+        character, rules, trip, onward, chase, before, route, field, lanes, slab, crew, lights, lights_total, start,
         // Живёт один кадр.
         orders, flash, bear_steps, bear_roar,
         // Перемотке не подчиняется.

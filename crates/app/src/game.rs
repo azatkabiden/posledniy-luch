@@ -94,20 +94,33 @@ impl Stage {
         (w.far, w.far_sun_horizon, w.sun_horizon, w.lamp_map) = Default::default();
     }
 }
+/// Движения факельщиков: полсекунды настоящей физики, и только для уровня, где они едут. Записанное однажды остаётся.
+fn crew(id: LevelId) -> Option<Arc<core3d::crew::Moves>> {
+    static MOVES: std::sync::OnceLock<Arc<core3d::crew::Moves>> = std::sync::OnceLock::new();
+    (id.info().mates > 0).then(|| MOVES.get_or_init(|| Arc::new(sim::crew::moves())).clone())
+}
+
 struct Arrival {
     /// Каким спуск был, когда уровень начали собирать.
     ride: Ride,
     stage: Stage,
     scene: LevelScene,
     ear: audio::Ear,
+    crew: Option<Arc<core3d::crew::Moves>>,
 }
 unsafe impl Send for Arrival {}
 impl Arrival {
     /// Собрать уровень целиком. Зовётся в своём потоке.
     fn build(gpu: &Gpu, builder: &LevelBuilder, kit: Arc<fx::Kit>, level: Level, ride: Ride) -> Self {
         let ear = audio::Ear::new(&level.world, &level.data);
-        let (stage, scene) = Stage::new(gpu, Some(builder), kit, level, &ride);
-        Self { ride, stage, scene: scene.expect("сцена"), ear }
+        let ((stage, scene), crew) = std::thread::scope(|s| {
+            let crew = s.spawn({
+                let id = level.data.id;
+                move || crew(id)
+            });
+            (Stage::new(gpu, Some(builder), kit, level, &ride), crew.join().expect("спутники"))
+        });
+        Self { ride, stage, scene: scene.expect("сцена"), ear, crew }
     }
 }
 
@@ -164,6 +177,9 @@ struct Timed<'a> {
 impl SceneEffects for Timed<'_> {
     fn actors(&mut self, a: &Actors) {
         self.cost.time(Part::Fx, || self.fx.actors(a));
+    }
+    fn torches(&mut self, fires: &[core3d::glam::Vec4]) {
+        self.fx.torches(fires);
     }
     fn ground(&mut self, height: &Texture, horizon: &Texture) {
         self.fx.ground(height, horizon);
@@ -235,7 +251,8 @@ impl Game {
         });
         progress.step(0.6, 0.97);
         // Шейдеры рендера и эффектов собираются одновременно: это самая долгая часть запуска с готовым кешем.
-        let (mut renderer, mut stage) = std::thread::scope(|s| {
+        let (mut renderer, mut stage, crew) = std::thread::scope(|s| {
+            let crew = s.spawn(|| crew(ride.level));
             let world = &level.world;
             let data = &level.data;
             let homes = homes(world, &ride);
@@ -245,11 +262,12 @@ impl Game {
             sim.set_level(data);
             let auto = Autopilot::new(world);
             let quest = Quest::with(&level, &ride);
-            (r.join().expect("рендер").take(), (fx, sim, auto, quest))
+            (r.join().expect("рендер").take(), (fx, sim, auto, quest), crew.join().expect("спутники"))
         });
         stage.0.level(&level.data);
         renderer.resize(out.0, out.1);
         renderer.set_ride(&ride);
+        renderer.set_moves(crew);
         let mut audio = if mute { None } else { audio::Audio::new(&level.world) };
         if let Some(a) = &mut audio {
             a.set_ride(&ride);
@@ -348,7 +366,7 @@ impl Game {
     /// Забрать готовый уровень. true ровно один раз, когда он встал на место.
     pub fn arrive(&mut self) -> bool {
         let Some((_, rx, _)) = &self.coming else { return false };
-        let Arrival { ride, mut stage, scene, .. } = match rx.try_recv() {
+        let Arrival { ride, mut stage, scene, crew, .. } = match rx.try_recv() {
             Ok(a) => a,
             Err(TryRecvError::Empty) => return false,
             Err(TryRecvError::Disconnected) => panic!("уровень не собрался"),
@@ -361,6 +379,7 @@ impl Game {
         stage.quest.set_carry(self.carry);
         stage.set_ride(&self.ride);
         self.renderer.install(scene);
+        self.renderer.set_moves(crew);
         if let Some(a) = &mut self.audio {
             a.set_ride(&self.ride);
             a.set_level(&stage.level.world, &stage.level.data);
@@ -396,7 +415,7 @@ impl Game {
             self.cross(next);
         }
     }
-    fn cross(&mut self, Arrival { ride, mut stage, scene, ear }: Arrival) {
+    fn cross(&mut self, Arrival { ride, mut stage, scene, ear, .. }: Arrival) {
         let Some(mut old) = self.stage.take() else { return };
         self.next = None;
         self.ride.level = stage.level.data.id;

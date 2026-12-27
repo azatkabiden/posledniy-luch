@@ -221,6 +221,8 @@ pub struct Fx {
     fires: Vec<Vec4>,
     near_smoke: Vec<Vec4>,
     near_fires: Vec<Vec4>,
+    /// Факелы спутников в этом кадре.
+    torches: Vec<Vec4>,
     u: FxU,
     clock: f32,
     wind: Option<Vec3>,
@@ -288,7 +290,8 @@ impl Fx {
             ground_tex: None,
             rock_tex,
             near_smoke: Vec::with_capacity(smoke.len()),
-            near_fires: Vec::with_capacity(16),
+            near_fires: Vec::with_capacity(16 + core3d::crew::MAX_MATES),
+            torches: Vec::with_capacity(core3d::crew::MAX_MATES),
             smoke,
             fires,
             u: FxU {
@@ -439,6 +442,7 @@ impl Fx {
         self.near_smoke.truncate(48);
         self.near_fires.clear();
         self.near_fires.extend(self.fires.iter().copied().chain((0..self.events.beacons.len()).map(|i| self.events.fire(i))).filter(|p| p.truncate().distance(eye) < 260.0).take(12));
+        self.near_fires.extend(self.torches.iter().filter(|p| p.truncate().distance(eye) < 160.0));
         // Отрицательный размер: пламени нет, только тёплый свет.
         self.near_fires.extend(self.events.glows.iter().flatten().map(|(p, t)| p.extend(-(1.0 - t / 0.9).max(0.0).powi(2))));
     }
@@ -542,6 +546,10 @@ pub struct Over<'a> {
 impl SceneEffects for Over<'_> {
     fn actors(&mut self, a: &Actors) {
         self.fx.events.set(a);
+    }
+    fn torches(&mut self, fires: &[Vec4]) {
+        self.fx.torches.clear();
+        self.fx.torches.extend_from_slice(fires);
     }
     fn ground(&mut self, height: &Texture, horizon: &Texture) {
         self.fx.ground_tex = Some([height.clone(), horizon.clone()]);

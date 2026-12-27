@@ -5,6 +5,7 @@
 //! ни модули уровней в общий отпечаток не входят.
 mod course;
 mod glacier;
+mod torchlight;
 
 use crate::{Jump, cache, story};
 use core3d::level::{Level, LevelData, LevelId};
@@ -24,13 +25,22 @@ pub struct Own {
     pub jumps: fn(&World) -> Vec<Jump>,
 }
 
-pub const OWN: &[Own] = &[Own {
-    id: LevelId::Glacier,
-    sources: &[include_str!("levels/course.rs"), include_str!("levels/glacier.rs"), include_str!("../../core/src/ice.rs")],
-    build: glacier::build,
-    data: glacier::data,
-    jumps: glacier::jumps,
-}];
+pub const OWN: &[Own] = &[
+    Own {
+        id: LevelId::Glacier,
+        sources: &[include_str!("levels/course.rs"), include_str!("levels/glacier.rs"), include_str!("../../core/src/ice.rs")],
+        build: glacier::build,
+        data: glacier::data,
+        jumps: glacier::jumps,
+    },
+    Own {
+        id: LevelId::Torchlight,
+        sources: &[include_str!("levels/course.rs"), include_str!("levels/torchlight.rs")],
+        build: torchlight::build,
+        data: torchlight::data,
+        jumps: torchlight::jumps,
+    },
+];
 
 pub fn find(id: LevelId) -> Option<&'static Own> {
     OWN.iter().find(|o| o.id == id)

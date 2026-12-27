@@ -50,6 +50,8 @@ impl Ring {
 pub trait SceneEffects {
     /// Всё живое в уровне. Вызывается перед `compute` каждый кадр.
     fn actors(&mut self, _: &core3d::actors::Actors) {}
+    /// Огни факелов: место и размер пламени. Вызывается перед `compute` каждый кадр.
+    fn torches(&mut self, _: &[core3d::glam::Vec4]) {}
     /// Текстуры уровня: высота снега (R32) и тангенс горизонта солнца (R16F). Вызывается перед `compute` каждый кадр.
     fn ground(&mut self, _height: &Texture, _horizon: &Texture) {}
     /// До основного прохода: симуляция частиц, обновление следа. Энкодеры создаёт сам.

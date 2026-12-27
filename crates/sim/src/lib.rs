@@ -6,6 +6,7 @@ mod air;
 mod autopilot;
 mod camera;
 mod cloth;
+pub mod crew;
 mod grind;
 mod math;
 mod obstacles;

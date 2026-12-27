@@ -7,6 +7,7 @@ use crate::moves::Moves;
 use core3d::{
     actors::{Actors, Bear, FallingTree, MovingProp},
     atmosphere::smooth,
+    crew::Mate,
     frame::{BoardContact, Camera, FrameState},
     glam::Mat4,
 };
@@ -337,6 +338,11 @@ fn actors(a: &Actors, b: &Actors, t: f32, out: &mut Actors) {
         let y = other.next().filter(|y| y.prop == x.prop && y.transform.w_axis.distance(x.transform.w_axis) < 3.0);
         out.moving.push(MovingProp { transform: y.map_or(x.transform, |y| matrix(&x.transform, &y.transform, t)), ..*x });
     }
+    out.mates.clear();
+    for (x, y) in a.mates.iter().zip(b.mates.iter()) {
+        // Рысканье и место в змейке копятся без заворота, поэтому смешиваются напрямую.
+        out.mates.push(Mate { pos: x.pos.lerp(y.pos, t), up: x.up.lerp(y.up, t), yaw: mix(x.yaw, y.yaw, t), beat: mix(x.beat, y.beat, t), rest: mix(x.rest, y.rest, t), idle: mix(x.idle, y.idle, t), ..*x });
+    }
     out.fireworks = match (a.fireworks, b.fireworks) {
         (Some((p, x)), Some((_, y))) => Some((p, mix(x, y, t))),
         _ => near.fireworks,
@@ -382,7 +388,7 @@ mod tests {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut h = DefaultHasher::new();
         let a = q.actors();
-        format!("{:?} {:?} {:?} {:?} {:?} {} {:?}", s, a.bear, a.avalanche, a.trees, a.moving, a.lights_taken, q.tally()).hash(&mut h);
+        format!("{:?} {:?} {:?} {:?} {:?} {:?} {} {:?}", s, a.bear, a.avalanche, a.trees, a.moving, a.mates, a.lights_taken, q.tally()).hash(&mut h);
         h.finish()
     }
     impl Run {
@@ -551,6 +557,11 @@ mod tests {
     #[ignore = "собирает мир"]
     fn same_keys_after_a_rewind_give_the_same_run_from_the_avalanche() {
         whole(LevelId::Avalanche, Character::Snowboarder, &["прыжок", "поймали", "погоня", "точка"]);
+    }
+    #[test]
+    #[ignore = "собирает мир"]
+    fn same_keys_after_a_rewind_give_the_same_run_by_torchlight() {
+        whole(LevelId::Torchlight, Character::Skier, &["точка"]);
     }
     #[test]
     #[ignore = "собирает мир"]

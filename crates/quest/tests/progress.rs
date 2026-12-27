@@ -106,10 +106,12 @@ fn finished_story_leads_to_what_is_left() {
                 sawmill time=130.365 lights=14 goals=3\nvillage time=114.319 lights=8 goals=4\n";
     std::fs::write(&p, text).unwrap();
     let mut a = Progress::load(&p);
-    assert_eq!(a.current(), LevelId::Sawmill, "осталась одна цель");
+    assert_eq!(a.current(), LevelId::Torchlight, "спуск с факелами появился позже и зовёт первым");
     assert_eq!(a.rival(LevelId::Village, Character::Snowboarder), Some(114.319));
     a.save(&p).unwrap();
     assert_eq!(std::fs::read_to_string(&p).unwrap(), text.replace("progress 1", "progress 2"));
+    a.record(&mut report(LevelId::Torchlight, Character::Skier, Mode::Usual, 150.0, 0));
+    assert_eq!(a.current(), LevelId::Sawmill, "осталась одна цель");
 
     let all = |level: LevelId| {
         let mut r = report(level, Character::Skier, Mode::Usual, 200.0, 1);
@@ -161,6 +163,8 @@ fn a_level_in_the_middle_locks_nobody() {
     assert!(old.current() == LevelId::Avalanche && old.is_open(LevelId::Glacier) && !old.is_open(LevelId::Sawmill));
     // История пройдена до того, как появился ледник: зовём на него.
     [LevelId::Avalanche, LevelId::Sawmill, LevelId::Village].iter().for_each(|l| _ = old.record(&mut report(*l, Character::Skier, Mode::Usual, 90.0, 5)));
+    assert_eq!(old.current(), LevelId::Torchlight, "сначала дальше, потом к пропущенному");
+    old.record(&mut report(LevelId::Torchlight, Character::Skier, Mode::Usual, 150.0, 0));
     assert_eq!(old.current(), LevelId::Glacier);
 }
 

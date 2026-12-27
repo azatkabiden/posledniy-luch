@@ -306,6 +306,10 @@ fragment GOut terrain_fs(TV in [[stage_in]], constant Frame &f [[buffer(1)]], co
 
         // Контактная тень райдера от неба.
         float3 rd = p - f.rider.xyz; float ao = u.ao * tao * cav, shade = 1.; float r2 = dot(rd.xz, rd.xz);
+        for (int i = max(int(f.wind.w) - int(s.extra.w), 1); i < int(f.wind.w); i++) {
+            int k = int(f.near_lamps[i].color.w); if (k == 0) continue;
+            float3 q = p - body[k].xyz; float c = dot(q.xz, q.xz); if (c < 4.) ao *= 1. - .55 * exp(-c / .16);
+        }
         if (r2 < 9.) { float hgt = max(-rd.y - .55, 0.); ao *= 1. - .55 * exp(-r2 / (.10 + .22 * hgt * hgt + .12)) / (1. + 1.6 * hgt * hgt); }
         if (s.bear.w > 0.) { float3 bd = p - s.bear.xyz; float b2 = dot(bd.xz, bd.xz); if (b2 < 17.) { float up = max(-bd.y - .1, 0.); ao *= 1. - .60 * exp(-b2 / 1.6) / (1. + 1.6 * up * up); } }
         // Низкие перила закрывают снегу под собой небо: без этого в темноте они будто висят.
@@ -365,7 +369,15 @@ fragment GOut terrain_fs(TV in [[stage_in]], constant Frame &f [[buffer(1)]], co
         // Огоньки и фары едущего: последние из ближних ламп, в карту света их не запечь.
         for (int i = max(int(f.wind.w) - int(s.extra.w), 1); i < int(f.wind.w); i++) {
             float3 d = f.near_lamps[i].pos.xyz - p; float d2 = dot(d, d) + .02; if (d2 > 900.) continue;
-            float nl = max((dot(n, d) * rsqrt(d2) + .12) / 1.12, 0.); rad += u.albedo * f.near_lamps[i].color.rgb * f.near_lamps[i].pos.w * nl / d2 * (1. - smoothstep(300., 900., d2)) / 3.14159265 * tao;
+            float nl = max((dot(n, d) * rsqrt(d2) + .12) / 1.12, 0.);
+            // Факел: номер тела того, кто его несёт. Тень от него самого и от райдера, иначе оба висят над снегом.
+            int k = int(f.near_lamps[i].color.w);
+            if (k > 0 && d2 < 160.) {
+                float L = sqrt(d2); float3 dl = d / L, q = p + ng * .02; float o = caps_occ(q, dl, L, body[k].xyz, body[k + 1].xyz, body[k].w);
+                if (r2 < 100.) o = min(o, min(caps_occ(q, dl, L, body[0].xyz, body[1].xyz, body[0].w), min(caps_occ(q, dl, L, body[2].xyz, body[3].xyz, body[2].w), caps_occ(q, dl, L, body[4].xyz, body[5].xyz, body[4].w))));
+                nl *= mix(1., o, 1. - smoothstep(60., 160., d2));
+            }
+            rad += u.albedo * f.near_lamps[i].color.rgb * f.near_lamps[i].pos.w * nl / d2 * (1. - smoothstep(300., 900., d2)) / 3.14159265 * tao;
         }
         if (BEAM) {
             float4 b = beam_at(f, p);

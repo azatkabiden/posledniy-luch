@@ -967,6 +967,7 @@ fn beam_at_0( _S95 : vec3<f32>) -> vec4<f32>
 @fragment
 fn terrain_fs( _S96 : pixelInput_0, @builtin(position) pos_1 : vec4<f32>) -> GOut_0
 {
+    var ao_1 : f32;
     var ev_0 : vec3<f32> = f_0.eye_0.xyz - _S96.w_3;
     var t_4 : f32 = length(ev_0);
     var v_11 : vec3<f32> = ev_0 / vec3<f32>(t_4);
@@ -1325,35 +1326,59 @@ fn terrain_fs( _S96 : pixelInput_0, @builtin(position) pos_1 : vec4<f32>) -> GOu
             u_1.snow_0 = _S136;
         }
         var rd_1 : vec3<f32> = _S96.w_3 - f_0.rider_0.xyz;
-        var ao_1 : f32 = u_1.ao_0 * tao_0 * cav_0;
-        var _S137 : vec2<f32> = rd_1.xz;
-        var r2_2 : f32 = dot(_S137, _S137);
-        var ao_2 : f32;
+        var _S137 : f32 = u_1.ao_0 * tao_0 * cav_0;
+        var _S138 : vec2<f32> = rd_1.xz;
+        var r2_2 : f32 = dot(_S138, _S138);
+        i_3 = max(i32(f_0.wind_0.w) - i32(s_0.extra_0.w), i32(1));
+        var ao_2 : f32 = _S137;
+        loop
+        {
+            if((i_3 < i32(f_0.wind_0.w)))
+            {
+            }
+            else
+            {
+                break;
+            }
+            var k_1 : i32 = i32(f_0.near_lamps_0.data_2[i_3].color_0.w);
+            if(k_1 == i32(0))
+            {
+                i_3 = i_3 + i32(1);
+                continue;
+            }
+            var _S139 : vec2<f32> = (_S96.w_3 - body_0[k_1].xyz).xz;
+            var c_14 : f32 = dot(_S139, _S139);
+            if((c_14 < 4.0f))
+            {
+                ao_1 = ao_2 * (1.0f - 0.55000001192092896f * exp(- c_14 / 0.15999999642372131f));
+            }
+            else
+            {
+                ao_1 = ao_2;
+            }
+            ao_2 = ao_1;
+            i_3 = i_3 + i32(1);
+        }
         if((r2_2 < 9.0f))
         {
-            var _S138 : f32 = max(- rd_1.y - 0.55000001192092896f, 0.0f);
-            ao_2 = ao_1 * (1.0f - 0.55000001192092896f * exp(- r2_2 / (0.10000000149011612f + 0.2199999988079071f * _S138 * _S138 + 0.11999999731779099f)) / (1.0f + 1.6000000238418579f * _S138 * _S138));
-        }
-        else
-        {
-            ao_2 = ao_1;
+            var _S140 : f32 = max(- rd_1.y - 0.55000001192092896f, 0.0f);
+            ao_2 = ao_2 * (1.0f - 0.55000001192092896f * exp(- r2_2 / (0.10000000149011612f + 0.2199999988079071f * _S140 * _S140 + 0.11999999731779099f)) / (1.0f + 1.6000000238418579f * _S140 * _S140));
         }
         if(((s_0.bear_0.w) > 0.0f))
         {
             var bd_0 : vec3<f32> = _S96.w_3 - s_0.bear_0.xyz;
-            var _S139 : vec2<f32> = bd_0.xz;
-            var b2_1 : f32 = dot(_S139, _S139);
+            var _S141 : vec2<f32> = bd_0.xz;
+            var b2_1 : f32 = dot(_S141, _S141);
             if((b2_1 < 17.0f))
             {
-                var _S140 : f32 = max(- bd_0.y - 0.10000000149011612f, 0.0f);
-                ao_2 = ao_2 * (1.0f - 0.60000002384185791f * exp(- b2_1 / 1.6000000238418579f) / (1.0f + 1.6000000238418579f * _S140 * _S140));
+                var _S142 : f32 = max(- bd_0.y - 0.10000000149011612f, 0.0f);
+                ao_2 = ao_2 * (1.0f - 0.60000002384185791f * exp(- b2_1 / 1.6000000238418579f) / (1.0f + 1.6000000238418579f * _S142 * _S142));
             }
         }
-        var shade_0 : f32;
         if((t_4 < 80.0f))
         {
             i_3 = i32(0);
-            shade_0 = 1.0f;
+            ao_1 = 1.0f;
             loop
             {
                 if((i_3 < i32(6)))
@@ -1379,17 +1404,17 @@ fn terrain_fs( _S96 : pixelInput_0, @builtin(position) pos_1 : vec4<f32>) -> GOu
                 var rc_0 : f32 = saturate(ru_0);
                 var ril_0 : f32 = inverseSqrt(rl2_0);
                 var along_0 : f32 = (ru_0 - rc_0) * rl2_0 * ril_0;
-                var _S141 : f32 = max(abs(dot(rq_0, vec2<f32>(- rb_0.y, rb_0.x)) * ril_0 - s_0.rails_0[i_3 + i32(1)].x * 4.0f * rc_0 * (1.0f - rc_0)) - s_0.rails_0[i_3 + i32(1)].y, 0.0f);
-                var shade_1 : f32 = shade_0 * (1.0f - s_0.rails_0[i_3 + i32(1)].z * exp(- (_S141 * _S141 + along_0 * along_0) / 0.15000000596046448f) * (1.0f - smooth_step_0(55.0f, 80.0f, t_4)));
+                var _S143 : f32 = max(abs(dot(rq_0, vec2<f32>(- rb_0.y, rb_0.x)) * ril_0 - s_0.rails_0[i_3 + i32(1)].x * 4.0f * rc_0 * (1.0f - rc_0)) - s_0.rails_0[i_3 + i32(1)].y, 0.0f);
+                var shade_0 : f32 = ao_1 * (1.0f - s_0.rails_0[i_3 + i32(1)].z * exp(- (_S143 * _S143 + along_0 * along_0) / 0.15000000596046448f) * (1.0f - smooth_step_0(55.0f, 80.0f, t_4)));
                 i_3 = i_3 + i32(2);
-                shade_0 = shade_1;
+                ao_1 = shade_0;
             }
         }
         else
         {
-            shade_0 = 1.0f;
+            ao_1 = 1.0f;
         }
-        var ao_3 : f32 = ao_2 * shade_0;
+        var ao_3 : f32 = ao_2 * ao_1;
         if(((s_0.slide_0[i32(2)].x) > 0.0030000000260770321f))
         {
             var q_4 : vec3<f32> = _S96.w_3 - s_0.slide_0[i32(0)].xyz;
@@ -1399,59 +1424,59 @@ fn terrain_fs( _S96 : pixelInput_0, @builtin(position) pos_1 : vec4<f32>) -> GOu
         {
             ao_2 = ao_3;
         }
-        var _S142 : vec3<f32> = vec3<f32>(1.0f);
-        var rad_2 : vec3<f32> = u_1.albedo_0 * sky_irr_0(n_5) * vec3<f32>(ao_2) * mix(_S142, mix(vec3<f32>(0.94999998807907104f, 0.99000000953674316f, 1.0499999523162842f), vec3<f32>(0.69999998807907104f, 0.94999998807907104f, 1.1599999666213989f), vec3<f32>(saturate(f_0.sun_color_0.x * 0.25f))), vec3<f32>(u_1.snow_0));
-        var ws_0 : f32;
+        var _S144 : vec3<f32> = vec3<f32>(1.0f);
+        var rad_2 : vec3<f32> = u_1.albedo_0 * sky_irr_0(n_5) * vec3<f32>(ao_2) * mix(_S144, mix(vec3<f32>(0.94999998807907104f, 0.99000000953674316f, 1.0499999523162842f), vec3<f32>(0.69999998807907104f, 0.94999998807907104f, 1.1599999666213989f), vec3<f32>(saturate(f_0.sun_color_0.x * 0.25f))), vec3<f32>(u_1.snow_0));
+        var nl_1 : f32;
         if(SUN_0)
         {
             var vis_2 : f32 = horizon_vis_0(f_0.sun_dir_0.w, _Texture_sample_1(Maps_sun_h_0, s_cl0_0, grid_uv_0(s_0.sunh_grid_0, s_0.sunh_size_0, _S104)).x, 0.014000000432133675f);
             if((vis_2 > 0.0030000000260770321f))
             {
-                var _S143 : vec4<f32> = cascade_pos_0(_S96.w_3, ng_1, noise_0);
-                var _S144 : f32 = _S143.w;
-                var _S145 : bool = (_S144 < 0.0f);
-                if(_S145)
+                var _S145 : vec4<f32> = cascade_pos_0(_S96.w_3, ng_1, noise_0);
+                var _S146 : f32 = _S145.w;
+                var _S147 : bool = (_S146 < 0.0f);
+                if(_S147)
                 {
                     _S106 = true;
                 }
                 else
                 {
-                    _S106 = (_S144 > 1.5f);
+                    _S106 = (_S146 > 1.5f);
                 }
                 if(_S106)
                 {
                     var far_t_1 : f32 = horizon_vis_0(f_0.sun_dir_0.w, _Texture_sample_1(Maps_tree_h_0, s_cl0_0, grid_uv_0(s_0.tree_grid_0, s_0.tree_size_0, _S104)).x, 0.017999999225139618f);
-                    if((_S144 > 1.5f))
+                    if((_S146 > 1.5f))
                     {
-                        ws_0 = mix(1.0f, far_t_1, smooth_step_0(0.36000001430511475f, 0.46000000834465027f, max(abs(_S143.x - 0.5f), abs(_S143.y - 0.5f))));
+                        nl_1 = mix(1.0f, far_t_1, smooth_step_0(0.36000001430511475f, 0.46000000834465027f, max(abs(_S145.x - 0.5f), abs(_S145.y - 0.5f))));
                     }
                     else
                     {
-                        ws_0 = far_t_1;
+                        nl_1 = far_t_1;
                     }
                 }
                 else
                 {
-                    ws_0 = 1.0f;
+                    nl_1 = 1.0f;
                 }
-                if(_S145)
+                if(_S147)
                 {
                     fresh_0 = 1.0f;
                 }
                 else
                 {
-                    fresh_0 = shadow_soft_0(Maps_shadow_0, _S143, noise_0, i32(5));
+                    fresh_0 = shadow_soft_0(Maps_shadow_0, _S145, noise_0, i32(5));
                 }
-                ws_0 = vis_2 * (ws_0 * fresh_0 * ts_0);
+                nl_1 = vis_2 * (nl_1 * fresh_0 * ts_0);
             }
             else
             {
-                ws_0 = vis_2;
+                nl_1 = vis_2;
             }
-            var rad_3 : vec3<f32> = rad_2 + sun_light_0(u_1, n_5, v_11, ws_0) * mix(_S142, vec3<f32>(0.93000000715255737f, 0.87000000476837158f, 0.74000000953674316f), vec3<f32>(u_1.snow_0));
+            var rad_3 : vec3<f32> = rad_2 + sun_light_0(u_1, n_5, v_11, nl_1) * mix(_S144, vec3<f32>(0.93000000715255737f, 0.87000000476837158f, 0.74000000953674316f), vec3<f32>(u_1.snow_0));
             if((t_4 < 90.0f))
             {
-                _S106 = (ws_0 > 0.0099999997764825821f);
+                _S106 = (nl_1 > 0.0099999997764825821f);
             }
             else
             {
@@ -1459,7 +1484,7 @@ fn terrain_fs( _S96 : pixelInput_0, @builtin(position) pos_1 : vec4<f32>) -> GOu
             }
             if(_S106)
             {
-                rad_0 = rad_3 + f_0.sun_color_0.xyz * vec3<f32>(ws_0) * vec3<f32>(u_1.snow_0) * vec3<f32>((1.0f - 0.60000002384185791f * saturate(tc_0.x * 4.0f))) * vec3<f32>(glints_0(_S104, v_11, f_0.sun_dir_0.xyz, t_4)) * vec3<f32>(s_0.extra_0.y) * vec3<f32>((1.0f - smooth_step_0(45.0f, 90.0f, t_4))) * vec3<f32>(3.0f);
+                rad_0 = rad_3 + f_0.sun_color_0.xyz * vec3<f32>(nl_1) * vec3<f32>(u_1.snow_0) * vec3<f32>((1.0f - 0.60000002384185791f * saturate(tc_0.x * 4.0f))) * vec3<f32>(glints_0(_S104, v_11, f_0.sun_dir_0.xyz, t_4)) * vec3<f32>(s_0.extra_0.y) * vec3<f32>((1.0f - smooth_step_0(45.0f, 90.0f, t_4))) * vec3<f32>(3.0f);
             }
             else
             {
@@ -1495,19 +1520,19 @@ fn terrain_fs( _S96 : pixelInput_0, @builtin(position) pos_1 : vec4<f32>) -> GOu
                 var e_4 : f32 = _Texture_sample_1(Maps_lamp_map_0, s_cl0_0, lu_1).x * lamp_wave_0(ld_1.w);
                 if((e_4 > 0.0020000000949949026f))
                 {
-                    var _S146 : vec3<f32> = ld_1.xyz;
-                    var dir_1 : vec3<f32> = normalize(_S146 + vec3<f32>(0.0f, 0.0010000000474974513f, 0.0f));
-                    var ratio_0 : f32 = mix(1.0f, min(max((dot(n_5, dir_1) + 0.11999999731779099f) / 1.1200000047683716f, 0.0f) / max((dot(ng_1, dir_1) + 0.11999999731779099f) / 1.1200000047683716f, 0.05000000074505806f), 2.5999999046325684f), saturate(length(_S146) * 1.1499999761581421f));
+                    var _S148 : vec3<f32> = ld_1.xyz;
+                    var dir_1 : vec3<f32> = normalize(_S148 + vec3<f32>(0.0f, 0.0010000000474974513f, 0.0f));
+                    var ratio_0 : f32 = mix(1.0f, min(max((dot(n_5, dir_1) + 0.11999999731779099f) / 1.1200000047683716f, 0.0f) / max((dot(ng_1, dir_1) + 0.11999999731779099f) / 1.1200000047683716f, 0.05000000074505806f), 2.5999999046325684f), saturate(length(_S148) * 1.1499999761581421f));
                     var ratio_1 : f32;
                     if((r2_2 < 100.0f))
                     {
-                        var _S147 : i32 = min(i32(f_0.wind_0.w) - i32(s_0.extra_0.w), i32(5));
+                        var _S149 : i32 = min(i32(f_0.wind_0.w) - i32(s_0.extra_0.w), i32(5));
                         i_3 = i32(1);
-                        ws_0 = 0.0f;
+                        nl_1 = 0.0f;
                         var wv_0 : f32 = 0.0f;
                         loop
                         {
-                            if((i_3 < _S147))
+                            if((i_3 < _S149))
                             {
                             }
                             else
@@ -1519,16 +1544,16 @@ fn terrain_fs( _S96 : pixelInput_0, @builtin(position) pos_1 : vec4<f32>) -> GOu
                             var L_0 : f32 = sqrt(d2_2);
                             var dl_1 : vec3<f32> = dl_0 / vec3<f32>(L_0);
                             var w_5 : f32 = f_0.near_lamps_0.data_2[i_3].pos_0.w * max(dot(ng_1, dl_1), 0.0f) / d2_2;
-                            var _S148 : vec3<f32> = _S96.w_3 + ng_1 * vec3<f32>(0.019999999552965164f);
-                            var ws_1 : f32 = ws_0 + w_5;
-                            var wv_1 : f32 = wv_0 + w_5 * min(caps_occ_0(_S148, dl_1, L_0, body_0[i32(0)].xyz, body_0[i32(1)].xyz, body_0[i32(0)].w), min(caps_occ_0(_S148, dl_1, L_0, body_0[i32(2)].xyz, body_0[i32(3)].xyz, body_0[i32(2)].w), caps_occ_0(_S148, dl_1, L_0, body_0[i32(4)].xyz, body_0[i32(5)].xyz, body_0[i32(4)].w)));
+                            var _S150 : vec3<f32> = _S96.w_3 + ng_1 * vec3<f32>(0.019999999552965164f);
+                            var ws_0 : f32 = nl_1 + w_5;
+                            var wv_1 : f32 = wv_0 + w_5 * min(caps_occ_0(_S150, dl_1, L_0, body_0[i32(0)].xyz, body_0[i32(1)].xyz, body_0[i32(0)].w), min(caps_occ_0(_S150, dl_1, L_0, body_0[i32(2)].xyz, body_0[i32(3)].xyz, body_0[i32(2)].w), caps_occ_0(_S150, dl_1, L_0, body_0[i32(4)].xyz, body_0[i32(5)].xyz, body_0[i32(4)].w)));
                             i_3 = i_3 + i32(1);
-                            ws_0 = ws_1;
+                            nl_1 = ws_0;
                             wv_0 = wv_1;
                         }
-                        if((ws_0 > 0.0f))
+                        if((nl_1 > 0.0f))
                         {
-                            ratio_1 = ratio_0 * mix(1.0f, wv_0 / ws_0, saturate(ws_0 / max(e_4, 0.0010000000474974513f)));
+                            ratio_1 = ratio_0 * mix(1.0f, wv_0 / nl_1, saturate(nl_1 / max(e_4, 0.0010000000474974513f)));
                         }
                         else
                         {
@@ -1540,7 +1565,7 @@ fn terrain_fs( _S96 : pixelInput_0, @builtin(position) pos_1 : vec4<f32>) -> GOu
                         ratio_1 = ratio_0;
                     }
                     var E_0 : vec3<f32> = s_0.lamp_color_0.xyz * vec3<f32>(e_4) * vec3<f32>(ratio_1);
-                    var rad_4 : vec3<f32> = rad_0 + u_1.albedo_0 * E_0 / vec3<f32>(3.1415927410125732f) * vec3<f32>(tao_0) * vec3<f32>(shade_0) * vec3<f32>(mix(1.0f, cav_0, 0.69999998807907104f));
+                    var rad_4 : vec3<f32> = rad_0 + u_1.albedo_0 * E_0 / vec3<f32>(3.1415927410125732f) * vec3<f32>(tao_0) * vec3<f32>(ao_1) * vec3<f32>(mix(1.0f, cav_0, 0.69999998807907104f));
                     if((t_4 < 40.0f))
                     {
                         rad_0 = rad_4 + E_0 * vec3<f32>(u_1.snow_0) * vec3<f32>(glints_0(_S104, v_11, dir_1, t_4)) * vec3<f32>(0.89999997615814209f);
@@ -1562,29 +1587,59 @@ fn terrain_fs( _S96 : pixelInput_0, @builtin(position) pos_1 : vec4<f32>) -> GOu
             {
                 break;
             }
-            var _S149 : i32 = i_3;
-            var d_9 : vec3<f32> = f_0.near_lamps_0.data_2[_S149].pos_0.xyz - _S96.w_3;
+            var _S151 : i32 = i_3;
+            var d_9 : vec3<f32> = f_0.near_lamps_0.data_2[_S151].pos_0.xyz - _S96.w_3;
             var d2_3 : f32 = dot(d_9, d_9) + 0.019999999552965164f;
             if((d2_3 > 900.0f))
             {
                 i_3 = i_3 + i32(1);
                 continue;
             }
-            rad_0 = rad_0 + u_1.albedo_0 * f_0.near_lamps_0.data_2[_S149].color_0.xyz * vec3<f32>(f_0.near_lamps_0.data_2[_S149].pos_0.w) * vec3<f32>(max((dot(n_5, d_9) * inverseSqrt(d2_3) + 0.11999999731779099f) / 1.1200000047683716f, 0.0f)) / vec3<f32>(d2_3) * vec3<f32>((1.0f - smooth_step_0(300.0f, 900.0f, d2_3))) / vec3<f32>(3.1415927410125732f) * vec3<f32>(tao_0);
+            var _S152 : f32 = max((dot(n_5, d_9) * inverseSqrt(d2_3) + 0.11999999731779099f) / 1.1200000047683716f, 0.0f);
+            var k_2 : i32 = i32(f_0.near_lamps_0.data_2[_S151].color_0.w);
+            if((k_2 > i32(0)))
+            {
+                _S106 = (d2_3 < 160.0f);
+            }
+            else
+            {
+                _S106 = false;
+            }
+            if(_S106)
+            {
+                var L_1 : f32 = sqrt(d2_3);
+                var dl_2 : vec3<f32> = d_9 / vec3<f32>(L_1);
+                var q_5 : vec3<f32> = _S96.w_3 + ng_1 * vec3<f32>(0.019999999552965164f);
+                var o_1 : f32 = caps_occ_0(q_5, dl_2, L_1, body_0[k_2].xyz, body_0[k_2 + i32(1)].xyz, body_0[k_2].w);
+                if((r2_2 < 100.0f))
+                {
+                    nl_1 = min(o_1, min(caps_occ_0(q_5, dl_2, L_1, body_0[i32(0)].xyz, body_0[i32(1)].xyz, body_0[i32(0)].w), min(caps_occ_0(q_5, dl_2, L_1, body_0[i32(2)].xyz, body_0[i32(3)].xyz, body_0[i32(2)].w), caps_occ_0(q_5, dl_2, L_1, body_0[i32(4)].xyz, body_0[i32(5)].xyz, body_0[i32(4)].w))));
+                }
+                else
+                {
+                    nl_1 = o_1;
+                }
+                nl_1 = _S152 * mix(1.0f, nl_1, 1.0f - smooth_step_0(60.0f, 160.0f, d2_3));
+            }
+            else
+            {
+                nl_1 = _S152;
+            }
+            rad_0 = rad_0 + u_1.albedo_0 * f_0.near_lamps_0.data_2[_S151].color_0.xyz * vec3<f32>(f_0.near_lamps_0.data_2[_S151].pos_0.w) * vec3<f32>(nl_1) / vec3<f32>(d2_3) * vec3<f32>((1.0f - smooth_step_0(300.0f, 900.0f, d2_3))) / vec3<f32>(3.1415927410125732f) * vec3<f32>(tao_0);
             i_3 = i_3 + i32(1);
         }
         if(BEAM_0)
         {
-            var _S150 : vec4<f32> = beam_at_0(_S96.w_3);
-            var _S151 : f32 = _S150.w;
-            if((_S151 > 0.0020000000949949026f))
+            var _S153 : vec4<f32> = beam_at_0(_S96.w_3);
+            var _S154 : f32 = _S153.w;
+            if((_S154 > 0.0020000000949949026f))
             {
-                var E_1 : vec3<f32> = vec3<f32>(1.0f, 0.69999998807907104f, 0.40000000596046448f) * vec3<f32>(_S151);
-                var _S152 : vec3<f32> = _S150.xyz;
-                var rad_5 : vec3<f32> = rad_0 + u_1.albedo_0 * E_1 * vec3<f32>((beam_nl_0(n_5, _S152) / 3.1415927410125732f)) * vec3<f32>(mix(1.0f, cav_0, 0.80000001192092896f)) * vec3<f32>(tao_0);
+                var E_1 : vec3<f32> = vec3<f32>(1.0f, 0.69999998807907104f, 0.40000000596046448f) * vec3<f32>(_S154);
+                var _S155 : vec3<f32> = _S153.xyz;
+                var rad_5 : vec3<f32> = rad_0 + u_1.albedo_0 * E_1 * vec3<f32>((beam_nl_0(n_5, _S155) / 3.1415927410125732f)) * vec3<f32>(mix(1.0f, cav_0, 0.80000001192092896f)) * vec3<f32>(tao_0);
                 if((t_4 < 45.0f))
                 {
-                    rad_0 = rad_5 + E_1 * vec3<f32>(u_1.snow_0) * vec3<f32>(glints_0(_S104, v_11, _S152, t_4)) * vec3<f32>(0.34999999403953552f) * vec3<f32>((1.0f - smooth_step_0(25.0f, 45.0f, t_4)));
+                    rad_0 = rad_5 + E_1 * vec3<f32>(u_1.snow_0) * vec3<f32>(glints_0(_S104, v_11, _S155, t_4)) * vec3<f32>(0.34999999403953552f) * vec3<f32>((1.0f - smooth_step_0(25.0f, 45.0f, t_4)));
                 }
                 else
                 {
@@ -1603,10 +1658,10 @@ fn terrain_fs( _S96 : pixelInput_0, @builtin(position) pos_1 : vec4<f32>) -> GOu
             rad_0 = mix(rad_0, frozen_0, vec3<f32>(ic_0));
         }
     }
-    var o_1 : GOut_0;
-    o_1.color_1 = vec4<f32>(rad_0, 1.0f);
-    o_1.motion_0 = motion_px_0(_S96.cur_0, _S96.prev_0);
-    o_1.depth_0 = 1.0f / pos_1.w;
-    return o_1;
+    var o_2 : GOut_0;
+    o_2.color_1 = vec4<f32>(rad_0, 1.0f);
+    o_2.motion_0 = motion_px_0(_S96.cur_0, _S96.prev_0);
+    o_2.depth_0 = 1.0f / pos_1.w;
+    return o_2;
 }
 

@@ -6,6 +6,7 @@
 mod avalanche;
 mod bear;
 mod chase;
+mod crew;
 #[doc(hidden)]
 pub mod gait;
 mod ground;
@@ -26,6 +27,7 @@ pub use view::Boom;
 use avalanche::{Slab, Slide};
 use bear::Bear;
 use chase::Prey;
+use crew::{Crew, Pack};
 use core3d::actors::{Actors, List, MAX_FALLING};
 use core3d::frame::FrameState;
 use core3d::glam::Vec3;
@@ -257,6 +259,9 @@ pub struct Quest {
     slab: Option<(usize, f32, Slab)>,
     pines: Pines,
     things: Moving,
+    /// Спутники с факелами: кто они и где сейчас.
+    crew: Crew,
+    pack: Pack,
     flash: Flash,
     bear_steps: u8,
     bear_roar: bool,
@@ -297,6 +302,7 @@ impl Quest {
         let w = &level.world;
         let route = Route::new(w);
         let mut lights = [Vec3::ZERO; 64];
+        let (crew, pack) = Crew::new(w, &route, level.data.id.info().mates as usize);
         let field = Field::new(level);
         let pines = Pines::new(level, &route);
         let lanes = Lanes::new(level, &route, &field, &pines.crossings());
@@ -332,6 +338,8 @@ impl Quest {
             slide: None,
             slab,
             things: Moving::new(),
+            crew,
+            pack,
             flash: [(false, 0.0, Vec3::ZERO); MAX_FALLING],
             bear_steps: 0,
             bear_roar: false,
@@ -603,6 +611,7 @@ impl Quest {
             self.jolt = (self.jolt + v / 16.0 * near).min(1.0);
         }
         self.things.step(w, &self.field, &prey, dt);
+        self.crew.step(&self.route, &mut self.pack, &prey, self.moving, self.finished, dt);
 
         self.collect(r.body, if facts.air > 0.12 { PICK_AIR } else { PICK });
         self.trouble(level, &prey, dt);
@@ -837,6 +846,9 @@ impl Quest {
         a.avalanche = self.slide.as_ref().map(|s| s.view(&level.world, &self.route, &self.prey, t));
         self.pines.view(t, &self.flash, &mut a.trees);
         self.things.view(&level.world, t, &mut a.moving);
+        if !self.crew.is_empty() {
+            self.crew.view(&level.world, &self.pack, t, &mut a.mates);
+        }
         a.colliders.clear();
         self.things.colliders(&level.world, self.was.pos, &mut a.colliders);
         self.pines.colliders(self.was.pos, &mut a.colliders);
