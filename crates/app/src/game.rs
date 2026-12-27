@@ -851,7 +851,7 @@ impl Game {
     pub fn autopilot(&mut self, dt: f32) {
         let Some(dt) = self.turn(dt) else { return };
         let Some(s) = &mut self.stage else { return };
-        s.auto.watch(&s.level.world, s.quest.actors());
+        self.cost.time(Part::Auto, || s.auto.watch(&s.level.world, s.quest.actors()));
         // Сразу после рестарта состояние ещё от прошлого спуска: по нему ехать нельзя, иначе спуск не повторится.
         let input = if std::mem::take(&mut s.fresh) { Input::default() } else { self.cost.time(Part::Auto, || s.auto.input(&s.level.world, &self.state)) };
         self.step(&input, dt);

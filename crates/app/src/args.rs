@@ -55,6 +55,8 @@ pub struct Args {
     pub known: bool,
     /// Рядом едет призрак того же автопилота, впереди на столько секунд.
     pub ghost: Option<f32>,
+    /// В замере каждая третья секунда идёт назад.
+    pub rewind: bool,
     /// Держать на экране один образец надписи (`ui::Notice::samples`).
     pub say: Option<ui::Notice>,
     pub windowed: Option<(usize, usize)>,
@@ -94,6 +96,7 @@ pub const HELP: Text = t(
   --weather clear|snow|clouds|fog|storm погода; сила после двоеточия: snow:0.5
   --aurora 0..1                         полярное сияние
   --ghost 1                             рядом едет призрак, впереди на 1 с (только для проверки)
+  --rewind                              в замере каждая третья секунда отматывается назад
   --day 2026-12-24                      какой день считать сегодняшним для спуска дня
   --tod 0..1.5                          застывшее время суток: 0 закат, 1 вечер, 1.5 ночь
 Для всех трёх: --size 1920x1080, --quality quiet|balanced|beautiful.
@@ -130,6 +133,7 @@ The run (for playing and for checks):
   --weather clear|snow|clouds|fog|storm weather, with its strength after a colon: snow:0.5
   --aurora 0..1                         northern lights
   --ghost 1                             a ghost rides beside, 1 s ahead (checks only)
+  --rewind                              while measuring every third second runs backwards
   --day 2026-12-24                      the date to treat as today for the run of the day
   --tod 0..1.5                          time of day held still: 0 sunset, 1 evening, 1.5 night
 For all three: --size 1920x1080, --quality quiet|balanced|beautiful.
@@ -220,7 +224,7 @@ fn script(s: &str) -> Result<Vec<(f32, u16, bool)>, String> {
 
 impl Args {
     pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Self, String> {
-        let mut a = Self { mode: Mode::Play, size: (1920, 1080), scale: 1.0, conditions: Conditions::default(), way: None, day: None, level: None, rider: None, outfit: 0, quality: None, captions: ui::Captions::All, large: false, still: false, known: false, ghost: None, say: None, windowed: None, mute: false, auto: false, exit_after: None, script: vec![] };
+        let mut a = Self { mode: Mode::Play, size: (1920, 1080), scale: 1.0, conditions: Conditions::default(), way: None, day: None, level: None, rider: None, outfit: 0, quality: None, captions: ui::Captions::All, large: false, still: false, known: false, ghost: None, rewind: false, say: None, windowed: None, mute: false, auto: false, exit_after: None, script: vec![] };
         let (mut from, mut to, mut point, mut fps, mut over) = (At::Progress(0.0), At::Progress(1.0), None, 30.0, None);
         let mut it = args.into_iter();
         while let Some(k) = it.next() {
@@ -248,6 +252,7 @@ impl Args {
                 "--still" => a.still = true,
                 "--known" => a.known = true,
                 "--ghost" => a.ghost = Some(number(&v()?)?.clamp(-10.0, 10.0)),
+                "--rewind" => a.rewind = true,
                 "--say" => {
                     let s = v()?;
                     let all = ui::Notice::samples();
