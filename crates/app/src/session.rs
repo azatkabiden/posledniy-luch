@@ -755,7 +755,7 @@ impl Firsts {
 
 /// Широкие списки: райдер отходит из-под них вправо.
 fn menu_over(s: Screen) -> bool {
-    matches!(s, Screen::Pause | Screen::Settings | Screen::Controls | Screen::Levels | Screen::Modes)
+    matches!(s, Screen::Pause | Screen::Settings | Screen::Camera | Screen::Controls | Screen::Levels | Screen::Modes)
 }
 
 /// Пока мира нет, интерфейс рисуется сам, поверх пустого кадра.

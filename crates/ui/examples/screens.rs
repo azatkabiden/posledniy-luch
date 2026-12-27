@@ -149,6 +149,8 @@ fn main() {
             ui.menu.nav(Nav::Down);
         }
         shot("settings", 0, &mut ui);
+        ui.menu.open(Screen::Camera);
+        shot("camera", 0, &mut ui);
         ui.menu.open(Screen::Controls);
         shot("controls", 0, &mut ui);
         ui.menu.open(Screen::Finish);

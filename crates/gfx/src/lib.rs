@@ -654,6 +654,8 @@ impl Renderer {
         let q = f.view_proj_nj * sun.extend(0.0);
         let at = vec2(q.x / q.w.max(1e-4) * 0.5 + 0.5, 0.5 - q.y / q.w.max(1e-4) * 0.5);
         let off = (at - Vec2::splat(0.5)).abs().max_element() - 0.5;
+        // Солнце в кадре не должно слепить: его ореол кладёт на дорогу светлую пелену, поэтому против света он слабее.
+        let glare = if q.w > 0.05 { (atm.sun_color.x / 7.4).min(1.0) * (1.0 - off / 0.45).clamp(0.0, 1.0) } else { 0.0 };
         let k = if q.w > 0.05 { (atm.shafts / 0.0065).min(1.0) * (atm.sun_color.x / 7.4).min(1.0) * (1.0 - off / 0.45).clamp(0.0, 1.0) } else { 0.0 };
         let rays = (k > 0.01).then(|| upscale::RayU { sun: at, uv_scale: vec2(rs.0 as f32 / self.t.max.0 as f32, rs.1 as f32 / self.t.max.1 as f32), aspect: out.0 as f32 / out.1 as f32, reach: 0.62, pad: [0.0; 2] });
         self.draw_bloom(cb, n, &full, rays.as_ref());
@@ -672,7 +674,7 @@ impl Renderer {
         let e = cb.renderCommandEncoderWithDescriptor(&rp).unwrap();
         e.setRenderPipelineState(&self.p.output[own]);
         let (blur, hero) = self.rush(state, &f, out);
-        let post = PostU { exposure: atm.exposure * cfg.exposure, bloom: cfg.bloom, vignette: 0.55, grain: cfg.grain, size: vec2(out.0 as f32, out.1 as f32), uv_scale: Vec2::ONE, rays: (if rays.is_some() { Vec3::new(3.0, 1.45, 0.58) * k } else { Vec3::ZERO }).extend((self.index % 4096) as f32), blur, hero };
+        let post = PostU { exposure: atm.exposure * cfg.exposure, bloom: cfg.bloom * (1.0 - 0.55 * glare), vignette: 0.55, grain: cfg.grain, size: vec2(out.0 as f32, out.1 as f32), uv_scale: Vec2::ONE, rays: (if rays.is_some() { Vec3::new(3.0, 1.45, 0.58) * k } else { Vec3::ZERO }).extend((self.index % 4096) as f32), blur, hero };
         set_fragment_bytes(&e, &post, 0);
         unsafe {
             e.setFragmentTexture_atIndex(Some(&full), 0);

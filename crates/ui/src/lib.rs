@@ -20,7 +20,7 @@ use glam::Vec2;
 use gpu::{Gpu, RenderEncoder};
 pub use hud::{Hint, Hud, Notice, RideInfo, Threat};
 pub use menu::{Action, Item, Menu, Nav, Pointer, Screen};
-pub use settings::{Captions, Quality, Rate, Settings};
+pub use settings::{Captions, Quality, Rate, Reach, Settings, View};
 
 pub struct Ui {
     pub menu: Menu,
@@ -92,7 +92,7 @@ impl Ui {
 
     /// На паузе надписи замирают вместе с миром и доигрывают после возвращения.
     fn hud_runs(&self) -> bool {
-        !matches!(self.menu.screen(), Screen::Pause | Screen::Settings | Screen::Controls)
+        !matches!(self.menu.screen(), Screen::Pause | Screen::Settings | Screen::Camera | Screen::Controls)
     }
 
     /// Что может прозвучать на этом уровне: названия мест и находок, фразы и цели.

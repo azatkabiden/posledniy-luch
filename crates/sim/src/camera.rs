@@ -1,6 +1,7 @@
 //! Камера: пружинная, сзади и чуть выше, смотрит туда, куда райдер едет.
 use crate::math::*;
 use crate::obstacles::{Hazards, contact, foliage};
+use crate::scout::Ahead;
 use core3d::frame::Camera;
 use core3d::glam::{Quat, Vec2, Vec3};
 use core3d::scene::World;
@@ -16,12 +17,27 @@ pub struct Subject {
     pub path_rate: f32,
     pub lean: f32,
     pub airborne: bool,
+    /// Когда и где коснётся снега, если летит.
+    pub landing: Option<(f32, Vec3)>,
     /// Кувыркается: ноги с доской раскинуты, камере нужно чуть больше места.
     pub fallen: bool,
     /// Лыжи длиннее доски: насколько дальше держаться, чтобы не обрезать пятки, м.
     pub long: f32,
     /// 1 стоит, 2 сидит: камера ближе и ниже.
     pub calm: f32,
+}
+
+/// Выбор игрока: во сколько раз дальше обычного держаться, прибавка угла обзора, рад, и «уменьшить движение».
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Framing {
+    pub distance: f32,
+    pub fov: f32,
+    pub still: bool,
+}
+impl Default for Framing {
+    fn default() -> Self {
+        Self { distance: 1.0, fov: 0.0, still: false }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -55,8 +71,12 @@ const SIDE: (f32, f32) = (0.045, 0.073);
 const HIGH: (f32, f32) = (-0.085, -0.046);
 const LOW: (f32, f32) = (-0.125, -0.152);
 
+/// Насколько камера сама отходит вбок и поднимается, чтобы герой не закрывал путь, рад.
+const ASIDE: f32 = 0.25;
+const RISE: f32 = 0.18;
+
 /// Рука на мыши: гасит тряску, пропускает спокойный поворот как есть.
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 struct Hand {
     /// Средняя скорость с учётом знака и без него: у тряски первая мала, вторая велика.
     net: Vec2,
@@ -118,7 +138,8 @@ fn seen(to: Vec3, dir: Vec3) -> (f32, f32) {
     (to.dot(r) / z, to.dot(r.cross(dir)) / z)
 }
 
-#[derive(Clone)]
+/// Всё состояние камеры. Простая копия: перемотка снимает и возвращает её целиком.
+#[derive(Clone, Copy)]
 pub struct Chase {
     /// Горизонтальное направление от камеры к райдеру.
     dir: S3,
@@ -143,6 +164,12 @@ pub struct Chase {
     /// Обход крон вокруг райдера, рад, и куда он стремится.
     round: S1,
     way: f32,
+    /// Что впереди, и как камера ради этого стоит: в стороне и выше, рад. Сторона держится, пока цель не проехали.
+    pub ahead: Ahead,
+    aside: S1,
+    rise: S1,
+    /// Знак это сторона (+ слева от героя), половина ради полёта, целая ради перил.
+    side: f32,
     hand: Hand,
     prev_v: Vec3,
     /// Где камера была и как быстро едет: стволы она огибает заранее.
@@ -168,6 +195,10 @@ impl Chase {
             drift: S1::default(),
             round: S1::default(),
             way: 0.0,
+            ahead: Ahead::default(),
+            aside: S1::default(),
+            rise: S1::default(),
+            side: 0.0,
             hand: Hand { net: Vec2::ZERO, gross: 0.0, want: Vec2::ZERO, idle: 10.0, yaw: S1::default(), tilt: S1::default() },
             prev_v: s.vel,
             eye: None,
@@ -219,12 +250,25 @@ impl Chase {
         (best.1, best.2)
     }
 
-    pub fn step(&mut self, world: &World, solid: &Hazards, sight: &Hazards, s: &Subject, dt: f32) -> View {
+    pub fn step(&mut self, world: &World, solid: &Hazards, sight: &Hazards, s: &Subject, taste: Framing, dt: f32) -> View {
         let speed = s.vel.length();
         let calm = s.calm.min(1.0);
         let (yaw, tilt) = self.hand.step(speed, dt);
         // Чем дальше оглянулись, тем жёстче камера привязана к самому райдеру: ни упреждения, ни отставания.
         let free = 1.0 - smooth(Vec2::new(yaw, tilt * 1.4).length() / 0.55);
+
+        // Герой закрывает собой то, что прямо за ним. Поэтому к перилам камера подходит чуть сбоку, а перед полётом
+        // поднимается. Рука на мыши важнее: оглянулся, и камера своё движение отпускает.
+        if self.ahead.aside > 0.05 && (self.side == 0.0 || self.ahead.rail && self.side.abs() < 1.0) {
+            // Перила слева, камера тоже слева: тогда они уходят из-за спины героя ещё дальше.
+            self.side = if self.ahead.lies > 0.0 { -1.0 } else { 1.0 } * if self.ahead.rail { 1.0 } else { 0.5 };
+        } else if self.ahead.aside == 0.0 && self.aside.x.abs() < 0.03 {
+            self.side = 0.0;
+        }
+        let gentle = if taste.still { 0.5 } else { 1.0 };
+        let aside = self.aside.step(self.side.signum() * self.ahead.aside * (self.side != 0.0) as u32 as f32 * ASIDE * gentle * free, 2.1, 1.0, dt);
+        let rise = self.rise.step(self.ahead.rise * RISE * free, 2.1, 1.0, dt);
+        let (yaw, tilt) = (yaw + aside, tilt + rise);
 
         // Между линией склона и траекторией: дуги читаются, а горизонт не мечется.
         let ahead = Quat::from_rotation_y(-(s.path_rate * 0.55).clamp(-0.5, 0.5)) * s.travel;
@@ -247,10 +291,10 @@ impl Chase {
         pivot.y = pivot.y.max(world.height(pivot.x, pivot.z) + 0.62);
 
         // На скорости кадр шире, а сама камера почти не отстаёт: земля летит быстрее, райдер не мельчает.
-        let far = 4.05 + s.long + 0.085 * speed.min(26.0);
+        let far = 4.05 * taste.distance + s.long + 0.085 * speed.min(26.0);
         let dist = self.dist.step(lerp(far, 5.0, calm) - 0.9 * (s.calm - 1.0).max(0.0) + if s.fallen { 1.1 } else if s.airborne { 0.8 } else { 0.0 }, 1.6, 1.0, dt);
-        let height = self.height.step(lerp(0.86 + 0.006 * speed, 0.72, calm), 1.6, 1.0, dt);
-        let out = free * self.drift.step(-1.15 * (s.lean * 1.5).tanh() * smooth(speed / 8.0) * (1.0 - calm), 2.4, 1.0, dt);
+        let height = self.height.step(lerp((0.86 + 0.006 * speed) * taste.distance, 0.72, calm), 1.6, 1.0, dt);
+        let out = free * self.drift.step(-1.3 * (s.lean * 1.5).tanh() * smooth(speed / 8.0) * (1.0 - calm) * if taste.still { 0.4 } else { 1.0 }, 2.4, 1.0, dt);
         pivot += dir.cross(Vec3::Y) * out;
         // Плечо постоянной длины: обзор водит камеру по сфере вокруг груди.
         let arm = Vec2::new(dist, height).length();
@@ -335,7 +379,19 @@ impl Chase {
         }
         let near = eye + back * 1.2;
         need = need.max(world.height(near.x, near.z) + 0.7 - eye.y);
-        self.lift.step(need, if self.lift.x < need { 9.0 } else { 2.2 }, 1.0, dt);
+        // Склон позади героя выше, чем под ним: к посадке камера упёрлась бы в снег на всём ходу и резко клюнула вниз.
+        // Поэтому она поднимается весь полёт, ровно настолько, чтобы коснуться вместе с героем, но не снега.
+        let mut soft = 0.0f32;
+        if let Some((left, spot)) = s.landing {
+            let run = eye - s.at + spot;
+            for back_to in [0.0, 0.25] {
+                let q = run.lerp(spot, back_to);
+                soft = soft.max((world.height(q.x, q.z) + 1.05 - (q.y + 0.85)) / (1.0 - back_to));
+            }
+            soft *= smooth((1.6 - left) / 0.5);
+        }
+        let (goal, pace) = if need > soft { (need, 9.0) } else { (soft, 4.5) };
+        self.lift.step(goal, if self.lift.x < goal { pace } else { 2.2 }, 1.0, dt);
         eye.y += self.lift.x.max(0.0);
         // Обход и подъём меняют направление на камеру, а не расстояние до неё.
         let d = eye - pivot;
@@ -368,7 +424,7 @@ impl Chase {
 
         // Горизонт с горами держится в верхней трети, а райдер не опускается ниже нижней:
         // на крутом склоне побеждает райдер, на пологом горизонт. При обзоре важен только райдер.
-        let fov = self.fov.step(0.85 + 0.16 * smooth((speed - 6.0) / 22.0), 1.8, 1.0, dt);
+        let fov = self.fov.step(0.85 + taste.fov + if taste.still { 0.05 } else { 0.16 * smooth((speed - 6.0) / 22.0) }, 1.8, 1.0, dt);
         let half = (fov * 0.5).tan();
         let body = norm_or(pivot - eye, dir).y.clamp(-0.99, 0.99).asin();
         let sky = -(0.38 * half).atan();
@@ -391,7 +447,7 @@ impl Chase {
         let y = soft_cap(soft_cap(y, HIGH.0 * full, HIGH.1 * full), LOW.0 * steep * full, LOW.1 * steep * full);
         let look = gaze(c, x, y);
         // Крен едва заметен: сильнее уже укачивает.
-        let roll = self.roll.step((s.lean * 0.05 * free).clamp(-0.045, 0.045), 2.5, 1.0, dt);
+        let roll = self.roll.step(if taste.still { 0.0 } else { (s.lean * 0.05 * free).clamp(-0.045, 0.045) }, 2.5, 1.0, dt);
         let up = Quat::from_axis_angle(look, roll) * Vec3::Y;
         View { eye, dir: look, up, fov }
     }

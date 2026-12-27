@@ -219,7 +219,7 @@ fn both_languages_fit_every_screen() {
                 seen.push(t.get().into());
             }
             seen.extend(id.info().goals.iter().map(|g| story::goal(*g).to_string()));
-            for s in [Screen::Title, Screen::Hero, Screen::Levels, Screen::Modes, Screen::Pause, Screen::Settings, Screen::Controls, Screen::Finish] {
+            for s in [Screen::Title, Screen::Hero, Screen::Levels, Screen::Modes, Screen::Pause, Screen::Settings, Screen::Camera, Screen::Controls, Screen::Finish] {
                 seen.push(layout::heading(&m, s).into());
                 for (w, h, k) in SIZES {
                     let mut lay = Layout::default();
