@@ -3,7 +3,7 @@
 //! Строка начинается с ключа, дальше слова и пары `имя=значение`. Всё, чего эта сборка не знает (уровень из новой
 //! версии, новое поле, новая строка), переживает чтение и запись нетронутым.
 use crate::journal::{ENTRIES, Entry, Page};
-use crate::{Fresh, Report};
+use crate::{Carry, Fresh, Report};
 use core3d::level::{Character, LEVELS, LevelId, STORY};
 use core3d::outfits::{Need, OUTFITS, Outfit};
 use std::borrow::Cow;
@@ -43,6 +43,8 @@ pub struct Progress {
     found: Vec<Cow<'static, str>>,
     /// Выбранный наряд каждого героя.
     outfits: [Option<String>; HEROES],
+    /// Прерванный долгий спуск каждого героя: участок, с которого ехать дальше, и счёт до него.
+    trips: [Option<(LevelId, Carry)>; HEROES],
     /// Незнакомые пары в строках уровней и рекордов: хвост пишется обратно как был.
     tails: [String; LEVELS.len()],
     record_tails: [[String; HEROES]; LEVELS.len()],
@@ -104,6 +106,13 @@ impl Progress {
     /// Сколько на странице ещё не встретилось.
     pub fn unseen(&self, page: Page) -> usize {
         ENTRIES.iter().filter(|e| e.page == page && !self.has_found(e.key)).count()
+    }
+    /// Где герой прервал долгий спуск; пусто, если его начинают с вершины.
+    pub fn trip(&self, who: Character) -> Option<(LevelId, Carry)> {
+        self.trips[hero(who)]
+    }
+    pub fn set_trip(&mut self, who: Character, trip: Option<(LevelId, Carry)>) {
+        self.trips[hero(who)] = trip;
     }
     /// Имя выбранного наряда; пусто, пока герой в своём обычном.
     pub fn outfit(&self, who: Character) -> Option<&str> {
@@ -224,6 +233,22 @@ impl Progress {
                 let _ = writeln!(s, "outfit {} {k}", who.key());
             }
         }
+        for (who, (part, c)) in Character::ALL.iter().zip(&self.trips).filter_map(|(w, t)| Some((w, t.as_ref()?))) {
+            let _ = writeln!(
+                s,
+                "trip {} {} time={:.3} lights={} of={} falls={} returns={} air={:.2} rail={:.2} combo={}",
+                who.key(),
+                part.info().key,
+                c.time,
+                c.lights,
+                c.lights_total,
+                c.falls,
+                c.returns,
+                c.air,
+                c.rail,
+                c.combo
+            );
+        }
         for l in &self.rest {
             let _ = writeln!(s, "{l}");
         }
@@ -254,6 +279,24 @@ impl Progress {
                 self.note(Cow::Owned((*k).into()));
             }
             ("outfit", [w, k]) if is_key(k) && who(w).is_some() => self.outfits[who(w).unwrap_or(0)] = Some((*k).into()),
+            ("trip", [w, part, pairs @ ..]) => {
+                let (Some(w), Some(part)) = (who(w), LevelId::from_key(part).filter(|p| LEVELS.iter().any(|l| l.parts.contains(p)))) else { return false };
+                let mut c = Carry::default();
+                for (k, v) in pairs.iter().filter_map(|p| p.split_once('=')) {
+                    match k {
+                        "time" => c.time = seconds(v).unwrap_or(0.0),
+                        "lights" => c.lights = v.parse().unwrap_or(0),
+                        "of" => c.lights_total = v.parse().unwrap_or(0),
+                        "falls" => c.falls = v.parse().unwrap_or(0),
+                        "returns" => c.returns = v.parse().unwrap_or(0),
+                        "air" => c.air = seconds(v).unwrap_or(0.0),
+                        "rail" => c.rail = seconds(v).unwrap_or(0.0),
+                        "combo" => c.combo = v.parse().unwrap_or(0),
+                        _ => {}
+                    }
+                }
+                self.trips[w] = Some((part, c));
+            }
             ("record", [l, w, pairs @ ..]) => {
                 let (Some(l), Some(w)) = (LevelId::from_key(l), who(w)) else { return false };
                 let (mut r, tail) = (Record::default(), &mut self.record_tails[l.row()][w]);

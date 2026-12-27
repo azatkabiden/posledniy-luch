@@ -191,3 +191,22 @@ fn outfits_open_by_finds_and_goals() {
     assert_eq!(a.outfit(Character::Snowboarder), Some("yellow-parka"), "незнакомый наряд остаётся в файле");
     std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
 }
+
+#[test]
+fn broken_off_trip_is_kept_for_each_rider() {
+    let path = std::env::temp_dir().join("luch-test-trip.txt");
+    let mut p = Progress::default();
+    let c = quest::Carry { time: 251.5, lights: 9, lights_total: 22, falls: 1, returns: 2, air: 1.75, rail: 12.0, combo: 3 };
+    p.set_trip(Character::Skier, Some((LevelId::Avalanche, c)));
+    p.save(&path).unwrap();
+    let mut q = Progress::load(&path);
+    assert_eq!((q.trip(Character::Skier), q.trip(Character::Snowboarder)), (Some((LevelId::Avalanche, c)), None));
+    q.set_trip(Character::Skier, None);
+    q.save(&path).unwrap();
+    assert!(!std::fs::read_to_string(&path).unwrap().contains("trip"));
+    // Участок, которого эта сборка не знает, остаётся в файле.
+    std::fs::write(&path, "luch-progress 2\ntrip ski moon time=5\n").unwrap();
+    Progress::load(&path).save(&path).unwrap();
+    assert!(std::fs::read_to_string(&path).unwrap().contains("trip ski moon time=5"));
+    let _ = std::fs::remove_file(path);
+}

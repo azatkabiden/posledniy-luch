@@ -110,10 +110,28 @@ pub struct Ride {
     pub hero: Character,
     pub mode: Mode,
     pub conditions: Conditions,
+    /// Долгий спуск, если едут его; `level` тогда участок, который под доской сейчас.
+    pub trip: Option<LevelId>,
 }
 impl Ride {
     pub fn new(level: LevelId, hero: Character) -> Self {
         Self { level, hero, ..Self::default() }
+    }
+    /// Что едут: строка таблицы, под которой спуск стоит на карте и в рекордах.
+    pub fn whole(&self) -> LevelId {
+        self.trip.unwrap_or(self.level)
+    }
+    /// Участки долгого спуска; у обычного уровня пусто.
+    pub fn parts(&self) -> &'static [LevelId] {
+        self.trip.map_or(&[], |t| t.info().parts)
+    }
+    /// Номер нынешнего участка.
+    pub fn part(&self) -> usize {
+        self.parts().iter().position(|p| *p == self.level).unwrap_or(0)
+    }
+    /// Участок, который начнётся сразу за этим, без остановки.
+    pub fn onward(&self) -> Option<LevelId> {
+        self.parts().get(self.part() + 1).copied()
     }
     /// Время суток кадра. `own` считает физика по пройденному пути; уровень растягивает на путь свой кусок вечера.
     pub fn tod(&self, own: f32, progress: f32) -> f32 {
@@ -136,6 +154,18 @@ mod tests {
         assert!((r.tod(0.9, 0.5) - 0.32).abs() < 1e-6);
         let c = Conditions { tod: Some(0.7), weather: Weather::Snow, power: 0.5, aurora: 0.0 };
         assert_eq!((Ride { conditions: c, ..r }.tod(0.1, 0.1), c.snowfall(), c.amount(Weather::Fog)), (0.7, 2.0, 0.0));
+    }
+
+    #[test]
+    fn trip_goes_part_by_part() {
+        let mut r = Ride { trip: Some(LevelId::Long), ..Ride::new(LevelId::Summit, Character::Skier) };
+        let mut seen = 1;
+        while let Some(next) = r.onward() {
+            assert!((r.tod(0.0, 1.0) - Ride { level: next, ..r }.tod(0.0, 0.0)).abs() < 1e-6, "солнце не прыгает");
+            (r.level, seen) = (next, seen + 1);
+        }
+        assert_eq!((r.whole(), seen, r.part()), (LevelId::Long, r.parts().len(), 4));
+        assert_eq!((Ride::default().whole(), Ride::default().onward()), (LevelId::Free, None));
     }
 
     #[test]

@@ -73,6 +73,8 @@ pub struct LevelScene {
     pub(crate) rails: Rails,
     pub(crate) loose: Vec<Loose>,
     pub(crate) lights: Vec<Vec3>,
+    /// На сколько дымка долины ещё не дошла до своей высоты после прошлого участка, м.
+    pub(crate) haze: f32,
 }
 // Объекты Metal можно передавать между потоками; objc2 просто не объявляет этого для ресурсов.
 unsafe impl Send for LevelScene {}
@@ -89,6 +91,11 @@ unsafe impl Sync for LevelBuilder {}
 
 impl LevelBuilder {
     pub fn build(&self, world: &World, data: &LevelData) -> LevelScene {
+        self.build_part(world, data, &[])
+    }
+    /// Участок долгого спуска. `homes`: где кончаются все его участки. Дальний лес и огни долины тогда у всех одни и те
+    /// же: каждый склон зарастает по долине под ним, а не под нынешним уровнем, и на границе ничего не меняется.
+    pub fn build_part(&self, world: &World, data: &LevelData, homes: &[Vec2]) -> LevelScene {
         let (gpu, kit) = (&self.gpu, &*self.kit);
         let clock = std::time::Instant::now();
         let lap = |s: &str| {
@@ -96,7 +103,7 @@ impl LevelBuilder {
                 eprintln!("gfx уровень, {s}: {:.0} мс, память видеокарты {} МБ", clock.elapsed().as_secs_f32() * 1000.0, gpu.device.currentAllocatedSize() >> 20);
             }
         };
-        let terrain = Terrain::new(gpu, world);
+        let terrain = Terrain::new(gpu, world, homes);
         lap("рельеф");
         let (tree_h, tg, ts) = bake::tree_horizon(gpu, &self.horizon, world, &terrain.near_h);
         let mut raw: Vec<(u16, GpuInst)> = vec![];
@@ -151,6 +158,7 @@ impl LevelBuilder {
             base,
             rails: rails(gpu, kit, world, data),
             loose,
+            haze: 0.0,
             lights: data.lights.iter().take(64).copied().collect(),
             terrain,
         };

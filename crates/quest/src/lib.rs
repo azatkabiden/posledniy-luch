@@ -172,6 +172,20 @@ pub struct Tally {
     pub combo: u8,
 }
 
+/// Что проехано на прошлых участках долгого спуска. С этого счёта начинается следующий, он же лежит в сохранении.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Carry {
+    pub time: f32,
+    pub lights: u8,
+    /// Сколько огоньков было на этих участках всего.
+    pub lights_total: u8,
+    pub falls: u16,
+    pub returns: u16,
+    pub air: f32,
+    pub rail: f32,
+    pub combo: u8,
+}
+
 /// Положение райдера в начале и в конце кадра: шаги внутри кадра идут по отрезку между ними.
 #[derive(Clone, Copy, Debug, Default)]
 struct Spot {
@@ -212,6 +226,12 @@ pub struct Quest {
     character: Character,
     /// Что в этом режиме есть: погоня, цели, надписи.
     rules: &'static ModeInfo,
+    /// Долгий спуск, и есть ли за воротами следующий участок. Погони в нём нет: медведь и лавина торопят, а он про
+    /// то, чтобы ехать и смотреть, как садится солнце. Ратраки, сани и салют живут своей жизнью и остаются.
+    trip: Option<LevelId>,
+    onward: bool,
+    chase: bool,
+    before: Carry,
     route: Route,
     field: Field,
     lanes: Lanes,
@@ -273,6 +293,7 @@ impl Quest {
     /// Спуск с выбранным героем и режимом.
     pub fn with(level: &Level, ride: &Ride) -> Self {
         let rules = ride.mode.info();
+        let chase = rules.chase && ride.trip.is_none();
         let w = &level.world;
         let route = Route::new(w);
         let mut lights = [Vec3::ZERO; 64];
@@ -280,7 +301,7 @@ impl Quest {
         let pines = Pines::new(level, &route);
         let lanes = Lanes::new(level, &route, &field, &pines.crossings());
         let slab = level.data.events.iter().enumerate().find_map(|(i, e)| match e.kind {
-            EventKind::AvalancheStart { gap } if rules.chase => Slab::find(w, &route, route.meters(e.at)).map(|p| (i, gap, p)),
+            EventKind::AvalancheStart { gap } if chase => Slab::find(w, &route, route.meters(e.at)).map(|p| (i, gap, p)),
             _ => None,
         });
         let n = level.data.lights.len().min(64);
@@ -288,6 +309,10 @@ impl Quest {
         let mut out = Self {
             character: ride.hero,
             rules,
+            trip: ride.trip,
+            onward: ride.onward().is_some(),
+            chase,
+            before: Carry::default(),
             field,
             lanes,
             pines,
@@ -356,6 +381,10 @@ impl Quest {
     /// Куда вернут, если сейчас догонят.
     pub fn checkpoint(&self, level: &Level) -> Checkpoint {
         self.reached.and_then(|i| level.data.checkpoints.get(i as usize).copied()).unwrap_or(self.start)
+    }
+    /// Проехал ворота, за которыми начинается следующий участок.
+    pub fn at_gate(&self, level: &Level) -> bool {
+        self.onward && self.returning.is_none() && self.at_finish(level, &self.prey)
     }
     /// Порыв воздуха перед лавиной, м/с: сложить с ветром кадра.
     pub fn gust(&self) -> Vec3 {
@@ -439,7 +468,7 @@ impl Quest {
         self.things.clear();
         (self.bear, self.slide) = (None, None);
         let (mut bear, mut slide) = (None, None);
-        for e in level.data.events[..self.cursor].iter().filter(|_| self.rules.chase) {
+        for e in level.data.events[..self.cursor].iter().filter(|_| self.chase) {
             match e.kind {
                 EventKind::BearStart { gap, .. } => bear = Some(gap),
                 EventKind::BearStop => bear = None,
@@ -520,7 +549,7 @@ impl Quest {
         let prey = *p;
 
         if self.returning.is_none() && !self.finished {
-            if self.rules.chase {
+            if self.chase {
                 self.wake(level);
             }
             self.fire(level, r.progress);
@@ -578,7 +607,7 @@ impl Quest {
         self.collect(r.body, if facts.air > 0.12 { PICK_AIR } else { PICK });
         self.trouble(level, &prey, dt);
         self.goals(level, false);
-        if !self.finished && self.returning.is_none() && self.at_finish(level, &prey) {
+        if !self.finished && !self.onward && self.returning.is_none() && self.at_finish(level, &prey) {
             self.finish(level);
         }
         if let Some((_, t)) = &mut self.show {
@@ -616,7 +645,8 @@ impl Quest {
             let first = self.cursor >= self.seen;
             self.cursor += 1;
             self.seen = self.seen.max(self.cursor);
-            let (chase, words) = (self.rules.chase, self.rules.words);
+            // В долгом спуске подсказок нет: ни учить, ни пугать в нём нечем.
+            let (chase, words) = (self.chase, self.rules.words && self.trip.is_none());
             match e.kind {
                 EventKind::BearStart { .. } | EventKind::TreeFall { .. } | EventKind::AvalancheStart { .. } | EventKind::LogRoll { .. } if !chase => {}
                 EventKind::BearStart { .. } => {
@@ -730,11 +760,14 @@ impl Quest {
         };
         Aim { goal, have, of, done }
     }
+    /// Что просит уровень. Цели участков к долгому спуску не относятся.
+    fn asked<'a>(&self, level: &'a Level) -> &'a [Goal] {
+        if self.rules.goals && self.trip.is_none() { &level.data.goals } else { &[] }
+    }
     /// Цели уровня и сколько по ним набрано; пусто, если в этом режиме целей нет.
     pub fn aims(&self, level: &Level) -> List<Aim, MAX_GOALS> {
         let mut out = List::default();
-        let asked = if self.rules.goals { &level.data.goals[..] } else { &[] };
-        for (i, g) in asked.iter().take(MAX_GOALS).enumerate() {
+        for (i, g) in self.asked(level).iter().take(MAX_GOALS).enumerate() {
             out.push(self.aim(*g, self.done >> i & 1 == 1));
         }
         out
@@ -742,12 +775,12 @@ impl Quest {
     /// Итог спуска на эту минуту.
     pub fn report(&self, level: &Level) -> Report {
         Report {
-            level: level.data.id,
+            level: self.trip.unwrap_or(level.data.id),
             character: self.character,
             mode: self.rules.mode,
             time: self.time,
             lights: self.tally.lights,
-            lights_total: self.lights_total,
+            lights_total: self.before.lights_total.saturating_add(self.lights_total),
             goals: self.aims(level),
             falls: self.tally.falls,
             returns: self.tally.returns,
@@ -761,10 +794,7 @@ impl Quest {
     }
     /// Накопительные цели засчитываем сразу, остальные только на финише.
     fn goals(&mut self, level: &Level, end: bool) {
-        if !self.rules.goals {
-            return;
-        }
-        for (i, g) in level.data.goals.iter().take(MAX_GOALS).enumerate() {
+        for (i, g) in self.asked(level).iter().take(MAX_GOALS).enumerate() {
             if self.done >> i & 1 == 1 {
                 continue;
             }

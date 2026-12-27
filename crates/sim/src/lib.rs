@@ -222,6 +222,10 @@ pub struct Sim {
     finish_left: bool,
     /// Отпускал ли игрок управление после остановки на площади.
     rested: bool,
+    /// За финишем этого мира едут дальше: у ворот не тормозить.
+    through: bool,
+    /// На сколько ветер ещё тише, чем положено этому месту: остаток прошлого участка.
+    hush: f32,
 }
 
 impl Sim {
@@ -267,6 +271,8 @@ impl Sim {
             finishing: false,
             finish_left: false,
             rested: false,
+            through: false,
+            hush: 0.0,
             ride,
             rider,
             chase,
@@ -518,6 +524,7 @@ impl Sim {
         self.route_dir = norm_or(self.route_dir + (place.dir - self.route_dir) * ease(1.5, STEP), place.dir);
         let ahead = (self.hour(world, self.at) - self.tod).max(0.0);
         self.tod = (self.tod + (ahead * ease(1.2, STEP)).min(0.03 * STEP)).min(1.0);
+        self.hush -= self.hush * ease(0.5, STEP);
 
         let calm = if self.ride.parked && !tumbling { 1.0 + self.rider.sit().clamp(0.0, 1.0) } else { 0.0 };
         let subj = Subject { fallen: tumbling, ..subject(&self.ride, &skel, self.route_dir, calm) };
@@ -530,6 +537,9 @@ impl Sim {
 
     /// На площади райдер сам тормозит и отдыхает; любое движение отпускает его дальше.
     fn finish(&mut self, world: &World, input: &mut Input) {
+        if self.through {
+            return;
+        }
         let d = xz(world.finish) - xz(self.ride.pos);
         let v = xz(self.ride.vel);
         let dist = d.length();
@@ -640,7 +650,7 @@ impl Sim {
     /// Ветер с порывами: на хребте сильнее, в деревне почти тихо.
     fn wind(&self) -> Vec3 {
         let t = self.time;
-        let base = lerp(3.4, 0.9, smooth(self.tod / 0.8));
+        let base = lerp(3.4, 0.9, smooth((self.tod + self.hush) / 0.8));
         let gust = 1.0 + 0.45 * wobble(t * 0.35, 1.0) + 0.2 * wobble(t * 1.1, 4.0);
         // Дует из долины, навстречу и чуть справа.
         let a = 3.9 + 0.35 * wobble(t * 0.08, 8.0);

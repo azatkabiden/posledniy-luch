@@ -33,7 +33,7 @@ core3d::moment! {
         rumble: f32,
     } but {
         // Устройство уровня.
-        character, rules, route, field, lanes, slab, lights, lights_total, start,
+        character, rules, trip, onward, chase, before, route, field, lanes, slab, lights, lights_total, start,
         // Живёт один кадр.
         orders, flash, bear_steps, bear_roar,
         // Перемотке не подчиняется.
@@ -72,6 +72,32 @@ impl Quest {
     }
     /// Тот же спуск ещё раз: подсказки, которые уже звучали, молчат.
     pub fn again(&self, level: &Level, ride: &Ride) -> Self {
-        Self { seen: self.seen, watch: self.watch, ..Self::with(level, ride) }
+        let mut out = Self { seen: self.seen, watch: self.watch, ..Self::with(level, ride) };
+        out.set_carry(self.before);
+        out
+    }
+    /// Счёт, с которым начинается следующий участок.
+    pub fn carry(&self) -> Carry {
+        let t = &self.tally;
+        Carry {
+            time: self.time,
+            lights: t.lights,
+            lights_total: self.before.lights_total.saturating_add(self.lights_total),
+            falls: t.falls,
+            returns: t.returns,
+            air: t.longest_air,
+            rail: t.longest_rail,
+            combo: t.combo,
+        }
+    }
+    /// Начать участок с этим счётом. Звать до первого `update`.
+    pub fn set_carry(&mut self, c: Carry) {
+        (self.before, self.time) = (c, c.time);
+        self.tally = Tally { lights: c.lights, falls: c.falls, returns: c.returns, longest_air: c.air, longest_rail: c.rail, combo: c.combo, ..Tally::default() };
+    }
+    /// Продолжить спуск прошлого участка на ходу: полёт через ворота считается одним, время не останавливается.
+    pub fn carry_on(&mut self, from: &Quest) {
+        self.set_carry(from.carry());
+        (self.moving, self.air, self.was_down, self.watch) = (from.moving, from.air, from.was_down, from.watch);
     }
 }

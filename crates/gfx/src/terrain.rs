@@ -217,12 +217,22 @@ pub struct Terrain {
 pub const FOREST_RANGE: f32 = 2200.0;
 
 impl Terrain {
-    pub fn new(gpu: &Gpu, w: &World) -> Self {
-        let home = vec2(w.finish.x, w.finish.z);
-        let valley_y = {
+    pub fn new(gpu: &Gpu, w: &World, homes: &[Vec2]) -> Self {
+        let bottom = |home: Vec2| {
             let mut v: Vec<f32> = (0..w.far.data.len()).step_by(7).filter(|k| (w.far.node(k % w.far.w, k / w.far.w) - home).length() < 4500.0).map(|k| w.far.data[k]).collect();
             v.sort_unstable_by(f32::total_cmp);
             v.get(v.len() / 25).copied().unwrap_or(0.0)
+        };
+        let valley_y = bottom(vec2(w.finish.x, w.finish.z));
+        let steps: Vec<(f32, f32)> = homes.iter().map(|h| (h.y - 1000.0, bottom(*h))).collect();
+        let valley = |z: f32| match steps.iter().position(|s| s.0 > z) {
+            _ if steps.is_empty() => valley_y,
+            Some(0) => steps[0].1,
+            Some(i) => {
+                let (a, b) = (steps[i - 1], steps[i]);
+                a.1 + (b.1 - a.1) * (z - a.0) / (b.0 - a.0)
+            }
+            None => steps[steps.len() - 1].1,
         };
         // Уклон и поверхность берутся через узел: вблизи нормаль даёт сама сетка рельефа, а память нужна вчетверо меньшая.
         let sf = thin(&w.surface, 2);
@@ -235,7 +245,7 @@ impl Terrain {
             .into_par_iter()
             .map(|k| {
                 let p = w.far.node(k % w.far.w, k / w.far.w);
-                let y = w.far.data[k] - valley_y;
+                let y = w.far.data[k] - valley(p.y);
                 let (i, j) = ((k % w.far.w) as i32, (k / w.far.w) as i32);
                 let g = vec2(w.far.at(i + 1, j) - w.far.at(i - 1, j), w.far.at(i, j + 1) - w.far.at(i, j - 1)) / (2.0 * w.far.cell);
                 let inside = (p - lo).min(hi - p).min_element();
@@ -286,7 +296,13 @@ impl Terrain {
             }
         }
 
-        let sparks = sparks(w, valley_y, lo, hi);
+        let sparks = if homes.is_empty() {
+            sparks(w, vec2(w.finish.x, w.finish.z), valley_y, lo, hi)
+        } else {
+            // Склон, по которому поедут потом, уже свободен от огней: иначе они гасли бы, когда до него доедут.
+            let (lo, hi) = homes.iter().fold((lo, hi), |(a, b), h| (a.min(vec2(lo.x, h.y - 2160.0)), b.max(vec2(hi.x, h.y + 384.0))));
+            homes[homes.len() - 2..].iter().flat_map(|h| sparks(w, *h, valley(h.y - 1000.0), lo, hi)).collect()
+        };
         let near_levels = ((w.near.size().max_element() / (NEAR_CELL * PATCH as f32)).log2().ceil() as u32 + 1).clamp(1, 11);
         let far_levels = ((w.far.size().max_element() / (FAR_CELL * PATCH as f32)).log2().ceil() as u32 + 1).clamp(1, 6);
         let lamp_color = if w.lamps.is_empty() || w.lamp_map.data.is_empty() {
@@ -485,8 +501,7 @@ fn hollow(gpu: &Gpu, w: &World) -> Texture {
 }
 
 /// Огоньки деревень на дне долины: кучки по шуму, как в референсе.
-fn sparks(w: &World, valley: f32, lo: Vec2, hi: Vec2) -> Vec<f32> {
-    let home = vec2(w.finish.x, w.finish.z);
+fn sparks(w: &World, home: Vec2, valley: f32, lo: Vec2, hi: Vec2) -> Vec<f32> {
     let mut v = vec![];
     for j in -160..260 {
         for i in -170..170 {

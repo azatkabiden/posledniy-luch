@@ -347,6 +347,25 @@ impl Fx {
         self.trail.pen.strokes(s, second, height, &mut self.old);
     }
 
+    /// Продолжить эффекты соседнего участка: след, летящий снег и ветер переходят как есть. Оба мира стоят в одних
+    /// координатах, а карты следа и частицы лежат в мировых, поэтому на границе не видно ничего.
+    pub fn carry_on(&mut self, from: &mut Fx) {
+        use std::mem::swap;
+        swap(&mut self.trail, &mut from.trail);
+        swap(&mut self.dust, &mut from.dust);
+        swap(&mut self.grains, &mut from.grains);
+        swap(&mut self.dust_buf, &mut from.dust_buf);
+        swap(&mut self.grain_buf, &mut from.grain_buf);
+        swap(&mut self.grids, &mut from.grids);
+        swap(&mut self.shade, &mut from.shade);
+        swap(&mut self.coarse, &mut from.coarse);
+        swap(&mut self.dice, &mut from.dice);
+        (self.quality, self.speed_lines, self.parts, self.calm, self.second) = (from.quality, from.speed_lines, from.parts, from.calm, from.second);
+        (self.storm, self.age, self.clock, self.wind, self.drift, self.ground) = (from.storm, from.age, from.clock, from.wind, from.drift, from.ground);
+        (self.grid_org, self.flip, self.back_first, self.sun) = (from.grid_org, from.flip, from.back_first, from.sun);
+        self.spray.carry_on(&from.spray);
+        self.events.carry_on(&from.events);
+    }
     /// Условия спуска: погода и сияние.
     pub fn set_ride(&mut self, r: &Ride) {
         self.ride = *r;

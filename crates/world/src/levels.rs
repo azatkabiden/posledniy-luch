@@ -77,7 +77,8 @@ mod tests {
     /// Иначе новая строка таблицы молча открыла бы чужую гору.
     #[test]
     fn every_level_has_a_generator() {
-        for l in LEVELS {
+        // Долгий спуск сложен из чужих участков, своего мира у него нет.
+        for l in LEVELS.iter().filter(|l| !l.id.is_trip()) {
             let ways = [l.id == LevelId::Free, story::on_mountain(l.id), find(l.id).is_some()];
             assert_eq!(ways.iter().filter(|w| **w).count(), 1, "{:?}: генераторов {ways:?}", l.id);
         }

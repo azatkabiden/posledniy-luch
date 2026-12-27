@@ -151,9 +151,9 @@ const DRESS: f32 = 0.07;
 impl Renderer {
     /// Рендер вместе со свободным спуском или первым уровнем. Историю открывает `RendererAssets::with`.
     pub fn new(gpu: &Gpu, world: &World, a: impl Into<Assets>, config: RenderConfig) -> Self {
-        Self::with_level(gpu, world, &LevelData::default(), a, config)
+        Self::with_level(gpu, world, &LevelData::default(), &[], a, config)
     }
-    pub fn with_level(gpu: &Gpu, world: &World, data: &LevelData, a: impl Into<Assets>, config: RenderConfig) -> Self {
+    pub fn with_level(gpu: &Gpu, world: &World, data: &LevelData, homes: &[Vec2], a: impl Into<Assets>, config: RenderConfig) -> Self {
         let clock = Instant::now();
         let lap = |s: &str| {
             if std::env::var_os("GFX_TIMING").is_some() {
@@ -182,7 +182,7 @@ impl Renderer {
         let kit = Arc::new(Kit { groups, trees: a.trees.len(), props: a.props.iter().map(|p| p.0).collect(), stage: story.stage.iter().map(|p| p.0).collect(), rail: story.rail });
         let libs = pipelines::libraries(gpu);
         let builder = LevelBuilder { gpu: gpu.clone(), horizon: bake::horizon_pso(gpu, &libs), kit };
-        let (p, lv) = rayon::join(|| Pipelines::new(gpu, &libs), || builder.build(world, data));
+        let (p, lv) = rayon::join(|| Pipelines::new(gpu, &libs), || builder.build_part(world, data, homes));
         lap("конвейеры и уровень");
         let bank = bank.finish(gpu);
         lap("модели");
@@ -274,6 +274,16 @@ impl Renderer {
         self.prev_vp = None;
         self.prev_skin = None;
         self.vol_on = false;
+    }
+    /// Подменить уровень на ходу соседним участком той же горы. Снег, лес и камера у границы совпадают, поэтому история
+    /// кадра и тени остаются. Возвращает прежний: ронять его лучше в стороне, это миллисекунды.
+    pub fn relay(&mut self, mut lv: LevelScene) -> Option<LevelScene> {
+        if let Some(old) = &self.lv {
+            // Дно долины у каждого участка своё: дымка переползает к новому, а не прыгает.
+            lv.haze = old.base.valley.x - lv.base.valley.x + old.haze;
+        }
+        self.cast.reset();
+        self.lv.replace(lv)
     }
     /// Герой и условия спуска.
     pub fn set_ride(&mut self, r: &Ride) {
@@ -470,6 +480,8 @@ impl Renderer {
         }
 
         let mut s = lv.base;
+        s.valley.x += lv.haze;
+        lv.haze *= (-0.35 * state.dt).exp();
         s.sh = sky_sh(&atm, state.tod);
         if sky.moon > 0.0 {
             add_light(&mut s.sh, (sun + Vec3::Y * 0.42).normalize(), MOON * sky.moon);
