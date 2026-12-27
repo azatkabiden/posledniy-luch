@@ -150,12 +150,15 @@ const VERTEX_TEX: [usize; 10] = [0, 1, 7, 8, 9, 10, 11, 12, 14, 19];
 const IDS_CAP: usize = 1 << 18;
 struct Shade {
     skin: [Mat4; BONES],
+    /// Прошлый кадр: без него апскейл размазал бы фигуру вместе со снегом.
+    prev: [Mat4; BONES],
+    foot: Vec3,
     dyes: [Vec4; DYES],
     who: Character,
     seen: f32,
 }
 /// Свет призрака на экране: янтарь фонаря.
-const GHOST: Vec3 = Vec3::new(0.80, 0.33, 0.07);
+const GHOST: Vec3 = Vec3::new(1.0, 0.36, 0.11);
 /// За столько секунд новый наряд проступает на две трети.
 const DRESS: f32 = 0.07;
 
@@ -221,7 +224,7 @@ impl Renderer {
             bear: hero(&story.bear, &story.bear_shadow),
             no_trail: level::blank(gpu),
             frames: Ring::new(gpu, cell),
-            ghosts: Ring::new(gpu, BONES * 64 + DYES * 16 + 16),
+            ghosts: Ring::new(gpu, BONES * 128 + DYES * 16 + 32),
             ghost: None,
             skins: Ring::new(gpu, BONES * 128 + 2 * std::mem::size_of::<ClothU>() + DYES * 16),
             ids_ring: Ring::new(gpu, IDS_CAP * 4),
@@ -315,7 +318,11 @@ impl Renderer {
     }
     /// Призрак рядом с героем: поза, чей он, краски наряда и насколько виден. Действует на следующий кадр.
     pub fn set_ghost(&mut self, g: Option<(&RiderPose, Character, &[Vec4; DYES], f32)>) {
-        self.ghost = g.map(|(pose, who, dyes, seen)| Shade { skin: pose.skin_matrices(), dyes: *dyes, who, seen });
+        let was = self.ghost.take().map(|g| g.skin);
+        self.ghost = g.map(|(pose, who, dyes, seen)| {
+            let skin = pose.skin_matrices();
+            Shade { skin, prev: was.unwrap_or(skin), foot: pose.pos(Bone::Board), dyes: *dyes, who, seen }
+        });
     }
     fn hero(&self) -> &[Skinned; 2] {
         self.model(self.who)
@@ -719,29 +726,14 @@ impl Renderer {
             strips(&self.p.spark, &lv.terrain.sparks, (0, lv.terrain.spark_count), 4);
         }
         strips(&self.p.halo[(air.fog > 0.0 || festive) as usize], &lv.halos.0, halos, 4);
-        if let Some(g) = &self.ghost {
-            // Делим на выдержку: и ночью, и на солнце он одинаково тихий.
-            let tone = (GHOST / atm.exposure.max(1e-3)).extend(g.seen);
-            // Порядок как в GhostU.
-            let bones = self.ghosts.write(slot, &g.skin);
-            write(bones, BONES * 64, &g.dyes);
-            write(bones, BONES * 64 + DYES * 16, &[tone]);
-            let m = &self.model(g.who)[0];
-            e.setRenderPipelineState(&self.p.ghost);
-            unsafe {
-                e.setVertexBuffer_offset_atIndex(Some(&m.vertices), 0, 0);
-                e.setVertexBuffer_offset_atIndex(Some(bones), 0, 3);
-                e.setVertexBuffer_offset_atIndex(Some(&m.skin), 0, 4);
-                e.setFragmentBuffer_offset_atIndex(Some(bones), 0, 3);
-                e.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset(MTLPrimitiveType::Triangle, m.solid.count, MTLIndexType::UInt32, &m.indices, m.solid.first * 4);
-            }
-            info.draws += 1;
-            info.triangles += m.solid.count / 3;
-        }
         strips(&self.p.orb, &self.orb_ring.buffers[slot], (0, self.cast.orbs.len()), 4);
         self.draw_glass(e, &lv, slot, &ids, &mut info);
         if let Some(fx) = effects {
             fx.draw(e, &fb);
+        }
+        // Последним: его глубина нужна только ему самому и ничего больше не заслонит.
+        if let Some(g) = &self.ghost {
+            self.draw_ghost(e, g, &fb, slot, atm.exposure, &mut info);
         }
         e.endEncoding();
 
@@ -875,6 +867,35 @@ impl Renderer {
     }
 
     /// Один набор текстур на весь проход: между вызовами меняются только буферы.
+    fn draw_ghost(&self, e: &RenderEncoder, g: &Shade, fb: &Buffer, slot: usize, exposure: f32, info: &mut Stats) {
+        // Делим на выдержку: и ночью, и на солнце он одинаково тихий.
+        let tone = (GHOST / exposure.max(1e-3)).extend(g.seen);
+        // Порядок как в GhostU.
+        let b = self.ghosts.write(slot, &g.skin);
+        write(b, BONES * 64, &g.prev);
+        write(b, BONES * 128, &g.dyes);
+        write(b, BONES * 128 + DYES * 16, &[tone, g.foot.extend(0.0)]);
+        let m = &self.model(g.who)[0];
+        unsafe {
+            e.setVertexBuffer_offset_atIndex(Some(fb), 0, 1);
+            e.setFragmentBuffer_offset_atIndex(Some(fb), 0, 1);
+            e.setVertexBuffer_offset_atIndex(Some(b), 0, 3);
+            e.setFragmentBuffer_offset_atIndex(Some(b), 0, 3);
+            e.setDepthStencilState(Some(&self.p.ds_test));
+            e.setRenderPipelineState(&self.p.ghost[2]);
+            e.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::TriangleStrip, 0, 4);
+            e.setVertexBuffer_offset_atIndex(Some(&m.vertices), 0, 0);
+            e.setVertexBuffer_offset_atIndex(Some(&m.skin), 0, 4);
+            // Сначала глубина, потом цвет: виден только ближний слой, и руки сквозь куртку не просвечивают.
+            for (i, ds) in [&self.p.ds_write, &self.p.ds_test].into_iter().enumerate() {
+                e.setDepthStencilState(Some(ds));
+                e.setRenderPipelineState(&self.p.ghost[i]);
+                e.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset(MTLPrimitiveType::Triangle, m.solid.count, MTLIndexType::UInt32, &m.indices, m.solid.first * 4);
+            }
+        }
+        info.draws += 3;
+        info.triangles += m.solid.count / 3 * 2;
+    }
     fn bind_scene(&self, e: &RenderEncoder, lv: &LevelScene, fb: &Buffer, scene_at: usize, trail: [&Texture; 2]) {
         let t = &lv.terrain;
         let v: [&Texture; 21] = [

@@ -32,8 +32,10 @@ struct _Array_std140_matrixx3Cfloatx2C4x2C4x3E56_0
 struct GhostU_std140_0
 {
     @align(16) cur_0 : _Array_std140_matrixx3Cfloatx2C4x2C4x3E56_0,
+    @align(16) prev_0 : _Array_std140_matrixx3Cfloatx2C4x2C4x3E56_0,
     @align(16) dye_0 : array<vec4<f32>, i32(32)>,
     @align(16) tone_0 : vec4<f32>,
+    @align(16) foot_0 : vec4<f32>,
 };
 
 @binding(3) @group(0) var<uniform> k_0 : GhostU_std140_0;
@@ -121,9 +123,11 @@ fn u8_0( w_2 : u32,  i_1 : i32) -> u32
 struct GV_0
 {
     @builtin(position) pos_2 : vec4<f32>,
-    @location(0) w_3 : vec3<f32>,
-    @location(1) n_0 : vec3<f32>,
-    @location(2) tint_0 : vec3<f32>,
+    @location(0) cur_1 : vec4<f32>,
+    @location(1) prev_1 : vec4<f32>,
+    @location(2) w_3 : vec3<f32>,
+    @location(3) n_0 : vec3<f32>,
+    @location(4) tint_0 : vec3<f32>,
 };
 
 @vertex
@@ -140,6 +144,7 @@ fn ghost_vs(@builtin(vertex_index) vid_0 : u32) -> GV_0
     var _S9 : vec3<f32> = vn_0(&(_S1));
     var a_0 : i32 = i32(0);
     var w_4 : vec3<f32> = _S8;
+    var p_1 : vec3<f32> = _S8;
     var n_1 : vec3<f32> = _S8;
     loop
     {
@@ -158,18 +163,23 @@ fn ghost_vs(@builtin(vertex_index) vid_0 : u32) -> GV_0
         }
         var _S11 : mat4x4<f32> = mat4x4<f32>(k_0.cur_0.data_1[_S5[a_0]].data_0[i32(0)][i32(0)], k_0.cur_0.data_1[_S5[a_0]].data_0[i32(0)][i32(1)], k_0.cur_0.data_1[_S5[a_0]].data_0[i32(0)][i32(2)], k_0.cur_0.data_1[_S5[a_0]].data_0[i32(0)][i32(3)], k_0.cur_0.data_1[_S5[a_0]].data_0[i32(1)][i32(0)], k_0.cur_0.data_1[_S5[a_0]].data_0[i32(1)][i32(1)], k_0.cur_0.data_1[_S5[a_0]].data_0[i32(1)][i32(2)], k_0.cur_0.data_1[_S5[a_0]].data_0[i32(1)][i32(3)], k_0.cur_0.data_1[_S5[a_0]].data_0[i32(2)][i32(0)], k_0.cur_0.data_1[_S5[a_0]].data_0[i32(2)][i32(1)], k_0.cur_0.data_1[_S5[a_0]].data_0[i32(2)][i32(2)], k_0.cur_0.data_1[_S5[a_0]].data_0[i32(2)][i32(3)], k_0.cur_0.data_1[_S5[a_0]].data_0[i32(3)][i32(0)], k_0.cur_0.data_1[_S5[a_0]].data_0[i32(3)][i32(1)], k_0.cur_0.data_1[_S5[a_0]].data_0[i32(3)][i32(2)], k_0.cur_0.data_1[_S5[a_0]].data_0[i32(3)][i32(3)]);
         var _S12 : vec3<f32> = vec3<f32>(_S7[_S10]);
+        var p_2 : vec3<f32> = p_1 + _S12 * x2A_0(mat4x4<f32>(k_0.prev_0.data_1[_S5[a_0]].data_0[i32(0)][i32(0)], k_0.prev_0.data_1[_S5[a_0]].data_0[i32(0)][i32(1)], k_0.prev_0.data_1[_S5[a_0]].data_0[i32(0)][i32(2)], k_0.prev_0.data_1[_S5[a_0]].data_0[i32(0)][i32(3)], k_0.prev_0.data_1[_S5[a_0]].data_0[i32(1)][i32(0)], k_0.prev_0.data_1[_S5[a_0]].data_0[i32(1)][i32(1)], k_0.prev_0.data_1[_S5[a_0]].data_0[i32(1)][i32(2)], k_0.prev_0.data_1[_S5[a_0]].data_0[i32(1)][i32(3)], k_0.prev_0.data_1[_S5[a_0]].data_0[i32(2)][i32(0)], k_0.prev_0.data_1[_S5[a_0]].data_0[i32(2)][i32(1)], k_0.prev_0.data_1[_S5[a_0]].data_0[i32(2)][i32(2)], k_0.prev_0.data_1[_S5[a_0]].data_0[i32(2)][i32(3)], k_0.prev_0.data_1[_S5[a_0]].data_0[i32(3)][i32(0)], k_0.prev_0.data_1[_S5[a_0]].data_0[i32(3)][i32(1)], k_0.prev_0.data_1[_S5[a_0]].data_0[i32(3)][i32(2)], k_0.prev_0.data_1[_S5[a_0]].data_0[i32(3)][i32(3)]), _S3).xyz;
         var n_2 : vec3<f32> = n_1 + _S12 * x2A_0(_S11, vec4<f32>(_S9, 0.0f)).xyz;
         w_4 = w_4 + _S12 * x2A_0(_S11, _S3).xyz;
+        p_1 = p_2;
         n_1 = n_2;
         a_0 = a_0 + i32(1);
     }
     var al_0 : vec4<f32> = vec4<f32>(u8x4_0(_S1.albedo_0)) / _S6;
     var o_0 : GV_0;
     o_0.w_3 = w_4;
-    o_0.n_0 = normalize(n_1);
+    o_0.n_0 = n_1;
     var _S13 : vec3<f32> = al_0.xyz;
     o_0.tint_0 = _S13 * _S13 * k_0.dye_0[((u8_0(_S1.wind_0, i32(1))) & (u32(31)))].xyz;
-    o_0.pos_2 = x2A_0(mat4x4<f32>(f_0.view_proj_0.data_0[i32(0)][i32(0)], f_0.view_proj_0.data_0[i32(0)][i32(1)], f_0.view_proj_0.data_0[i32(0)][i32(2)], f_0.view_proj_0.data_0[i32(0)][i32(3)], f_0.view_proj_0.data_0[i32(1)][i32(0)], f_0.view_proj_0.data_0[i32(1)][i32(1)], f_0.view_proj_0.data_0[i32(1)][i32(2)], f_0.view_proj_0.data_0[i32(1)][i32(3)], f_0.view_proj_0.data_0[i32(2)][i32(0)], f_0.view_proj_0.data_0[i32(2)][i32(1)], f_0.view_proj_0.data_0[i32(2)][i32(2)], f_0.view_proj_0.data_0[i32(2)][i32(3)], f_0.view_proj_0.data_0[i32(3)][i32(0)], f_0.view_proj_0.data_0[i32(3)][i32(1)], f_0.view_proj_0.data_0[i32(3)][i32(2)], f_0.view_proj_0.data_0[i32(3)][i32(3)]), vec4<f32>(w_4, 1.0f));
+    var _S14 : vec4<f32> = vec4<f32>(w_4, 1.0f);
+    o_0.pos_2 = x2A_0(mat4x4<f32>(f_0.view_proj_0.data_0[i32(0)][i32(0)], f_0.view_proj_0.data_0[i32(0)][i32(1)], f_0.view_proj_0.data_0[i32(0)][i32(2)], f_0.view_proj_0.data_0[i32(0)][i32(3)], f_0.view_proj_0.data_0[i32(1)][i32(0)], f_0.view_proj_0.data_0[i32(1)][i32(1)], f_0.view_proj_0.data_0[i32(1)][i32(2)], f_0.view_proj_0.data_0[i32(1)][i32(3)], f_0.view_proj_0.data_0[i32(2)][i32(0)], f_0.view_proj_0.data_0[i32(2)][i32(1)], f_0.view_proj_0.data_0[i32(2)][i32(2)], f_0.view_proj_0.data_0[i32(2)][i32(3)], f_0.view_proj_0.data_0[i32(3)][i32(0)], f_0.view_proj_0.data_0[i32(3)][i32(1)], f_0.view_proj_0.data_0[i32(3)][i32(2)], f_0.view_proj_0.data_0[i32(3)][i32(3)]), _S14);
+    o_0.cur_1 = x2A_0(mat4x4<f32>(f_0.view_proj_nj_0.data_0[i32(0)][i32(0)], f_0.view_proj_nj_0.data_0[i32(0)][i32(1)], f_0.view_proj_nj_0.data_0[i32(0)][i32(2)], f_0.view_proj_nj_0.data_0[i32(0)][i32(3)], f_0.view_proj_nj_0.data_0[i32(1)][i32(0)], f_0.view_proj_nj_0.data_0[i32(1)][i32(1)], f_0.view_proj_nj_0.data_0[i32(1)][i32(2)], f_0.view_proj_nj_0.data_0[i32(1)][i32(3)], f_0.view_proj_nj_0.data_0[i32(2)][i32(0)], f_0.view_proj_nj_0.data_0[i32(2)][i32(1)], f_0.view_proj_nj_0.data_0[i32(2)][i32(2)], f_0.view_proj_nj_0.data_0[i32(2)][i32(3)], f_0.view_proj_nj_0.data_0[i32(3)][i32(0)], f_0.view_proj_nj_0.data_0[i32(3)][i32(1)], f_0.view_proj_nj_0.data_0[i32(3)][i32(2)], f_0.view_proj_nj_0.data_0[i32(3)][i32(3)]), _S14);
+    o_0.prev_1 = x2A_0(mat4x4<f32>(f_0.prev_view_proj_nj_0.data_0[i32(0)][i32(0)], f_0.prev_view_proj_nj_0.data_0[i32(0)][i32(1)], f_0.prev_view_proj_nj_0.data_0[i32(0)][i32(2)], f_0.prev_view_proj_nj_0.data_0[i32(0)][i32(3)], f_0.prev_view_proj_nj_0.data_0[i32(1)][i32(0)], f_0.prev_view_proj_nj_0.data_0[i32(1)][i32(1)], f_0.prev_view_proj_nj_0.data_0[i32(1)][i32(2)], f_0.prev_view_proj_nj_0.data_0[i32(1)][i32(3)], f_0.prev_view_proj_nj_0.data_0[i32(2)][i32(0)], f_0.prev_view_proj_nj_0.data_0[i32(2)][i32(1)], f_0.prev_view_proj_nj_0.data_0[i32(2)][i32(2)], f_0.prev_view_proj_nj_0.data_0[i32(2)][i32(3)], f_0.prev_view_proj_nj_0.data_0[i32(3)][i32(0)], f_0.prev_view_proj_nj_0.data_0[i32(3)][i32(1)], f_0.prev_view_proj_nj_0.data_0[i32(3)][i32(2)], f_0.prev_view_proj_nj_0.data_0[i32(3)][i32(3)]), vec4<f32>(p_1, 1.0f));
     return o_0;
 }
 
