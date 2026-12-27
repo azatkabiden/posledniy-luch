@@ -1,6 +1,7 @@
 #!/bin/bash
-# Быстрая проверка чужих систем на Mac, до отправки на GitHub: tools/check.sh linux|windows|clean.
+# Быстрая проверка чужих систем на Mac, до отправки на GitHub: tools/check.sh linux|windows|shaders|clean.
 # tools/check.sh linux all гоняет ещё и долгие тесты.
+# tools/check.sh shaders прогоняет все шейдеры через настоящий компилятор DirectX, это быстро.
 # Всё живёт в своей виртуальной машине внутри cache/cross и после проверки выключается. Подробности в docs/TOOLS.md.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -14,7 +15,7 @@ export DOCKER_HOST="unix://$HOME/.colima/luch/docker.sock"
 export DOCKER_BUILDKIT=0
 
 case ${1:-} in
-linux | windows) ;;
+linux | windows | shaders) ;;
 clean)
 	if [ -d "$cross" ]; then
 		"${machine[@]}" delete --force --data || true
@@ -25,7 +26,7 @@ clean)
 	exit
 	;;
 *)
-	echo "tools/check.sh linux [all]|windows|clean"
+	echo "tools/check.sh linux [all]|windows|shaders [имя]|clean"
 	exit 2
 	;;
 esac
@@ -46,6 +47,10 @@ docker rm -f luch >/dev/null 2>&1 || true
 docker image inspect "$image" >/dev/null 2>&1 || { docker system prune -af >/dev/null; docker build -t "$image" tools/check; }
 code=0
 docker run --name luch -e "PROFILE=${PROFILE:-fast}" -v "$root:/src:ro" -v luch:/work "$image" bash /src/tools/check/inside.sh "$@" || code=$?
+if [ "$1" = shaders ]; then
+	docker rm luch >/dev/null
+	exit $code
+fi
 rm -rf "shots/check-$1"
 mkdir -p "shots/check-$1"
 docker cp -q luch:/frames/. "shots/check-$1" || code=1

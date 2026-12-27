@@ -180,6 +180,67 @@ mod tests {
         assert!(bad.is_empty(), "{}", bad.join("\n"));
     }
 
+    /// Настоящий компилятор DirectX есть только в Windows (и в Wine, если положить рядом его DLL: tools/check.sh shaders).
+    /// Он бывает капризен: шейдер верный, а компилятор падает на нём, и игра не запускается.
+    #[cfg(windows)]
+    #[test]
+    fn every_shader_compiles_for_dx12() {
+        use naga::back;
+        use std::ffi::{c_char, c_void, CString};
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn LoadLibraryA(name: *const c_char) -> *mut c_void;
+            fn GetProcAddress(lib: *mut c_void, name: *const c_char) -> *mut c_void;
+        }
+        type Compile = unsafe extern "system" fn(*const u8, usize, *const c_char, *const c_void, *const c_void, *const c_char, *const c_char, u32, u32, *mut *mut c_void, *mut *mut c_void) -> i32;
+        // SAFETY: имя и подпись функции из документации Direct3D, строки живут дольше вызова.
+        let compile: Compile = unsafe {
+            let f = GetProcAddress(LoadLibraryA(c"d3dcompiler_47.dll".as_ptr()), c"D3DCompile".as_ptr());
+            assert!(!f.is_null(), "нет d3dcompiler_47.dll: {}", std::io::Error::last_os_error());
+            std::mem::transmute(f)
+        };
+        // SAFETY: у ID3DBlob после трёх функций IUnknown идут указатель на данные и их размер.
+        let text = |blob: *mut c_void| unsafe {
+            if blob.is_null() {
+                return String::new();
+            }
+            let table = *(blob as *const *const *const c_void);
+            let data: unsafe extern "system" fn(*mut c_void) -> *const u8 = std::mem::transmute(*table.add(3));
+            let size: unsafe extern "system" fn(*mut c_void) -> usize = std::mem::transmute(*table.add(4));
+            String::from_utf8_lossy(std::slice::from_raw_parts(data(blob), size(blob))).into_owned()
+        };
+        let only = std::env::var("LUCH_SHADER").unwrap_or_default();
+        let mut bad = vec![];
+        for &(lib, name, src) in super::super::shaders::SHADERS.iter().filter(|s| s.1.contains(&only)) {
+            let (module, reflect) = super::parse(name, src);
+            let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&module).unwrap();
+            let (stage, entry) = (module.entry_points[0].stage, module.entry_points[0].name.clone());
+            let profile = match stage {
+                naga::ShaderStage::Vertex => c"vs_5_1",
+                naga::ShaderStage::Fragment => c"ps_5_1",
+                _ => c"cs_5_1",
+            };
+            for on in if reflect.consts.is_empty() { &[0.0][..] } else { &[0.0, 1.0] } {
+                let consts = reflect.consts.iter().map(|i| (i.to_string(), *on)).collect();
+                let (module, info) = back::pipeline_constants::process_overrides(&module, &info, Some((stage, &entry)), &consts).unwrap();
+                let options = back::hlsl::Options { shader_model: back::hlsl::ShaderModel::V5_1, force_loop_bounding: false, ..Default::default() };
+                let pipeline = back::hlsl::PipelineOptions { entry_point: Some((stage, entry.clone())), multisampled: false };
+                let mut hlsl = String::new();
+                let names = back::hlsl::Writer::new(&mut hlsl, &options, &pipeline).write(&module, &info, None).unwrap().entry_point_names;
+                let start = CString::new(names.into_iter().flatten().next().unwrap()).unwrap();
+                let (mut code, mut errors) = (std::ptr::null_mut(), std::ptr::null_mut());
+                let begun = std::time::Instant::now();
+                // SAFETY: все указатели действительны на время вызова. 1 << 11 это D3DCOMPILE_ENABLE_STRICTNESS, как в wgpu.
+                let r = unsafe { compile(hlsl.as_ptr(), hlsl.len(), std::ptr::null(), std::ptr::null(), std::ptr::null(), start.as_ptr(), profile.as_ptr(), 1 << 11, 0, &mut code, &mut errors) };
+                println!("{lib}: {name} ({on}), {} мс, {r:x}", begun.elapsed().as_millis());
+                if r < 0 {
+                    bad.push(format!("{lib}: {name} ({on}): {}", text(errors)));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+
     /// Перевод в язык Vulkan и DirectX 12 обычно виден только на Linux и Windows, поэтому проверяется здесь.
     #[test]
     fn every_shader_translates_for_vulkan_and_dx12() {
