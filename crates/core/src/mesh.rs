@@ -15,9 +15,44 @@ pub struct Vertex {
     pub params: [u8; 4],
     /// uv в half; для карточек хвои атлас, иначе 0.
     pub uv: [u16; 2],
-    /// Качание на ветру: r ствол, g ветка, b фаза, a флаги (`FLAG_*`).
+    /// Качание на ветру: r ствол, g ветка, b фаза, a флаги (`FLAG_*`). У героев r размах ткани, g краска (`Dye`).
     pub wind: [u8; 4],
 }
+
+/// Какой краской выкрашена вершина героя: наряд меняет краски, а не модель (`outfits`). Ноль наряд не трогает.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[repr(u8)]
+pub enum Dye {
+    #[default]
+    None,
+    Jacket,
+    JacketTrim,
+    Yoke,
+    Band,
+    Pants,
+    Hat,
+    HatTrim,
+    Pom,
+    Scarf,
+    ScarfStripe,
+    Pack,
+    // Рисунок доски и лыж.
+    Sun,
+    Ring,
+    Stripe,
+    Rock,
+    Snow,
+    WaveDark,
+    Wave,
+    Tail,
+    Sky,
+    Side,
+    Letters,
+    Rays,
+    Base,
+}
+/// Длина таблицы красок в шейдере, `struct SkinU` в mesh.metal.
+pub const DYES: usize = 32;
 
 pub const FLAG_ALPHA_TEST: u8 = 1;
 pub const FLAG_TWO_SIDED: u8 = 2;
@@ -26,7 +61,7 @@ pub const FLAG_TWO_SIDED: u8 = 2;
 /// Треугольники стекла целиком помечены этим флагом.
 pub const FLAG_GLASS: u8 = 4;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Material {
     pub albedo: Vec3,
     pub roughness: f32,

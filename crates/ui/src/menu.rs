@@ -7,6 +7,7 @@ use crate::{
 };
 use core3d::lang::{Lang, Text, same, t};
 use core3d::level::{Character, LEVELS, LevelId, STORY};
+use core3d::outfits::{Look, OUTFITS};
 use core3d::ride::{MODES, Mode, Weather};
 use glam::Vec2;
 use quest::{Page, Progress, Report, journal::ENTRIES};
@@ -44,6 +45,8 @@ pub enum Item {
     Entry(u8),
     Hero,
     Who,
+    /// Наряд героя.
+    Outfit,
     Go,
     Level(LevelId),
     Modes,
@@ -82,6 +85,8 @@ pub enum Item {
 pub enum Kind {
     Button,
     Choice(&'static [Text]),
+    /// Кружки нарядов, порядок как в `OUTFITS`.
+    Outfits,
     /// Громкость 0..=10, рисуется гирляндой.
     Level,
 }
@@ -101,6 +106,7 @@ impl Item {
             Item::Journal => t("Журнал", "Journal"),
             Item::Entry(i) => ENTRIES[i as usize].name,
             Item::Hero => t("Кто едет", "Who’s riding"),
+            Item::Outfit => t("Наряд", "Outfit"),
             Item::Go => t("Дальше", "Next"),
             Item::Settings => t("Настройки", "Settings"),
             Item::Quit => t("Выйти", "Quit"),
@@ -134,6 +140,7 @@ impl Item {
             Item::Quality => Kind::Choice(const { &[t("Тихо", "Quiet"), t("Баланс", "Balanced"), t("Красиво", "Beautiful")] }),
             Item::Rate => Kind::Choice(const { &[t("Авто", "Auto"), same("60"), same("120")] }),
             Item::Who => Kind::Choice(const { &[t("Сноубордист", "Snowboarder"), t("Лыжник", "Skier")] }),
+            Item::Outfit => Kind::Outfits,
             Item::Captions => Kind::Choice(const { &[t("Все", "All"), t("Важные", "Important"), t("Нет", "None")] }),
             Item::Hour => Kind::Choice(const { &[t("Обычное", "Usual"), t("Ночь", "Night")] }),
             // Порядок как в `Weather::ALL`.
@@ -154,7 +161,7 @@ impl Screen {
         match self {
             Screen::Title if begun => &[Continue, Levels, Journal, Hero, Settings, Quit],
             Screen::Title => &[Begin, Settings, Quit],
-            Screen::Hero => &[Who, Go, Back],
+            Screen::Hero => &[Who, Outfit, Go, Back],
             Screen::Levels => &MAP,
             Screen::Modes => &WAYS,
             Screen::Pause => &[Resume, Photo, Settings, Restart, Home, Quit],
@@ -265,6 +272,10 @@ pub struct Menu {
     pub report: Option<(Report, bool)>,
     /// Что нового записал в журнал последний спуск.
     pub finds: Finds,
+    /// Наряды, открытые ещё до него, битами `Progress::closet`.
+    pub closet: u8,
+    /// Закрытый наряд, на который сейчас смотрят. Надеть его нельзя, поэтому прогресс о нём не знает.
+    tried: Option<usize>,
     /// Спуск, который ждёт на паузе.
     pub ride: Option<Report>,
     /// Открытая страница журнала, её строки и верхняя видимая.
@@ -301,6 +312,8 @@ impl Menu {
             playing: LevelId::Summit,
             report: None,
             finds: Finds::default(),
+            closet: 1,
+            tried: None,
             ride: None,
             page: Page::default(),
             entries: Vec::with_capacity(MAX_LIST),
@@ -347,6 +360,7 @@ impl Menu {
     pub fn turn_to(&mut self, page: Page) -> Option<Action> {
         let same = page == self.page && self.screen == Screen::Journal;
         self.page = page;
+        self.tried = None;
         self.entries.clear();
         let found = ENTRIES.iter().enumerate().filter(|(_, e)| e.page == page && self.story.has_found(e.key));
         self.entries.extend(found.map(|(i, _)| Item::Entry(i as u8)));
@@ -421,7 +435,7 @@ impl Menu {
         if to == Screen::Photo {
             self.photo_origin = from;
         }
-        (self.prev, self.screen, self.age, self.dragging) = (from, to, 0.0, false);
+        (self.prev, self.screen, self.age, self.dragging, self.tried) = (from, to, 0.0, false, None);
         if to == Screen::Journal {
             self.turn_to(self.page);
             return;
@@ -467,8 +481,8 @@ impl Menu {
         }
         let (items, now) = (self.items().len(), self.focused()?);
         match n {
-            // «Кто едет?»: влево и вправо выбирают героя, на какой бы строке ни стоял фокус.
-            Nav::Left | Nav::Right if self.screen == Screen::Hero => self.adjust(Item::Who, if n == Nav::Left { -1 } else { 1 }),
+            // «Кто едет?»: влево и вправо выбирают героя, на какой бы строке ни стоял фокус, кроме самих нарядов.
+            Nav::Left | Nav::Right if self.screen == Screen::Hero && now != Item::Outfit => self.adjust(Item::Who, if n == Nav::Left { -1 } else { 1 }),
             // Журнал листают так же, с любой записи.
             Nav::Left | Nav::Right if self.screen == Screen::Journal => {
                 let i = Page::ALL.iter().position(|p| *p == self.page).unwrap_or(0) as i32 + if n == Nav::Left { -1 } else { 1 };
@@ -495,7 +509,7 @@ impl Menu {
         if i == self.focus {
             return None;
         }
-        self.focus = i;
+        (self.focus, self.tried) = (i, None);
         Some(Action::Moved)
     }
 
@@ -505,7 +519,9 @@ impl Menu {
                 self.first = item == Item::Begin;
                 (Screen::Hero, Action::Opened)
             }
-            Item::Who | Item::Go => {
+            // На закрытый можно только смотреть.
+            Item::Outfit if self.tried.is_some() => return None,
+            Item::Who | Item::Outfit | Item::Go => {
                 self.begun = true;
                 (if self.first { Screen::Levels } else { Screen::Title }, Action::Chosen)
             }
@@ -552,6 +568,7 @@ impl Menu {
         let max = match item.kind() {
             Kind::Button => return None,
             Kind::Choice(o) => o.len() - 1,
+            Kind::Outfits => OUTFITS.len() - 1,
             Kind::Level => 10,
         };
         self.change(item, (self.value(item) as i32 + d).clamp(0, max as i32) as usize)
@@ -561,7 +578,15 @@ impl Menu {
             return None;
         }
         self.set(item, v);
-        Some(Action::Changed(item))
+        // Взгляд на закрытый наряд ничего не меняет, но мир под меню должен его показать.
+        Some(if item == Item::Outfit && self.tried.is_some() { Action::Moved } else { Action::Changed(item) })
+    }
+    /// Во что сейчас одет герой. На его экране виден и закрытый наряд, силуэтом.
+    pub fn look(&self, who: Character) -> Look {
+        match self.tried.filter(|_| who == self.story.character) {
+            Some(i) => Look { outfit: i as u8, shut: true },
+            None => Look { outfit: self.story.dressed(who) as u8, shut: false },
+        }
     }
 
     pub fn value(&self, item: Item) -> usize {
@@ -581,6 +606,7 @@ impl Menu {
             Item::Still => self.reduce_motion as usize,
             Item::Language => s.lang as usize,
             Item::Who => self.story.character as usize,
+            Item::Outfit => self.look(self.story.character).outfit as usize,
             Item::Hour => (s.night && self.night_open()) as usize,
             Item::Sky => s.weather as usize,
             _ => 0,
@@ -605,7 +631,15 @@ impl Menu {
                 s.lang = Lang::ALL[v];
                 core3d::lang::set(s.lang);
             }
-            Item::Who => self.story.character = Character::ALL[v],
+            Item::Who => (self.story.character, self.tried) = (Character::ALL[v], None),
+            Item::Outfit if self.story.has_outfit(v) => {
+                self.tried = None;
+                let who = self.story.character;
+                if v != self.story.dressed(who) {
+                    self.story.wear(who, (v > 0).then_some(OUTFITS[v].key));
+                }
+            }
+            Item::Outfit => self.tried = Some(v),
             Item::Hour => s.night = v == 1,
             Item::Sky => s.weather = Weather::ALL[v],
             _ => {}
@@ -641,10 +675,10 @@ impl Menu {
         if what != Pointer::Down {
             return self.move_to(row.index);
         }
-        self.focus = row.index;
+        self.move_to(row.index);
         match row.item.kind() {
             Kind::Button => self.accept(row.item),
-            Kind::Choice(_) => {
+            Kind::Choice(_) | Kind::Outfits => {
                 let v = row.options.iter().position(|o| o.contains(p)).filter(|v| *v < row.count);
                 v.and_then(|v| self.change(row.item, v))
             }
@@ -698,7 +732,8 @@ mod tests {
         assert_eq!(m.nav(Right), Some(Action::Changed(Item::Who)));
         assert_eq!((m.nav(Right), m.story.character), (None, Character::Skier));
         m.nav(Down);
-        assert_eq!(m.nav(Left), Some(Action::Changed(Item::Who)), "стрелки выбирают героя с любой строки");
+        m.nav(Down);
+        assert_eq!(m.nav(Left), Some(Action::Changed(Item::Who)), "стрелки выбирают героя с любой строки, кроме нарядов");
         assert_eq!(m.nav(Accept), Some(Action::Chosen));
         assert_eq!((m.screen(), m.focused()), (Screen::Levels, Some(Item::Level(LevelId::Summit))));
         m.nav(Down);
@@ -707,6 +742,36 @@ mod tests {
         assert_eq!(m.nav(Accept), Some(Action::Play(LevelId::Summit)));
         assert_eq!(m.screen(), Screen::Ride);
         assert_eq!(m.nav(Down), None);
+    }
+
+    #[test]
+    fn outfits_are_tried_and_worn() {
+        let mut m = at(Screen::Hero);
+        ENTRIES.iter().filter(|e| e.page == Page::Places).take(6).for_each(|e| _ = m.story.find(e.key));
+        let who = Character::Snowboarder;
+        m.nav(Down);
+        // Первый ещё закрыт: виден, но не надет и с экрана не уносится.
+        assert_eq!((m.focused(), m.nav(Right)), (Some(Item::Outfit), Some(Action::Moved)));
+        assert_eq!((m.look(who), m.story.outfit(who)), (Look { outfit: 1, shut: true }, None));
+        assert_eq!(m.nav(Accept), None);
+        m.nav(Down);
+        assert_eq!((m.look(who), m.value(Item::Outfit)), (Look::default(), 0));
+        m.nav(Up);
+        m.nav(Right);
+        assert_eq!((m.nav(Right), m.story.outfit(who)), (Some(Action::Changed(Item::Outfit)), Some("pine")));
+        assert_eq!((m.look(who).outfit, m.look(Character::Skier)), (2, Look::default()), "у каждого свой");
+        (0..9).for_each(|_| _ = m.nav(Right));
+        assert_eq!((m.value(Item::Outfit), m.nav(Right)), (OUTFITS.len() - 1, None));
+        m.nav(Back);
+        assert_eq!((m.look(who), m.screen()), (Look { outfit: 2, shut: false }, Screen::Title));
+        // Мышью то же самое, а «Дальше» после взгляда на закрытый оставляет надетый.
+        m.open(Screen::Hero);
+        let l = laid(&m);
+        assert_eq!(m.pointer(&l, mid(l.rows[1].options[4]), Pointer::Down), Some(Action::Moved));
+        assert!(m.look(who).shut);
+        assert_eq!(m.pointer(&l, mid(l.rows[1].options[0]), Pointer::Down), Some(Action::Changed(Item::Outfit)));
+        assert_eq!(m.story.outfit(who), None);
+        assert_eq!(m.nav(Accept), Some(Action::Chosen));
     }
 
     #[test]

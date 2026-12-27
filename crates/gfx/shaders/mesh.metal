@@ -115,7 +115,7 @@ vertex MV bear_vs(uint vid [[vertex_id]], const device VertexIn *vb [[buffer(0)]
 
 // Раскладка = gfx::uniforms::ClothU: этот кадр и прошлый.
 struct Cloth { float4 flow; float4 root; }; // xyz направление потока воздуха относительно райдера, w сила 0..1; xyz таз, w фаза в периодах
-struct SkinU { float4x4 cur[BONES], prev[BONES]; Cloth cloth, cloth_prev; };
+struct SkinU { float4x4 cur[BONES], prev[BONES]; Cloth cloth, cloth_prev; float4 dye[32]; }; // dye: множители красок наряда, core3d::outfits::dyes
 // Трепет ткани: складки бегут по одежде по ветру, на подветренной стороне она ещё и надувается.
 // Частоты относятся как 8 : 13 : 21, поэтому фазу можно заворачивать каждые 8 периодов без скачка. На скорости это 4, 7 и 11 Гц.
 inline float3 flutter(Cloth c, VertexIn v, float3 w, thread float3 &n) {
@@ -131,7 +131,7 @@ vertex MV rider_vs(uint vid [[vertex_id]], const device VertexIn *vb [[buffer(0)
     float3 w = 0., pw = 0., n = 0., ln = vn(v);
     for (int a = 0; a < 4; a++) { if (wt[a] == 0.) continue; float4x4 m = k.cur[j[a]]; w += wt[a] * (m * l).xyz; pw += wt[a] * (k.prev[j[a]] * l).xyz; n += wt[a] * (m * float4(ln, 0)).xyz; }
     float3 pn_ = n = normalize(n); w = flutter(k.cloth, v, w, n); pw = flutter(k.cloth_prev, v, pw, pn_);
-    MV o; o.w = w; o.n = half3(n); float4 al = float4(uchar4(v.albedo)) / 255.; o.albedo = half3(al.rgb * al.rgb); o.params = half4(float4(uchar4(v.params)) / 255.);
+    MV o; o.w = w; o.n = half3(n); float4 al = float4(uchar4(v.albedo)) / 255.; o.albedo = half3(al.rgb * al.rgb * k.dye[v.wind[1] & 31].rgb); o.params = half4(float4(uchar4(v.params)) / 255.);
     float vis = 1.;
     if (SUN) vis = horizon_vis(f.sun_dir.w, sun_h.sample(s_cl0, grid_uv(s.sunh_grid, s.sunh_size, f.rider.xz), level(0)).r, .014);
     o.misc = half4(al.a, float(max(int(v.normal[3]), 0)) / 127., vis, 1.); o.lamp = 0.; o.uv = 0.;

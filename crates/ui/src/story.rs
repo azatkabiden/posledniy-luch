@@ -4,6 +4,7 @@ use core3d::{
     both,
     lang::{self, Lang, Text, t},
     level::{Character, Goal},
+    outfits::Need,
 };
 use std::fmt::{self, Write};
 
@@ -99,6 +100,18 @@ pub fn goal(g: Goal) -> Line {
         Goal::Air(s) => both!(line!, "Провести в полёте {s:.0} {}", "Spend {s:.0} {} in the air", count(s as u32, ["секунду", "секунды", "секунд"], ["second", "seconds"])),
         Goal::Time(s) => both!(line!, "Спуститься быстрее {}", "Get down in under {}", clock(s)),
         Goal::Lead(m) => both!(line!, "Держать погоню дальше {m:.0} м", "Stay {m:.0} m ahead of the chase"),
+    }
+}
+
+/// Как открыть наряд: одна короткая фраза и сколько уже набрано.
+pub fn need(n: Need, have: usize) -> Line {
+    let so_far = |s: Line| if have > 0 { both!(line!, "{s}, есть {have}", "{s}, {have} so far") } else { s };
+    match n {
+        Need::Nothing => Line::default(),
+        Need::Goals(n) => so_far(both!(line!, "Выполни {n} {}", "Complete {n} {}", count(n as u32, ["цель", "цели", "целей"], ["goal", "goals"]))),
+        Need::Places(n) => so_far(both!(line!, "Найди {n} {}", "Find {n} {}", count(n as u32, ["место", "места", "мест"], ["place", "places"]))),
+        Need::Tricks(n) => so_far(both!(line!, "Сделай {n} {}", "Land {n} {}", count(n as u32, ["разный трюк", "разных трюка", "разных трюков"], ["trick", "different tricks"]))),
+        Need::Campfire => both!(line!, "Посиди у костра в деревне", "Sit by the fire in the village"),
     }
 }
 

@@ -12,6 +12,7 @@ use core3d::{
     atmosphere::{gale, smooth},
     frame::FrameState,
     level::{LEVELS, Level, LevelId},
+    outfits::Look,
     ride::Ride,
     rig::Bone,
     scene::World,
@@ -461,6 +462,10 @@ impl Game {
                 a.leave();
             }
         }
+    }
+    /// Во что герой одет. Мир и лента перемотки об этом не знают, поэтому это не часть `Ride`.
+    pub fn dress(&mut self, l: Look) {
+        self.renderer.set_look(l);
     }
     pub fn ride_info(&self) -> &Ride {
         &self.ride

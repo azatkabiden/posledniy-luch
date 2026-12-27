@@ -5,6 +5,7 @@
 use crate::journal::{ENTRIES, Entry, Page};
 use crate::{Fresh, Report};
 use core3d::level::{Character, LEVELS, LevelId, STORY};
+use core3d::outfits::{Need, OUTFITS, Outfit};
 use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::path::Path;
@@ -111,6 +112,32 @@ impl Progress {
     pub fn wear(&mut self, who: Character, key: Option<&str>) {
         debug_assert!(key.is_none_or(is_key), "имя наряда: {key:?}");
         self.outfits[hero(who)] = key.filter(|k| is_key(k)).map(String::from);
+    }
+    /// Номер наряда на герое. Незнакомое имя из новой версии остаётся в файле, а видно пока обычный.
+    pub fn dressed(&self, who: Character) -> usize {
+        self.outfit(who).and_then(Outfit::find).unwrap_or(0)
+    }
+    /// Сколько уже набрано к наряду и сколько нужно. Считается по журналу и целям, поэтому прежние находки засчитаны
+    /// сами собой, а открытое не хранится отдельно и не может с ними разойтись.
+    pub fn toward(&self, need: Need) -> (usize, usize) {
+        let page = |p: Page| self.page(p).count();
+        match need {
+            Need::Nothing => (0, 0),
+            Need::Goals(n) => (LEVELS.iter().map(|l| (self.best(l.id).goals & (((1u32 << l.goals.len()) - 1) as u8)).count_ones() as usize).sum(), n as usize),
+            Need::Places(n) => (page(Page::Places), n as usize),
+            Need::Tricks(n) => (page(Page::Tricks), n as usize),
+            Need::Campfire => (self.has_found("meet-campfire") as usize, 1),
+        }
+    }
+    pub fn has_outfit(&self, i: usize) -> bool {
+        OUTFITS.get(i).is_some_and(|o| {
+            let (have, of) = self.toward(o.need);
+            have >= of
+        })
+    }
+    /// Открытые наряды битами, по номерам в `OUTFITS`.
+    pub fn closet(&self) -> u8 {
+        (0..OUTFITS.len()).fold(0, |b, i| b | (self.has_outfit(i) as u8) << i)
     }
 
     /// Уровень открыт, если его никто не открывает или открывающий пройден. Раз пройден он сам или дальний уровень

@@ -3,6 +3,7 @@ use core3d::{
     both,
     lang::{Lang, Text, t},
     level::{Character, LEVELS, LevelId, STORY},
+    outfits::{OUTFITS, Outfit},
     ride::{self, Conditions, MODES, Weather},
 };
 use std::path::PathBuf;
@@ -41,6 +42,8 @@ pub struct Args {
     pub way: Option<ride::Mode>,
     pub level: Option<LevelId>,
     pub rider: Option<Character>,
+    /// Наряд на снимке, номер в `OUTFITS`: и тот, что ещё не открыт.
+    pub outfit: usize,
     pub quality: Option<ui::Quality>,
     /// Надписи в пути: какие, крупно ли, спокойно ли движение, пройден ли уровень раньше.
     pub captions: ui::Captions,
@@ -81,12 +84,13 @@ pub const HELP: Text = t(
 Спуск (и для игры, и для проверки):
   --level 3, --level sawmill            номер в истории или имя; вся гора зовётся free
   --rider board|ski                     сноубордист или лыжник
+  --outfit wool|pine|lantern|afterglow|embers   наряд героя (только для проверки)
   --mode usual|zen                      как обычно или без погони, целей и надписей
   --weather clear|snow|clouds|fog|storm погода; сила после двоеточия: snow:0.5
   --aurora 0..1                         полярное сияние
   --tod 0..1.5                          застывшее время суток: 0 закат, 1 вечер, 1.5 ночь
 Для всех трёх: --size 1920x1080, --quality quiet|balanced|beautiful.
-Для --shot ещё: --scale 2,
+Для --shot ещё: --scale 2, --script с --ui,
   --ui title|hero|levels|modes|journal|ride|pause|settings|controls|photo|finish.
 --film с --ui ride снимает игру целиком: с надписями, погоней и взглядом камеры.
 Надписи: --captions all|important|none, --large, --still (уменьшить движение),
@@ -114,12 +118,13 @@ Checks without a window (the autopilot rides):
 The run (for playing and for checks):
   --level 3, --level sawmill            number in the story or a name; the whole mountain is free
   --rider board|ski                     snowboarder or skier
+  --outfit wool|pine|lantern|afterglow|embers   the rider’s outfit (checks only)
   --mode usual|zen                      as usual, or no chase, goals or words
   --weather clear|snow|clouds|fog|storm weather, with its strength after a colon: snow:0.5
   --aurora 0..1                         northern lights
   --tod 0..1.5                          time of day held still: 0 sunset, 1 evening, 1.5 night
 For all three: --size 1920x1080, --quality quiet|balanced|beautiful.
-For --shot also: --scale 2,
+For --shot also: --scale 2, --script with --ui,
   --ui title|hero|levels|modes|journal|ride|pause|settings|controls|photo|finish.
 --film with --ui ride records the whole game: words, chase and camera glances.
 Captions: --captions all|important|none, --large, --still (reduced motion),
@@ -205,7 +210,7 @@ fn script(s: &str) -> Result<Vec<(f32, u16, bool)>, String> {
 
 impl Args {
     pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Self, String> {
-        let mut a = Self { mode: Mode::Play, size: (1920, 1080), scale: 1.0, conditions: Conditions::default(), way: None, level: None, rider: None, quality: None, captions: ui::Captions::All, large: false, still: false, known: false, say: None, windowed: None, mute: false, auto: false, exit_after: None, script: vec![] };
+        let mut a = Self { mode: Mode::Play, size: (1920, 1080), scale: 1.0, conditions: Conditions::default(), way: None, level: None, rider: None, outfit: 0, quality: None, captions: ui::Captions::All, large: false, still: false, known: false, say: None, windowed: None, mute: false, auto: false, exit_after: None, script: vec![] };
         let (mut from, mut to, mut point, mut fps, mut over) = (At::Progress(0.0), At::Progress(1.0), None, 30.0, None);
         let mut it = args.into_iter();
         while let Some(k) = it.next() {
@@ -247,6 +252,13 @@ impl Args {
                         "ski" => Character::Skier,
                         r => return Err(both!(format!, "нет героя «{r}»: board или ski", "there is no rider {r:?}: board or ski")),
                     })
+                }
+                "--outfit" => {
+                    let o = v()?;
+                    a.outfit = Outfit::find(&o).ok_or_else(|| {
+                        let names = OUTFITS.map(|o| o.key).join(", ");
+                        both!(format!, "нет наряда «{o}»: {names}", "there is no outfit {o:?}: {names}")
+                    })?;
                 }
                 // Сам язык уже выставлен при запуске, здесь только проверка.
                 "--lang" => {
@@ -321,6 +333,7 @@ mod tests {
         assert!(matches!(p("--bench check").unwrap().mode, Mode::Bench { all: true, check: true, .. }));
         let a = p("--shot a.png --level 4 --rider ski").unwrap();
         assert_eq!((a.level, a.rider), (Some(LevelId::Avalanche), Some(Character::Skier)));
+        assert_eq!((p("--outfit pine").unwrap().outfit, a.outfit), (2, 0));
         assert_eq!(p("--level 2").unwrap().level, Some(LevelId::Glacier));
         assert_eq!(p("--level free").unwrap().level, Some(LevelId::Free));
         assert_eq!(p("--level bear-forest").unwrap().level, Some(LevelId::BearForest));
@@ -334,7 +347,7 @@ mod tests {
 
     #[test]
     fn mistakes_are_explained() {
-        for bad in ["--shot", "--size 10", "--size axb", "--size 0x0", "--at -1", "--wat", "--at x", "--ui x", "--tod nan", "--level 0", "--level 7", "--rider cat", "--weather rain", "--weather snow:x", "--aurora", "--mode race", "--say x", "--captions few", "--bench x", "--lang de"] {
+        for bad in ["--shot", "--size 10", "--size axb", "--size 0x0", "--at -1", "--wat", "--at x", "--ui x", "--tod nan", "--level 0", "--level 7", "--rider cat", "--outfit tuxedo", "--weather rain", "--weather snow:x", "--aurora", "--mode race", "--say x", "--captions few", "--bench x", "--lang de"] {
             assert!(p(bad).is_err(), "{bad}");
         }
         assert!(p("-psn_0_12345").is_ok());

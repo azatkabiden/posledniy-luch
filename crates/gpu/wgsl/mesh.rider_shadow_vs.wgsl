@@ -41,6 +41,7 @@ struct SkinU_std140_0
     @align(16) prev_0 : _Array_std140_matrixx3Cfloatx2C4x2C4x3E56_0,
     @align(16) cloth_0 : Cloth_std140_0,
     @align(16) cloth_prev_0 : Cloth_std140_0,
+    @align(16) dye_0 : array<vec4<f32>, i32(32)>,
 };
 
 @binding(3) @group(0) var<uniform> k_0 : SkinU_std140_0;

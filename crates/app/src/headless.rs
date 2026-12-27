@@ -12,6 +12,7 @@ use core3d::{
     glam::vec2,
     lang::{self, Text, t, tr},
     level::{LEVELS, LevelId, STORY},
+    outfits::{Look, OUTFITS},
     ride::Ride,
     rig::Bone,
 };
@@ -37,7 +38,8 @@ fn load(gpu: &Gpu, args: &Args) -> (Game, Settings) {
     let t = Instant::now();
     let settings = Settings { lang: lang::now(), quality: args.quality.unwrap_or(Settings::default().quality), mode: args.way.unwrap_or_default(), seen: u16::MAX, captions: args.captions, large: args.large, still: Some(args.still), ..Settings::default() };
     let ride = Ride { mode: settings.mode, conditions: args.conditions, ..Ride::new(args.level.unwrap_or_default(), args.rider.unwrap_or_default()) };
-    let g = Game::load(gpu, &Paths::find().cache(), &settings, ride, args.size, true, &Progress::default());
+    let mut g = Game::load(gpu, &Paths::find().cache(), &settings, ride, args.size, true, &Progress::default());
+    g.dress(Look { outfit: args.outfit as u8, shut: false });
     both!(eprintln!, "загрузка: {:.2} с", "loading: {:.2} s", t.elapsed().as_secs_f32());
     (g, settings)
 }
@@ -145,6 +147,8 @@ fn shot_ui(gpu: &Gpu, args: &Args, out: &Path, at: At, screen: Screen, mut game:
             s.ui.menu.finds.push(e);
         }
     }
+    // Новый наряд на снимке финиша один, как это и бывает в игре.
+    s.ui.menu.closet = s.ui.menu.story.closet() & !(1 << 2);
     s.ui.menu.report = report.map(|mut r| {
         let record = s.ui.menu.story.record(&mut r);
         (r, record)
@@ -153,7 +157,11 @@ fn shot_ui(gpu: &Gpu, args: &Args, out: &Path, at: At, screen: Screen, mut game:
         s.stage(screen);
     }
     let skip = 150 - (warm() / DT).round().clamp(1.0, 150.0) as u32;
+    let mut keys = args.script.iter().peekable();
     for i in 0..150 {
+        while let Some((_, code, down)) = keys.next_if(|k| k.0 <= i as f32 * DT) {
+            s.key(*code, *down, false);
+        }
         s.touch();
         s.tick(DT);
         if i >= skip {
@@ -175,7 +183,9 @@ fn session(gpu: &Gpu, args: &Args, settings: Settings, game: Option<Game>) -> Se
     s.conditions = args.conditions;
     s.ui.menu.begun = true;
     s.ui.menu.asked = args.level;
-    s.ui.menu.story.character = args.rider.unwrap_or_default();
+    let who = args.rider.unwrap_or_default();
+    s.ui.menu.story.character = who;
+    s.ui.menu.story.wear(who, (args.outfit > 0).then_some(OUTFITS[args.outfit].key));
     if args.known {
         STORY.iter().for_each(|id| finished(&mut s, *id));
     }

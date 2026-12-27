@@ -13,7 +13,7 @@ use crate::{
     sdf::*,
 };
 use core3d::{
-    mesh::{Material, MeshData, SkinWeights, SkinnedMesh},
+    mesh::{Dye, Material, MeshData, SkinWeights, SkinnedMesh},
     noise::noise3,
 };
 use glam::{Affine3A, Quat, Vec2, Vec3};
@@ -233,7 +233,8 @@ fn ski(s: f32, lod1: bool) -> MeshData {
             };
             m.albedo *= 0.92 + 0.16 * noise3(p * v(90.0, 1.0, 9.0));
             m
-        });
+        })
+        .dye(crate::rider::art_dye);
     let mut k = Kit::new(lod1 as u8);
     k.g.m = b.build(lod1).0;
     binding(&mut k);
@@ -350,6 +351,7 @@ fn boot(lod1: bool) -> MeshData {
             .band(stripe, 0.0055)
             .region(move |c| (stripe(c).abs() < 0.0055 && shaft_d(c, 0.058) > 0.0) as u32)
             .mat(|r, p, _| worn([Material::new(0.040, 0.112, 0.135, 0.34), GOLD][r as usize], p, 0.05))
+            .dye(|r| [Dye::Sky, Dye::Sun][r as usize])
             .build(l)
             .0,
     );
@@ -415,7 +417,12 @@ fn pole(lod1: bool) -> MeshData {
     // Древко сужается к острию; цветные пояса те же, что на лыжах.
     let ys: &[(f32, f32, Material)] = &[(-0.080, 0.0088, TEAL), (-0.200, 0.0086, TEAL), (-0.200, 0.0086, CREAM), (-0.212, 0.0086, CREAM), (-0.212, 0.0086, ORANGE), (-0.300, 0.0084, ORANGE), (-0.300, 0.0084, CREAM), (-0.312, 0.0084, CREAM), (-0.312, 0.0084, TEAL), (-0.800, 0.0070, TEAL), (-0.800, 0.0070, GOLD), (-0.830, 0.0068, GOLD), (-0.830, 0.0068, STEEL), (-1.020, 0.0060, STEEL)];
     for w in ys.windows(2).filter(|w| w[0].0 != w[1].0) {
+        let from = g.m.vertices.len();
         g.lathe(&[p(w[1].1, w[1].0), p(w[0].1, w[0].0)], if lod1 { 5 } else { 10 }, w[0].2);
+        // Древко в цвет верха лыж, пояса на нём золотые и светлые у всех.
+        if w[0].2 == TEAL {
+            g.m.vertices[from..].iter_mut().for_each(|q| q.wind[1] = Dye::Sky as u8);
+        }
     }
     g.both(|g| g.lathe(&[p(0.0, lo), p(0.0022, lo + 0.002), p(0.0040, lo + 0.022), p(0.0078, lo + 0.026), p(0.0085, lo + 0.050), p(0.0072, lo + 0.082)], s, STEEL));
     // Кольцо: солнечный диск с лучами-спицами.
@@ -565,6 +572,7 @@ fn helmet(lod1: bool) -> MeshData {
             if c.y > 0.03 && (mid(c) - 0.0275).abs() < 0.0040 && !(front(c) && sun(c) < 0.032) { 1 } else { 0 }
         })
         .mat(|r, p, _| worn([ORANGE, CREAM, GOLD, RUBBER, Material::new(0.10, 0.07, 0.05, 0.9)][r as usize], p, 0.05))
+        .dye(|r| [Dye::Hat, Dye::HatTrim, Dye::Pom, Dye::None, Dye::None][r as usize])
         .build(l)
         .0;
     m.append(
@@ -588,7 +596,7 @@ fn helmet(lod1: bool) -> MeshData {
         smax((rho - 0.1240).abs() - 0.0045, r + 0.0075, 0.003)
     };
     let (lo, hi) = (v(-0.14, -0.06, -0.02), v(0.14, 0.06, 0.16));
-    m.append(&Piece::sdf(frame, lo, hi, 0.0038, 1500, true, l).mat(|_, p, _| worn(Material::new(0.055, 0.135, 0.150, 0.42), p, 0.06)).build(l).0);
+    m.append(&Piece::sdf(frame, lo, hi, 0.0038, 1500, true, l).mat(|_, p, _| worn(Material::new(0.055, 0.135, 0.150, 0.42), p, 0.06)).dye(|_| Dye::Sky).build(l).0);
     m.append(
         &Piece::sdf(lens, lo, hi, 0.0045, 440, false, l)
             .mat(|_, p, _| {
@@ -616,6 +624,7 @@ fn helmet(lod1: bool) -> MeshData {
             .band(zig, 0.0026)
             .region(move |c| (zig(c).abs() < 0.0026) as u32)
             .mat(|r, p, _| worn([Material { sheen: 0.15, roughness: 0.8, ..TEAL }, Material { sheen: 0.15, roughness: 0.8, ..CREAM }][r as usize], p, 0.1))
+            .dye(|r| [Dye::Sky, Dye::None][r as usize])
             .build(l)
             .0,
     );

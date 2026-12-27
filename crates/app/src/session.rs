@@ -107,6 +107,7 @@ impl Session {
         // Файл появляется, как только герой выбран: по нему и видно, что игра уже начата.
         ui.menu.begun = paths.progress().exists();
         ui.menu.story = quest::Progress::load(&paths.progress());
+        ui.menu.closet = ui.menu.story.closet();
         Self {
             ui,
             held: Held::default(),
@@ -367,6 +368,11 @@ impl Session {
                 }
                 self.veil.start(Swap::Hero);
             }
+            Action::Changed(Item::Outfit) => {
+                if self.ui.menu.begun {
+                    self.save_story();
+                }
+            }
             Action::Changed(item) => {
                 self.save();
                 if item == Item::Hour {
@@ -435,7 +441,10 @@ impl Session {
     /// Поехали с места старта.
     pub fn begin(&mut self, soft: bool) {
         self.ui.hud.restart();
-        self.ui.menu.report = None;
+        // О новых нарядах говорит финиш. Не доехал до него: скажет следующий.
+        if self.ui.menu.report.take().is_some() {
+            self.ui.menu.closet = self.ui.menu.story.closet();
+        }
         self.ui.menu.finds.clear();
         self.ui.menu.story.reserve();
         (self.arrived, self.finished, self.chased) = (0.0, None, false);
@@ -821,6 +830,8 @@ impl Session {
         let (Some(g), Some(v)) = (&mut self.game, &self.view) else {
             return overlay_only(cb, &mut self.ui, target);
         };
+        // Герой в мире сменится только в темноте, а наряд до тех пор спрашивается для прежнего.
+        g.dress(self.ui.menu.look(g.ride_info().hero));
         if std::mem::take(&mut self.armed) {
             self.capture = false;
             // Тот же миг без интерфейса и вспышки.
@@ -1107,10 +1118,15 @@ mod tests {
         s.act(Some(Action::Home));
         s.ui.menu.open(Screen::Hero);
         press(&mut s, key::RIGHT);
+        quest::journal::ENTRIES.iter().for_each(|e| _ = s.ui.menu.story.find(e.key));
+        press(&mut s, key::DOWN);
+        press(&mut s, key::RIGHT);
+        press(&mut s, key::RIGHT);
         s.ui.menu.open(Screen::Title);
         s.ui.menu.open(Screen::Settings);
         lit(&mut s);
         assert_eq!(quest::Progress::load(&s.paths.progress()).character, Character::Skier, "выбор сохранён без подтверждения");
+        assert_eq!(quest::Progress::load(&s.paths.progress()).outfit(Character::Skier), Some("pine"), "и наряд тоже");
         assert_eq!((s.ui.menu.screen(), s.director.shot()), (Screen::Settings, Shot::Top));
         press(&mut s, key::ESC);
         let still = rider(&s);
