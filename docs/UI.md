@@ -56,17 +56,19 @@ At 16:9 and 16:10, `1v` is about 0.125% of the height. Unlike the menu's `unit`,
 
 | Name | Face | Size | At 720 / 1080 | Used for |
 | --- | --- | --- | --- | --- |
-| `line` | Strong | 16v, at least 15 px | 15 / 22 px | hints, advice, goals, garland number |
-| `warn` | Strong | 18v | 16 / 24 px | danger |
-| `said` | Serif | 22v | 20 / 30 px | names: trick, place, find |
-| `key` | Strong | 12.5v | 11 / 17 px | inside key caps |
+| `line` | Strong | 18v, at least 17 px | 17 / 24 px | hints, advice, goals, garland number |
+| `warn` | Strong | 20v, at least 18 px | 18 / 27 px | danger |
+| `said` | Serif | 23v, at least 20 px | 21 / 31 px | names: trick, place, find |
+| `key` | Strong | 13.5v, at least 12 px | 12 / 18 px | inside key caps |
+
+The mock-ups were drawn with a `line` of 16v. In the game it read weakly on bright snow in motion, so it is one eighth larger here.
 
 - **Position:** centred on `W/2`, baseline `H - 34v`. Parts are 7v apart.
 - **Colour:** all letters are `CREAM` (255,243,226). Only the bulb is warm. Amber letters with a dark edge look like old film subtitles.
 - **Letter shadow:** the same glyphs in `INK` (40,30,74) under the text: 8 copies on a circle of 2.7v with alpha 0.18 and 8 on a circle of 1.1v with alpha 0.42. No blur and no new shader.
 - **Bulb:** radius 3v, `BULB`, glow 15v at 0.6. Under it three `INK` dots, 3.6v, 2.2v and 1v wider, alpha 0.12, 0.18, 0.30.
 - **Garland:** 9v per bulb, up to 12, sag 3.5v. Lit bulbs 2.8v, dark ones 2.1v, cord 1.2v with `INK` cords of 4v (0.16) and 2.2v (0.30) under it.
-- **Key cap:** 21v high, radius 5v, the dark fill of the Controls screen. A gamepad button is the same cap with its letter; a stick is `L` or `R` in a ring of 21v.
+- **Key cap:** 23v high, radius 5v, the dark fill of the Controls screen. A gamepad button is the same cap with its letter; a stick is `L` or `R` in a ring of 23v.
 
 ### Measured
 
@@ -80,7 +82,19 @@ Share of a 1920x1080 frame whose brightness changes by 8 of 255 or more:
 | Widest line, 32 characters | | | 0.32% | 5% |
 | Its text box | | | 0.52% (0.89% with large text) | 1.5% |
 
-Contrast of cream against the brightest 5% of the pixels touching the letters: sunlit snow 7:1 to 9:1 at 1080 and 5:1 or more at 720, pure white about 5:1, dusk 13:1. Below 15 px the shadow eats thin strokes, so this is the smallest size.
+These are the mock-ups. In the game, on the sunlit snow of level 1, counting pixels that change by more than 10 of 255 (text box in brackets):
+
+| | 1280x720 | 1280x800 | 2560x1080 |
+| --- | --- | --- | --- |
+| Longest advice, Russian | 0.41% (0.61%) | 0.44% (0.67%) | 0.28% (0.43%) |
+| The same with large text | 0.67% (1.05%) | 0.76% (1.15%) | 0.50% (0.80%) |
+| Longest trick name | 0.44% (0.70%) | 0.48% (0.77%) | 0.32% (0.53%) |
+| Key lesson | 0.40% (0.64%) | 0.44% (0.67%) | 0.28% (0.43%) |
+| Half garland | 0.16% (0.29%) | 0.18% (0.34%) | 0.12% (0.22%) |
+
+Nothing is drawn above 0.93 H, or 0.91 H with large text.
+
+Contrast of cream against the middle value of the shadow around the letters: sunlit snow 4.5:1 to 7:1, up to 8:1 on a wide screen, dusk 11:1 to 13:1. Without the shadow the same snow gives 1.9:1. Below 15 px the shadow eats thin strokes, so this is the smallest size.
 
 ## Every message
 
@@ -169,7 +183,19 @@ Share of the ride with any text on screen. Limits: 25% on a first ride, 15% on a
 
 The first three number columns are for a first ride. Today two or more texts are on screen together for 13-23% of it; in the new version never.
 
-This is a simulation of the rules above over logged autopilot rides (60 records a second) with the real events, places and lights of each level. Assumptions:
+In the game, `./play --words` rides every level with the autopilot and writes down each line:
+
+| Level | First ride | Finished level | First ride, `Important` |
+| --- | --- | --- | --- |
+| 1 | 16.4% | 0% | 9.7% |
+| 2 | 7.2% | 2.4% | 3.6% |
+| 3 | 6.0% | 2.7% | 4.0% |
+| 4 | 11.8% | 1.2% | 4.4% |
+| 5 | 6.2% | 0% | 2.6% |
+
+It is quieter than the simulation, because the autopilot takes few lights, and goals, finds and combos are not counted yet.
+
+The table above is a simulation of the rules over logged autopilot rides (60 records a second) with the real events, places and lights of each level. Assumptions:
 
 - the pace and the line are the autopilot's; a person will differ;
 - the look ahead checks jumps only, not rails and obstacles, so the real queue will drop a little more;
@@ -184,8 +210,8 @@ This is a simulation of the rules above over logged autopilot rides (60 records 
 
 The sign lives on the very edge of the frame. It is not a gauge and has no words after the warning. `k` is today's `threat`, eased over at least 0.6 s.
 
-- **Bear.** Shade `(70,60,126)` centred on `W * (0.5 + 0.40 * side)`, width 0.13 W, top at `H + 2v`, soft `0.03 H * (1 + 0.4k)`, strength `0.85k`. At dusk strength `0.4k` and five `GLOW` lights of 30v along it, alpha up to `0.8k`. Visible area 0.4% by day, 0.1% at dusk.
-- **Avalanche.** The same shade over the full width, top at `H - 2v`, soft `0.03 H * (0.7 + 0.5k)`, strength `0.8k`, with nine pale glows (196,190,255), radius 0.075 W, alpha `0.3k`, centres at `H + 14v`. Visible area 1.9%, nothing above 0.964 H.
+- **Bear.** Three layers of shade `(54,44,138)` centred on `W * (0.5 + 0.40 * side)`, 1.0, 0.7 and 0.4 of 0.13 W wide, each narrower one 3v higher, round corners, soft `0.045 H * (1 + 0.4k)`, strength `0.55k` each. Together they are a low blue mound, like the shadow of the animal; one flat layer looked like a plate. At dusk strength `0.25k` and five `GLOW` lights of 30v along it, alpha up to `0.8k`. Visible area 0.5% by day, 0.3% at dusk.
+- **Avalanche.** The same shade over the full width, top at `H - 2v`, soft `0.027 H * (0.7 + 0.5k)`, strength `0.8k`, with nine pale glows (196,190,255), radius 0.075 W, alpha `0.3k`, centres at `H + 14v`. Visible area 2.4%, nothing above 0.97 H.
 
 It does not breathe. It is meant to be felt rather than looked at: the bear, the snow cloud, the camera and the sound carry the chase.
 
@@ -201,7 +227,7 @@ They all keep the menu's column, side shade, 46u serif heading and bulbs. Sizes 
 - **Journal.** Places, Tricks, Encounters in the same row of tabs. Found things are lit rows, 38u apart, with details on the right (name in 30u serif, where, one sentence). Everything not found is one row: dark bulbs and `four more out there`. No question marks, no percentages, no thumbnails.
 - **Outfits** are on the hero screen, because the hero is standing there wearing them. A row for each thing; a set is a disc of radius 8u, a `gradient` from the main colour at the top to the second one at the bottom (the picture shows a hard split, which the renderer cannot do); the chosen one has a ring of 12u. Closed ones are small dark dots, and the condition is shown in place of the name when focused.
 - **Pause** shows the lights and goals of this ride under the heading, for those who want the count.
-- **Settings** get "Large text", "Language" and "Captions": `All`, `Important`, `None`.
+- **Settings** get "Large text", "Reduce motion", "Language" and "Captions": `All`, `Important`, `None`.
   - *All* is the default. It is already quiet, and the lines of a first ride are useful exactly once; after that the game goes silent by itself, without a trip to Settings.
   - *Important* keeps danger, key lessons, goals done, fall and rewind. A first ride then has 4-15% with a text, a finished level 2-5%.
   - *None* removes every line and garland, danger included. The lantern, the beacons and the chase edge stay, because they are light, and so does the sound.
@@ -214,7 +240,7 @@ They all keep the menu's column, side shade, 46u serif heading and bulbs. Sizes 
 Top: 1280×720, the same with large text. Bottom: 16:10 and 21:9 in English.
 
 - **Large text** multiplies `v` by 1.35. The longest line is then 0.6% of the frame.
-- **Reduced motion:** the light does not fly, it goes out and the lantern warms up. Rewind bulbs still go out one by one: this is information. Texts only fade in any case.
+- **Reduced motion:** the light does not fly, it goes out and the lantern warms up. Rewind bulbs still go out one by one: this is information. Texts only fade in any case. Until the player chooses, the setting follows the system.
 - Text never carries meaning by colour alone.
 - Russian is usually 10-25% longer. Test both languages with the longest strings, not with the average ones.
 - Decimal separator follows the language: `6,4 с` and `6.4 s`.
@@ -256,6 +282,9 @@ Removed because a key lesson says the same: "Наклоняйся влево и 
 
 ## Notes for the build
 
+- Everything the ride says goes through `Hud::post(Notice)`; the queue in `crates/ui/src/hud.rs` decides when. `./play --say NAME` holds a sample of any notice on screen.
+- The beacon flares about a second before the rider passes it, while it is still in the frame.
+
 - The line is `text`, `dot`, `glow`, `cord`, `rect` and `border`; `scrim` is left only for the chase edge. Letter shadows cost 16 extra instances per glyph: about 600 for the longest line, of the 4096 available, on a very small area. Check with `--bench` with the longest line held on screen.
 - **No running counters are left**, so nothing needs to be shaped during a ride. `warm` prepares at the start of the level: danger, advice, lessons, goals, places, finds, trick names, `6 of 12`. A combined trick that is new is shaped once, on landing, as now.
 - The queue is a fixed array of 8 entries with a kind, a time and a prepared line. No allocation per frame.
@@ -268,7 +297,7 @@ Removed because a key lesson says the same: "Наклоняйся влево и 
 ### Done when
 
 - [ ] `--film --ui ride` on every level: one line at most, nothing above 0.91 H, never in the air or on a rail except danger
-- [ ] measured by pixels: a text changes less than 1% of the frame, the chase edge less than 2.5%
+- [x] measured by pixels: a text changes less than 1% of the frame, the chase edge less than 2.5%
 - [ ] a log of a real ride on each level: 25% or less with a text on a first ride, 15% or less on a finished one
 - [ ] each message looked at on sunlit snow, against the sun, in spray and at dusk, at full size and at a quarter of it, contrast at least 4.5:1
 - [ ] all three values of Captions; with `None` a level can still be finished without surprises

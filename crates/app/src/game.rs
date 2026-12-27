@@ -1,5 +1,6 @@
 //! Мир, физика, рендер, эффекты и звук вместе. Остальное приложение видит только это.
 use crate::{
+    ahead::Ahead,
     input::Drive,
     moves::{self, Moves},
     stats::{Cost, Part},
@@ -56,6 +57,7 @@ struct Stage {
     fx: Fx,
     moves: Moves,
     boom: Boom,
+    ahead: Ahead,
     /// Райдер ещё не трогался с места старта.
     fresh: bool,
 }
@@ -71,7 +73,7 @@ impl Stage {
         fx.level(&level.data);
         sim.0.set_level(&level.data);
         let quest = Quest::with(&level, ride);
-        (Self { sim: sim.0, auto: sim.1, quest, fx, moves: Moves::default(), boom: Boom::default(), fresh: true, level }, scene)
+        (Self { sim: sim.0, auto: sim.1, quest, fx, moves: Moves::default(), boom: Boom::default(), ahead: Ahead::new(&level), fresh: true, level }, scene)
     }
     /// Другой герой, режим или условия. Место и ход райдера остаются.
     fn set_ride(&mut self, ride: &Ride) {
@@ -203,7 +205,7 @@ impl Game {
             a.set_level(&level.world, &level.data);
         }
         let (fx, sim, auto, quest) = stage;
-        let mut stage = Stage { level, sim, auto, quest, fx, moves: Moves::default(), boom: Boom::default(), fresh: true };
+        let mut stage = Stage { ahead: Ahead::new(&level), level, sim, auto, quest, fx, moves: Moves::default(), boom: Boom::default(), fresh: true };
         stage.set_ride(&ride);
         let state = stage.sim.update(&stage.level.world, &Input::default(), 1.0 / 60.0);
         stage.release();
@@ -324,8 +326,24 @@ impl Game {
     pub fn looming(&self) -> bool {
         self.stage.as_ref().is_some_and(|s| s.quest.glance().is_some())
     }
-    pub fn lights(&self) -> u8 {
-        self.stage.as_ref().map_or(0, |s| s.quest.tally().lights)
+    /// Огоньков собрано и всего на уровне.
+    pub fn lights(&self) -> (u8, u8) {
+        self.stage.as_ref().map_or((0, 0), |s| (s.quest.tally().lights, s.level.data.lights.len().min(64) as u8))
+    }
+    /// Сальто и бочек за этот спуск.
+    pub fn flips(&self) -> u16 {
+        self.stage.as_ref().map_or(0, |s| s.quest.tally().flips)
+    }
+    /// Скоро ли прыжок, перила или препятствие и сколько секунд до финиша.
+    pub fn outlook(&self) -> (bool, f32) {
+        self.stage.as_ref().map_or((false, f32::MAX), |s| {
+            let (pos, vel) = (self.state.pose.pos(Bone::Board), self.state.velocity);
+            let left = if s.level.data.id.info().course { s.ahead.left(s.sim.progress(&s.level.world), vel.length()) } else { f32::MAX };
+            (s.ahead.busy(&s.level.world, s.quest.actors(), pos, vel), left)
+        })
+    }
+    pub fn data(&self) -> Option<&core3d::level::LevelData> {
+        self.stage.as_ref().map(|s| &s.level.data)
     }
     pub fn progress(&self) -> f32 {
         self.stage.as_ref().map_or(0.0, |s| s.sim.progress(&s.level.world))
@@ -366,6 +384,7 @@ impl Game {
         } else if now.speed_blur != blur {
             self.renderer.set_config(RenderConfig { speed_blur: blur, ..now });
         }
+        self.renderer.set_still(reduce_motion);
         self.quality(s.quality, blur);
         if let Some(a) = &mut self.audio {
             let v = |n: u8| n as f32 / 10.0;

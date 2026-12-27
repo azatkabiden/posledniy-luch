@@ -2,6 +2,7 @@
 // Игра запускается двойным щелчком: лишнее чёрное окно консоли на Windows ни к чему.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 #![cfg_attr(not(metal), allow(unused_unsafe))]
+mod ahead;
 mod args;
 mod director;
 mod game;
@@ -50,6 +51,7 @@ fn main() {
         Mode::Play => play(&args),
         Mode::Shot { out, at, ui } => headless::shot(&gpu::Gpu::new(), &args, out, *at, *ui),
         Mode::Film { dir, from, to, fps, ui } => headless::film(&gpu::Gpu::new(), &args, dir, *from, *to, *fps, *ui),
+        Mode::Words => headless::words(&gpu::Gpu::new(), &args),
         Mode::Bench { seconds, all } => headless::bench(&gpu::Gpu::new(), &args, *seconds, *all),
     }
 }
@@ -59,7 +61,7 @@ fn language() -> Lang {
     let keys: Vec<String> = std::env::args().skip(1).collect();
     let asked = keys.iter().position(|k| k == "--lang").and_then(|i| Lang::from_tag(keys.get(i + 1)?));
     // Кадры и замеры не должны зависеть от того, чей это компьютер.
-    let bare = keys.iter().any(|k| matches!(k.as_str(), "--shot" | "--film" | "--bench" | "--icon"));
+    let bare = keys.iter().any(|k| matches!(k.as_str(), "--shot" | "--film" | "--bench" | "--words" | "--icon"));
     asked.unwrap_or_else(|| if bare { Lang::default() } else { paths::Paths::find().load_settings().lang })
 }
 

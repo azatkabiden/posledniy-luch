@@ -25,8 +25,7 @@ use chase::Prey;
 use core3d::actors::{Actors, List, MAX_FALLING};
 use core3d::frame::FrameState;
 use core3d::glam::Vec3;
-use core3d::lang::Text;
-use core3d::level::{Character, Checkpoint, EventKind, Goal, Level, LevelId};
+use core3d::level::{Character, Checkpoint, EventKind, Goal, Level, LevelId, Phrase};
 use core3d::ride::{Mode, ModeInfo, Ride};
 use core3d::rig::Bone;
 use ground::{Field, Route};
@@ -81,7 +80,7 @@ pub enum Order {
     /// Затемнить и вернуть райдера сюда. Когда `sim` его переставит (`camera.cut`), погоня начнётся заново с форой.
     ReturnTo(Checkpoint, Caught),
     Finished(Report),
-    Hint(Text),
+    Hint(Phrase),
     CheckpointReached(u8),
     GoalDone(Goal),
 }

@@ -100,6 +100,9 @@ pub struct Events {
     grinding: bool,
     guns: Vec<(Vec3, Vec3)>,
     pub beacons: Vec<Vec4>,
+    /// Маяки, до которых райдер уже доехал, и сколько секунд назад вспыхнул последний.
+    lit: u32,
+    flare: (usize, f32),
     cloud: Option<Cloud>,
     roar: f32,
     breath: f32,
@@ -147,6 +150,8 @@ fn crown(rock: &Grid<u8>, height: &Grid<f32>, front: Vec3, dir: Vec3, half: f32)
     }
     best.1
 }
+/// Сколько длится вспышка маяка, с.
+const FLARE: f32 = 1.6;
 /// Дальнему событию хватает малой доли частиц: они там мельче пикселя.
 fn lod(p: Vec3, eye: Vec3) -> f32 {
     let d = p.distance(eye);
@@ -199,6 +204,8 @@ impl Events {
             grinding: false,
             guns: vec![],
             beacons: vec![],
+            lit: 0,
+            flare: (0, FLARE),
             cloud: None,
             roar: 0.0,
             breath: 0.0,
@@ -227,6 +234,7 @@ impl Events {
         self.shells.clear();
         self.glows = [None; 4];
         (self.roar, self.grinding) = (0.0, false);
+        (self.lit, self.flare) = (0, (0, FLARE));
     }
     pub fn set(&mut self, a: &Actors) {
         self.bear = a.bear;
@@ -251,6 +259,7 @@ impl Events {
         self.pines(s, dt, out, pen);
         self.beast(s, height, dt, out, pen);
         self.carts(s, height, dt, out, pen);
+        self.welcome(s, dt, out);
         self.lights(dt, out);
         self.salvo(dt);
         self.guns(s, dt, out);
@@ -623,6 +632,33 @@ impl Events {
     }
 
     // ---- огоньки, маяки, пушки ----
+    /// Маяк встречает райдера: огонь вскидывается и опадает. Это вместо слов «контрольная точка».
+    fn welcome(&mut self, s: &FrameState, dt: f32, out: &mut Bursts) {
+        self.flare.1 = (self.flare.1 + dt).min(FLARE);
+        let (from, way) = (s.pose.pos(core3d::rig::Bone::Pelvis), s.velocity.with_y(0.0));
+        let (dir, speed) = (way.normalize_or_zero(), way.length());
+        for (i, b) in self.beacons.iter().enumerate().take(32) {
+            let at = b.truncate();
+            let d = (at - from).with_y(0.0);
+            let along = d.dot(dir);
+            // За секунду до самого маяка: он ещё в кадре и уже близко.
+            if self.lit >> i & 1 == 1 || !(-4.0..speed.max(6.0)).contains(&along) || d.length_squared() - along * along > 30.0 * 30.0 {
+                continue;
+            }
+            self.lit |= 1 << i;
+            self.flare = (i, 0.0);
+            let slot = self.glows.iter().position(Option::is_none).unwrap_or(0);
+            self.glows[slot] = Some((at + Vec3::Y * 0.5, 0.0));
+            let e = Puff { ring: true, throw: 1.6, wild: 1.0, lift: (1.6, 4.2), size: (0.003, 0.008), life: (0.7, 1.7), mass: 1.0, kind: SPARK, ..CRUMBS };
+            out.push(false, 140.0, e.at(at, at, 0.18, self.rng.next_u32()));
+        }
+    }
+    /// Маяк с поправкой на вспышку: `w` это размер огня.
+    pub fn fire(&self, i: usize) -> Vec4 {
+        let (b, (n, t)) = (self.beacons[i], self.flare);
+        let k = if n == i { smooth(t / 0.18) * (1.0 - smooth((t - 0.35) / (FLARE - 0.35))) } else { 0.0 };
+        b.truncate().extend(b.w * (1.0 + 1.3 * k))
+    }
     fn lights(&mut self, dt: f32, out: &mut Bursts) {
         for g in &mut self.glows {
             if let Some((_, t)) = g {

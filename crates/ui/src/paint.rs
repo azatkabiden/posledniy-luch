@@ -119,6 +119,13 @@ impl Paint {
             self.push(r.grow(soft), [radius, soft, soft, k], PLUM, PLUM, SCRIM, TINT);
         }
     }
+    /// Такая же подложка своего цвета: край погони.
+    pub fn shade(&mut self, r: Rect, radius: f32, soft: f32, c: Color, strength: f32) {
+        let k = strength * self.alpha;
+        if k > 0.002 {
+            self.push(r.grow(soft), [radius, soft, soft, k], c, c, SCRIM, TINT);
+        }
+    }
     /// Полутень от левого края на всю высоту: плотная до `solid`, дальше сходит на нет за `soft`.
     pub fn side_scrim(&mut self, size: Vec2, solid: f32, soft: f32, strength: f32) {
         let k = strength * self.alpha;
@@ -167,6 +174,30 @@ impl Paint {
             }
         }
         self.text.width(s, style)
+    }
+    /// Строка с собственной тонкой тенью вместо подложки: те же буквы чернилами по двум кругам вокруг места.
+    /// Ни размытия, ни отдельного шейдера. `v` это единица надписей в пути. Возвращает ширину.
+    pub fn inked(&mut self, s: &str, at: Vec2, style: Style, c: Color, ink: Color, v: f32) -> f32 {
+        let y = at.y + self.offset.y;
+        // Тень и есть подложка этой строки: замер контраста должен её видеть.
+        let backing = std::mem::take(&mut self.backing_only);
+        for i in 0..self.text.shape(s, style).glyphs.len() {
+            let g = self.text.shape(s, style).glyphs[i];
+            for (r, a) in [(2.7 * v, 0.18), (1.1 * v, 0.42)] {
+                let ink = ink.alpha(a * self.alpha);
+                for k in 0..8 {
+                    let d = Vec2::from_angle(k as f32 * std::f32::consts::FRAC_PI_4) * r;
+                    let (slot, px) = self.text.slot(g, at.x + self.offset.x + g.x + d.x);
+                    if let Some(s) = slot {
+                        let [u, v, w, h] = s.uv.map(|v| v as f32);
+                        let y = (y + d.y).round() - self.offset.y;
+                        self.push(Rect::new(px - self.offset.x + s.dx, y + g.y.round() + s.dy, w, h), [u, v, 0.0, 0.0], ink, ink, GLYPH, 0.0);
+                    }
+                }
+            }
+        }
+        self.backing_only = backing;
+        self.text(s, at, style, c)
     }
     pub fn text_centered(&mut self, s: &str, center_x: f32, baseline: f32, style: Style, c: Color) {
         let w = self.text.width(s, style);

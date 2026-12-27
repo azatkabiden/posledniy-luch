@@ -37,8 +37,6 @@ pub struct Moves {
     grab: f32,
     rail: f32,
 }
-/// Показывать ли в подсказках бочку.
-pub const BARRELS: bool = true;
 
 /// Короче этого полёт или скольжение не стоят слов.
 const AIR: f32 = 0.45;

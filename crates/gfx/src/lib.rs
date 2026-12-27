@@ -190,7 +190,7 @@ impl Renderer {
             nodes_ring: Ring::new(gpu, 8192 * 16),
             actor_ring: Ring::new(gpu, actors::MAX_INST * std::mem::size_of::<ActorInst>()),
             bear_ring: Ring::new(gpu, std::mem::size_of::<BearSkin>()),
-            orb_ring: Ring::new(gpu, actors::MAX_LIGHTS * std::mem::size_of::<GpuPoint>()),
+            orb_ring: Ring::new(gpu, actors::MAX_ORBS * std::mem::size_of::<GpuPoint>()),
             cascades: Cascades::new(),
             timing: Timing::new(gpu),
             index: 0,
@@ -254,6 +254,10 @@ impl Renderer {
     pub fn set_ride(&mut self, r: &Ride) {
         self.set_rider(r.hero);
         self.ride = *r;
+    }
+    /// «Уменьшить движение»: огоньки гаснут на месте, а не летят в фонарь.
+    pub fn set_still(&mut self, on: bool) {
+        self.cast.still = on;
     }
     /// Кто едет. Без меша лыжника остаётся сноубордист.
     pub fn set_rider(&mut self, c: Character) {
@@ -413,7 +417,7 @@ impl Renderer {
         let fr = Frustum::new(f.view_proj_nj);
         let zoom = 0.4766 / (state.camera.fov_y * 0.5).tan();
         let kit = self.builder.kit.clone();
-        self.cast.gather(&mut lv, &kit, &self.orb, &fr, eye, cfg.lod * zoom, state.time, state.dt, cut);
+        self.cast.gather(&mut lv, &kit, &self.orb, &fr, f.near_lamps[0].pos.truncate(), eye, cfg.lod * zoom, state.time, state.dt, cut);
         let moving_lamps = self.cast.light(&mut f, eye);
         if self.cast.stirred {
             self.cascades.touch(1, 0);

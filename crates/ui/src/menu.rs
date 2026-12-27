@@ -2,7 +2,7 @@
 //! `Menu::screen` это единственный источник правды о том, в каком состоянии игра.
 use crate::{
     layout::Layout,
-    settings::{Quality, Rate, Settings},
+    settings::{Captions, Quality, Rate, Settings},
 };
 use core3d::lang::{Lang, Text, same, t};
 use core3d::level::{Character, LEVELS, LevelId, STORY};
@@ -60,6 +60,10 @@ pub enum Item {
     Blur,
     Shake,
     Invert,
+    Captions,
+    Large,
+    /// «Уменьшить движение».
+    Still,
     Language,
     Controls,
     Back,
@@ -103,6 +107,9 @@ impl Item {
             Item::Blur => t("Размытие на скорости", "Speed blur"),
             Item::Shake => t("Тряска камеры", "Camera shake"),
             Item::Invert => t("Инверсия обзора", "Invert look"),
+            Item::Captions => t("Надписи", "Captions"),
+            Item::Large => t("Крупный текст", "Large text"),
+            Item::Still => t("Уменьшить движение", "Reduce motion"),
             Item::Language => t("Язык", "Language"),
             Item::Controls => t("Управление", "Controls"),
             Item::Back => t("Назад", "Back"),
@@ -114,7 +121,8 @@ impl Item {
             Item::Quality => Kind::Choice(const { &[t("Тихо", "Quiet"), t("Баланс", "Balanced"), t("Красиво", "Beautiful")] }),
             Item::Rate => Kind::Choice(const { &[t("Авто", "Auto"), same("60"), same("120")] }),
             Item::Who => Kind::Choice(const { &[t("Сноубордист", "Snowboarder"), t("Лыжник", "Skier")] }),
-            Item::Fullscreen | Item::Invert | Item::Shake => Kind::Choice(const { &[t("Нет", "Off"), t("Да", "On")] }),
+            Item::Captions => Kind::Choice(const { &[t("Все", "All"), t("Важные", "Important"), t("Нет", "None")] }),
+            Item::Fullscreen | Item::Invert | Item::Shake | Item::Large | Item::Still => Kind::Choice(const { &[t("Нет", "Off"), t("Да", "On")] }),
             // Язык называет себя сам: так его найдёт и тот, кто не читает на текущем.
             Item::Language => Kind::Choice(const { &[same("Русский"), same("English")] }),
             Item::Master | Item::Music | Item::Effects | Item::Blur => Kind::Level,
@@ -134,7 +142,7 @@ impl Screen {
             Screen::Levels => &MAP,
             Screen::Modes => &WAYS,
             Screen::Pause => &[Resume, Photo, Settings, Restart, Home, Quit],
-            Screen::Settings => &[Quality, Rate, Fullscreen, Master, Music, Effects, Blur, Shake, Invert, Language, Controls, Back],
+            Screen::Settings => &[Quality, Rate, Fullscreen, Master, Music, Effects, Blur, Shake, Still, Invert, Captions, Large, Language, Controls, Back],
             Screen::Controls => &[Back],
             Screen::Finish if next => &[Next, Again, Home, Settings],
             // Внизу, в деревне, есть костёр.
@@ -188,8 +196,8 @@ pub enum Action {
     Opened,
 }
 
-/// Самый длинный список: карта горы с двенадцатью уровнями, выбором режима и выходом.
-pub const MAX_ROWS: usize = 14;
+/// Самый длинный список: настройки. Карте горы с двенадцатью уровнями, выбором режима и выходом хватает четырнадцати.
+pub const MAX_ROWS: usize = 15;
 
 /// Пункты карты. Уровни истории идут первыми: на склоне стоит фонарь каждого из них.
 const MAP: [Item; LEVELS.len() + 2] = {
@@ -233,6 +241,8 @@ pub struct Menu {
     pub asked: Option<LevelId>,
     /// Уровень, который сейчас загружен.
     pub playing: LevelId,
+    /// Огоньков собрано и всего в этом спуске: их число видно на паузе.
+    pub tally: Option<(u8, u8)>,
     /// Итог последнего спуска и новый ли это рекорд.
     pub report: Option<(Report, bool)>,
     /// Пункты карты горы; проверки подставляют карту длиннее.
@@ -263,6 +273,7 @@ impl Menu {
             begun: false,
             asked: None,
             playing: LevelId::Summit,
+            tally: None,
             report: None,
             map: &MAP,
             screen: Screen::Loading,
@@ -495,6 +506,9 @@ impl Menu {
             Item::Blur => s.blur(self.reduce_motion) as usize,
             Item::Shake => s.shake(self.reduce_motion) as usize,
             Item::Invert => s.invert as usize,
+            Item::Captions => s.captions as usize,
+            Item::Large => s.large as usize,
+            Item::Still => self.reduce_motion as usize,
             Item::Language => s.lang as usize,
             Item::Who => self.story.character as usize,
             _ => 0,
@@ -512,6 +526,9 @@ impl Menu {
             Item::Blur => s.blur = Some(v as u8),
             Item::Shake => s.shake = Some(v == 1),
             Item::Invert => s.invert = v == 1,
+            Item::Captions => s.captions = Captions::ALL[v],
+            Item::Large => s.large = v == 1,
+            Item::Still => (s.still, self.reduce_motion) = (Some(v == 1), v == 1),
             Item::Language => {
                 s.lang = Lang::ALL[v];
                 core3d::lang::set(s.lang);

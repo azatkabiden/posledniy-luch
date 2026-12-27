@@ -21,6 +21,15 @@ pub enum Rate {
     Fps120,
 }
 
+/// Надписи во время езды.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Captions {
+    All,
+    /// Опасность, уроки управления, выполненные цели, падение и перемотка.
+    Important,
+    None,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Settings {
     pub lang: Lang,
@@ -36,6 +45,11 @@ pub struct Settings {
     /// при «уменьшить движение» выключены.
     pub blur: Option<u8>,
     pub shake: Option<bool>,
+    /// «Уменьшить движение»: пусто, пока решает система.
+    pub still: Option<bool>,
+    pub captions: Captions,
+    /// Надписи в пути крупнее на треть.
+    pub large: bool,
     /// Как едем: выбирают на карте горы.
     pub mode: Mode,
     /// В прошлый раз катались на уровне вне истории: «Продолжить» ведёт туда.
@@ -45,12 +59,13 @@ pub struct Settings {
 }
 impl Default for Settings {
     fn default() -> Self {
-        Self { lang: Lang::Ru, quality: Quality::Balanced, rate: Rate::Auto, fullscreen: true, master: 8, music: 7, effects: 8, invert: false, blur: None, shake: None, mode: Mode::Usual, aside: None, seen: 0 }
+        Self { lang: Lang::Ru, quality: Quality::Balanced, rate: Rate::Auto, fullscreen: true, master: 8, music: 7, effects: 8, invert: false, blur: None, shake: None, still: None, captions: Captions::All, large: false, mode: Mode::Usual, aside: None, seen: 0 }
     }
 }
 
 const QUALITY: [&str; 3] = ["quiet", "balanced", "beautiful"];
 const RATE: [&str; 3] = ["auto", "60", "120"];
+const CAPTIONS: [&str; 3] = ["all", "important", "none"];
 
 impl Settings {
     pub fn blur(&self, reduce_motion: bool) -> u8 {
@@ -91,6 +106,9 @@ impl Settings {
             "invert_look" => s.invert = flag(s.invert),
             "speed_blur" => s.blur = v.parse().ok().map(|n: u8| n.min(10)).or(s.blur),
             "camera_shake" => s.shake = Some(flag(s.shake.unwrap_or(true))),
+            "reduce_motion" => s.still = Some(flag(s.still.unwrap_or(false))),
+            "captions" => s.captions = CAPTIONS.iter().position(|q| *q == v).map_or(s.captions, |i| Captions::ALL[i]),
+            "large_text" => s.large = flag(s.large),
             "mode" => s.mode = Mode::from_key(v).unwrap_or(s.mode),
             "last_ride" => s.aside = LevelId::from_key(v).filter(|l| !l.info().story),
             // Так это писалось, пока уровень вне истории был один.
@@ -120,6 +138,11 @@ impl Settings {
         if let Some(b) = self.shake {
             let _ = writeln!(t, "camera_shake = {}", yes(b));
         }
+        if let Some(b) = self.still {
+            let _ = writeln!(t, "reduce_motion = {}", yes(b));
+        }
+        let _ = writeln!(t, "captions = {}   # all, important, none", CAPTIONS[self.captions as usize]);
+        let _ = writeln!(t, "large_text = {}", yes(self.large));
         let _ = writeln!(t, "mode = {}   # {}", self.mode.info().key, MODES.iter().map(|m| m.key).collect::<Vec<_>>().join(", "));
         if let Some(l) = self.aside {
             let _ = writeln!(t, "last_ride = {}", l.info().key);
@@ -131,6 +154,9 @@ impl Settings {
 impl Quality {
     pub const ALL: [Self; 3] = [Self::Quiet, Self::Balanced, Self::Beautiful];
 }
+impl Captions {
+    pub const ALL: [Self; 3] = [Self::All, Self::Important, Self::None];
+}
 impl Rate {
     pub const ALL: [Self; 3] = [Self::Auto, Self::Fps60, Self::Fps120];
 }
@@ -140,7 +166,7 @@ mod tests {
     use super::*;
     #[test]
     fn roundtrip_and_tolerance() {
-        let s = Settings { lang: Lang::En, quality: Quality::Beautiful, rate: Rate::Fps60, fullscreen: false, master: 3, music: 0, effects: 10, invert: true, blur: Some(4), shake: Some(false), mode: Mode::Zen, aside: Some(LevelId::Free), seen: 517 };
+        let s = Settings { lang: Lang::En, quality: Quality::Beautiful, rate: Rate::Fps60, fullscreen: false, master: 3, music: 0, effects: 10, invert: true, blur: Some(4), shake: Some(false), still: Some(true), captions: Captions::Important, large: true, mode: Mode::Zen, aside: Some(LevelId::Free), seen: 517 };
         assert_eq!(Settings::parse(&s.to_text()), s);
         assert_eq!(Settings::parse(""), Settings::default());
         // Нетронутое зависит от системы, выбранное игроком уже нет.

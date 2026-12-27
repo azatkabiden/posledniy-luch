@@ -14,6 +14,29 @@ pub fn unit(size: Vec2, scale: f32) -> f32 {
     scale * (pt.x / 1280.0).min(pt.y / 800.0).clamp(0.82, 1.5)
 }
 
+/// Единица надписей в пути, пиксели. Верхнего предела нет: на большом экране строка остаётся той же долей кадра.
+pub fn ride_unit(size: Vec2, scale: f32, large: bool) -> f32 {
+    let pt = size / scale;
+    scale * (pt.x / 1280.0).min(pt.y / 800.0).max(0.82) * if large { 1.35 } else { 1.0 }
+}
+/// Надписи в пути. Размеры в единицах `v`; мельче 17 пикселей тень съедает тонкие штрихи.
+#[derive(Clone, Copy)]
+pub struct RideStyles {
+    pub v: f32,
+}
+#[rustfmt::skip]
+impl RideStyles {
+    fn make(&self, face: Face, size: f32, least: f32) -> Style { Style { face, px: (size * self.v).max(least).round(), tracking: 0.0 } }
+    /// Подсказки, советы, цели.
+    pub fn line(&self) -> Style { self.make(Face::Strong, 18.0, 17.0) }
+    /// Опасность.
+    pub fn warn(&self) -> Style { self.make(Face::Strong, 20.0, 18.0) }
+    /// Имена: трюк, место, находка.
+    pub fn said(&self) -> Style { self.make(Face::Serif, 23.0, 20.0) }
+    /// Буква на клавише.
+    pub fn key(&self) -> Style { self.make(Face::Strong, 13.5, 12.0) }
+}
+
 #[derive(Clone, Copy)]
 pub struct Styles {
     pub u: f32,
@@ -80,7 +103,7 @@ pub const HILL: f32 = 120.0;
 const HILL_STEP: f32 = 60.0;
 /// Высота склона с пятью фонарями: под неё нарисован контур горы.
 pub const HILL_HEIGHT: f32 = HILL_STEP * 4.0;
-const LAMPS: [f32; crate::menu::MAX_ROWS] = [60.0, 44.0, 74.0, 40.0, 82.0, 38.0, 80.0, 34.0, 86.0, 36.0, 84.0, 32.0, 88.0, 36.0];
+const LAMPS: [f32; crate::menu::MAX_ROWS] = [60.0, 44.0, 74.0, 40.0, 82.0, 38.0, 80.0, 34.0, 86.0, 36.0, 84.0, 32.0, 88.0, 36.0, 60.0];
 /// Под склоном: отступ до первой строки, шаг строк и до чего они сжимаются на длинной карте.
 const JOIN: (f32, f32) = (66.0, 44.0);
 const TAIL: (f32, f32) = (44.0, 34.0);
@@ -113,11 +136,13 @@ impl Layout {
             Screen::Levels => (34.0, 66.0, HILL_STEP),
             Screen::Finish => (34.0, 62.0 + report.map_or(0.0, |r| (r.0.goals.len() + 2) as f32 * DETAIL_STEP + 34.0), 48.0),
             Screen::Controls => (34.0, 44.0 + CONTROLS_HEIGHT, 46.0),
+            // Под «Передышкой» строка с огоньками.
+            Screen::Pause if menu.tally.is_some() => (34.0, 92.0, 50.0),
             _ => (34.0, 62.0, 50.0),
         };
         if wide {
-            // В низком окне длинный список садится плотнее, но строку всё ещё легко нажать.
-            step = step.min((h - 44.0 - cap - gap) / (items.len() - 1) as f32);
+            // Длинный список садится плотнее, но строку всё ещё легко нажать.
+            step = if items.len() > 12 { 38.0 } else { step }.min((h - 44.0 - cap - gap) / (items.len() - 1) as f32);
         }
         // На карте уровни вне истории и остальные пункты стоят плотнее, отдельно от склона. Длинная карта сжимается вся.
         let (mut join, mut tail) = (JOIN.0, TAIL.0);
@@ -289,7 +314,7 @@ mod tests {
                     assert!(w[0].hit.bottom() <= w[1].hit.y + 0.6, "{s:?}: строки налезают");
                 }
                 for r in &l.rows {
-                    assert!(r.hit.h >= 28.0 * size.2, "{s:?} {size:?}: слишком мелкая строка");
+                    assert!(r.hit.h >= 26.0 * size.2, "{s:?} {size:?}: слишком мелкая строка");
                     if r.control.w > 0.0 && r.item != Item::Who {
                         let label = r.label.x + r.item.label().chars().count() as f32 * 19.0 * l.u * 0.53;
                         assert!(label < r.control.x, "{size:?} {:?}: надпись налезла на значение", r.item);

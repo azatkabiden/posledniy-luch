@@ -11,8 +11,8 @@ use core3d::{
     both,
     frame::{Camera, FrameState},
     glam::{Vec2, vec2},
-    lang::{Text, t, tr},
-    level::LevelId,
+    lang::{GAME, t},
+    level::{EventKind, Goal, LevelId},
     ride::{Conditions, Ride},
     rig::Bone,
 };
@@ -22,7 +22,7 @@ use std::{
     sync::{Arc, mpsc::Receiver},
     time::Instant,
 };
-use ui::{Action, Hint, Item, Nav, Pointer, RideInfo, Screen, Settings, Threat, Ui, story};
+use ui::{Action, Item, Nav, Notice, Pointer, RideInfo, Screen, Settings, Threat, Ui};
 
 /// С какой частотой нужны кадры прямо сейчас.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -68,8 +68,17 @@ pub struct Session {
     glance: Glance,
     /// Лавина шла и в прошлом кадре.
     chased: bool,
-    /// Что сказать, когда после погони снова посветлеет.
-    comfort: Option<Text>,
+    /// Просьба системы «уменьшить движение»: действует, пока игрок не решил сам.
+    calm: bool,
+    /// Этот уровень уже пройден раньше: надписей почти нет.
+    known: bool,
+    /// Места и трюки, которые уже назывались, пока игра открыта.
+    // Временно: когда журнал станет хранить находки, «впервые» решает он.
+    named: Firsts,
+    /// Показан новый урок: настройки запишутся, когда езда прервётся, а не посреди неё.
+    learned: bool,
+    /// Сальто и бочек на прошлом кадре.
+    flips: u16,
     /// Уровень, на который смотрят в меню, и как давно: задержались, значит пора читать его с диска.
     wish: Option<(LevelId, f32)>,
     time: f32,
@@ -115,7 +124,11 @@ impl Session {
             finished: None,
             glance: Glance::default(),
             chased: false,
-            comfort: None,
+            calm: false,
+            known: false,
+            named: Firsts::default(),
+            learned: false,
+            flips: 0,
             wish: None,
             time: 0.0,
             cut: false,
@@ -139,6 +152,8 @@ impl Session {
         self.size != vec2(w as f32, h as f32)
     }
     pub fn reduce_motion(&mut self, on: bool) {
+        self.calm = on;
+        let on = self.ui.menu.settings.still.unwrap_or(on);
         self.ui.menu.reduce_motion = on;
         self.director.still = on;
         if let Some(g) = &mut self.game {
@@ -303,10 +318,10 @@ impl Session {
             Action::EnterPhoto => {
                 self.director.cut_to(Shot::Photo, false);
                 self.ui.hud.pad = self.held.on_pad;
-                self.ui.hud.show(Hint::Photo);
+                self.ui.hud.enter_photo();
             }
             Action::LeavePhoto => {
-                self.ui.hud.hide_hint();
+                self.ui.hud.leave_photo();
                 // Полёт мог закончиться далеко, поэтому к райдеру камера возвращается сразу.
                 self.director.cut_to(Shot::Ride, false);
                 self.cut = true;
@@ -328,6 +343,7 @@ impl Session {
                     Item::Fullscreen => self.commands.push(Command::Fullscreen(self.ui.menu.settings.fullscreen)),
                     Item::Rate => self.commands.push(Command::Rate),
                     Item::Language => self.commands.push(Command::Language),
+                    Item::Still => self.reduce_motion(self.calm),
                     _ => {}
                 }
                 if let Some(g) = &mut self.game {
@@ -363,8 +379,11 @@ impl Session {
         let menu = &mut self.ui.menu;
         g.apply(&menu.settings, false, menu.reduce_motion);
         menu.playing = g.level().unwrap_or(menu.playing);
-        if let Some(w) = g.world() {
-            self.ui.set_places(w.landmarks.iter().map(|l| l.name));
+        if let (Some(w), Some(d)) = (g.world(), g.data()) {
+            let phrases = d.events.iter().filter_map(|e| if let EventKind::Hint(p) = e.kind { Some(p) } else { None });
+            self.ui.set_level(w.landmarks.iter().map(|l| l.name), phrases, &d.goals);
+            // Сейчас темно или открыто меню: лучшее время встретиться со шрифтом.
+            while self.ui.warm() {}
         }
         self.cut = true;
     }
@@ -376,15 +395,19 @@ impl Session {
         }
     }
     /// Поехали с места старта.
-    fn begin(&mut self, soft: bool) {
+    pub fn begin(&mut self, soft: bool) {
         self.ui.hud.restart();
         self.ui.menu.report = None;
-        (self.arrived, self.finished, self.comfort, self.chased) = (0.0, None, None, false);
+        (self.arrived, self.finished, self.chased, self.flips) = (0.0, None, false, 0);
+        self.recall();
         self.glance.stop();
         self.director.cut_to(Shot::Ride, soft);
         if let Some(g) = &mut self.game {
             g.launch(!soft);
         }
+    }
+    fn recall(&mut self) {
+        self.known = self.ui.menu.story.best(self.ui.menu.playing).done;
     }
     /// Подмена в полной темноте.
     fn swap(&mut self, s: Swap) {
@@ -394,12 +417,7 @@ impl Session {
         self.glance.stop();
         match s {
             Swap::Respawn => g.respawn(),
-            Swap::Return(p) => {
-                g.return_to(p);
-                if let Some(t) = self.comfort.take() {
-                    self.ui.hud.tell(t);
-                }
-            }
+            Swap::Return(p) => g.return_to(p),
             Swap::Restart => {
                 g.restart();
                 g.forget();
@@ -438,34 +456,37 @@ impl Session {
         let Some(g) = &mut self.game else { return };
         let hud = &mut self.ui.hud;
         let words = g.ride_info().mode.info().words;
-        if let Some(t) = g.take_trick().filter(|_| words) {
-            hud.news(t, false);
+        // Грэб и поворот на 180 не новость: называем только новые перевороты, каждый один раз.
+        let flips = std::mem::replace(&mut self.flips, g.flips());
+        if let Some(name) = g.take_trick().filter(|_| words && g.flips() > flips) {
+            let kind = name.split(" + ").next().unwrap_or_default();
+            if self.named.first(kind) {
+                hud.post(Notice::Trick { name, linked: 1 });
+            }
         }
         if words && g.actors().light_picked.is_some() {
-            hud.light(g.lights());
+            let have = g.lights().0;
+            let of = g.data().and_then(|d| d.goals.iter().find_map(|g| if let Goal::Lights(n) = g { Some(*n) } else { None }));
+            if let Some(of) = of.filter(|n| have == n.div_ceil(2)) {
+                hud.post(Notice::Half { have, of });
+            }
         }
         while let Some(o) = g.take_order() {
             match o {
-                Order::Hint(t) => hud.tell(t),
-                Order::CheckpointReached(_) => {
-                    g.cue(audio::Cue::Checkpoint);
-                    hud.news(tr("Контрольная точка", "Checkpoint").into(), false);
-                }
+                Order::Hint(p) => hud.post(match p.short {
+                    Some(short) => Notice::Danger { text: p.text, short },
+                    None => Notice::Advice(p.text),
+                }),
+                // Слов нет: маяк вспыхивает сам.
+                Order::CheckpointReached(_) => g.cue(audio::Cue::Checkpoint),
                 Order::GoalDone(goal) => {
                     g.cue(audio::Cue::Goal);
-                    hud.news(story::goal(goal), true);
+                    hud.post(Notice::Goal(goal));
                 }
                 Order::ReturnTo(c, why) => {
                     if matches!(why, Caught::Bear | Caught::Avalanche) {
                         g.cue(audio::Cue::Caught);
                     }
-                    self.comfort = match why {
-                        Caught::Bear => Some(t("Догнал. Есть секунда форы", "He got you. Here’s a second’s head start")),
-                        Caught::Avalanche => Some(t("Накрыло. Есть секунда форы", "Buried. Here’s a second’s head start")),
-                        Caught::Tree => Some(t("Придавило. Попробуем ещё раз", "Pinned down. Let’s try again")),
-                        Caught::Off => None,
-                    }
-                    .filter(|_| words);
                     self.veil.start(Swap::Return(c.progress));
                 }
                 Order::Finished(mut r) => {
@@ -492,6 +513,7 @@ impl Session {
         };
         self.director.cut_to(shot, false);
         self.cut = true;
+        self.recall();
         self.ui.menu.open(s);
         if s == Screen::Photo {
             self.act(Some(Action::EnterPhoto));
@@ -533,6 +555,9 @@ impl Session {
         self.browse(screen, dt);
         self.held.air = self.game.as_ref().is_some_and(|g| !g.state().contact.grounded);
         let drive = self.held.take(dt, self.ui.menu.settings.invert);
+        if screen != Screen::Ride && std::mem::take(&mut self.learned) {
+            self.save();
+        }
         if screen != Screen::Ride {
             self.held.in_menu();
         }
@@ -614,28 +639,38 @@ impl Session {
             self.glance.follow(at);
         }
         self.chased &= a.avalanche.is_some();
+        let (ahead, left) = g.outlook();
+        let level = g.ride_info().level.info();
         let info = RideInfo {
-            pos: rider,
             speed: s.velocity.length(),
             airborne: !s.contact.grounded,
             grinding: g.grinding(),
             steering: drive.steer.abs() > 0.3,
             pitching: drive.pitch.abs() > 0.3,
-            rolling: drive.roll.abs() > 0.3,
             jumping: drive.jump,
             grabbing: drive.grab,
-            looking: drive.look.length() > 0.004,
             tumbling: s.tumbling,
-            lessons: g.ride_info().level.info().lessons,
-            barrels: crate::moves::BARRELS,
+            lessons: level.lessons,
+            rails: level.goals.iter().any(|g| matches!(g, Goal::Grind(_))),
+            ahead,
+            left,
+            known: self.known,
+            captions: self.ui.menu.settings.captions,
+            tod: s.tod,
             threat: if slide.level > bear.level { slide } else { bear },
             pad: drive.pad,
         };
         let parked = g.at_finish();
         let words = g.ride_info().mode.info().words;
         let menu = &mut self.ui.menu;
-        if words && self.ui.hud.ride(dt, &info, &world.landmarks, &mut menu.settings.seen) {
-            self.paths.save_settings(&menu.settings);
+        menu.tally = Some(g.lights()).filter(|l| l.1 > 0);
+        if words {
+            // Вершина названа как сама игра, а её название только что было на экране.
+            let here = world.landmarks.iter().find(|l| l.pos.distance_squared(rider) < l.radius * l.radius && l.name != GAME);
+            if let Some(l) = here.filter(|l| self.named.first(l.name.ru)) {
+                self.ui.hud.post(Notice::Place(l.name));
+            }
+            self.learned |= self.ui.hud.ride(dt, &info, &mut menu.settings.seen);
         }
         self.arrived = if parked { self.arrived + dt } else { 0.0 };
         self.finished = self.finished.map(|t| t + dt);
@@ -696,6 +731,25 @@ impl Session {
             self.shutter = Some(Photo { texture: t, path: self.paths.next_photo() });
         }
         g.render(cb, v, Some(&mut self.ui), target);
+    }
+}
+
+/// Что уже называлось: отпечатки имён. Память не выделяет; переполнился, значит дальше всё знакомо.
+#[derive(Default)]
+struct Firsts {
+    seen: [u64; 24],
+    n: usize,
+}
+impl Firsts {
+    /// true ровно один раз на имя.
+    fn first(&mut self, name: &str) -> bool {
+        let key = name.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+        if self.n == self.seen.len() || self.seen[..self.n].contains(&key) {
+            return false;
+        }
+        self.seen[self.n] = key;
+        self.n += 1;
+        true
     }
 }
 
