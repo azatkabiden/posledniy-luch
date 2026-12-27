@@ -38,6 +38,13 @@ pub struct Reflect {
     pub outputs: Vec<u32>,
 }
 
+/// Эти шейдеры на Metal пишут в RGB10A2. Перевод рассчитан на любую видеокарту и пишет в RGBA16F,
+/// а там, где упакованный формат доступен, берётся он: история кадра и плитки снега становятся вдвое легче.
+const PACKED: [&str; 3] = ["taa", "tile_grad", "tile_noise"];
+pub fn packed(name: &str, src: &'static str) -> std::borrow::Cow<'static, str> {
+    if PACKED.contains(&name) { src.replace("rgba16float", "rgb10a2unorm").into() } else { src.into() }
+}
+
 pub fn parse(name: &str, src: &str) -> (naga::Module, Reflect) {
     let module = naga::front::wgsl::parse_str(src).unwrap_or_else(|e| panic!("шейдер {name}: {}", e.emit_to_string(src)));
     let caps = naga::valid::Capabilities::all();
@@ -109,6 +116,7 @@ pub fn parse(name: &str, src: &str) -> (naga::Module, Reflect) {
 fn storage(f: naga::StorageFormat) -> wgpu::TextureFormat {
     match f {
         naga::StorageFormat::Rgba16Float => wgpu::TextureFormat::Rgba16Float,
+        naga::StorageFormat::Rgb10a2Unorm => wgpu::TextureFormat::Rgb10a2Unorm,
         naga::StorageFormat::Rgba8Unorm => wgpu::TextureFormat::Rgba8Unorm,
         naga::StorageFormat::Rg32Float => wgpu::TextureFormat::Rg32Float,
         f => panic!("запись в {f:?} не предусмотрена"),
@@ -163,8 +171,10 @@ mod tests {
     fn every_shader_is_valid() {
         let mut bad = vec![];
         for (lib, name, src) in super::super::shaders::SHADERS {
-            if let Err(e) = std::panic::catch_unwind(|| super::parse(name, src)) {
-                bad.push(format!("{lib}: {}", e.downcast_ref::<String>().cloned().unwrap_or_default()));
+            for src in [(*src).into(), super::packed(name, src)] {
+                if let Err(e) = std::panic::catch_unwind(|| super::parse(name, &src)) {
+                    bad.push(format!("{lib}: {}", e.downcast_ref::<String>().cloned().unwrap_or_default()));
+                }
             }
         }
         assert!(bad.is_empty(), "{}", bad.join("\n"));
@@ -175,8 +185,10 @@ mod tests {
     fn every_shader_translates_for_vulkan_and_dx12() {
         use naga::{back, proc::BoundsCheckPolicy as P};
         let mut bad = vec![];
-        for (lib, name, src) in super::super::shaders::SHADERS {
-            let (module, reflect) = super::parse(name, src);
+        let all = super::super::shaders::SHADERS.iter();
+        let thin = all.clone().filter(|s| super::PACKED.contains(&s.1)).map(|&(lib, name, src)| (lib, name, super::packed(name, src)));
+        for (lib, name, src) in all.map(|&(lib, name, src)| (lib, name, src.into())).chain(thin) {
+            let (module, reflect) = super::parse(name, &src);
             let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&module).unwrap();
             let (stage, entry) = (module.entry_points[0].stage, module.entry_points[0].name.clone());
             for on in [0.0, 1.0] {

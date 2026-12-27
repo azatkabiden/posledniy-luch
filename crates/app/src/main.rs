@@ -50,7 +50,7 @@ fn main() {
         Mode::Play => play(&args),
         Mode::Shot { out, at, ui } => headless::shot(&gpu::Gpu::new(), &args, out, *at, *ui),
         Mode::Film { dir, from, to, fps, ui } => headless::film(&gpu::Gpu::new(), &args, dir, *from, *to, *fps, *ui),
-        Mode::Bench { seconds, all } => headless::bench(&gpu::Gpu::new(), &args, *seconds, *all),
+        Mode::Bench { seconds, all, check } => headless::bench(&gpu::Gpu::new(), &args, *seconds, *all, *check),
     }
 }
 

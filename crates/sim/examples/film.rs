@@ -248,7 +248,7 @@ fn main() {
             view.camera.cut |= t < from - 1.0 + DT;
             gpu::pool(|| {
                 let cb = gpu.queue.commandBuffer().unwrap();
-                renderer.render(&cb, &view, Some(&mut fx), None, &target);
+                renderer.render(&cb, &view, Some(&mut fx.over(world)), None, &target);
                 cb.commit();
                 cb.waitUntilCompleted();
             });

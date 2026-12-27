@@ -228,35 +228,40 @@ pub struct Trail {
     pub maps: [Texture; 2],
     windows: [Window; 2],
     pub pen: Pen,
+}
+pub struct Pipes {
     clear: gpu::ComputePso,
     stroke: gpu::ComputePso,
 }
-impl Trail {
+impl Pipes {
     pub fn new(gpu: &Gpu, lib: &gpu::Library) -> Self {
+        Self { clear: gpu.compute(lib, "trail_clear"), stroke: gpu.compute(lib, "trail_stroke") }
+    }
+}
+impl Trail {
+    pub fn new(gpu: &Gpu) -> Self {
         let usage = MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite;
         Self {
             maps: std::array::from_fn(|i| gpu.texture(MTLPixelFormat::RGBA8Unorm, TRAIL_SIZE[i], TRAIL_SIZE[i], usage, MTLStorageMode::Private, false)),
             windows: std::array::from_fn(Window::new),
             pen: Pen::default(),
-            clear: gpu.compute(lib, "trail_clear"),
-            stroke: gpu.compute(lib, "trail_stroke"),
         }
     }
     pub fn reset(&mut self) {
         self.windows.iter_mut().for_each(Window::invalidate);
         self.pen = Pen::default();
     }
-    pub fn encode(&mut self, e: &gpu::ComputeEncoder, center: Vec3, strokes: &[Stroke]) {
+    pub fn encode(&mut self, p: &Pipes, e: &gpu::ComputeEncoder, center: Vec3, strokes: &[Stroke]) {
         let center = xz(center);
         for (map, w) in self.maps.iter().zip(&mut self.windows) {
             let fresh = w.advance(center);
             unsafe { e.setTexture_atIndex(Some(map), 0) };
             if fresh.iter().any(Option::is_some) {
-                e.setComputePipelineState(&self.clear);
+                e.setComputePipelineState(&p.clear);
                 fresh.iter().flatten().for_each(|r| Self::fill(e, w, r));
             }
             if !strokes.is_empty() {
-                e.setComputePipelineState(&self.stroke);
+                e.setComputePipelineState(&p.stroke);
             }
             let all = w.rect();
             for k in strokes {
@@ -317,7 +322,7 @@ mod tests {
         use glam::{Mat4, Quat};
         let gpu = Gpu::new();
         let lib = gpu.library("trail", include_str!("../shaders/trail.metal"));
-        let mut trail = Trail::new(&gpu, &lib);
+        let (pipes, mut trail) = (Pipes::new(&gpu, &lib), Trail::new(&gpu));
         let mut strokes = Strokes::new();
         let flat = Grid::filled(Vec2::ZERO, 1.0, 8, 8, 0.0f32);
         let axis = Quat::from_rotation_y(yaw) * Vec3::Z;
@@ -340,7 +345,7 @@ mod tests {
             let e = cb.computeCommandEncoder().unwrap();
             strokes.clear();
             trail.pen.strokes(&s, None, &flat, &mut strokes);
-            trail.encode(&e, pos, strokes.as_slice());
+            trail.encode(&pipes, &e, pos, strokes.as_slice());
             e.endEncoding();
             cb.commit();
             z += v * dt;

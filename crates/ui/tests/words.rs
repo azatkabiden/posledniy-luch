@@ -175,7 +175,8 @@ fn every_russian_line_has_its_english() {
     ["core", "world", "quest", "ui", "app", "gpu"].iter().for_each(|c| sources(&crates.join(c).join("src"), &mut files));
     let mut lost = vec![];
     for f in &files {
-        let src = std::fs::read_to_string(f).unwrap();
+        // Git на Windows меняет переводы строк.
+        let src = std::fs::read_to_string(f).unwrap().replace("\r\n", "\n");
         lost.extend(unpaired(&src).into_iter().filter(|(_, s)| !tolerated(s)).map(|(l, s)| format!("{}:{l}: «{s}»", f.strip_prefix(crates).unwrap().display())));
     }
     assert!(files.len() > 60, "исходники не нашлись");

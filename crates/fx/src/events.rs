@@ -12,6 +12,7 @@ use core3d::{
     grid::Grid,
     level::{LevelData, RailKind, StageProp},
     noise::Rng,
+    scene::Surface,
 };
 use glam::{Quat, Vec2, Vec3, Vec4};
 
@@ -114,8 +115,8 @@ pub struct Events {
     pub rush: RushU,
     frame: u32,
     rng: Rng,
-    /// Где открытая скала: трещина идёт по снегу.
-    rock: Grid<u8>,
+    /// Начало и шаг карты скал.
+    rock: (Vec2, f32),
 }
 
 /// Линия отрыва: `x` поперёк склона, прогиб дугой концами вниз. Та же дуга в `over_fs`.
@@ -123,13 +124,13 @@ fn arc(x: f32, half: f32) -> f32 {
     x * x / (half * 2.6)
 }
 /// Ближайшее место выше `front`, где отрыв ложится на снег, а не на скалу; за гребень не уходим.
-fn crown(rock: &Grid<u8>, height: &Grid<f32>, front: Vec3, dir: Vec3, half: f32) -> Vec3 {
+fn crown(rock: &Grid<Surface>, height: &Grid<f32>, front: Vec3, dir: Vec3, half: f32) -> Vec3 {
     let side = Vec3::new(dir.z, 0.0, -dir.x);
     let bare = |p: Vec3| {
         (-6..=6).map(|i| {
             let x = i as f32 / 6.0 * half * 0.85;
             let q = (p + side * x + dir * (arc(x, half) + 1.5) - Vec3::new(rock.origin.x, 0.0, rock.origin.y)) / rock.cell;
-            rock.at(q.x.round() as i32, q.z.round() as i32) as f32 / 255.0
+            rock.at(q.x.round() as i32, q.z.round() as i32).rock as f32 / 255.0
         }).sum::<f32>() / 13.0
     };
     let (mut best, mut top) = ((f32::MAX, front), f32::NEG_INFINITY);
@@ -185,9 +186,9 @@ const SNOW: Puff = Puff { out: Vec3::X, throw: 2.0, base: Vec3::ZERO, wild: 0.6,
 const CRUMBS: Puff = Puff { size: (0.0012, 0.011), life: (0.7, 1.6), mass: 0.95, grow: 0.0, kind: 0, ..SNOW };
 
 impl Events {
-    pub fn new(rock: Grid<u8>) -> Self {
+    pub fn new(origin: Vec2, cell: f32) -> Self {
         Self {
-            rock,
+            rock: (origin, cell),
             bear: None,
             trees: Vec::with_capacity(core3d::actors::MAX_FALLING),
             avalanche: None,
@@ -239,7 +240,7 @@ impl Events {
         self.fresh = true;
     }
 
-    pub fn emit(&mut self, s: &FrameState, height: &Grid<f32>, out: &mut Bursts, pen: &mut Strokes) {
+    pub fn emit(&mut self, s: &FrameState, height: &Grid<f32>, rock: &Grid<Surface>, out: &mut Bursts, pen: &mut Strokes) {
         let dt = s.dt.min(0.1);
         self.frame = self.frame.wrapping_add(1);
         self.speed(s, dt);
@@ -247,7 +248,7 @@ impl Events {
             return;
         }
         self.slide(s, dt, out);
-        self.slope(s, height, dt, out);
+        self.slope(s, height, rock, dt, out);
         self.pines(s, dt, out, pen);
         self.beast(s, height, dt, out, pen);
         self.carts(s, height, dt, out, pen);
@@ -315,7 +316,7 @@ impl Events {
     }
 
     // ---- лавина ----
-    fn slope(&mut self, s: &FrameState, height: &Grid<f32>, dt: f32, out: &mut Bursts) {
+    fn slope(&mut self, s: &FrameState, height: &Grid<f32>, rock: &Grid<Surface>, dt: f32, out: &mut Bursts) {
         match (self.avalanche, &mut self.cloud) {
             (Some(a), Some(c)) => {
                 c.travel += a.speed.max(0.0) * dt;
@@ -327,7 +328,7 @@ impl Events {
                 let ahead = (a.front - s.camera.eye).dot(s.camera.dir) > 20.0;
                 let crack = (ahead && a.speed < 3.0).then(|| {
                     let (dir, half) = (Vec3::new(a.dir.x, 0.0, a.dir.z).normalize_or(Vec3::Z), a.half_width * SLAB_WIDE);
-                    (crown(&self.rock, height, a.front, dir, half), dir, half)
+                    (crown(rock, height, a.front, dir, half), dir, half)
                 });
                 *none = Some(Cloud { last: a, travel: 400.0, time: 0.0, alive: 1.0, veil: 0.0, covered: 0.0, ran: if crack.is_some() { 0.0 } else { 60.0 }, crack, arms: 0.0 });
             }
@@ -437,7 +438,7 @@ impl Events {
             clock: Vec4::new(c.travel, c.time, PUFFS as f32, c.covered),
             more: Vec4::new(c.arms, (c.ran / 30.0).clamp(0.10, 1.0), 0.55 * dense * smooth(c.ran / 25.0), smooth(c.time / 0.35)),
             crack: c.crack.map_or(Vec4::ZERO, |k| k.0.extend(1.0 - smooth((c.time - 14.0) / 4.0))),
-            rock: self.rock.origin.extend(1.0 / self.rock.cell).extend(c.veil.max(c.covered)),
+            rock: self.rock.0.extend(1.0 / self.rock.1).extend(c.veil.max(c.covered)),
             slab: c.crack.map_or(Vec4::ZERO, |k| Vec4::new(k.1.x, k.1.z, k.2, (c.ran + 4.0 * smooth((c.time - 0.3) / 1.5)).min(44.0))),
         };
         (seen || u.view.y > 0.004).then_some((u, seen && (dense > 0.01 || u.crack.w > 0.01)))
@@ -711,7 +712,7 @@ mod tests {
 
     #[test]
     fn salvo_never_overflows_and_burns_out() {
-        let mut e = Events::new(Grid::filled(Vec2::ZERO, 1.0, 1, 1, 0));
+        let mut e = Events::new(Vec2::ZERO, 1.0);
         let dt = 1.0 / 60.0;
         let mut peak = 0;
         for i in 0..(16.0 / dt) as u32 {
@@ -733,7 +734,7 @@ mod tests {
     #[test]
     fn one_shot_events_fire_once_per_description() {
         // Рендер может посчитать два кадра по одному описанию: искры подбора не должны удвоиться.
-        let mut e = Events::new(Grid::filled(Vec2::ZERO, 1.0, 1, 1, 0));
+        let mut e = Events::new(Vec2::ZERO, 1.0);
         e.set(&Actors { light_picked: Some(Vec3::ONE), ..Default::default() });
         let mut b = Bursts::new();
         e.lights(0.01, &mut b);

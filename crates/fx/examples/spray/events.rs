@@ -153,7 +153,7 @@ pub fn direct(name: &str, t: f32, dt: f32, w: &World, s: &mut FrameState, fx: &m
     }
     fx.grind(grind);
     fx.ski(right);
-    gpu::SceneEffects::actors(fx, &a);
+    gpu::SceneEffects::actors(&mut fx.over(w), &a);
     caps
 }
 

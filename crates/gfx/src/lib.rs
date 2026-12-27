@@ -534,6 +534,7 @@ impl Renderer {
 
         if let Some(fx) = effects.as_deref_mut() {
             fx.actors(&self.cast.now);
+            fx.ground(&lv.terrain.near_h, &lv.terrain.sun_h);
             fx.compute(cb, state, &f, &fb);
         }
         let mut used = [false; PASSES];

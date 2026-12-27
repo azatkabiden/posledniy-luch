@@ -226,13 +226,36 @@ fn zone(z: f32) -> usize {
 /// Что показал один уровень.
 struct Result {
     total: f32,
-    gpu: Vec<(usize, f32)>,
+    gpu: Vec<Done>,
     cpu: [Series; 3],
+    /// Промежутки между готовыми кадрами, мс: ровная подача это ровно `STEP`.
+    gaps: Summary,
+    late: usize,
+    /// Самые долгие кадры главного потока, начиная с худшего.
+    worst: Vec<Slow>,
     costs: Costs,
     allocs: Summary,
+    /// Конвейеры, собранные посреди спуска.
+    built: u64,
+    video_mb: f64,
     busy: f64,
     spent: system::Work,
     frames: u32,
+}
+/// Готовый кадр: место на трассе, время GPU, номер кадра и когда он закончился, с.
+#[derive(Clone, Copy)]
+struct Done {
+    place: usize,
+    ms: f32,
+    frame: u32,
+    at: f64,
+}
+/// Кадр главного потока: секунда спуска, время, на что ушло.
+#[derive(Clone, Copy)]
+struct Slow {
+    at: f32,
+    ms: f32,
+    cost: Cost,
 }
 fn gather<'a>(v: impl Iterator<Item = &'a f32>) -> Summary {
     let mut s = Series::new(600_000);
@@ -240,8 +263,18 @@ fn gather<'a>(v: impl Iterator<Item = &'a f32>) -> Summary {
     s.summary()
 }
 
+/// Частота подачи кадров в замере.
+const STEP: f32 = 1.0 / 120.0;
+/// Пределы для `--bench check` при 3024×1964. Запасная графика выделяет внутри wgpu, поэтому там предел это
+/// измеренное число с запасом: он ловит ухудшение, а не требует нуля. Память там тоже больше: снимки вложений,
+/// несжатые текстуры и запас драйвера. На Mac она вся общая, а на компьютере с отдельной видеокартой большая часть
+/// лежит в видеопамяти.
+const MEMORY_MB: f64 = if cfg!(metal) { 700.0 } else { 1050.0 };
+const ALLOCS: f32 = if cfg!(metal) { 0.0 } else { 1500.0 };
+
 /// Замер по всей трассе. С `all` по очереди все уровни в одном процессе, со сменой как в игре.
-pub fn bench(gpu: &Gpu, args: &Args, seconds: f32, all: bool) {
+/// С `check` заканчивается с ошибкой, если нарушен один из пределов.
+pub fn bench(gpu: &Gpu, args: &Args, seconds: f32, all: bool, check: bool) {
     system::interactive();
     let started = Instant::now();
     let first = Args { level: if all { Some(LEVELS[0].id) } else { args.level }, ..args.clone() };
@@ -249,17 +282,13 @@ pub fn bench(gpu: &Gpu, args: &Args, seconds: f32, all: bool) {
     let load_s = started.elapsed().as_secs_f32();
     if !all {
         let r = measure(gpu, args, &mut game, settings, seconds);
-        return print(args, &game, &r, load_s);
+        return print(&gpu.describe(), args, &game, &r, load_s);
     }
-    both!(println!, "{}×{}, {seconds:.0} с на уровень", "{}×{}, {seconds:.0} s per level", args.size.0, args.size.1);
-    println!(
-        "{}",
-        tr(
-            "уровень             спуск, с  смена, с    GPU, мс       p95    CPU, мс       p95  выделений  память, МБ",
-            "level                 run, s   swap, s    GPU, ms       p95    CPU, ms       p95     allocs  memory, MB"
-        )
-    );
+    both!(println!, "{}, {}×{}, {:?}, {seconds:.0} с на уровень", "{}, {}×{}, {:?}, {seconds:.0} s per level", gpu.describe(), args.size.0, args.size.1, settings.quality);
+    println!("{}", tr("                      смена   GPU, мс               главный поток, мс     между кадрами, мс            выделений   сборок    память, МБ", "                       swap   GPU, ms                 main thread, ms       between frames, ms          allocations   built     memory, MB"));
+    println!("{}", tr("уровень             уровня, с   медиана    p99   макс  медиана    p99   макс     p99   макс  опозданий  в кадре   на ходу  сейчас  видео", "level                     s     median    p99    max   median    p99    max     p99    max       late  a frame    midway     now  video"));
     let mut change = load_s;
+    let mut broken = vec![];
     for (i, id) in LEVELS.iter().map(|l| l.id).enumerate() {
         if i > 0 {
             let t = Instant::now();
@@ -274,31 +303,54 @@ pub fn bench(gpu: &Gpu, args: &Args, seconds: f32, all: bool) {
             change = t.elapsed().as_secs_f32();
         }
         let r = measure(gpu, args, &mut game, settings, seconds);
-        let (g, c) = (gather(r.gpu.iter().map(|g| &g.1)), gather(r.cpu.iter().flat_map(|s| s.values())));
+        let (g, c) = (gather(r.gpu.iter().map(|g| &g.ms)), gather(r.cpu.iter().flat_map(|s| s.values())));
         let name = id.title();
         println!(
-            "{name:<18}{:>10.0}{change:>10.2}{:>11.2}{:>10.2}{:>11.2}{:>10.2}{:>11.0}{:>12.0}",
-            r.total,
+            "{name:<18}{change:>11.2}{:>10.2}{:>7.2}{:>7.2}{:>9.2}{:>7.2}{:>7.2}{:>8.1}{:>7.1}{:>11}{:>9.0}{:>10}{:>8.0}{:>7.0}",
             g.median,
-            g.p95,
+            g.p99,
+            g.max,
             c.median,
-            c.p95,
+            c.p99,
+            c.max,
+            r.gaps.p99,
+            r.gaps.max,
+            r.late,
             r.allocs.max,
-            system::memory_mb().1
+            r.built,
+            system::memory_mb().1,
+            r.video_mb
         );
+        if r.allocs.max > ALLOCS {
+            broken.push(both!(format!, "{name}: {:.0} выделений памяти в кадре при пределе {ALLOCS:.0}", "{name}: {:.0} allocations a frame, the limit is {ALLOCS:.0}", r.allocs.max));
+        }
+        if r.built > 0 {
+            broken.push(both!(format!, "{name}: {} конвейеров собрано посреди спуска", "{name}: {} pipelines built midway", r.built));
+        }
     }
-    both!(println!, "пик памяти за все уровни: {:.0} МБ", "peak memory over all levels: {:.0} MB", system::memory_mb().0);
+    let peak = system::memory_mb().0;
+    both!(println!, "пик памяти за все уровни: {peak:.0} МБ", "peak memory over all levels: {peak:.0} MB");
+    if peak > MEMORY_MB {
+        broken.push(both!(format!, "пик памяти {peak:.0} МБ при пределе {MEMORY_MB:.0}", "peak memory {peak:.0} MB, the limit is {MEMORY_MB:.0}"));
+    }
+    if check {
+        broken.iter().for_each(|b| both!(println!, "НАРУШЕНО: {b}", "BROKEN: {b}"));
+        if !broken.is_empty() {
+            std::process::exit(1);
+        }
+        both!(println!, "пределы соблюдены", "all limits kept");
+    }
 }
 
 /// Двенадцать равных отрезков трассы, между ними физика проматывается без рисования.
 /// Кадры подаются с частотой 120 Гц, как в игре: без пауз GPU разгоняется и показывает не те числа.
 fn measure(gpu: &Gpu, args: &Args, game: &mut Game, settings: Settings, seconds: f32) -> Result {
     const PARTS: u32 = 12;
-    const STEP: f32 = 1.0 / 120.0;
     /// Первые кадры отрезка: перестраиваются тени и история, в игре такого не бывает.
     const SETTLE: u32 = 24;
     let total = find(game, At::Progress(1.0));
-    let t = target(gpu, args.size);
+    // Столько же картинок держит слой окна, поэтому память получается такой же, как в игре.
+    let targets: [Texture; 3] = std::array::from_fn(|_| target(gpu, args.size));
     let mut ui = Ui::new(gpu, settings);
     ui.menu.open(Screen::Ride);
     ui.set_places(game.world().iter().flat_map(|w| &w.landmarks).map(|l| l.name));
@@ -306,14 +358,16 @@ fn measure(gpu: &Gpu, args: &Args, game: &mut Game, settings: Settings, seconds:
     while ui.warm() {}
 
     let clock = GpuClock::shared();
-    let times = Arc::new(Mutex::new(Vec::<(usize, f32)>::with_capacity(500_000)));
+    let done = Arc::new(Mutex::new(Vec::<Done>::with_capacity(500_000)));
     let mut cpu: [Series; 3] = std::array::from_fn(|_| Series::new(200_000));
     let mut costs = Costs::new(200_000);
+    let mut slow = Vec::<Slow>::with_capacity(500_000);
     let (mut allocs, mut frames, mut busy) = (Series::new(200_000), 0u32, 0.0);
     let per = ((seconds / PARTS as f32 / STEP) as u32).max(30);
     game.restart();
     let mut now = 0.0;
     let mut spent = system::Work::default();
+    let (built, epoch) = (gpu::pipelines_built(), Instant::now());
     for part in 0..PARTS {
         // Последний отрезок заканчивается у самого финиша.
         let start = (total - per as f32 * STEP).max(0.0) * part as f32 / (PARTS - 1) as f32;
@@ -330,6 +384,11 @@ fn measure(gpu: &Gpu, args: &Args, game: &mut Game, settings: Settings, seconds:
                 std::thread::sleep(Duration::from_micros(100));
             }
             next = (next + Duration::from_secs_f32(STEP)).max(Instant::now());
+            // Запасная графика сообщает о готовом кадре, только когда её спросят.
+            while cfg!(not(metal)) && Instant::now() + Duration::from_millis(1) < next {
+                gpu.poll();
+                std::thread::sleep(Duration::from_micros(300));
+            }
             std::thread::sleep(next.saturating_duration_since(Instant::now()));
 
             game.cost = Cost::default();
@@ -350,11 +409,11 @@ fn measure(gpu: &Gpu, args: &Args, game: &mut Game, settings: Settings, seconds:
                 let opening = Instant::now();
                 let cb = gpu.queue.commandBuffer().unwrap();
                 game.cost.add(Part::Commit, opening);
-                game.render(&cb, &v, Some(&mut ui), &t);
-                let (c, times) = (clock.clone(), times.clone());
+                game.render(&cb, &v, Some(&mut ui), &targets[i as usize % targets.len()]);
+                let (c, done) = (clock.clone(), done.clone());
                 gpu::on_done(&cb, move |ms| {
                     if measured {
-                        times.lock().unwrap().push((place, ms));
+                        done.lock().unwrap().push(Done { place, ms, frame: part << 16 | i, at: epoch.elapsed().as_secs_f64() });
                     }
                     c.finished(ms);
                 });
@@ -362,8 +421,9 @@ fn measure(gpu: &Gpu, args: &Args, game: &mut Game, settings: Settings, seconds:
                 game.cost.time(Part::Commit, || cb.commit());
             });
             if measured {
-                let ms = begin.elapsed().as_secs_f32() * 1e3;
-                cpu[place].push(costs.push(&game.cost, ms));
+                let ms = costs.push(&game.cost, begin.elapsed().as_secs_f32() * 1e3);
+                cpu[place].push(ms);
+                slow.push(Slow { at: now, ms, cost: game.cost });
                 allocs.push((system::allocations() - before) as f32);
                 frames += 1;
                 busy += system::cpu_seconds() - used;
@@ -373,22 +433,46 @@ fn measure(gpu: &Gpu, args: &Args, game: &mut Game, settings: Settings, seconds:
                 spent.fast_cycles += w.fast_cycles - work.fast_cycles;
             }
         }
-    }
-    while clock.in_flight.load(Acquire) > 0 {
-        gpu.poll();
-        std::thread::sleep(Duration::from_millis(1));
+        // Дождаться хвоста: иначе перемотка физики вошла бы во время последнего кадра.
+        while clock.in_flight.load(Acquire) > 0 {
+            gpu.poll();
+            std::thread::sleep(Duration::from_micros(100));
+        }
     }
 
-    let gpu = std::mem::take(&mut *times.lock().unwrap());
-    Result { total, gpu, cpu, costs, allocs: allocs.summary(), busy, spent, frames }
+    let done = std::mem::take(&mut *done.lock().unwrap());
+    let mut gaps = Series::new(500_000);
+    for d in done.windows(2).filter(|d| d[1].frame == d[0].frame + 1) {
+        gaps.push(((d[1].at - d[0].at) * 1e3) as f32);
+    }
+    // Кадр опоздал, если экран на 120 Гц показал бы прошлый ещё раз.
+    let late = gaps.values().iter().filter(|g| **g > STEP * 1.5e3).count();
+    slow.sort_unstable_by(|a, b| b.ms.total_cmp(&a.ms));
+    slow.truncate(5);
+    Result {
+        total,
+        gpu: done,
+        cpu,
+        gaps: gaps.summary(),
+        late,
+        worst: slow,
+        costs,
+        allocs: allocs.summary(),
+        built: gpu::pipelines_built() - built,
+        video_mb: gpu.device.currentAllocatedSize() as f64 / 1048576.0,
+        busy,
+        spent,
+        frames,
+    }
 }
 
-fn print(args: &Args, game: &Game, r: &Result, load_s: f32) {
-    let on_gpu = |place: Option<usize>| gather(r.gpu.iter().filter(|g| place.is_none_or(|z| z == g.0)).map(|g| &g.1));
+fn print(gpu_name: &str, args: &Args, game: &Game, r: &Result, load_s: f32) {
+    let on_gpu = |place: Option<usize>| gather(r.gpu.iter().filter(|g| place.is_none_or(|z| z == g.place)).map(|g| &g.ms));
     // Хребет, лес и деревня есть только в свободном спуске.
     let zones: &[Text] = if args.level.unwrap_or_default() == LevelId::Free { &ZONES } else { &[] };
     let (total, spent, busy) = (r.total, r.spent, r.busy);
     let st = game.stats();
+    println!("{gpu_name}");
     both!(println!, "{}×{} (рендер {}×{}), спуск {total:.0} с, загрузка {load_s:.2} с", "{}×{} (rendered {}×{}), run {total:.0} s, loading {load_s:.2} s", args.size.0, args.size.1, st.render_size.0, st.render_size.1);
     println!("{}", stats::HEADER);
     println!("{}", stats::row("GPU", &on_gpu(None)));
@@ -401,6 +485,12 @@ fn print(args: &Args, game: &Game, r: &Result, load_s: f32) {
     }
     println!("{}", tr("из него по частям:", "of that, by part:"));
     r.costs.print();
+    both!(println!, "{}, опозданий {}", "{}, late {}", stats::row(tr("между кадрами", "between frames"), &r.gaps), r.late);
+    for w in &r.worst {
+        // Автопилот в счёт кадра не идёт.
+        let (part, ms) = w.cost.heaviest();
+        both!(println!, "  долгий кадр на {:.1} с: {:.2} мс, больше всего {part} {ms:.2}", "  long frame at {:.1} s: {:.2} ms, mostly {part} {ms:.2}", w.at, w.ms);
+    }
     let n = r.frames.max(1) as f64;
     both!(print!, "CPU, все потоки: {:.2} мс на кадр", "CPU, all threads: {:.2} ms per frame", busy * 1e3 / n);
     // Счётчики процессора отдаёт только macOS.
@@ -418,7 +508,8 @@ fn print(args: &Args, game: &Game, r: &Result, load_s: f32) {
     let a = r.allocs;
     both!(println!, "выделений памяти в кадре: медиана {:.0}, p99 {:.0}, максимум {:.0}", "allocations per frame: median {:.0}, p99 {:.0}, max {:.0}", a.median, a.p99, a.max);
     let (peak, now) = system::memory_mb();
-    both!(println!, "память: пик {peak:.0} МБ, сейчас {now:.0} МБ", "memory: peak {peak:.0} MB, now {now:.0} MB");
+    both!(println!, "конвейеров собрано на ходу: {}", "pipelines built on the fly: {}", r.built);
+    both!(println!, "память: пик {peak:.0} МБ, сейчас {now:.0} МБ, из неё ресурсы видеокарты {:.0} МБ", "memory: peak {peak:.0} MB, now {now:.0} MB, GPU resources {:.0} MB", r.video_mb);
     let names = gfx::PASS_NAMES.iter().zip(&st.passes).filter(|p| *p.1 > 0.0);
     both!(println!, "последний кадр по проходам, мс: {}", "last frame by pass, ms: {}", names.map(|(n, v)| format!("{n} {v:.2}")).collect::<Vec<_>>().join(", "));
 }

@@ -22,7 +22,7 @@ use sim::{Autopilot, Input, Sim};
 use std::{
     path::{Path, PathBuf},
     sync::{
-        Mutex,
+        Arc, Mutex,
         mpsc::{Receiver, TryRecvError, channel},
     },
     time::Instant,
@@ -60,12 +60,12 @@ struct Stage {
     fresh: bool,
 }
 impl Stage {
-    fn new(gpu: &Gpu, builder: Option<&LevelBuilder>, level: Level, ride: &Ride) -> (Self, Option<LevelScene>) {
+    fn new(gpu: &Gpu, builder: Option<&LevelBuilder>, kit: Arc<fx::Kit>, level: Level, ride: &Ride) -> (Self, Option<LevelScene>) {
         let ((scene, mut sim), mut fx) = std::thread::scope(|s| {
             let level = &level;
             let scene = s.spawn(move || builder.map(|b| b.build(&level.world, &level.data)));
             let sim = s.spawn(move || Moved((Sim::with(&level.world, ride.hero), Autopilot::new(&level.world))));
-            let fx = Fx::new(gpu, &level.world);
+            let fx = Fx::with(gpu, kit, &level.world);
             ((scene.join().expect("уровень"), sim.join().expect("физика").take()), fx)
         });
         fx.level(&level.data);
@@ -78,9 +78,10 @@ impl Stage {
         self.sim.set_ride(&self.level.world, ride);
         self.fx.set_ride(ride);
     }
-    /// Дальние горы уже в видеопамяти, физике и звуку они не нужны.
+    /// Дальние горы и запечённый свет уже в видеопамяти, физике и звуку они не нужны.
     fn release(&mut self) {
-        (self.level.world.far, self.level.world.far_sun_horizon) = Default::default();
+        let w = &mut self.level.world;
+        (w.far, w.far_sun_horizon, w.sun_horizon, w.lamp_map) = Default::default();
     }
 }
 struct Arrival {
@@ -99,6 +100,7 @@ pub struct Game {
     height: usize,
     look: Quality,
     builder: LevelBuilder,
+    kit: Arc<fx::Kit>,
     audio: Option<audio::Audio>,
     ride: Ride,
     /// Пусто, только пока под затемнением один уровень сменяется другим.
@@ -122,12 +124,15 @@ unsafe impl Send for Game {}
 
 /// Эффекты с секундомером: рендер вызывает их из середины своей работы.
 struct Timed<'a> {
-    fx: &'a mut Fx,
+    fx: fx::Over<'a>,
     cost: Cost,
 }
 impl SceneEffects for Timed<'_> {
     fn actors(&mut self, a: &Actors) {
         self.cost.time(Part::Fx, || self.fx.actors(a));
+    }
+    fn ground(&mut self, height: &Texture, horizon: &Texture) {
+        self.fx.ground(height, horizon);
     }
     fn compute(&mut self, cb: &CommandBuffer, state: &FrameState, frame: &gpu::Frame, frame_buffer: &gpu::Buffer) {
         self.cost.time(Part::Fx, || self.fx.compute(cb, state, frame, frame_buffer));
@@ -211,6 +216,7 @@ impl Game {
             gpu: gpu.clone(),
             cache: cache.into(),
             builder: renderer.builder(),
+            kit: stage.fx.kit(),
             renderer,
             height: out.1,
             look: settings.quality,
@@ -261,10 +267,10 @@ impl Game {
         self.renderer.set_ride(&self.ride);
         let ready = self.spare.take().filter(|s| s.0 == id).map(|s| s.1);
         let (tx, rx) = channel();
-        let (gpu, builder, cache, ride) = (self.gpu.clone(), self.builder.clone(), self.cache.clone(), self.ride);
+        let (gpu, builder, kit, cache, ride) = (self.gpu.clone(), self.builder.clone(), self.kit.clone(), self.cache.clone(), self.ride);
         spawn("уровень", move || {
             let level = ready.and_then(|r| r.recv().ok()).unwrap_or_else(|| world::load_level(&cache, id));
-            let (stage, scene) = Stage::new(&gpu, Some(&builder), level, &ride);
+            let (stage, scene) = Stage::new(&gpu, Some(&builder), kit, level, &ride);
             let _ = tx.send(Arrival { ride, stage, scene: scene.expect("сцена") });
         });
         self.coming = Some((id, rx, Instant::now()));
@@ -562,7 +568,7 @@ impl Game {
             }
             return;
         };
-        let (start, mut fx, mut drawn) = (Instant::now(), Timed { fx: &mut stage.fx, cost: Cost::default() }, Cost::default());
+        let (start, mut fx, mut drawn) = (Instant::now(), Timed { fx: stage.fx.over(&stage.level.world), cost: Cost::default() }, Cost::default());
         match ui {
             Some(ui) => self.renderer.render(cb, view, Some(&mut fx), Some(&mut |e| drawn.time(Part::UiDraw, || ui.draw(e))), target),
             None => self.renderer.render(cb, view, Some(&mut fx), None, target),

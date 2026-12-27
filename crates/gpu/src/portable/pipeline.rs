@@ -3,7 +3,7 @@
 use super::{
     Core, Retained,
     bind::{self, Kind, Reflect, Slot},
-    core::id,
+    core::{id, small},
     desc::MTLRenderPipelineDescriptor,
     format::*,
     shaders::SHADERS,
@@ -52,7 +52,8 @@ impl Shaders {
         let cell = self.0.lock().unwrap().entry((lib.into(), name.into())).or_default().clone();
         cell.get_or_init(|| {
             let (_, entry, src) = SHADERS.iter().find(|s| s.0 == lib && s.1 == name).unwrap_or_else(|| panic!("нет шейдера {lib}: {name}"));
-            let (module, reflect) = bind::parse(name, src);
+            let src = if small().packed { bind::packed(name, src) } else { (*src).into() };
+            let (module, reflect) = bind::parse(name, &src);
             let checks = wgpu::ShaderRuntimeChecks { force_loop_bounding: false, ..wgpu::ShaderRuntimeChecks::checked() };
             // SAFETY: все циклы в шейдерах конечны, поэтому их принудительная остановка не нужна; проверки границ остаются.
             let module = unsafe {
@@ -89,6 +90,7 @@ pub struct ComputePsoObj {
 }
 impl ComputePsoObj {
     pub(super) fn new(core: &Core, f: &Function) -> ComputePso {
+        crate::built();
         let s = &f.shader;
         let layout = Layout::new(core, &[s]);
         let c = f.constants();
@@ -217,6 +219,7 @@ impl RenderPsoObj {
         format!("{} {}", self.vs.shader.name, self.fs.as_ref().map_or("", |f| &f.shader.name))
     }
     fn build(&self, core: &Core, s: State) -> wgpu::RenderPipeline {
+        crate::built();
         let (vc, fc) = (self.vs.constants(), self.fs.as_ref().map(|f| f.constants()).unwrap_or_default());
         let plain = |c: &'_ [(String, f64)]| -> Vec<(String, f64)> { c.to_vec() };
         let (vc, fc) = (plain(&vc), plain(&fc));
