@@ -115,7 +115,8 @@ pub fn menu(p: &mut Paint, l: &Layout, m: &Menu, current: bool) {
         let edge = entry && (r.index == l.first && l.first > 0 || i + 2 == l.rows.len() && r.index + 1 < l.total);
         let color = MUTED.mix(AMBER, lit).alpha(if edge { 0.4 } else { 1.0 });
         // Найденное горит и без фокуса.
-        bulb(p, r.bulb, (3.2 + 1.6 * lit) * u, if entry { if edge { 0.3 } else { 0.7 + 0.3 * lit } } else { lit });
+        let ridden = r.item == Item::Today && m.story.has_ridden(m.day());
+        bulb(p, r.bulb, (3.2 + 1.6 * lit) * u, if ridden { 0.7 + 0.3 * lit } else if entry { if edge { 0.3 } else { 0.7 + 0.3 * lit } } else { lit });
         let style = match r.item {
             Item::Begin | Item::Continue => st.prompt(),
             Item::Hour | Item::Sky => st.row(),
@@ -123,7 +124,8 @@ pub fn menu(p: &mut Paint, l: &Layout, m: &Menu, current: bool) {
             _ => st.item(),
         };
         let shut = matches!(r.item, Item::Level(id) if !m.story.is_open(id));
-        let w = p.text(r.item.label(), r.label, style, if shut { color.alpha(SHUT) } else { color });
+        let day = (r.item == Item::Today).then(|| story::day(m.day(), m.today));
+        let w = p.text(day.as_deref().unwrap_or(r.item.label()), r.label, style, if shut { color.alpha(SHUT) } else { color });
         let note = match r.item {
             Item::Continue => Some(m.target().title()),
             Item::Modes => Some(m.settings.mode.info().title),
@@ -134,6 +136,7 @@ pub fn menu(p: &mut Paint, l: &Layout, m: &Menu, current: bool) {
         }
         match r.item.kind() {
             Kind::Button => {}
+            Kind::Days => days(p, r, m, st, w, lit),
             Kind::Choice(options) => {
                 let v = m.value(r.item);
                 for (k, o) in options.iter().enumerate() {
@@ -160,6 +163,23 @@ pub fn menu(p: &mut Paint, l: &Layout, m: &Menu, current: bool) {
 }
 
 /// Громкость: десять лампочек на провисающем проводе, горит столько, сколько выбрано.
+/// Спуск дня: какой он, рядом, а под ним стрелки и цель.
+fn days(p: &mut Paint, r: &Row, m: &Menu, st: Styles, w: f32, lit: f32) {
+    let u = st.u;
+    let d = m.story.daily(m.day());
+    p.text(&story::run(&d), r.label + vec2(w + 16.0 * u, 0.0), st.note(), MUTED);
+    for (o, (side, on)) in r.options.iter().zip([(-1.0, m.day().0 > 0), (1.0, m.day() < m.today)]) {
+        let at = vec2(o.x + o.w * 0.5, o.y + o.h * 0.5);
+        let c = MUTED.mix(AMBER, lit).alpha(if on { 0.55 + 0.45 * lit } else { 0.2 });
+        for y in [-5.0, 5.0] {
+            p.line(at + vec2(-2.5 * side, y) * u, at + vec2(2.5 * side, 0.0) * u, 1.6 * u, c);
+        }
+    }
+    let at = vec2(r.options[1].right() + 8.0 * u, r.label.y + layout::DAY_LINE * u);
+    if m.settings.mode.info().goals {
+        p.text(&story::goal(d.goal), at, st.note(), MUTED.alpha(0.8));
+    }
+}
 fn level(p: &mut Paint, c: Rect, mid: f32, value: usize, lit: f32, u: f32) {
     let (a, b, sag) = (vec2(c.x, mid - 5.0 * u), vec2(c.right(), mid - 5.0 * u), 9.0 * u);
     p.cord(a, b, sag, 1.4 * u, WIRE.mix(AMBER, 0.25 * lit));

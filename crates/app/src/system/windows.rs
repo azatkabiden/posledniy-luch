@@ -29,10 +29,18 @@ unsafe extern "system" {
     fn SetThreadPriority(thread: *mut c_void, priority: i32) -> i32;
     fn K32GetProcessMemoryInfo(process: *mut c_void, m: *mut Memory, size: u32) -> i32;
     fn GetProcessTimes(process: *mut c_void, born: *mut u64, died: *mut u64, kernel: *mut u64, user: *mut u64) -> i32;
+    fn GetLocalTime(t: *mut [u16; 8]);
     fn AttachConsole(pid: u32) -> i32;
     fn GetUserPreferredUILanguages(flags: u32, count: *mut u32, names: *mut u16, size: *mut u32) -> i32;
 }
 
+/// Сегодняшняя дата по местному времени: год, месяц, день.
+pub fn today() -> (i32, u32, u32) {
+    // SAFETY: SYSTEMTIME это восемь WORD: год, месяц, день недели, день и время.
+    let mut t = [0u16; 8];
+    unsafe { GetLocalTime(&mut t) };
+    (t[0] as i32, t[1] as u32, t[3] as u32)
+}
 pub fn on_mains() -> bool {
     let mut p = Power::default();
     // SAFETY: структура по документации, отказ оставит в ней ноль.

@@ -94,7 +94,8 @@ pub fn now(r: &Report) -> Rows {
     if r.lights_total > 0 {
         out.push(plain(both!(line!, "{} из {} {}", "{} of {} {}", r.lights, r.lights_total, story::lights(r.lights_total))));
     }
-    for (i, a) in r.goals.iter().enumerate() {
+    // В спуск дня цель одна, своя.
+    for (i, a) in r.today.iter().chain(r.goals.iter().filter(|_| r.today.is_none())).enumerate() {
         out.push(Row { tail: tail(a), bulb: Some(a.done), gap: i == 0 && !out.is_empty(), ..plain(story::goal(a.goal)) });
     }
     out

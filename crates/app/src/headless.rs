@@ -9,6 +9,7 @@ use crate::{
 };
 use core3d::{
     both,
+    daily::Day,
     glam::vec2,
     lang::{self, Text, t, tr},
     level::{LEVELS, LevelId, STORY},
@@ -180,7 +181,7 @@ fn session(gpu: &Gpu, args: &Args, settings: Settings, game: Option<Game>) -> Se
     let mut s = Session::new(gpu, paths, Settings { seen: if args.known { u16::MAX } else { 0 }, ..settings }, (rx, Arc::default()));
     s.reduce_motion(args.still);
     s.resize(args.size.0, args.size.1, args.scale);
-    s.conditions = args.conditions;
+    (s.conditions, s.date) = (args.conditions, args.day);
     s.ui.menu.begun = true;
     s.ui.menu.asked = args.level;
     let who = args.rider.unwrap_or_default();
@@ -188,6 +189,11 @@ fn session(gpu: &Gpu, args: &Args, settings: Settings, game: Option<Game>) -> Se
     s.ui.menu.story.wear(who, (args.outfit > 0).then_some(OUTFITS[args.outfit].key));
     if args.known {
         STORY.iter().for_each(|id| finished(&mut s, *id));
+        // Вчерашний спуск дня тоже пройден: на снимке меню видно, как он отмечен.
+        if let Some(d) = args.day {
+            let d = s.ui.menu.story.daily(Day(d.0 - 1));
+            s.ui.menu.story.ridden(&d);
+        }
     }
     if let Some(n) = args.say {
         s.ui.hud.hold(n);
@@ -200,7 +206,7 @@ fn session(gpu: &Gpu, args: &Args, settings: Settings, game: Option<Game>) -> Se
 }
 
 fn finished(s: &mut Session, id: LevelId) {
-    let mut r = quest::Report { level: id, character: Default::default(), mode: Default::default(), time: 600.0, lights: 0, lights_total: 0, goals: Default::default(), falls: 0, returns: 0, air: 0.0, rail: 0.0, combo: 0, best_time: None, pace: None, fresh: Default::default() };
+    let mut r = quest::Report { level: id, character: Default::default(), mode: Default::default(), time: 600.0, lights: 0, lights_total: 0, goals: Default::default(), today: None, falls: 0, returns: 0, air: 0.0, rail: 0.0, combo: 0, best_time: None, pace: None, fresh: Default::default() };
     s.ui.menu.story.record(&mut r);
 }
 

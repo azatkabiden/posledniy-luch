@@ -100,7 +100,7 @@ fn play(args: &Args) {
         })
         .expect("поток загрузки");
     let mut session = session::Session::new(&gpu, paths, settings, (rx, progress));
-    (session.auto, session.conditions) = (args.auto, args.conditions);
+    (session.auto, session.conditions, session.date) = (args.auto, args.conditions, args.day);
     session.ui.menu.story.character = who;
     session.ui.menu.asked = args.level;
     host::run(gpu, session, args);

@@ -482,7 +482,7 @@ impl Game {
             a.set_ride(&ride);
         }
         if let Some(s) = &mut self.stage {
-            if (was.hero, was.mode) != (ride.hero, ride.mode) {
+            if (was.hero, was.mode, was.goal) != (ride.hero, ride.mode, ride.goal) {
                 s.quest = Quest::with(&s.level, &ride);
             }
             // Прошлое было с другим героем или при другом небе.

@@ -5,6 +5,7 @@ use crate::{
     layout::Layout,
     settings::{Captions, Quality, Rate, Settings},
 };
+use core3d::daily::{Daily, Day};
 use core3d::lang::{Lang, Text, same, t};
 use core3d::level::{Character, LEVELS, LevelId, STORY};
 use core3d::outfits::{Look, OUTFITS};
@@ -39,6 +40,8 @@ pub enum Item {
     /// Самый первый запуск: сначала выбрать героя.
     Begin,
     Continue,
+    /// Спуск дня: влево прошлые дни, вправо обратно к сегодняшнему.
+    Today,
     Levels,
     Journal,
     /// Запись журнала, номер в `ENTRIES`.
@@ -84,6 +87,8 @@ pub enum Item {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
     Button,
+    /// Кнопка, которую ещё и листают стрелками: `options` это «раньше» и «позже».
+    Days,
     Choice(&'static [Text]),
     /// Кружки нарядов, порядок как в `OUTFITS`.
     Outfits,
@@ -102,6 +107,7 @@ impl Item {
             Item::Sky => t("Погода", "Weather"),
             Item::Begin => t("Начать спуск", "Start the run"),
             Item::Continue => t("Продолжить", "Continue"),
+            Item::Today => t("Сегодня", "Today"),
             Item::Levels => t("Карта горы", "Mountain map"),
             Item::Journal => t("Журнал", "Journal"),
             Item::Entry(i) => ENTRIES[i as usize].name,
@@ -141,6 +147,7 @@ impl Item {
             Item::Rate => Kind::Choice(const { &[t("Авто", "Auto"), same("60"), same("120")] }),
             Item::Who => Kind::Choice(const { &[t("Сноубордист", "Snowboarder"), t("Лыжник", "Skier")] }),
             Item::Outfit => Kind::Outfits,
+            Item::Today => Kind::Days,
             Item::Captions => Kind::Choice(const { &[t("Все", "All"), t("Важные", "Important"), t("Нет", "None")] }),
             Item::Hour => Kind::Choice(const { &[t("Обычное", "Usual"), t("Ночь", "Night")] }),
             // Порядок как в `Weather::ALL`.
@@ -159,7 +166,7 @@ impl Screen {
     pub fn items(self, begun: bool, next: bool) -> &'static [Item] {
         use Item::*;
         match self {
-            Screen::Title if begun => &[Continue, Levels, Journal, Hero, Settings, Quit],
+            Screen::Title if begun => &[Continue, Today, Levels, Journal, Hero, Settings, Quit],
             Screen::Title => &[Begin, Settings, Quit],
             Screen::Hero => &[Who, Outfit, Go, Back],
             Screen::Levels => &MAP,
@@ -266,6 +273,12 @@ pub struct Menu {
     pub begun: bool,
     /// Уровень, названный при запуске (`--level`): «Продолжить» ведёт на него, пока он не пройден.
     pub asked: Option<LevelId>,
+    /// Сегодняшняя дата по местному времени. Её приносит приложение.
+    pub today: Day,
+    /// Прошлый день, до которого долистали; пусто, пока на экране сегодняшний.
+    past: Option<Day>,
+    /// Едет спуск дня. Дата взята на старте: полночь посреди спуска ничего не меняет.
+    pub daily: Option<Daily>,
     /// Уровень, который сейчас загружен.
     pub playing: LevelId,
     /// Итог последнего спуска и новый ли это рекорд.
@@ -309,6 +322,9 @@ impl Menu {
             story: Progress::default(),
             begun: false,
             asked: None,
+            today: Day::default(),
+            past: None,
+            daily: None,
             playing: LevelId::Summit,
             report: None,
             finds: Finds::default(),
@@ -392,6 +408,18 @@ impl Menu {
     pub fn target(&self) -> LevelId {
         self.asked.or(self.settings.aside.filter(|id| self.story.is_open(*id))).unwrap_or_else(|| self.story.current())
     }
+    /// Какой день показывает пункт меню. Будущего нет, даже если часы перевели назад.
+    pub fn day(&self) -> Day {
+        self.past.map_or(self.today, |d| d.min(self.today))
+    }
+    fn leaf(&mut self, d: i32) -> Option<Action> {
+        let to = Day((self.day().0 + d).clamp(0, self.today.0.max(0)));
+        if to == self.day() {
+            return None;
+        }
+        self.past = (to != self.today).then_some(to);
+        Some(Action::Moved)
+    }
     /// Ночь открывает деревня: сначала гору проходят при своём свете.
     pub fn night_open(&self) -> bool {
         self.story.best(LevelId::Village).done
@@ -400,6 +428,7 @@ impl Menu {
     pub fn wanted(&self) -> Option<LevelId> {
         match (self.screen, self.focused()) {
             (Screen::Levels, Some(Item::Level(id))) => Some(id).filter(|id| self.story.is_open(*id)),
+            (Screen::Title, Some(Item::Today)) => Some(self.story.daily(self.day()).level),
             (Screen::Title | Screen::Hero | Screen::Levels | Screen::Modes | Screen::Journal, _) => Some(self.target()),
             (Screen::Finish, _) => self.playing.next(),
             _ => None,
@@ -446,6 +475,8 @@ impl Menu {
             Screen::Hero if to == Screen::Title => Item::Hero,
             Screen::Levels if to == Screen::Title => Item::Levels,
             Screen::Journal => Item::Journal,
+            // После спуска дня меню стоит на нём же.
+            _ if to == Screen::Title && self.daily.is_some() => Item::Today,
             Screen::Modes => Item::Modes,
             _ if to == Screen::Modes => Item::Mode(self.settings.mode),
             _ if to == Screen::Levels => Item::Level(self.target()),
@@ -514,6 +545,10 @@ impl Menu {
     }
 
     fn accept(&mut self, item: Item) -> Option<Action> {
+        let daily = match item {
+            Item::Today => Some(self.story.daily(self.day())),
+            _ => None,
+        };
         let (to, action) = match item {
             Item::Begin | Item::Hero => {
                 self.first = item == Item::Begin;
@@ -538,6 +573,7 @@ impl Menu {
             Item::Level(id) if !self.story.is_open(id) => return None,
             Item::Level(id) => (Screen::Ride, Action::Play(id)),
             Item::Continue => (Screen::Ride, Action::Play(self.target())),
+            Item::Today => (Screen::Ride, Action::Play(daily?.level)),
             Item::Next => (Screen::Ride, Action::Play(self.playing.next()?)),
             Item::Resume => (Screen::Ride, Action::Resume),
             Item::Restart | Item::Again => (Screen::Ride, Action::Restart),
@@ -561,12 +597,16 @@ impl Menu {
             }
         };
         self.open(to);
+        if matches!(action, Action::Play(_) | Action::Home) {
+            self.daily = daily;
+        }
         Some(action)
     }
 
     fn adjust(&mut self, item: Item, d: i32) -> Option<Action> {
         let max = match item.kind() {
             Kind::Button => return None,
+            Kind::Days => return self.leaf(d),
             Kind::Choice(o) => o.len() - 1,
             Kind::Outfits => OUTFITS.len() - 1,
             Kind::Level => 10,
@@ -678,6 +718,10 @@ impl Menu {
         self.move_to(row.index);
         match row.item.kind() {
             Kind::Button => self.accept(row.item),
+            Kind::Days => match row.options[..row.count].iter().position(|o| o.contains(p)) {
+                Some(i) => self.leaf(i as i32 * 2 - 1),
+                None => self.accept(row.item),
+            },
             Kind::Choice(_) | Kind::Outfits => {
                 let v = row.options.iter().position(|o| o.contains(p)).filter(|v| *v < row.count);
                 v.and_then(|v| self.change(row.item, v))
@@ -786,6 +830,43 @@ mod tests {
     }
 
     #[test]
+    fn day_is_leafed_back_but_not_ahead() {
+        let mut m = at(Screen::Title);
+        let today = Day::parse("2026-12-24").unwrap();
+        m.today = today;
+        STORY.iter().for_each(|id| pass(&mut m, *id));
+        m.nav(Down);
+        assert_eq!((m.focused(), m.day(), m.nav(Right)), (Some(Item::Today), today, None), "завтра ещё нет");
+        assert_eq!(m.nav(Left), Some(Action::Moved));
+        m.nav(Left);
+        let past = m.story.daily(Day(today.0 - 2));
+        assert_eq!((m.day(), m.wanted()), (past.day, Some(past.level)));
+        assert_eq!((m.nav(Accept), m.daily, m.screen()), (Some(Action::Play(past.level)), Some(past), Screen::Ride));
+        // «Начать сначала» это тот же день, а меню открывается на нём же и помнит, где листали.
+        m.nav(Back);
+        (0..3).for_each(|_| _ = m.nav(Down));
+        assert_eq!((m.nav(Accept), m.daily), (Some(Action::Restart), Some(past)));
+        m.nav(Back);
+        (0..4).for_each(|_| _ = m.nav(Down));
+        assert_eq!((m.nav(Accept), m.daily, m.focused(), m.day()), (Some(Action::Home), None, Some(Item::Today), past.day));
+        // Мышью: стрелки листают, сама строка едет.
+        let l = laid(&m);
+        let r = l.rows.iter().find(|r| r.item == Item::Today).unwrap();
+        assert_eq!((m.pointer(&l, mid(r.options[1]), Pointer::Down), m.day()), (Some(Action::Moved), Day(today.0 - 1)));
+        m.pointer(&l, mid(r.options[1]), Pointer::Down);
+        assert_eq!((m.pointer(&l, mid(r.options[1]), Pointer::Down), m.day()), (None, today));
+        // Полночь: сегодняшний сменился сам.
+        m.today = Day(today.0 + 1);
+        assert_eq!(m.day(), m.today);
+        assert!(matches!(m.pointer(&l, r.label, Pointer::Down), Some(Action::Play(_))));
+        // Обычный спуск о дне не помнит.
+        m.open(Screen::Title);
+        m.nav(Up);
+        m.nav(Accept);
+        assert_eq!(m.daily, None);
+    }
+
+    #[test]
     fn mode_is_picked_from_the_map() {
         let mut m = at(Screen::Levels);
         m.nav(Up);
@@ -851,6 +932,7 @@ mod tests {
         m.nav(Back);
         (0..4).for_each(|_| _ = m.nav(Down));
         assert_eq!((m.nav(Accept), m.screen()), (Some(Action::Home), Screen::Title));
+        m.nav(Down);
         m.nav(Down);
         m.nav(Accept);
         assert_eq!(m.screen(), Screen::Levels);
@@ -1010,9 +1092,9 @@ mod tests {
     fn mouse() {
         let mut m = at(Screen::Title);
         let l = laid(&m);
-        assert_eq!(m.pointer(&l, mid(l.rows[4].hit), Pointer::Move), Some(Action::Moved));
-        assert_eq!(m.focus(), 4);
-        m.pointer(&l, mid(l.rows[4].hit), Pointer::Down);
+        assert_eq!(m.pointer(&l, mid(l.rows[5].hit), Pointer::Move), Some(Action::Moved));
+        assert_eq!(m.focus(), 5);
+        m.pointer(&l, mid(l.rows[5].hit), Pointer::Down);
         assert_eq!(m.screen(), Screen::Settings);
         assert_eq!(m.pointer(&l, mid(l.rows[2].hit), Pointer::Down), None, "старая раскладка не нажимается");
         let l = laid(&m);

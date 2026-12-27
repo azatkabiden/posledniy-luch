@@ -1,6 +1,7 @@
 //! Всё, что видит игрок, написано на двух языках. Первый тест читает исходники и находит строку без пары,
 //! второй раскладывает все экраны на обоих языках и ищет русские буквы и тесноту в английском.
 use core3d::{
+    daily::{Daily, Day, SKIES},
     glam::vec2,
     lang::{self, Lang},
     level::{Character, LEVELS, LevelId},
@@ -204,7 +205,7 @@ fn menu(id: LevelId) -> Menu {
     let mut m = Menu::new(Settings::default());
     let mut goals = core3d::actors::List::default();
     id.info().goals.iter().for_each(|g| goals.push(quest::Aim { goal: *g, have: 105.0, of: 120.0, done: false }));
-    let r = quest::Report { level: id, character: Character::Skier, mode: Default::default(), time: 754.0, lights: 24, lights_total: 24, goals, falls: 1, returns: 0, air: 2.4, rail: 88.0, combo: 7, best_time: Some(599.0), pace: Some(-12.4), fresh: Default::default() };
+    let r = quest::Report { level: id, character: Character::Skier, mode: Default::default(), time: 754.0, lights: 24, lights_total: 24, goals, today: None, falls: 1, returns: 0, air: 2.4, rail: 88.0, combo: 7, best_time: Some(599.0), pace: Some(-12.4), fresh: Default::default() };
     (m.begun, m.playing, m.report, m.ride) = (true, id, Some((r, false)), Some(r));
     ENTRIES.iter().filter(|e| e.level() != Some(LevelId::Avalanche)).for_each(|e| _ = m.story.find(e.key));
     // Самые длинные имена: им тоже должно хватить места.
@@ -260,6 +261,20 @@ fn both_languages_fit_every_screen() {
                     }
                     let detail = |t: &str, room: f32| assert!(width(t, st.note()) * 0.92 <= room, "{at}: «{t}» шире {room:.0}");
                     match s {
+                        Screen::Title => {
+                            let r = lay.rows.iter().find(|r| r.item == ui::Item::Today).expect("спуск дня");
+                            m.today = Day::parse("2026-12-24").unwrap();
+                            let old = Day::parse("2025-09-24").unwrap();
+                            for d in [m.today, Day(m.today.0 - 1), Day(m.today.0 - 2), Day(m.today.0 - 3), old] {
+                                let name = story::day(d, m.today);
+                                for sky in SKIES {
+                                    let run = story::run(&Daily::of(d, id, sky));
+                                    // Самое тесное окно вмещает и прошлогоднюю дату.
+                                    detail(&run, w - r.label.x - (width(&name, st.item()) * 0.92 + 16.0 * lay.u));
+                                    seen.push(format!("{name} {run}"));
+                                }
+                            }
+                        }
                         Screen::Levels => {
                             detail(id.info().intro.get(), w - lay.details.x);
                             id.info().goals.iter().for_each(|g| detail(&story::goal(*g), lay.details.w - 22.0 * lay.u));
