@@ -305,11 +305,12 @@ pub fn halos(w: &World) -> Vec<GpuPoint> {
 /// up as the rider approaches. The first list is for bulbs, the second for halos.
 pub fn festive(w: &World) -> [Vec<GpuPoint>; 2] {
     let (mut bulbs, mut halos) = (vec![], vec![]);
-    let homes = || w.props.iter().filter(|p| matches!(p.kind, PropKind::CabinSmall | PropKind::CabinLarge | PropKind::Chapel));
+    // There are dozens of houses and thousands of props: going through all of them for every spruce is wasteful.
+    let homes: Vec<Vec3> = w.props.iter().filter(|p| matches!(p.kind, PropKind::CabinSmall | PropKind::CabinLarge | PropKind::Chapel)).map(|p| p.pos).collect();
     // Of the spruces near the houses the ones closer to the way are taken: those will be seen. Decorated ones
     // do not stand right next to each other.
     let aside = |p: Vec3| w.route.iter().map(|r| r.xz().distance(p.xz())).fold(f32::MAX, f32::min);
-    let by_home = |p: Vec3| homes().any(|h| h.pos.distance(p) < 34.0);
+    let by_home = |p: Vec3| homes.iter().any(|h| h.distance(p) < 34.0);
     let mut near: Vec<(f32, &TreeInstance)> = w.trees.iter().filter(|t| (4.0..15.0).contains(&t.height) && by_home(t.pos)).map(|t| (aside(t.pos), t)).collect();
     near.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
     let mut lit: Vec<&TreeInstance> = Vec::with_capacity(TREES_LIT);

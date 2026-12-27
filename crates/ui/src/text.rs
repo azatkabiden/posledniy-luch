@@ -122,6 +122,16 @@ impl Text {
         self.slots.clear();
     }
 
+    /// To be called between runs: the cache has room for the whole next one and will neither grow nor clear in the
+    /// middle of it.
+    pub fn tidy(&mut self) {
+        if self.lines.len() > 500 {
+            self.lines.clear();
+        }
+        self.lines.reserve(500);
+        self.slots.reserve(1000);
+    }
+
     /// Sets a line (from the cache if it has come up before).
     pub fn shape(&mut self, text: &str, style: Style) -> &Shaped {
         let key = key(text, style);

@@ -240,7 +240,8 @@ impl Progress {
         record
     }
 
-    fn text(&self) -> String {
+    /// The whole contents of the file.
+    pub fn text(&self) -> String {
         let mut s = format!("{MAGIC} {}\ncharacter {}\n", self.newer.unwrap_or(VERSION), self.stranger.as_deref().filter(|_| self.character == Character::default()).unwrap_or(self.character.key()));
         for ((l, b), tail) in LEVELS.iter().zip(&self.best).zip(&self.tails).filter(|((_, b), _)| b.done) {
             let _ = writeln!(s, "{} time={:.3} lights={} goals={}{tail}", l.key, b.time.unwrap_or(0.0), b.lights, b.goals);
@@ -394,8 +395,11 @@ impl Progress {
         out.found.reserve(ENTRIES.len());
         out
     }
-    /// We write next to it and rename: a power cut in the middle of writing does not damage the old file.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        Self::write(&self.text(), path)
+    }
+    /// We write next to it and rename: a power cut in the middle of writing does not damage the old file.
+    pub fn write(text: &str, path: &Path) -> std::io::Result<()> {
         if let Some(d) = path.parent() {
             std::fs::create_dir_all(d)?;
         }
@@ -403,7 +407,7 @@ impl Progress {
         {
             use std::io::Write as _;
             let mut f = std::fs::File::create(&tmp)?;
-            f.write_all(self.text().as_bytes())?;
+            f.write_all(text.as_bytes())?;
             f.sync_all()?;
         }
         std::fs::rename(&tmp, path)

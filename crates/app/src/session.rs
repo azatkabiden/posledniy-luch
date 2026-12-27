@@ -4,7 +4,7 @@ use crate::{
     director::{self, Director, Glance, Shot, Swap, Veil},
     game::{Game, Progress},
     input::{Drive, Held, Pad, key},
-    notice,
+    moves, notice,
     paths::Paths,
     stats::Part,
 };
@@ -20,7 +20,7 @@ use core3d::{
     rig::Bone,
 };
 use gpu::{CommandBuffer, Gpu, Texture, mtl::*};
-use quest::{Carry, Caught, Entry, Order};
+use quest::{Carry, Caught, Entry, Order, Page, journal::ENTRIES};
 use std::{
     sync::{Arc, mpsc::Receiver},
     time::Instant,
@@ -74,6 +74,8 @@ pub struct Session {
     unwound: bool,
     /// The journal has a new entry that is not on disk yet.
     unsaved: bool,
+    /// The write of the progress started at the finish line: whether it succeeded.
+    saving: Option<std::thread::JoinHandle<bool>>,
     /// The last write of the progress failed: closing the game tries once more.
     owed: bool,
     /// The avalanche was in pursuit in the previous frame too.
@@ -141,6 +143,7 @@ impl Session {
             glance: Glance::default(),
             unwound: false,
             unsaved: false,
+            saving: None,
             owed: false,
             chased: false,
             calm: false,
@@ -335,14 +338,29 @@ impl Session {
     }
     /// The game is closing.
     pub fn close(&mut self) {
+        self.settle_disk();
         self.unsaved |= self.owed;
         self.save_finds();
     }
     fn save_story(&mut self) {
-        let done = self.ui.menu.story.save(&self.paths.progress());
-        self.owed = done.is_err();
-        if let Err(e) = done {
-            both!(eprintln!, "прогресс не сохранился: {e}", "progress was not saved: {e}");
+        self.settle_disk();
+        self.unsaved = false;
+        self.owed = !write_story(&self.ui.menu.story.text(), &self.paths.progress());
+    }
+    /// The same from the finish line: the disk takes tens of milliseconds to answer while the rider is still
+    /// moving, so a separate thread writes.
+    fn save_story_aside(&mut self) {
+        self.settle_disk();
+        let (text, path) = (self.ui.menu.story.text(), self.paths.progress());
+        match std::thread::Builder::new().name("progress".into()).spawn(move || write_story(&text, &path)) {
+            Ok(t) => (self.saving, self.unsaved) = (Some(t), false),
+            Err(_) => self.save_story(),
+        }
+    }
+    /// Wait for the write from the finish line: the next one must not overtake it.
+    fn settle_disk(&mut self) {
+        if let Some(t) = self.saving.take() {
+            self.owed = !t.join().unwrap_or(false);
         }
     }
     /// Stuck or changed their mind: back to the course.
@@ -485,7 +503,11 @@ impl Session {
             let parts = g.ride_info().parts();
             let names = w.landmarks.iter().map(|l| l.name).filter(|_| parts.is_empty());
             let along = PLACES.iter().filter(|p| parts.contains(&p.level)).map(|p| p.name);
-            self.ui.set_level(names.chain(along), phrases, if parts.is_empty() { &d.goals } else { &[] });
+            let here = |l: LevelId| l == d.id || d.id == LevelId::Free || parts.contains(&l);
+            let met = ENTRIES.iter().filter(|e| e.page == Page::Encounters && e.level().is_some_and(here)).map(|e| e.name);
+            self.ui.set_level(names.chain(along).chain(met), phrases, if parts.is_empty() { &d.goals } else { &[] });
+            let (tricks, numbers) = moves::words();
+            self.ui.set_tricks(tricks, numbers);
             // It is dark now or a menu is open: the best time to meet the font.
             while self.ui.warm() {}
         }
@@ -528,7 +550,10 @@ impl Session {
             self.draw_lots();
         }
         self.agree();
-        self.save_finds();
+        // A return to the course is still riding: the finds will wait for a pause or the finish.
+        if !matches!(s, Swap::Return(_) | Swap::Respawn) {
+            self.save_finds();
+        }
         let Some(g) = &mut self.game else { return };
         self.cut = true;
         self.glance.stop();
@@ -641,8 +666,7 @@ impl Session {
                     }
                     (menu.report, menu.asked) = (Some((r, record)), None);
                     self.finished = course.then_some(0.0);
-                    self.unsaved = false;
-                    self.save_story();
+                    self.save_story_aside();
                 }
             }
         }
@@ -872,6 +896,7 @@ impl Session {
         if self.arrived > 1.4 || self.finished.is_some_and(|t| t > 6.0) {
             menu.open(Screen::Finish);
             self.director.cut_to(Shot::Fire, true);
+            self.settle_disk();
         }
     }
 
@@ -929,6 +954,15 @@ impl Session {
         }
         g.render(cb, v, Some(&mut self.ui), target);
     }
+}
+
+/// False if the disk refused.
+fn write_story(text: &str, path: &std::path::Path) -> bool {
+    let done = quest::Progress::write(text, path);
+    if let Err(e) = &done {
+        both!(eprintln!, "прогресс не сохранился: {e}", "progress was not saved: {e}");
+    }
+    done.is_ok()
 }
 
 /// Wide lists: the rider moves out from under them to the right.

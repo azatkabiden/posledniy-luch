@@ -179,6 +179,15 @@ pub fn brief(n: &Notice) -> Line {
     }
 }
 
+/// With a capital letter.
+pub fn capital(s: &str) -> Line {
+    let mut out = Line::default();
+    let mut c = s.chars();
+    let _ = c.next().map_or(Ok(()), |f| f.to_uppercase().try_for_each(|f| out.write_char(f)));
+    let _ = out.write_str(c.as_str());
+    out
+}
+
 /// The fairy lights at half of the goal: "6 of 12".
 pub fn of(have: u8, of: u8) -> Line {
     both!(line!, "{have} из {of}", "{have} of {of}")

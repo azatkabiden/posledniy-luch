@@ -97,3 +97,8 @@ pub fn console() {
     // SAFETY: if the parent has no console, the call simply fails.
     unsafe { AttachConsole(u32::MAX) };
 }
+/// How many seconds this thread really ran. A frame longer than that means the thread waited or was pushed aside.
+pub fn thread_seconds() -> Option<f64> {
+    // The counter there moves in steps of 15 ms, too coarse for a frame.
+    None
+}

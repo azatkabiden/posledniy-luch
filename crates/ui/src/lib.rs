@@ -56,6 +56,9 @@ enum Word {
     Line(Text),
     Key(Text),
     Goal(Goal),
+    /// A piece of a trick's name: by words, capitalised and not.
+    Trick(Text),
+    Number(u16),
 }
 
 /// The letters of both alphabets: the language can be changed even in the middle of a run, from the
@@ -100,6 +103,7 @@ impl Ui {
     /// What may come up on this level: names of places and finds, phrases and goals.
     pub fn set_level(&mut self, names: impl Iterator<Item = Text>, phrases: impl Iterator<Item = Phrase>, goals: &[Goal]) {
         self.words.clear();
+        self.paint.text.tidy();
         self.words.extend(names.map(Word::Said));
         for p in phrases {
             match p.short {
@@ -114,6 +118,12 @@ impl Ui {
                 hud::Seg::Text(t) => Word::Line(t),
             }));
         }
+        self.warmed = 0;
+    }
+    /// What the names of tricks are made of. Set word by word: there are over a thousand combinations and only dozens
+    /// of words.
+    pub fn set_tricks(&mut self, parts: impl Iterator<Item = Text>, numbers: impl Iterator<Item = u16>) {
+        self.words.extend(parts.map(Word::Trick).chain(numbers.map(Word::Number)));
         self.warmed = 0;
     }
     /// The goal of the Daily Run: known at the start, not along with the level.
@@ -135,6 +145,11 @@ impl Ui {
                 Word::Warn(t) => text.warm(t.get(), st.warn()),
                 Word::Line(t) => text.warm(t.get(), st.line()),
                 Word::Key(t) => text.warm(t.get(), st.key()),
+                Word::Trick(t) => t.get().split(' ').chain([" ", "+"]).for_each(|w| {
+                    text.warm(w, st.said());
+                    text.warm(&story::capital(w), st.said());
+                }),
+                Word::Number(n) => text.warm(&line!("{n}"), st.said()),
                 Word::Goal(g) => {
                     if let Goal::Lights(n) = g {
                         text.warm(&story::of(n.div_ceil(2), n), st.line());

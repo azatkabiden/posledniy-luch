@@ -162,7 +162,9 @@ impl Gpu {
             label: Some("Last Light"),
             required_features: features,
             required_limits: adapter.limits(),
-            memory_hints: wgpu::MemoryHints::Performance,
+            // Memory is taken from the driver in blocks. Large ones of 128 and 256 MB suit games that stream levels;
+            // here everything is allocated while loading, and much of such a block would stay empty.
+            memory_hints: wgpu::MemoryHints::MemoryUsage,
             ..Default::default()
         }))
         .unwrap_or_else(|e| fail(&both!(format!, "Видеокарта не ответила: {e}", "The graphics card did not respond: {e}")));

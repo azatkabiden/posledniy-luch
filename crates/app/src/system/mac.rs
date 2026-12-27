@@ -120,3 +120,12 @@ pub fn unmap(p: *mut u8, size: usize) {
     // SAFETY: the region was obtained from `map` with the same size.
     unsafe { libc::munmap(p.cast(), size) };
 }
+/// How many seconds this thread really ran. A frame longer than that means the thread waited or was pushed aside.
+pub fn thread_seconds() -> Option<f64> {
+    // SAFETY: the system only fills in the structure it is given.
+    unsafe {
+        let mut t: libc::timespec = std::mem::zeroed();
+        libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut t);
+        Some(t.tv_sec as f64 + t.tv_nsec as f64 * 1e-9)
+    }
+}

@@ -178,7 +178,10 @@ impl RenderPsoObj {
         while targets.last().is_some_and(Option::is_none) {
             targets.pop();
         }
-        let late = targets.len() == 3 && targets[2].as_ref().is_some_and(|t| t.write_mask.is_empty());
+        // The sky does not read the linear depth and is drawn right after the opaque part: it needs no part of the
+        // pass of its own, and every part costs one more store and load of all attachments.
+        let sky = fs.as_ref().is_some_and(|f| f.shader.name == "sky_fs");
+        let late = !sky && targets.len() == 3 && targets[2].as_ref().is_some_and(|t| t.write_mask.is_empty());
         if late {
             targets.pop();
         }

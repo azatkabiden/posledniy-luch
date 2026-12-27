@@ -181,6 +181,11 @@ impl Paint {
     /// circles around the place. No blur and no separate shader. `v` is the unit of on-the-way captions.
     /// Returns the width.
     pub fn inked(&mut self, s: &str, at: Vec2, style: Style, c: Color, ink: Color, v: f32) -> f32 {
+        self.shade_text(s, at, style, ink, v);
+        self.text(s, at, style, c)
+    }
+    /// Only the shadow of this line.
+    pub fn shade_text(&mut self, s: &str, at: Vec2, style: Style, ink: Color, v: f32) {
         let y = at.y + self.offset.y;
         // The shadow is the backing of this string: the contrast measurement must see it.
         let backing = std::mem::take(&mut self.backing_only);
@@ -200,7 +205,6 @@ impl Paint {
             }
         }
         self.backing_only = backing;
-        self.text(s, at, style, c)
     }
     pub fn text_centered(&mut self, s: &str, center_x: f32, baseline: f32, style: Style, c: Color) {
         let w = self.text.width(s, style);

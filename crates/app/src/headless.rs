@@ -227,6 +227,8 @@ fn session(gpu: &Gpu, args: &Args, settings: Settings, game: Option<Game>) -> Se
     if let Some(g) = game {
         let _ = tx.send(g);
         s.tick(DT);
+        // In the window the captions are ready while still in the menu.
+        while s.ui.warm() {}
     }
     s
 }
@@ -343,6 +345,8 @@ struct Result {
     /// Intervals between finished frames, ms: an even feed is exactly `STEP`.
     gaps: Summary,
     late: usize,
+    /// Why they were late: woken up late, the main thread, the GPU, the system queue.
+    why: [usize; 4],
     /// The longest frames of the main thread, starting with the worst.
     worst: Vec<Slow>,
     costs: Costs,
@@ -367,6 +371,11 @@ struct Done {
 struct Slow {
     at: f32,
     ms: f32,
+    /// How much later than planned the frame began: the system woke us up late.
+    woke: f32,
+    frame: u32,
+    /// How much of `ms` the thread really ran; the rest it waited for its turn.
+    ran: Option<f32>,
     cost: Cost,
 }
 fn gather<'a>(v: impl Iterator<Item = &'a f32>) -> Summary {
@@ -508,6 +517,9 @@ fn measure(gpu: &Gpu, args: &Args, game: &mut Game, settings: Settings, seconds:
 
     let clock = GpuClock::shared();
     let done = Arc::new(Mutex::new(Vec::<Done>::with_capacity(500_000)));
+    // On macOS a lock allocates memory when first taken. Otherwise that would happen in the handler of a finished
+    // frame and now and then count as an allocation of the game itself.
+    drop(done.lock());
     let mut cpu: [Series; 3] = std::array::from_fn(|_| Series::new(200_000));
     let mut costs = Costs::new(200_000);
     let mut slow = Vec::<Slow>::with_capacity(500_000);
@@ -531,16 +543,26 @@ fn measure(gpu: &Gpu, args: &Args, game: &mut Game, settings: Settings, seconds:
                 std::thread::sleep(Duration::from_micros(100));
             }
             next = (next + Duration::from_secs_f32(STEP)).max(Instant::now());
-            // The portable graphics reports a finished frame only when it is asked.
-            while cfg!(not(metal)) && Instant::now() + Duration::from_millis(1) < next {
-                gpu.poll();
-                std::thread::sleep(Duration::from_micros(300));
+            // The system ends a long sleep milliseconds late, and frames would be late because of the measurement
+            // itself. So before the deadline the naps are short. Besides, the portable graphics reports a finished
+            // frame only when it is asked.
+            if cfg!(metal) {
+                std::thread::sleep((next - Duration::from_millis(3)).saturating_duration_since(Instant::now()));
             }
-            std::thread::sleep(next.saturating_duration_since(Instant::now()));
+            while Instant::now() + Duration::from_micros(400) < next {
+                gpu.poll();
+                std::thread::sleep(Duration::from_micros(200));
+            }
+            while Instant::now() < next {
+                std::hint::spin_loop();
+            }
+            let woke = next.elapsed().as_secs_f32() * 1e3;
+            // Two seconds of riding, one second of rewinding.
+            game.hold_back(args.rewind && i % 360 >= 240);
 
             game.cost = Cost::default();
             let (before, used, work) = (system::allocations(), system::cpu_seconds(), system::work());
-            let begin = Instant::now();
+            let (begin, ran) = (Instant::now(), system::thread_seconds());
             game.demo(STEP);
             now += STEP;
             let mut v = *game.state();
@@ -570,8 +592,9 @@ fn measure(gpu: &Gpu, args: &Args, game: &mut Game, settings: Settings, seconds:
             });
             if measured {
                 let ms = costs.push(&game.cost, begin.elapsed().as_secs_f32() * 1e3);
+                let ran = ran.zip(system::thread_seconds()).map(|(a, b)| (b - a) as f32 * 1e3 - game.cost.0[Part::Auto as usize]);
                 cpu[place].push(ms);
-                slow.push(Slow { at: now, ms, cost: game.cost });
+                slow.push(Slow { at: now, ms, woke, frame: part << 16 | i, ran, cost: game.cost });
                 allocs.push((system::allocations() - before) as f32);
                 frames += 1;
                 busy += system::cpu_seconds() - used;
@@ -596,6 +619,15 @@ fn measure(gpu: &Gpu, args: &Args, game: &mut Game, settings: Settings, seconds:
     }
     // A frame is late if a 120 Hz screen would have shown the previous one again.
     let late = gaps.values().iter().filter(|g| **g > STEP * 1.5e3).count();
+    let mut why = [0; 4];
+    let main = |f: u32| slow.binary_search_by_key(&f, |s| s.frame).ok().map(|i| slow[i]);
+    for d in done.windows(2).filter(|d| d[1].frame == d[0].frame + 1 && (d[1].at - d[0].at) as f32 > STEP * 1.5) {
+        let (Some(a), Some(b)) = (main(d[0].frame), main(d[1].frame)) else { continue };
+        let grew = [b.woke - a.woke, b.ms - a.ms, d[1].ms - d[0].ms];
+        let rest = ((d[1].at - d[0].at) as f32 - STEP) * 1e3 - grew.iter().sum::<f32>();
+        let k = [grew[0], grew[1], grew[2], rest];
+        why[(0..4).max_by(|&i, &j| k[i].total_cmp(&k[j])).unwrap_or(3)] += 1;
+    }
     slow.sort_unstable_by(|a, b| b.ms.total_cmp(&a.ms));
     slow.truncate(5);
     Result {
@@ -604,6 +636,7 @@ fn measure(gpu: &Gpu, args: &Args, game: &mut Game, settings: Settings, seconds:
         cpu,
         gaps: gaps.summary(),
         late,
+        why,
         worst: slow,
         costs,
         allocs: allocs.summary(),
@@ -635,10 +668,18 @@ fn print(gpu_name: &str, args: &Args, game: &Game, r: &Result, load_s: f32) {
     println!("{}", tr("из него по частям:", "of that, by part:"));
     r.costs.print();
     both!(println!, "{}, опозданий {}", "{}, late {}", stats::row(tr("между кадрами", "between frames"), &r.gaps), r.late);
+    if r.late > 0 {
+        let [wake, main, gpu, queue] = r.why;
+        both!(println!, "  отчего: поздно разбудили {wake}, главный поток {main}, GPU {gpu}, очередь системы {queue}", "  because of: late wake-up {wake}, main thread {main}, GPU {gpu}, system queue {queue}");
+    }
     for w in &r.worst {
         // The autopilot does not count towards the frame.
         let (part, ms) = w.cost.heaviest();
-        both!(println!, "  долгий кадр на {:.1} с: {:.2} мс, больше всего {part} {ms:.2}", "  long frame at {:.1} s: {:.2} ms, mostly {part} {ms:.2}", w.at, w.ms);
+        both!(print!, "  долгий кадр на {:.1} с: {:.2} мс, больше всего {part} {ms:.2}", "  long frame at {:.1} s: {:.2} ms, mostly {part} {ms:.2}", w.at, w.ms);
+        if let Some(ran) = w.ran {
+            both!(print!, ", сам поток считал {ran:.2}", ", the thread itself ran for {ran:.2}");
+        }
+        println!();
     }
     let n = r.frames.max(1) as f64;
     both!(print!, "CPU, все потоки: {:.2} мс на кадр", "CPU, all threads: {:.2} ms per frame", busy * 1e3 / n);
