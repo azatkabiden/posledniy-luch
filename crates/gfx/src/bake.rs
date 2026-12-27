@@ -247,7 +247,7 @@ pub fn tree_horizon(gpu: &Gpu, pso: &RenderPso, w: &World, near_h: &Texture) -> 
             }
         }
         e.endEncoding();
-        cb.commit();
+        gpu::send(&cb);
     }
     (t, gu, su)
 }

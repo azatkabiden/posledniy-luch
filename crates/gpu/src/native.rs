@@ -5,7 +5,13 @@ pub use objc2::{rc::Retained, runtime::ProtocolObject};
 use objc2_foundation::NSRange;
 pub use objc2_foundation::NSString;
 use objc2_metal::*;
-use std::{ffi::c_void, ptr::NonNull};
+use std::{
+    cell::Cell,
+    ffi::c_void,
+    ptr::NonNull,
+    sync::atomic::{AtomicUsize, Ordering::SeqCst},
+    time::{Duration, Instant},
+};
 
 pub use objc2_metal as mtl;
 
@@ -114,7 +120,7 @@ impl Gpu {
             let e = cb.blitCommandEncoder().unwrap();
             e.generateMipmapsForTexture(&t);
             e.endEncoding();
-            cb.commit();
+            send(&cb);
         }
         t
     }
@@ -160,11 +166,44 @@ pub fn pool<R>(f: impl FnOnce() -> R) -> R {
 }
 /// Позвать, когда видеокарта закончит кадр. Аргумент: сколько миллисекунд он занял. Звать до `commit`.
 pub fn on_done(cb: &CommandBuffer, f: impl Fn(f32) + Send + 'static) {
+    begun();
     let block = RcBlock::new(move |cb: NonNull<CommandBuffer>| {
+        ended();
         let cb = unsafe { cb.as_ref() };
         f(((cb.GPUEndTime() - cb.GPUStartTime()) * 1000.0) as f32);
     });
     unsafe { cb.addCompletedHandler(RcBlock::as_ptr(&block).cast()) };
+}
+/// Кадры, которые видеокарта ещё рисует, и сколько она их уже закончила.
+static FRAMES: AtomicUsize = AtomicUsize::new(0);
+static DRAWN: AtomicUsize = AtomicUsize::new(0);
+/// Кадр отправлен и кадр готов. `on_done` считает сам; это для окна, у которого свой обработчик на все кадры.
+pub fn begun() {
+    FRAMES.fetch_add(1, SeqCst);
+}
+pub fn ended() {
+    DRAWN.fetch_add(1, SeqCst);
+    FRAMES.fetch_sub(1, SeqCst);
+}
+thread_local! {
+    static ASIDE: Cell<bool> = const { Cell::new(false) };
+}
+/// Этот поток готовит что-то впрок, пока идёт игра: его работа для видеокарты ждёт промежутка между кадрами.
+pub fn aside() {
+    ASIDE.set(true);
+}
+/// Отправить работу не из кадра. Поверх идущего кадра она задержала бы его, а драйвер завёл бы под неё ещё десятки
+/// мегабайт и держал бы их несколько секунд. Если кадры идут без промежутков, ждать дольше тридцати миллисекунд незачем.
+pub fn send(cb: &CommandBuffer) {
+    if !ASIDE.get() {
+        return cb.commit();
+    }
+    let (from, seen) = (Instant::now(), DRAWN.load(SeqCst));
+    while from.elapsed() < Duration::from_millis(30) && (DRAWN.load(SeqCst) == seen || FRAMES.load(SeqCst) > 0) {
+        std::thread::sleep(Duration::from_micros(20));
+    }
+    cb.commit();
+    cb.waitUntilCompleted();
 }
 /// Дождаться кадра и упасть с понятным текстом, если видеокарта его не осилила.
 pub fn finish(cb: &CommandBuffer) {

@@ -77,6 +77,11 @@ pub fn write<T: bytemuck::NoUninit>(b: &Buffer, offset: usize, data: &[T]) {
 pub fn pool<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
+/// Здесь очередь у видеокарты одна, и ждать промежутка между кадрами нечем.
+pub fn aside() {}
+pub fn send(cb: &CommandBuffer) {
+    cb.commit();
+}
 /// Позвать, когда видеокарта закончит кадр. Аргумент: сколько миллисекунд он занял. Звать до `commit`.
 pub fn on_done(cb: &CommandBuffer, f: impl Fn(f32) + Send + 'static) {
     cb.on_done(Box::new(f));

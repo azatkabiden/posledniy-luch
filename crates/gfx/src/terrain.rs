@@ -52,7 +52,7 @@ fn compact(gpu: &Gpu, t: Texture) -> Texture {
         let e = cb.blitCommandEncoder().unwrap();
         unsafe { e.copyFromTexture_toTexture(&t, &out) };
         e.endEncoding();
-        cb.commit();
+        gpu::send(&cb);
         cb.waitUntilCompleted();
     });
     out
@@ -82,7 +82,7 @@ fn gradient(gpu: &Gpu, g: &Grid<f32>, s: usize) -> Texture {
     let e = cb.blitCommandEncoder().unwrap();
     e.generateMipmapsForTexture(&t);
     e.endEncoding();
-    cb.commit();
+    gpu::send(&cb);
     t
 }
 

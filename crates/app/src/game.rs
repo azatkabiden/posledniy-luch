@@ -433,7 +433,11 @@ impl Game {
             spawn("участок", move || {
                 // Идёт езда: сборка не должна отнимать у неё быстрые ядра.
                 system::background();
-                let pool = rayon::ThreadPoolBuilder::new().num_threads(2).start_handler(|_| system::background()).build();
+                let behind = |_| {
+                    system::background();
+                    gpu::aside();
+                };
+                let pool = rayon::ThreadPoolBuilder::new().num_threads(2).start_handler(behind).build();
                 let build = || Arrival::build(&gpu, &builder, kit, Some(shared), world::load_level(&cache, id), ride);
                 let _ = tx.send(match pool {
                     Ok(p) => p.install(build),
