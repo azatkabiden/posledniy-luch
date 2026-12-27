@@ -5,6 +5,8 @@ cd "$(dirname "$0")/.."
 name="posledniy-luch-$1"
 rm -rf "dist/$name"
 mkdir -p "dist/$name"
+python=$(command -v python3 || command -v python)
+CARGO=$([ "$1" = macos ] && echo ./x || echo cargo) "$python" tools/licenses.py "$1" "dist/$name/LICENSES.txt"
 case $1 in
 windows)
 	cargo build --release -p app

@@ -182,7 +182,11 @@ impl Host {
             let (_, code, down) = self.script.remove(0);
             self.session.key(code, down, false);
         }
-        let pad = self.pad.read(dt);
+        let mut pad = self.pad.read(dt);
+        // Linux and Windows report buttons to a window in the background too: they belong to another program.
+        if !self.focused {
+            pad = crate::input::Pad { connected: pad.connected, ..Default::default() };
+        }
         self.session.pad(pad, step);
         let draw = self.session.tick(step);
         let feel = self.session.game.as_ref().filter(|_| self.session.ui.menu.screen() == ui::Screen::Ride).map(|g| (g.state(), g.actors().rumble));
