@@ -69,6 +69,13 @@ impl Audio {
         stage(&mut self.tracker, world, data);
     }
 
+    /// Подменить уровень соседним участком той же горы посреди езды: ни снег, ни ветер не прерываются.
+    /// Возвращает прежний слух, чтобы уронить его в стороне.
+    pub fn relay(&mut self, mut ear: Ear) -> Ear {
+        ear.0.carry_on(&self.tracker);
+        std::mem::replace(&mut self.tracker, ear.0).into()
+    }
+
     /// Прежний уровень уже убран, а новый ещё собирается: снег, ветер и погоня стихают, музыка играет дальше.
     pub fn leave(&mut self) {
         silence(&self.shared, &mut self.tracker);
@@ -125,6 +132,19 @@ impl Audio {
 impl Drop for Audio {
     fn drop(&mut self) {
         self.finish();
+    }
+}
+
+/// Всё, что звук помнит о мире: лес по клеткам, костры, лампы. Собирается заранее в любом потоке.
+pub struct Ear(Tracker);
+impl Ear {
+    pub fn new(world: &World, data: &LevelData) -> Self {
+        Self(Tracker::new(world, Some(data)))
+    }
+}
+impl From<Tracker> for Ear {
+    fn from(t: Tracker) -> Self {
+        Self(t)
     }
 }
 

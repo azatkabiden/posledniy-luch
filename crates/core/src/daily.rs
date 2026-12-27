@@ -118,9 +118,10 @@ fn small(g: Goal) -> Option<(&'static str, Goal)> {
 }
 impl Daily {
     /// Спуск этого дня. `open`: уровни, до которых игрок уже доехал, `night`: ночь открыта.
-    /// Берутся только трассы с финишем: по нему день и отмечается.
+    /// Берутся только трассы с финишем: по нему день и отмечается. И только с целями: из них он выбирает свою, а
+    /// долгий спуск и факелы ничего не просят, их едут не между делом.
     pub fn pick(day: Day, open: impl Fn(LevelId) -> bool, night: bool) -> Self {
-        let level = LEVELS.iter().filter(|l| l.course && open(l.id)).max_by_key(|l| lot(day, l.key)).map_or(LevelId::Summit, |l| l.id);
+        let level = LEVELS.iter().filter(|l| l.course && !l.goals.is_empty() && open(l.id)).max_by_key(|l| lot(day, l.key)).map_or(LevelId::Summit, |l| l.id);
         let sky = SKIES.iter().filter(|s| s.suits(level) && (night || !s.conditions().is_night())).max_by_key(|s| lot(day, s.key)).unwrap_or(&SKIES[0]);
         Self::of(day, level, sky)
     }
@@ -188,7 +189,7 @@ mod tests {
             assert!(!c.conditions().is_night() && (a.conditions().is_night() || a == c));
             assert!(!matches!(a.goal, Goal::Time(_) | Goal::Lead(_)));
         }
-        let courses = LEVELS.iter().filter(|l| l.course).count();
+        let courses = LEVELS.iter().filter(|l| l.course && !l.goals.is_empty()).count();
         assert_eq!(seen.len(), courses + SKIES.len(), "выпадает каждый уровень и каждое небо");
         for (k, n) in &seen {
             let fair = days.len() / courses;

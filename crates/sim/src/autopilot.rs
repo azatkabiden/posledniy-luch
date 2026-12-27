@@ -81,6 +81,11 @@ impl Autopilot {
     pub fn save(&self, m: &mut Pilot) {
         self.copy_to(m);
     }
+    /// Перенять настрой у того, кто вёл по соседнему миру: дуги продолжаются, место на новом маршруте ищется заново.
+    pub fn carry_on(&mut self, from: &Autopilot) {
+        self.copy_from(&from.copy_of());
+        (self.at, self.cruise, self.sweep, self.tricks) = (None, from.cruise, from.sweep, from.tricks);
+    }
     pub fn load(&mut self, m: &Pilot) {
         self.copy_from(m);
     }

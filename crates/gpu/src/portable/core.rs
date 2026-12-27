@@ -268,11 +268,7 @@ impl Gpu {
         let t = self.texture(format, w, h, MTLTextureUsage::ShaderRead, MTLStorageMode::Shared, mips);
         super::upload(&t, w, h, texel, data);
         if mips {
-            let cb = self.queue.commandBuffer().unwrap();
-            let e = cb.blitCommandEncoder().unwrap();
-            e.generateMipmapsForTexture(&t);
-            e.endEncoding();
-            cb.commit();
+            self.mips(&t);
         }
         t
     }

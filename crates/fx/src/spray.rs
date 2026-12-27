@@ -105,6 +105,11 @@ impl Spray {
         let rows = (0..=n).map(|i| trees.partition_point(|t| t.pos.z < row_z + i as f32 * ROW) as u32).collect();
         Self { prev: [None; 2], trees, rows, row_z, falls: [None; 3], next_fall: 1.0, rng: Rng(0x51_0e), breath: 0.0 }
     }
+    /// Веер из-под канта и осыпающиеся ветки продолжаются с того же места.
+    pub fn carry_on(&mut self, from: &Spray) {
+        (self.prev, self.falls, self.next_fall, self.breath) = (from.prev, from.falls, from.next_fall, from.breath);
+        self.rng = Rng(from.rng.0);
+    }
     pub fn reset(&mut self) {
         self.prev = [None; 2];
         self.falls = [None; 3];

@@ -3,7 +3,7 @@ use crate::{
     assets::{MeshRef, Span},
     bake,
     scatter::{self, GpuCable, GpuInst, GpuPoint, Group, Scatter},
-    terrain::{self, FOREST_RANGE, Terrain, grid_u},
+    terrain::{self, FOREST_RANGE, Far, Terrain, grid_u},
     uniforms::Scene,
 };
 use core3d::{
@@ -73,6 +73,8 @@ pub struct LevelScene {
     pub(crate) rails: Rails,
     pub(crate) loose: Vec<Loose>,
     pub(crate) lights: Vec<Vec3>,
+    /// На сколько дымка долины ещё не дошла до своей высоты после прошлого участка, м.
+    pub(crate) haze: f32,
 }
 // Объекты Metal можно передавать между потоками; objc2 просто не объявляет этого для ресурсов.
 unsafe impl Send for LevelScene {}
@@ -89,6 +91,21 @@ unsafe impl Sync for LevelBuilder {}
 
 impl LevelBuilder {
     pub fn build(&self, world: &World, data: &LevelData) -> LevelScene {
+        self.build_part(world, data, &[])
+    }
+    /// Участок долгого спуска. `homes`: где кончаются все его участки. Дальний лес и огни долины тогда у всех одни и те
+    /// же: каждый склон зарастает по долине под ним, а не под нынешним уровнем, и на границе ничего не меняется.
+    pub fn build_part(&self, world: &World, data: &LevelData, homes: &[Vec2]) -> LevelScene {
+        self.build_on(self.far(world, data, homes), world, data)
+    }
+    /// Дальние горы участка: после этого `far` и `far_sun_horizon` мира сборке уже не нужны.
+    pub fn far(&self, world: &World, data: &LevelData, homes: &[Vec2]) -> Far {
+        gpu::pool(|| Far::new(&self.gpu, world, homes, cloud_sea(world, data.id)))
+    }
+    pub fn build_on(&self, far: Far, world: &World, data: &LevelData) -> LevelScene {
+        gpu::pool(|| self.make(far, world, data))
+    }
+    fn make(&self, far: Far, world: &World, data: &LevelData) -> LevelScene {
         let (gpu, kit) = (&self.gpu, &*self.kit);
         let clock = std::time::Instant::now();
         let lap = |s: &str| {
@@ -96,9 +113,10 @@ impl LevelBuilder {
                 eprintln!("gfx уровень, {s}: {:.0} мс, память видеокарты {} МБ", clock.elapsed().as_secs_f32() * 1000.0, gpu.device.currentAllocatedSize() >> 20);
             }
         };
-        let terrain = Terrain::new(gpu, world);
+        let clouds = far.clouds;
+        let terrain = Terrain::new(gpu, world, far);
         lap("рельеф");
-        let (tree_h, tg, ts) = bake::tree_horizon(gpu, &self.horizon, world, &terrain.near_h);
+        let (tree_h, tg, ts) = bake::tree_horizon(gpu, &self.horizon, &world.near, &world.trees, &terrain.near_h);
         let mut raw: Vec<(u16, GpuInst)> = vec![];
         let mut fallers = vec![];
         if kit.trees > 0 {
@@ -135,7 +153,7 @@ impl LevelBuilder {
         base.groom = terrain.groom_u;
         base.extra.y = 1.0;
         base.extra.z = 0.022;
-        base.clouds = cloud_sea(world, data.id);
+        base.clouds = clouds;
 
         let out = LevelScene {
             tree_h,
@@ -151,6 +169,7 @@ impl LevelBuilder {
             base,
             rails: rails(gpu, kit, world, data),
             loose,
+            haze: 0.0,
             lights: data.lights.iter().take(64).copied().collect(),
             terrain,
         };

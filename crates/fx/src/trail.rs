@@ -239,10 +239,13 @@ impl Pipes {
     }
 }
 impl Trail {
-    pub fn new(gpu: &Gpu) -> Self {
+    pub fn maps(gpu: &Gpu) -> [Texture; 2] {
         let usage = MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite;
+        std::array::from_fn(|i| gpu.texture(MTLPixelFormat::RGBA8Unorm, TRAIL_SIZE[i], TRAIL_SIZE[i], usage, MTLStorageMode::Private, false))
+    }
+    pub fn on(maps: [Texture; 2]) -> Self {
         Self {
-            maps: std::array::from_fn(|i| gpu.texture(MTLPixelFormat::RGBA8Unorm, TRAIL_SIZE[i], TRAIL_SIZE[i], usage, MTLStorageMode::Private, false)),
+            maps,
             windows: std::array::from_fn(Window::new),
             pen: Pen::default(),
         }
@@ -335,7 +338,7 @@ mod tests {
         use glam::{Mat4, Quat};
         let gpu = Gpu::new();
         let lib = gpu.library("trail", include_str!("../shaders/trail.metal"));
-        let (pipes, mut trail) = (Pipes::new(&gpu, &lib), Trail::new(&gpu));
+        let (pipes, mut trail) = (Pipes::new(&gpu, &lib), Trail::on(Trail::maps(&gpu)));
         let mut strokes = Strokes::new();
         let flat = Grid::filled(Vec2::ZERO, 1.0, 8, 8, 0.0f32);
         let axis = Quat::from_rotation_y(yaw) * Vec3::Z;

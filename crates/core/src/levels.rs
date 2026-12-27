@@ -21,6 +21,9 @@ pub enum LevelId {
     Glacier,
     Pass,
     Park,
+    /// Все участки горы истории одной поездкой.
+    Long,
+    Torchlight,
 }
 
 /// Музыка уровня.
@@ -66,6 +69,10 @@ pub struct LevelInfo {
     pub gully: bool,
     /// Салют на финише.
     pub fireworks: bool,
+    /// Сколько спутников с факелами едет вместе с игроком.
+    pub mates: u8,
+    /// Долгий спуск: из каких участков он сложен, сверху вниз. Своего мира у такой строки нет.
+    pub parts: &'static [LevelId],
     /// Своя метель уровня: (доля пути, сила 0..1). Где она задана, погоду ведёт уровень, а не меню.
     pub storm: &'static [(f32, f32)],
 }
@@ -88,6 +95,8 @@ const PLAIN: LevelInfo = LevelInfo {
     cloud_sea: false,
     gully: false,
     fireworks: false,
+    mates: 0,
+    parts: &[],
     storm: &[],
 };
 
@@ -188,8 +197,23 @@ pub const LEVELS: &[LevelInfo] = &[
         finish: t("Вот и деревня", "Home in the village"),
         tod: (0.80, 1.0),
         goals: &[Goal::Lights(10), Goal::Grind(90.0), Goal::Time(150.0)],
+        opens: &[LevelId::Torchlight, LevelId::Long],
         theme: Theme::Lanterns,
         fireworks: true,
+        ..PLAIN
+    },
+    LevelInfo {
+        id: LevelId::Torchlight,
+        key: "torchlight",
+        title: t("Спуск с факелами", "Torchlight"),
+        hour: t("ночь, огни цепочкой", "night, a line of lights"),
+        intro: t("Ехать вместе. Спешить некуда", "Ride along. There is no hurry"),
+        finish: t("Все у костра", "Everyone by the fire"),
+        // Глубокая ночь: светят луна и факелы.
+        tod: (1.5, 1.5),
+        rolling: false,
+        theme: Theme::Lanterns,
+        mates: 10,
         ..PLAIN
     },
     // Вне истории: сюда приходят покататься, поэтому парк открыт сразу и никого не задерживает.
@@ -218,6 +242,18 @@ pub const LEVELS: &[LevelInfo] = &[
         course: false,
         lessons: true,
         rolling: false,
+        ..PLAIN
+    },
+    LevelInfo {
+        id: LevelId::Long,
+        key: "long-descent",
+        title: t("Долгий спуск", "The Long Way Down"),
+        hour: t("от солнца до фонарей", "from sunlight to lanterns"),
+        intro: t("От вершины до деревни, без остановок", "Summit to village, without a stop"),
+        finish: t("Вся гора позади", "The whole mountain behind"),
+        story: false,
+        rolling: false,
+        parts: &[LevelId::Summit, LevelId::BearForest, LevelId::Avalanche, LevelId::Sawmill, LevelId::Village],
         ..PLAIN
     },
 ];
@@ -261,6 +297,10 @@ impl LevelId {
     pub fn tod(self) -> (f32, f32) {
         self.info().tod
     }
+    /// Долгий спуск из нескольких участков.
+    pub fn is_trip(self) -> bool {
+        !self.info().parts.is_empty()
+    }
     /// Кто открывает этот уровень.
     pub fn opener(self) -> Option<Self> {
         LEVELS.iter().find(|l| l.opens.contains(&self)).map(|l| l.id)
@@ -290,5 +330,11 @@ mod tests {
         assert!(STORY[0].opener().is_none(), "историю есть с чего начать");
         assert_eq!((STORY[0].next(), STORY[STORY.len() - 1].next()), (Some(STORY[1]), None));
         assert_eq!(LevelId::Free.next(), None);
+        for l in LEVELS.iter().filter(|l| l.id.is_trip()) {
+            // Солнце садится ровно: каждый участок начинается с того часа, на котором кончился прошлый.
+            assert!(!l.story && l.parts.windows(2).all(|p| p[0].tod().1 == p[1].tod().0));
+            assert!(l.parts.iter().all(|p| p.info().course && !p.is_trip()));
+            assert_eq!((l.parts[0].tod().0, l.parts[l.parts.len() - 1].tod().1), l.tod);
+        }
     }
 }

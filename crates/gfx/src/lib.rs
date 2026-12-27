@@ -7,6 +7,7 @@ mod actors;
 mod assets;
 mod bake;
 mod config;
+mod crew;
 mod cull;
 mod level;
 mod light;
@@ -101,6 +102,8 @@ pub struct Renderer {
     bear: [Skinned; 2],
     bulb: MeshRef,
     orb: MeshRef,
+    torch: MeshRef,
+    crew: crew::Crew,
     boxes: Buffer,
     no_trail: Texture,
     builder: LevelBuilder,
@@ -167,9 +170,9 @@ const DRESS: f32 = 0.07;
 impl Renderer {
     /// Рендер вместе со свободным спуском или первым уровнем. Историю открывает `RendererAssets::with`.
     pub fn new(gpu: &Gpu, world: &World, a: impl Into<Assets>, config: RenderConfig) -> Self {
-        Self::with_level(gpu, world, &LevelData::default(), a, config)
+        Self::with_level(gpu, world, &LevelData::default(), &[], a, config)
     }
-    pub fn with_level(gpu: &Gpu, world: &World, data: &LevelData, a: impl Into<Assets>, config: RenderConfig) -> Self {
+    pub fn with_level(gpu: &Gpu, world: &World, data: &LevelData, homes: &[Vec2], a: impl Into<Assets>, config: RenderConfig) -> Self {
         let clock = Instant::now();
         let lap = |s: &str| {
             if std::env::var_os("GFX_TIMING").is_some() {
@@ -194,11 +197,11 @@ impl Renderer {
             let r = refs[0].radius;
             groups.push(Group { lods: refs, steps: [r * 9.0, r * 26.0, f32::MAX], impostor: None, crown: 0.0, limit: r * 900.0 });
         }
-        let (bulb, orb) = (bank.add(&a.bulb), bank.add(&story.light_orb));
+        let (bulb, orb, torch) = (bank.add(&a.bulb), bank.add(&story.light_orb), bank.add(&crew::stick()));
         let kit = Arc::new(Kit { groups, trees: a.trees.len(), props: a.props.iter().map(|p| p.0).collect(), stage: story.stage.iter().map(|p| p.0).collect(), rail: story.rail });
         let libs = pipelines::libraries(gpu);
         let builder = LevelBuilder { gpu: gpu.clone(), horizon: bake::horizon_pso(gpu, &libs), kit };
-        let (p, lv) = rayon::join(|| Pipelines::new(gpu, &libs), || builder.build(world, data));
+        let (p, lv) = rayon::join(|| Pipelines::new(gpu, &libs), || builder.build_part(world, data, homes));
         lap("конвейеры и уровень");
         let bank = bank.finish(gpu);
         lap("модели");
@@ -261,6 +264,8 @@ impl Renderer {
             atlas,
             bulb,
             orb,
+            torch,
+            crew: crew::Crew::new(gpu),
             builder,
             lv: Some(lv),
             cast: Cast::new(),
@@ -293,6 +298,16 @@ impl Renderer {
         self.prev_skin = None;
         self.vol_on = false;
     }
+    /// Подменить уровень на ходу соседним участком той же горы. Снег, лес и камера у границы совпадают, поэтому история
+    /// кадра и тени остаются. Возвращает прежний: ронять его лучше в стороне, это миллисекунды.
+    pub fn relay(&mut self, mut lv: LevelScene) -> Option<LevelScene> {
+        if let Some(old) = &self.lv {
+            // Дно долины у каждого участка своё: дымка переползает к новому, а не прыгает.
+            lv.haze = old.base.valley.x - lv.base.valley.x + old.haze;
+        }
+        self.cast.reset();
+        self.lv.replace(lv)
+    }
     /// Герой и условия спуска.
     pub fn set_ride(&mut self, r: &Ride) {
         self.set_rider(r.hero);
@@ -317,6 +332,10 @@ impl Renderer {
             self.look = l;
             self.dyes = outfits::dyes(self.who, l);
         }
+    }
+    /// Записанные движения факельщиков. Нужны только уровню, где они есть.
+    pub fn set_moves(&mut self, m: Option<Arc<core3d::crew::Moves>>) {
+        self.crew.set_moves(m);
     }
     /// Призрак рядом с героем: поза, чей он, краски наряда и насколько виден. Действует на следующий кадр.
     pub fn set_ghost(&mut self, g: Option<(&RiderPose, Character, &[Vec4; DYES], f32)>) {
@@ -460,6 +479,7 @@ impl Renderer {
         self.resize(target.width(), target.height());
         let Some(mut lv) = self.lv.take() else { return self.blackout(cb, overlay, target) };
         self.adapt();
+        gpu::errands(cb);
         let cfg = self.config;
         let n = self.index as usize;
         let slot = n % FRAMES_IN_FLIGHT;
@@ -484,7 +504,9 @@ impl Renderer {
         let zoom = 0.4766 / (state.camera.fov_y * 0.5).tan();
         let kit = self.builder.kit.clone();
         self.cast.gather(&mut lv, &kit, &self.orb, &fr, f.near_lamps[0].pos.truncate(), eye, cfg.lod * zoom, state.time, state.dt, cut);
-        let moving_lamps = self.cast.light(&mut f, eye);
+        self.crew.gather(&self.cast.now.mates, n, &fr, eye, cfg.lod * zoom, state.wind, state.time, state.dt, cut);
+        let moving_lamps = self.cast.light(&mut f, eye, &self.crew.torches);
+        self.cast.torches(&self.crew, &self.torch, &fr, eye);
         if self.cast.stirred {
             self.cascades.touch(1, 0);
             self.cascades.touch(2, 0);
@@ -499,6 +521,8 @@ impl Renderer {
         }
 
         let mut s = lv.base;
+        s.valley.x += lv.haze;
+        lv.haze *= (-0.35 * state.dt).exp();
         s.sh = sky_sh(&atm, state.tod);
         if sky.moon > 0.0 {
             add_light(&mut s.sh, (sun + Vec3::Y * 0.42).normalize(), MOON * sky.moon);
@@ -629,6 +653,7 @@ impl Renderer {
 
         if let Some(fx) = effects.as_deref_mut() {
             fx.actors(&self.cast.now);
+            fx.torches(&self.crew.fires);
             fx.ground(&lv.terrain.near_h, &lv.terrain.sun_h);
             fx.compute(cb, state, &f, &fb);
         }
@@ -931,14 +956,14 @@ impl Renderer {
         let (tri, u32_) = (MTLPrimitiveType::Triangle, MTLIndexType::UInt32);
         e.setDepthStencilState(Some(&p.ds_write));
         // Райдер ближе всех и закрывает остальное.
-        let skinned = |m: &Skinned, x: Span, pso: &RenderPso, bones: &Buffer, info: &mut Stats| {
+        let skinned = |m: &Skinned, x: Span, pso: &RenderPso, (bones, at): (&Buffer, usize), info: &mut Stats| {
             if x.count == 0 {
                 return;
             }
             e.setRenderPipelineState(pso);
             unsafe {
                 e.setVertexBuffer_offset_atIndex(Some(&m.vertices), 0, 0);
-                e.setVertexBuffer_offset_atIndex(Some(bones), 0, 3);
+                e.setVertexBuffer_offset_atIndex(Some(bones), at, 3);
                 e.setVertexBuffer_offset_atIndex(Some(&m.skin), 0, 4);
                 e.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset(tri, x.count, u32_, &m.indices, x.first * 4);
             }
@@ -946,10 +971,13 @@ impl Renderer {
             info.triangles += x.count / 3;
         };
         let hero = &self.hero()[0];
-        skinned(hero, Span { first: 0, count: hero.solid.count + hero.alpha.count }, &p.rider[light], sb, info);
+        skinned(hero, Span { first: 0, count: hero.solid.count + hero.alpha.count }, &p.rider[light], (sb, 0), info);
+        for (m, bones, at) in self.crew.drawn(&self.riders, slot) {
+            skinned(m, Span { first: 0, count: m.solid.count + m.alpha.count }, &p.rider[light], (bones, at), info);
+        }
         let bear = self.cast.bear.is_some().then(|| (&self.bear[0], &self.bear_ring.buffers[slot]));
         if let Some((m, bones)) = bear {
-            skinned(m, m.solid, &p.bear[0][light], bones, info);
+            skinned(m, m.solid, &p.bear[0][light], (bones, 0), info);
         }
         let b = |x: Bone| state.pose.pos(x);
         let feet = (b(Bone::FootF) + b(Bone::FootB)) * 0.5;
@@ -985,7 +1013,7 @@ impl Renderer {
                 }
                 self.draw_cast(e, lv, slot, light, false, info);
                 let t = &lv.terrain;
-                set_fragment_bytes(e, &body, 4);
+                set_fragment_bytes(e, &self.crew.bodies(body), 4);
                 unsafe { e.setVertexBuffer_offset_atIndex(Some(nodes), 0, 3) };
                 let parts = [(&p.near[t.ice as usize][light], 0, t.near_count), (&p.far[(light >= 2) as usize], t.near_count, t.nodes.len() - t.near_count)];
                 for (pso, first, count) in parts {
@@ -1033,7 +1061,7 @@ impl Renderer {
         // Карточки с альфа-тестом после всего, что без него.
         self.draw_cast(e, lv, slot, light, true, info);
         if let Some((m, bones)) = bear {
-            skinned(m, m.alpha, &p.bear[1][light], bones, info);
+            skinned(m, m.alpha, &p.bear[1][light], (bones, 0), info);
         }
     }
 
@@ -1127,25 +1155,29 @@ impl Renderer {
             e.setVertexBuffer_offset_atIndex(Some(fb), 0, 1);
             set_vertex_bytes(&e, &(i as u32), 5);
             e.setFragmentTexture_atIndex(Some(&self.atlas), 16);
-            let skinned = |r: &Skinned, x: Span, pso: &RenderPso, bones: &Buffer| {
+            let skinned = |r: &Skinned, x: Span, pso: &RenderPso, (bones, at): (&Buffer, usize)| {
                 if x.count > 0 {
                     e.setRenderPipelineState(pso);
                     e.setVertexBuffer_offset_atIndex(Some(&r.vertices), 0, 0);
-                    e.setVertexBuffer_offset_atIndex(Some(bones), 0, 3);
+                    e.setVertexBuffer_offset_atIndex(Some(bones), at, 3);
                     e.setVertexBuffer_offset_atIndex(Some(&r.skin), 0, 4);
                     e.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset(tri, x.count, u32_, &r.indices, x.first * 4);
                 }
             };
             if i == 0 {
                 let r = &self.hero()[1];
-                skinned(r, Span { first: 0, count: r.solid.count + r.alpha.count }, &self.p.shadow_rider, sb);
+                skinned(r, Span { first: 0, count: r.solid.count + r.alpha.count }, &self.p.shadow_rider, (sb, 0));
+                let c = &self.cascades.c[0];
+                for (m, bones, at) in self.crew.shadows(&self.riders, n, |p, r| scatter::in_cascade(c.m, p, r, c.size, c.depth, 200.0)) {
+                    skinned(m, Span { first: 0, count: m.solid.count + m.alpha.count }, &self.p.shadow_rider, (bones, at));
+                }
             }
             if i < 2 && self.cast.bear.is_some() {
                 let (b, bones) = (&self.bear[1], &self.bear_ring.buffers[n % FRAMES_IN_FLIGHT]);
-                skinned(b, b.solid, &self.p.shadow_bear[0], bones);
+                skinned(b, b.solid, &self.p.shadow_bear[0], (bones, 0));
                 // Клочья шерсти видны только на ближней тени.
                 if i == 0 {
-                    skinned(b, b.alpha, &self.p.shadow_bear[1], bones);
+                    skinned(b, b.alpha, &self.p.shadow_bear[1], (bones, 0));
                 }
             }
             let c = &self.cascades.c[i];

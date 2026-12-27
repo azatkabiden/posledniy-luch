@@ -77,6 +77,30 @@ pub fn write<T: bytemuck::NoUninit>(b: &Buffer, offset: usize, data: &[T]) {
 pub fn pool<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
+/// Скопировать `rows` строк уровня `level` начиная с `y` в такую же текстуру.
+pub fn copy_rows(e: &BlitEncoder, from: &Texture, to: &Texture, level: usize, y: usize, rows: usize) {
+    e.rows(from, to, level, y, rows);
+}
+/// Здесь драйвер лишнего не заводит, и фоновый поток рисует как обычно.
+pub fn set_aside() {}
+pub fn is_aside() -> bool {
+    false
+}
+pub fn errands(_: &CommandBuffer) {}
+impl Gpu {
+    pub fn run(&self, work: impl FnOnce(&CommandBuffer) + 'static) {
+        let cb = self.queue.commandBuffer().unwrap();
+        work(&cb);
+        cb.commit();
+    }
+    pub fn mips(&self, t: &Texture) {
+        let cb = self.queue.commandBuffer().unwrap();
+        let e = cb.blitCommandEncoder().unwrap();
+        e.generateMipmapsForTexture(t);
+        e.endEncoding();
+        cb.commit();
+    }
+}
 /// Позвать, когда видеокарта закончит кадр. Аргумент: сколько миллисекунд он занял. Звать до `commit`.
 pub fn on_done(cb: &CommandBuffer, f: impl Fn(f32) + Send + 'static) {
     cb.on_done(Box::new(f));

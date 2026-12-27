@@ -8,11 +8,11 @@ use world::{generate_level, level_jumps, level_trails};
 
 fn levels() -> &'static [Level] {
     static L: OnceLock<Vec<Level>> = OnceLock::new();
-    // Все трассы: и история, и те, что стоят рядом с ней.
-    L.get_or_init(|| LEVELS.iter().filter(|l| l.course).map(|l| generate_level(l.id)).collect())
+    // Все трассы: и история, и те, что стоят рядом с ней. У долгого спуска своего мира нет, он едет по чужим.
+    L.get_or_init(|| LEVELS.iter().filter(|l| l.course && !l.id.is_trip()).map(|l| generate_level(l.id)).collect())
 }
 /// Уровни со своей горой: по высоте и свету они в истории на месте, но встык с соседями не стоят.
-const APART: [LevelId; 3] = [LevelId::Glacier, LevelId::Pass, LevelId::Park];
+const APART: [LevelId; 4] = [LevelId::Glacier, LevelId::Pass, LevelId::Park, LevelId::Torchlight];
 fn level(id: LevelId) -> &'static Level {
     levels().iter().find(|l| l.data.id == id).unwrap()
 }
@@ -152,10 +152,13 @@ fn routes_are_rideable_and_smooth() {
         }
         let len: f32 = w.route.windows(2).map(|s| s[0].distance(s[1])).sum();
         println!("{}: уклон {lo:.1}..{hi:.1}°, кривизна {bend:.4} на {worst:.0} м, путь {len:.0} м, перепад {:.0} м", l.data.id.title(), w.spawn.y - w.finish.y);
+        // Факельщики едут медленно: их спуск короче и вдвое положе.
+        let calm = l.data.id == LevelId::Torchlight;
+        let long = if calm { 1650.0..1900.0 } else { 1900.0..2400.0 };
         let top = if l.data.id == LevelId::Avalanche { 36.0 } else { 27.0 };
-        assert!(lo > 0.3 && hi < top && bend < 0.032 && (1900.0..2400.0).contains(&len));
+        assert!(lo > 0.3 && hi < top && bend < 0.032 && long.contains(&len));
         // Площадь деревни почти плоская, выше неё катится всегда. Замёрзшее озеро плоское всё, но лёд скользит и на двух градусах.
-        let least = |p: Vec2| if l.data.id == LevelId::Glacier && p.y > w.spawn.z + 1460.0 { 1.4 } else { 5.0 };
+        let least = |p: Vec2| if l.data.id == LevelId::Glacier && p.y > w.spawn.z + 1460.0 { 1.4 } else if calm { 3.5 } else { 5.0 };
         assert!(ax.iter().filter(|(p, _)| p.y < w.finish.z - 90.0 && free(*p)).all(|(p, d)| slope(w, *p, *d) > least(*p)));
     }
     // Кулуар: средняя крутизна между первыми воротами и убежищем.
@@ -528,6 +531,11 @@ fn events_come_in_order() {
             LevelId::Sawmill => assert!(find(&|k| matches!(k, EventKind::LogRoll { .. })).is_some() && bridge(l).is_some()),
             LevelId::Village => assert!(find(&|k| matches!(k, EventKind::Crossing { .. })).is_some() && find(&|k| matches!(k, EventKind::Fireworks { .. })).is_some()),
             _ => {}
+        }
+        if d.id == LevelId::Torchlight {
+            // Собирать и доказывать здесь нечего.
+            assert!(d.goals.is_empty() && d.lights.is_empty() && l.world.props.iter().any(|p| p.kind == PropKind::FirePit));
+            continue;
         }
         assert!((3..=4).contains(&d.goals.len()));
         println!("{:?}: {} событий, {} огоньков", d.id, d.events.len(), d.lights.len());

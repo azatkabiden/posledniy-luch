@@ -15,11 +15,12 @@ use core3d::{
     glam::{Vec2, vec2},
     lang::t,
     level::{EventKind, Goal, LevelId},
+    places::PLACES,
     ride::{Conditions, NIGHT, Ride, Weather},
     rig::Bone,
 };
 use gpu::{CommandBuffer, Gpu, Texture, mtl::*};
-use quest::{Caught, Entry, Order};
+use quest::{Carry, Caught, Entry, Order};
 use std::{
     sync::{Arc, mpsc::Receiver},
     time::Instant,
@@ -297,6 +298,11 @@ impl Session {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u32 ^ d.as_secs() as u32);
         self.aurora = core3d::noise::hash2i((now & 0xffff) as i32, (now >> 16) as i32, 7) < 0.25;
     }
+    /// С какого участка и с каким счётом поедет долгий спуск; у обычного уровня пусто.
+    fn part(&self, id: LevelId) -> Option<(LevelId, Carry)> {
+        let story = &self.ui.menu.story;
+        id.is_trip().then(|| story.trip(story.character).unwrap_or((id.info().parts[0], Carry::default())))
+    }
     /// День сменяется в полночь, даже если меню открыто с вечера.
     fn look_at_calendar(&mut self) {
         self.looked = self.time;
@@ -356,19 +362,30 @@ impl Session {
                     self.ui.menu.settings.aside = aside;
                     self.save();
                 }
-                let ride = self.choice();
+                let (from, ride) = (self.part(id), self.choice());
                 match &mut self.game {
                     // Уже стоит на этом старте и под тем же небом: просто поехали. Другое небо меняется в темноте.
-                    Some(g) if g.fresh(id) && !self.veil.busy() && g.ride_info().conditions == ride.conditions => {
+                    Some(g) if g.fresh(id) && g.stands(id, from) && !self.veil.busy() && g.ride_info().conditions == ride.conditions => {
                         g.forget();
                         g.set_ride(ride);
                         self.begin(true);
                     }
-                    Some(g) if g.level() == Some(id) => self.veil.start(Swap::Restart),
+                    Some(g) if g.stands(id, from) => self.veil.start(Swap::Restart),
                     _ => self.veil.start(Swap::Load(id)),
                 }
             }
-            Action::Restart => self.veil.start(Swap::Restart),
+            Action::Restart => {
+                // Долгий спуск начинают сначала с самой вершины, где бы ни остановились.
+                let id = self.game.as_ref().and_then(Game::level).filter(|id| id.is_trip());
+                if id.is_some() {
+                    self.ui.menu.story.set_trip(self.ui.menu.story.character, None);
+                    self.save_story();
+                }
+                self.veil.start(match id {
+                    Some(id) if self.game.as_ref().is_some_and(|g| !g.stands(id, self.part(id))) => Swap::Load(id),
+                    _ => Swap::Restart,
+                });
+            }
             Action::Home => self.veil.start(Swap::Home),
             Action::Chosen => self.save_story(),
             Action::Resume => {}
@@ -449,7 +466,11 @@ impl Session {
         menu.playing = g.level().unwrap_or(menu.playing);
         if let (Some(w), Some(d)) = (g.world(), g.data()) {
             let phrases = d.events.iter().filter_map(|e| if let EventKind::Hint(p) = e.kind { Some(p) } else { None });
-            self.ui.set_level(w.landmarks.iter().map(|l| l.name), phrases, &d.goals);
+            // Долгий спуск весь впереди: имена всех его мест готовятся сразу, ведь темноты на пути больше не будет.
+            let parts = g.ride_info().parts();
+            let names = w.landmarks.iter().map(|l| l.name).filter(|_| parts.is_empty());
+            let along = PLACES.iter().filter(|p| parts.contains(&p.level)).map(|p| p.name);
+            self.ui.set_level(names.chain(along), phrases, if parts.is_empty() { &d.goals } else { &[] });
             // Сейчас темно или открыто меню: лучшее время встретиться со шрифтом.
             while self.ui.warm() {}
         }
@@ -509,7 +530,9 @@ impl Session {
                 self.director.cut_to(Shot::Top, false);
             }
             Swap::Load(id) => {
-                g.leave_for(id);
+                let story = &self.ui.menu.story;
+                let from = id.is_trip().then(|| story.trip(story.character).unwrap_or((id.info().parts[0], Carry::default())));
+                g.leave_for(id, from);
                 self.veil.hold = true;
             }
             Swap::Hero => {}
@@ -593,6 +616,9 @@ impl Session {
                         g.cue(audio::Cue::Finish);
                     }
                     let menu = &mut self.ui.menu;
+                    if r.level.is_trip() {
+                        menu.story.set_trip(r.character, None);
+                    }
                     let record = menu.story.record(&mut r);
                     if let Some(d) = menu.daily.filter(|d| course && d.level == r.level) {
                         menu.story.ridden(&d);
@@ -695,6 +721,12 @@ impl Session {
                 }
             }
         }
+        if let Some(at) = self.game.as_mut().and_then(Game::take_crossing) {
+            // Дальше прерванный спуск продолжится отсюда. На диск это ляжет, когда езда прервётся.
+            let story = &mut self.ui.menu.story;
+            story.set_trip(story.character, Some(at));
+            self.unsaved = true;
+        }
         if live {
             self.listen();
         }
@@ -732,11 +764,12 @@ impl Session {
             self.director.cut_to(shot, true);
         }
         let want = self.ui.menu.wanted();
+        let from = want.and_then(|id| self.part(id));
         self.wish = want.map(|id| (id, self.wish.filter(|w| w.0 == id).map_or(0.0, |w| w.1 + dt)));
         if let (Some((id, secs)), Some(g)) = (self.wish, &mut self.game)
             && secs > 0.35
         {
-            g.prepare(id);
+            g.prepare(from.map_or(id, |f| f.0));
         }
     }
 
@@ -781,7 +814,7 @@ impl Session {
         }
         self.chased &= a.avalanche.is_some();
         let (ahead, left) = g.outlook();
-        let level = g.ride_info().level.info();
+        let (level, calm) = (g.ride_info().level.info(), g.ride_info().trip.is_some());
         let info = RideInfo {
             speed: s.velocity.length(),
             airborne: !s.contact.grounded,
@@ -791,8 +824,8 @@ impl Session {
             jumping: drive.jump,
             grabbing: drive.grab,
             tumbling: s.tumbling,
-            lessons: level.lessons,
-            rails: level.goals.iter().any(|g| matches!(g, Goal::Grind(_))),
+            lessons: level.lessons && !calm,
+            rails: !calm && level.goals.iter().any(|g| matches!(g, Goal::Grind(_))),
             ahead,
             left,
             known: self.known,
@@ -1030,7 +1063,7 @@ mod tests {
             assert_eq!(s.game.as_ref().unwrap().level(), Some(id));
             assert_eq!(s.ui.menu.playing, id);
             run(&mut s, 4.0);
-            assert!(s.view.unwrap().velocity.length() > if id == LevelId::Summit { 2.0 } else { 5.0 }, "{id:?}: едет");
+            assert!(s.view.unwrap().velocity.length() > if matches!(id, LevelId::Summit | LevelId::Torchlight) { 2.0 } else { 5.0 }, "{id:?}: едет");
             let (lo, hi) = id.tod();
             let tod = s.view.unwrap().tod;
             assert!(tod >= lo - 1e-4 && tod <= lo + 0.3 * (hi - lo) + 1e-4, "{id:?}: время суток продолжается, {tod}");
@@ -1200,5 +1233,53 @@ mod tests {
             let level = world::load_level(&Paths::find().cache(), id);
             assert_eq!(level.data.goals, id.info().goals, "{id:?}");
         }
+    }
+
+    /// Долгий спуск: ворота первого участка проезжают без темноты и без финиша, прерванный продолжается со второго,
+    /// а «начать сначала» возвращает на вершину.
+    #[test]
+    fn long_way_down_goes_on_and_resumes() {
+        let (mut s, root) = start("luch-test-long", LevelId::Long);
+        let part = |s: &Session| s.game.as_ref().map(|g| g.ride_info().level);
+        s.game.as_mut().unwrap().strict = true;
+        s.act(Some(Action::Play(LevelId::Long)));
+        s.ui.menu.open(Screen::Ride);
+        s.auto = true;
+        let (mut was, mut dark) = (rider(&s), 0.0f32);
+        for _ in 0..60 * 170 {
+            s.tick(1.0 / 60.0);
+            let now = rider(&s);
+            assert!(now.distance(was) < 1.0, "райдер не прыгает на стыке");
+            (was, dark) = (now, dark.max(s.ui.veil));
+            if part(&s) == Some(LevelId::BearForest) {
+                break;
+            }
+        }
+        assert_eq!((part(&s), s.ui.menu.screen()), (Some(LevelId::BearForest), Screen::Ride));
+        assert!(dark == 0.0 && s.ui.menu.report.is_none(), "ни темноты, ни финиша");
+        run(&mut s, 3.0);
+        let time = s.game.as_ref().unwrap().report().unwrap().time;
+        assert!(time > 100.0, "время идёт с вершины: {time}");
+        press(&mut s, key::ESC);
+        run(&mut s, 0.5);
+        let who = s.ui.menu.story.character;
+        let kept = quest::Progress::load(&s.paths.progress()).trip(who).expect("прерванный спуск записан");
+        assert_eq!(kept.0, LevelId::BearForest);
+        s.ui.menu.open(Screen::Title);
+        s.act(Some(Action::Home));
+        lit(&mut s);
+        s.act(Some(Action::Play(LevelId::Long)));
+        s.ui.menu.open(Screen::Ride);
+        lit(&mut s);
+        run(&mut s, 1.0);
+        let now = s.game.as_ref().unwrap().report().unwrap();
+        assert_eq!((part(&s), now.level), (Some(LevelId::BearForest), LevelId::Long));
+        assert!(now.time >= kept.1.time && now.time < kept.1.time + 5.0);
+        s.act(Some(Action::Restart));
+        lit(&mut s);
+        run(&mut s, 1.0);
+        assert_eq!(part(&s), Some(LevelId::Summit));
+        assert!(s.ui.menu.story.trip(who).is_none() && s.game.as_ref().unwrap().report().unwrap().time < 5.0);
+        let _ = std::fs::remove_dir_all(root);
     }
 }

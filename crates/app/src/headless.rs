@@ -41,6 +41,7 @@ fn load(gpu: &Gpu, args: &Args) -> (Game, Settings) {
     let ride = Ride { mode: settings.mode, conditions: args.conditions, ..Ride::new(args.level.unwrap_or_default(), args.rider.unwrap_or_default()) };
     let mut g = Game::load(gpu, &Paths::find().cache(), &settings, ride, args.size, true, &Progress::default());
     g.dress(Look { outfit: args.outfit as u8, shut: false });
+    g.strict = true;
     both!(eprintln!, "загрузка: {:.2} с", "loading: {:.2} s", t.elapsed().as_secs_f32());
     if let Some(lead) = args.ghost {
         // Автопилот ездит одинаково: его спуск и есть призрак, только на другой секунде.
@@ -58,19 +59,32 @@ fn find(g: &mut Game, at: At) -> f32 {
         At::Seconds(s) => return s,
         At::Progress(p) => p,
     };
-    g.restart();
+    again(g);
     let mut t = 0.0;
-    while g.progress() < p && !g.at_finish() && t < LIMIT {
+    while g.journey() < p && !g.at_finish() && t < LIMIT {
         g.demo(DT);
         t += DT;
     }
-    if g.progress() < p - 0.01 && !g.at_finish() {
-        both!(eprintln!, "автопилот не доехал до {p}: остановился на {:.3}", "the autopilot did not reach {p}: stopped at {:.3}", g.progress());
+    if g.journey() < p - 0.01 && !g.at_finish() {
+        both!(eprintln!, "автопилот не доехал до {p}: остановился на {:.3}", "the autopilot did not reach {p}: stopped at {:.3}", g.journey());
     }
     t
 }
+/// Весь спуск сначала. Долгому для этого надо вернуть первый участок, и всегда заново: иначе часы физики пойдут с
+/// другого места, и на десяти минутах повтор разойдётся с первым разом.
+fn again(g: &mut Game) {
+    match g.ride_info().trip {
+        Some(id) => {
+            g.leave_for(id, None);
+            while !g.arrive() {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+        None => g.restart(),
+    }
+}
 fn skip_to(g: &mut Game, t: f32) {
-    g.restart();
+    again(g);
     for _ in 0..(t.max(0.0) / DT).round() as u32 {
         g.demo(DT);
     }
@@ -127,7 +141,7 @@ pub fn shot(gpu: &Gpu, args: &Args, out: &Path, at: At, screen: Option<Screen>) 
         "{}: {when:.1} с, путь {:.3}, x {:.0} z {:.0}, tod {:.2}, {:.1} м/с, GPU {:.2} мс",
         "{}: {when:.1} s, route {:.3}, x {:.0} z {:.0}, tod {:.2}, {:.1} m/s, GPU {:.2} ms",
         out.display(),
-        g.progress(),
+        g.journey(),
         p.x,
         p.z,
         s.tod,
@@ -381,14 +395,14 @@ pub fn bench(gpu: &Gpu, args: &Args, seconds: f32, all: bool, check: bool) {
     println!("{}", tr("уровень             уровня, с   медиана    p99   макс  медиана    p99   макс     p99   макс  опозданий  в кадре   на ходу  сейчас  видео", "level                     s     median    p99    max   median    p99    max     p99    max       late  a frame    midway     now  video"));
     let mut change = load_s;
     let mut broken = vec![];
-    for (i, id) in LEVELS.iter().map(|l| l.id).enumerate() {
+    for (i, id) in LEVELS.iter().map(|l| l.id).filter(|id| !id.is_trip()).enumerate() {
         if i > 0 {
             let t = Instant::now();
             // Как в игре: мир прочитан впрок, пока показывают итоги прошлого спуска.
             game.prepare(id);
             std::thread::sleep(Duration::from_millis(1500));
             let t = t + Duration::from_millis(1500);
-            game.leave_for(id);
+            game.leave_for(id, None);
             while !game.arrive() {
                 std::thread::sleep(Duration::from_millis(2));
             }
@@ -434,13 +448,42 @@ pub fn bench(gpu: &Gpu, args: &Args, seconds: f32, all: bool, check: bool) {
     }
 }
 
+/// Что мерить в долгом спуске: у каждой границы сборку следующего участка и сам въезд в него. Всю поездку в настоящем
+/// времени ждать незачем, участки по отдельности меряет обычный замер. (Вся длина, отрезки: начало, с, и кадров.)
+fn seams(g: &mut Game) -> (f32, Vec<(f32, u32)>) {
+    again(g);
+    let (mut t, mut out, mut last, mut from) = (0.0, vec![], 0.0, 0);
+    while !g.at_finish() && t < LIMIT {
+        g.demo(DT);
+        t += DT;
+        let (part, now) = (g.ride_info().part(), g.journey() * g.ride_info().parts().len() as f32);
+        // Начало сборки, а у ворот три секунды до въезда и три после: у каждого участка ворота на своей доле пути.
+        if g.ride_info().onward().is_some() && last < part as f32 + 0.695 && now >= part as f32 + 0.695 {
+            out.push((t, (8.0 / STEP) as u32));
+        }
+        if part != from {
+            out.push((t - 3.0, (6.0 / STEP) as u32));
+            from = part;
+        }
+        last = now;
+    }
+    (t, out)
+}
+
 /// Двенадцать равных отрезков трассы, между ними физика проматывается без рисования.
 /// Кадры подаются с частотой 120 Гц, как в игре: без пауз GPU разгоняется и показывает не те числа.
 fn measure(gpu: &Gpu, args: &Args, game: &mut Game, settings: Settings, seconds: f32) -> Result {
     const PARTS: u32 = 12;
     /// Первые кадры отрезка: перестраиваются тени и история, в игре такого не бывает.
     const SETTLE: u32 = 24;
-    let total = find(game, At::Progress(1.0));
+    let per = ((seconds / PARTS as f32 / STEP) as u32).max(30);
+    let (total, spans) = if game.ride_info().trip.is_some() {
+        seams(game)
+    } else {
+        // Последний отрезок заканчивается у самого финиша.
+        let total = find(game, At::Progress(1.0));
+        (total, (0..PARTS).map(|k| ((total - per as f32 * STEP).max(0.0) * k as f32 / (PARTS - 1) as f32, per)).collect())
+    };
     // Столько же картинок держит слой окна, поэтому память получается такой же, как в игре.
     let targets: [Texture; 3] = std::array::from_fn(|_| target(gpu, args.size));
     let mut ui = Ui::new(gpu, settings);
@@ -460,14 +503,12 @@ fn measure(gpu: &Gpu, args: &Args, game: &mut Game, settings: Settings, seconds:
     let mut costs = Costs::new(200_000);
     let mut slow = Vec::<Slow>::with_capacity(500_000);
     let (mut allocs, mut frames, mut busy) = (Series::new(200_000), 0u32, 0.0);
-    let per = ((seconds / PARTS as f32 / STEP) as u32).max(30);
-    game.restart();
+    again(game);
     let mut now = 0.0;
     let mut spent = system::Work::default();
     let (built, epoch) = (gpu::pipelines_built(), Instant::now());
-    for part in 0..PARTS {
-        // Последний отрезок заканчивается у самого финиша.
-        let start = (total - per as f32 * STEP).max(0.0) * part as f32 / (PARTS - 1) as f32;
+    for (part, (start, per)) in spans.into_iter().enumerate() {
+        let part = part as u32;
         while now < start {
             game.demo(DT);
             now += DT;

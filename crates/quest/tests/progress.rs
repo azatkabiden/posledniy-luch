@@ -107,10 +107,12 @@ fn finished_story_leads_to_what_is_left() {
                 sawmill time=130.365 lights=14 goals=3\nvillage time=114.319 lights=8 goals=4\n";
     std::fs::write(&p, text).unwrap();
     let mut a = Progress::load(&p);
-    assert_eq!(a.current(), LevelId::Sawmill, "осталась одна цель");
+    assert_eq!(a.current(), LevelId::Torchlight, "спуск с факелами появился позже и зовёт первым");
     assert_eq!(a.rival(LevelId::Village, Character::Snowboarder), Some(114.319));
     a.save(&p).unwrap();
     assert_eq!(std::fs::read_to_string(&p).unwrap(), text.replace("progress 1", "progress 2"));
+    a.record(&mut report(LevelId::Torchlight, Character::Skier, Mode::Usual, 150.0, 0));
+    assert_eq!(a.current(), LevelId::Sawmill, "осталась одна цель");
 
     let all = |level: LevelId| {
         let mut r = report(level, Character::Skier, Mode::Usual, 200.0, 1);
@@ -162,6 +164,8 @@ fn a_level_in_the_middle_locks_nobody() {
     assert!(old.current() == LevelId::Avalanche && old.is_open(LevelId::Glacier) && !old.is_open(LevelId::Sawmill));
     // История пройдена до того, как появился ледник: зовём на него.
     [LevelId::Avalanche, LevelId::Sawmill, LevelId::Village].iter().for_each(|l| _ = old.record(&mut report(*l, Character::Skier, Mode::Usual, 90.0, 5)));
+    assert_eq!(old.current(), LevelId::Torchlight, "сначала дальше, потом к пропущенному");
+    old.record(&mut report(LevelId::Torchlight, Character::Skier, Mode::Usual, 150.0, 0));
     assert_eq!(old.current(), LevelId::Glacier);
     // С перевалом так же: лесопилку лавина открывает сама, а перевал ждёт своей очереди.
     old.record(&mut report(LevelId::Glacier, Character::Skier, Mode::Usual, 90.0, 5));
@@ -197,6 +201,25 @@ fn outfits_open_by_finds_and_goals() {
     assert_eq!((a.dressed(Character::Skier), a.dressed(Character::Snowboarder)), (5, 0));
     assert_eq!(a.outfit(Character::Snowboarder), Some("yellow-parka"), "незнакомый наряд остаётся в файле");
     std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn broken_off_trip_is_kept_for_each_rider() {
+    let path = std::env::temp_dir().join("luch-test-trip.txt");
+    let mut p = Progress::default();
+    let c = quest::Carry { time: 251.5, lights: 9, lights_total: 22, falls: 1, returns: 2, air: 1.75, rail: 12.0, combo: 3 };
+    p.set_trip(Character::Skier, Some((LevelId::Avalanche, c)));
+    p.save(&path).unwrap();
+    let mut q = Progress::load(&path);
+    assert_eq!((q.trip(Character::Skier), q.trip(Character::Snowboarder)), (Some((LevelId::Avalanche, c)), None));
+    q.set_trip(Character::Skier, None);
+    q.save(&path).unwrap();
+    assert!(!std::fs::read_to_string(&path).unwrap().contains("trip"));
+    // Участок, которого эта сборка не знает, остаётся в файле.
+    std::fs::write(&path, "luch-progress 2\ntrip ski moon time=5\n").unwrap();
+    Progress::load(&path).save(&path).unwrap();
+    assert!(std::fs::read_to_string(&path).unwrap().contains("trip ski moon time=5"));
+    let _ = std::fs::remove_file(path);
 }
 
 /// Проеханный день помнит свой уровень и небо, прежние файлы читаются, а строка из новой версии ждёт её.

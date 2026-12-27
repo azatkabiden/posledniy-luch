@@ -108,8 +108,8 @@ pub fn rows(r: &Report, record: bool, finds: &Finds, outfits: u8, roomy: bool) -
     if let Some(d) = r.pace {
         out.push(plain(pace(d)));
     }
-    if !r.level.info().course {
-        // На вольной горе целей нет: вместо них то, что вышло лучше всего.
+    if !r.level.info().course || r.level.is_trip() {
+        // На вольной горе и в долгом спуске целей нет: вместо них то, что вышло лучше всего.
         let more = [
             (r.air >= 0.5, r.fresh.air, both!(line!, "Самый долгий полёт {} с", "Longest flight {} s", tenths(r.air))),
             (r.rail >= 3.0, r.fresh.rail, both!(line!, "Самое длинное скольжение {:.0} м", "Longest slide {:.0} m", r.rail)),

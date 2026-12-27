@@ -1,5 +1,6 @@
 //! Всё живое и подвижное в уровне, кроме райдера. Ведёт `quest`, рисуют `gfx` и `fx`, слышит `audio`.
 //! Массивы фиксированы: в кадре ничего не выделяется.
+use crate::crew::{MAX_MATES, Mate};
 use crate::level::StageProp;
 use crate::scene::Collider;
 use glam::{Mat4, Vec3};
@@ -137,6 +138,8 @@ pub struct Actors {
     pub trees: List<FallingTree, MAX_FALLING>,
     pub avalanche: Option<Avalanche>,
     pub moving: List<MovingProp, MAX_MOVING>,
+    /// Спутники с факелами. Препятствиями не бывают: они сами расступаются.
+    pub mates: List<Mate, MAX_MATES>,
     /// Препятствия этого кадра для физики.
     pub colliders: List<Collider, MAX_DYNAMIC>,
     /// Бит i: огонёк i уже собран.

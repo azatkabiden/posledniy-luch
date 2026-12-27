@@ -184,6 +184,16 @@ impl Tracker {
         }
     }
 
+    /// Продолжить с того же места в соседнем мире: полёт, ход и последние касания остаются, меняется только, что вокруг.
+    pub fn carry_on(&mut self, from: &Tracker) {
+        self.ride = from.ride;
+        self.cast.skier = from.cast.skier;
+        (self.prev_limbs, self.prev_lantern, self.prev_tumble) = (from.prev_limbs, from.prev_lantern, from.prev_tumble);
+        (self.grounded, self.airtime, self.first) = (from.grounded, from.airtime, from.first);
+        (self.since_hit, self.since_crash, self.since_tinkle, self.tinkle_gap) = (from.since_hit, from.since_crash, from.since_tinkle, from.tinkle_gap);
+        self.ctl = Controls { level: self.ctl.level, ..from.ctl };
+    }
+
     pub fn update(&mut self, fs: &FrameState, actors: &Actors, world: &World, mut emit: impl FnMut(Event)) {
         if !(fs.dt > 0.0) || !fs.dt.is_finite() {
             return; // время стоит: держим прошлое состояние

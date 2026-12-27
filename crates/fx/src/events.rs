@@ -221,6 +221,12 @@ impl Events {
             rng: Rng(0xe7e7),
         }
     }
+    /// Ход камеры, струи и вспышки прошлого участка: соседнему миру они такие же свои.
+    pub fn carry_on(&mut self, from: &Events) {
+        (self.eye, self.fly, self.path, self.rush, self.frame, self.breath) = (from.eye, from.fly, from.path, from.rush, from.frame, from.breath);
+        (self.glows, self.grind, self.grinding) = (from.glows, from.grind, from.grinding);
+        self.rng = Rng(from.rng.0);
+    }
     pub fn level(&mut self, l: &LevelData) {
         self.beacons = l.stage.iter().filter(|s| s.kind == StageProp::Beacon).map(|s| (s.pos + Vec3::Y * 0.92 * s.scale).extend(0.52 * s.scale)).collect();
         // Дуло пушки: труба поднята на 28 градусов и смотрит в -Z модели.

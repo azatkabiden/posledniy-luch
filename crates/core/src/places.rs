@@ -18,7 +18,7 @@ const fn p(key: &'static str, name: Text, level: LevelId, about: Text) -> Place 
     Place { key, name, level, about }
 }
 
-pub const PLACES: [Place; 40] = [
+pub const PLACES: [Place; 43] = [
     p("place-top", GAME, Free, t("Самый верх. Вся гора внизу", "The very top. The whole mountain below")),
     p("place-sunset-cornice", t("Закатный карниз", "Sunset Cornice"), Free, t("Снег держит последнее солнце", "The snow holds the last of the sun")),
     p("place-warm-bowl", t("Тёплая чаша", "The Warm Bowl"), Free, t("Круглая, тихая, вся в золоте", "Round, quiet and full of gold")),
@@ -60,4 +60,7 @@ pub const PLACES: [Place; 40] = [
     p("place-park-glade", t("Поляна под гирляндами", "The Garland Glade"), Park, t("Все линии сходятся здесь", "Every line meets here")),
     p("place-last-jump", t("Последний прыжок", "The Last Jump"), Park, t("Самый большой в парке. Огни внизу", "The biggest in the park, lights below")),
     p("place-park-fire", t("Костёр в парке", "The Park Fire"), Park, t("Лавка, огонь и снег на варежках", "A bench, a fire and snowy mittens")),
+    p("place-torch-glade", t("Поляна сбора", "The Gathering Glade"), Torchlight, t("Здесь зажигают факелы", "This is where the torches are lit")),
+    p("place-white-meadow", t("Белая поляна", "The White Meadow"), Torchlight, t("Отсюда видно всю цепочку огней", "The whole line of lights in view")),
+    p("place-last-bonfire", t("Общий костёр", "The Shared Fire"), Torchlight, t("Последнего ждут дольше всех", "They wait longest for the last one")),
 ];

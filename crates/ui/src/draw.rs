@@ -385,6 +385,17 @@ fn card(p: &mut Paint, l: &Layout, m: &Menu, st: Styles) {
         return;
     }
     let mode = m.settings.mode.info();
+    if id.is_trip() {
+        p.text(tr("Без погони и целей", "No chase, no goals"), down(1.0), st.note(), MUTED);
+        down(0.3);
+        if let Some((part, _)) = m.story.trip(m.story.character) {
+            p.text(&both!(line!, "Дальше: {}", "Next: {}", part.title()), down(1.0), st.note(), AMBER);
+        }
+        if let Some(t) = m.story.rival(id, m.story.character).filter(|_| mode.goals) {
+            p.text(&both!(line!, "Лучшее время {}", "Best time {}", story::clock(t)), down(1.0), st.note(), MUTED);
+        }
+        return;
+    }
     if !mode.goals || id.info().goals.is_empty() {
         p.text(if mode.goals { tr("Без погони и целей", "No chase, no goals") } else { mode.about.get() }, down(1.0), st.note(), MUTED);
         return;
@@ -403,6 +414,9 @@ fn card(p: &mut Paint, l: &Layout, m: &Menu, st: Styles) {
     }
 }
 
+/// Больше лампочек в гирлянде финиша сливаются в сплошную полосу.
+const BULBS: u8 = 26;
+
 /// Спуск словами: гирлянда всех огоньков уровня, что собрано, цели, время, находки.
 fn result(p: &mut Paint, l: &Layout, m: &Menu, st: Styles, current: bool) {
     let u = st.u;
@@ -413,9 +427,11 @@ fn result(p: &mut Paint, l: &Layout, m: &Menu, st: Styles, current: bool) {
         p.cord(a, b, sag, 1.5 * u, WIRE);
         // Собранные загораются по очереди слева направо.
         let run = if m.reduce_motion || !current { 1.0 } else { (m.age() - 0.2) / 0.6 };
-        let n = r.lights_total as f32;
-        for i in 0..r.lights_total {
-            let lit = if i < r.lights { (run * r.lights as f32 - i as f32).clamp(0.0, 1.0) } else { 0.0 };
+        // На долгом спуске огоньков больше, чем лампочек помещается в ряд: тогда гирлянда показывает долю.
+        let bulbs = r.lights_total.min(BULBS);
+        let (n, got) = (bulbs as f32, (r.lights as u32 * bulbs as u32).div_ceil(r.lights_total.max(1) as u32) as u8);
+        for i in 0..bulbs {
+            let lit = if i < got { (run * got as f32 - i as f32).clamp(0.0, 1.0) } else { 0.0 };
             bulb(p, cord_at(a, b, sag, (i as f32 + 0.5) / n) + vec2(0.0, 2.8 * u), 3.0 * u, lit);
         }
         at.y += ending::GARLAND_ROOM * u;

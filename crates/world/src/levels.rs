@@ -7,6 +7,7 @@ mod course;
 mod glacier;
 mod park;
 mod pass;
+mod torchlight;
 
 use crate::{Jump, cache, story};
 use core3d::level::{Level, LevelData, LevelId};
@@ -36,6 +37,13 @@ pub const OWN: &[Own] = &[
     },
     Own { id: LevelId::Pass, sources: &[include_str!("levels/course.rs"), include_str!("levels/pass.rs")], build: pass::build, data: pass::data, jumps: pass::jumps },
     Own { id: LevelId::Park, sources: &[include_str!("levels/course.rs"), include_str!("levels/park.rs")], build: park::build, data: park::data, jumps: park::jumps },
+    Own {
+        id: LevelId::Torchlight,
+        sources: &[include_str!("levels/course.rs"), include_str!("levels/torchlight.rs")],
+        build: torchlight::build,
+        data: torchlight::data,
+        jumps: torchlight::jumps,
+    },
 ];
 
 pub fn find(id: LevelId) -> Option<&'static Own> {
@@ -83,7 +91,8 @@ mod tests {
     /// Иначе новая строка таблицы молча открыла бы чужую гору.
     #[test]
     fn every_level_has_a_generator() {
-        for l in LEVELS {
+        // Долгий спуск сложен из чужих участков, своего мира у него нет.
+        for l in LEVELS.iter().filter(|l| !l.id.is_trip()) {
             let ways = [l.id == LevelId::Free, story::on_mountain(l.id), find(l.id).is_some()];
             assert_eq!(ways.iter().filter(|w| **w).count(), 1, "{:?}: генераторов {ways:?}", l.id);
         }

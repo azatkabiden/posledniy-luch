@@ -2,6 +2,7 @@
 //! правая система координат (если смотреть вниз по склону, экранное «вправо» = -X).
 pub mod actors;
 pub mod atmosphere;
+pub mod crew;
 pub mod daily;
 pub mod frame;
 pub mod grid;

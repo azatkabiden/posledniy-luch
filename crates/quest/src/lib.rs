@@ -6,6 +6,7 @@
 mod avalanche;
 mod bear;
 mod chase;
+mod crew;
 #[doc(hidden)]
 pub mod gait;
 mod ground;
@@ -26,6 +27,7 @@ pub use view::Boom;
 use avalanche::{Slab, Slide};
 use bear::Bear;
 use chase::Prey;
+use crew::{Crew, Pack};
 use core3d::actors::{Actors, List, MAX_FALLING};
 use core3d::frame::FrameState;
 use core3d::glam::Vec3;
@@ -178,6 +180,20 @@ pub struct Tally {
     pub combo: u8,
 }
 
+/// Что проехано на прошлых участках долгого спуска. С этого счёта начинается следующий, он же лежит в сохранении.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Carry {
+    pub time: f32,
+    pub lights: u8,
+    /// Сколько огоньков было на этих участках всего.
+    pub lights_total: u8,
+    pub falls: u16,
+    pub returns: u16,
+    pub air: f32,
+    pub rail: f32,
+    pub combo: u8,
+}
+
 /// Положение райдера в начале и в конце кадра: шаги внутри кадра идут по отрезку между ними.
 #[derive(Clone, Copy, Debug, Default)]
 struct Spot {
@@ -219,6 +235,12 @@ pub struct Quest {
     today: Option<Goal>,
     /// Что в этом режиме есть: погоня, цели, надписи.
     rules: &'static ModeInfo,
+    /// Долгий спуск, и есть ли за воротами следующий участок. Погони в нём нет: медведь и лавина торопят, а он про
+    /// то, чтобы ехать и смотреть, как садится солнце. Ратраки, сани и салют живут своей жизнью и остаются.
+    trip: Option<LevelId>,
+    onward: bool,
+    chase: bool,
+    before: Carry,
     route: Route,
     field: Field,
     lanes: Lanes,
@@ -244,6 +266,9 @@ pub struct Quest {
     slab: Option<(usize, f32, Slab)>,
     pines: Pines,
     things: Moving,
+    /// Спутники с факелами: кто они и где сейчас.
+    crew: Crew,
+    pack: Pack,
     flash: Flash,
     bear_steps: u8,
     bear_roar: bool,
@@ -280,14 +305,16 @@ impl Quest {
     /// Спуск с выбранным героем и режимом.
     pub fn with(level: &Level, ride: &Ride) -> Self {
         let rules = ride.mode.info();
+        let chase = rules.chase && ride.trip.is_none();
         let w = &level.world;
         let route = Route::new(w);
         let mut lights = [Vec3::ZERO; 64];
+        let (crew, pack) = Crew::new(w, &route, level.data.id.info().mates as usize);
         let field = Field::new(level);
         let pines = Pines::new(level, &route);
         let lanes = Lanes::new(level, &route, &field, &pines.crossings());
         let slab = level.data.events.iter().enumerate().find_map(|(i, e)| match e.kind {
-            EventKind::AvalancheStart { gap } if rules.chase => Slab::find(w, &route, route.meters(e.at)).map(|p| (i, gap, p)),
+            EventKind::AvalancheStart { gap } if chase => Slab::find(w, &route, route.meters(e.at)).map(|p| (i, gap, p)),
             _ => None,
         });
         let n = level.data.lights.len().min(64);
@@ -296,6 +323,10 @@ impl Quest {
             character: ride.hero,
             today: ride.goal.filter(|_| rules.goals),
             rules,
+            trip: ride.trip,
+            onward: ride.onward().is_some(),
+            chase,
+            before: Carry::default(),
             field,
             lanes,
             pines,
@@ -315,6 +346,8 @@ impl Quest {
             slide: None,
             slab,
             things: Moving::new(),
+            crew,
+            pack,
             flash: [(false, 0.0, Vec3::ZERO); MAX_FALLING],
             bear_steps: 0,
             bear_roar: false,
@@ -364,6 +397,10 @@ impl Quest {
     /// Куда вернут, если сейчас догонят.
     pub fn checkpoint(&self, level: &Level) -> Checkpoint {
         self.reached.and_then(|i| level.data.checkpoints.get(i as usize).copied()).unwrap_or(self.start)
+    }
+    /// Проехал ворота, за которыми начинается следующий участок.
+    pub fn at_gate(&self, level: &Level) -> bool {
+        self.onward && self.returning.is_none() && self.at_finish(level, &self.prey)
     }
     /// Порыв воздуха перед лавиной, м/с: сложить с ветром кадра.
     pub fn gust(&self) -> Vec3 {
@@ -447,7 +484,7 @@ impl Quest {
         self.things.clear();
         (self.bear, self.slide) = (None, None);
         let (mut bear, mut slide) = (None, None);
-        for e in level.data.events[..self.cursor].iter().filter(|_| self.rules.chase) {
+        for e in level.data.events[..self.cursor].iter().filter(|_| self.chase) {
             match e.kind {
                 EventKind::BearStart { gap, .. } => bear = Some(gap),
                 EventKind::BearStop => bear = None,
@@ -528,7 +565,7 @@ impl Quest {
         let prey = *p;
 
         if self.returning.is_none() && !self.finished {
-            if self.rules.chase {
+            if self.chase {
                 self.wake(level);
             }
             self.fire(level, r.progress);
@@ -582,11 +619,12 @@ impl Quest {
             self.jolt = (self.jolt + v / 16.0 * near).min(1.0);
         }
         self.things.step(w, &self.field, &prey, dt);
+        self.crew.step(&self.route, &mut self.pack, &prey, self.moving, self.finished, dt);
 
         self.collect(r.body, if facts.air > 0.12 { PICK_AIR } else { PICK });
         self.trouble(level, &prey, dt);
         self.goals(level, false);
-        if !self.finished && self.returning.is_none() && self.at_finish(level, &prey) {
+        if !self.finished && !self.onward && self.returning.is_none() && self.at_finish(level, &prey) {
             self.finish(level);
         }
         if let Some((_, t)) = &mut self.show {
@@ -624,7 +662,8 @@ impl Quest {
             let first = self.cursor >= self.seen;
             self.cursor += 1;
             self.seen = self.seen.max(self.cursor);
-            let (chase, words) = (self.rules.chase, self.rules.words);
+            // В долгом спуске подсказок нет: ни учить, ни пугать в нём нечем.
+            let (chase, words) = (self.chase, self.rules.words && self.trip.is_none());
             match e.kind {
                 EventKind::BearStart { .. } | EventKind::TreeFall { .. } | EventKind::AvalancheStart { .. } | EventKind::LogRoll { .. } if !chase => {}
                 EventKind::BearStart { .. } => {
@@ -738,11 +777,14 @@ impl Quest {
         };
         Aim { goal, have, of, done }
     }
+    /// Что просит уровень. Цели участков к долгому спуску не относятся.
+    fn asked<'a>(&self, level: &'a Level) -> &'a [Goal] {
+        if self.rules.goals && self.trip.is_none() { &level.data.goals } else { &[] }
+    }
     /// Цели уровня и сколько по ним набрано; пусто, если в этом режиме целей нет.
     pub fn aims(&self, level: &Level) -> List<Aim, MAX_GOALS> {
         let mut out = List::default();
-        let asked = if self.rules.goals { &level.data.goals[..] } else { &[] };
-        for (i, g) in asked.iter().take(MAX_GOALS - 1).enumerate() {
+        for (i, g) in self.asked(level).iter().take(MAX_GOALS - 1).enumerate() {
             out.push(self.aim(*g, self.done >> i & 1 == 1));
         }
         out
@@ -750,12 +792,12 @@ impl Quest {
     /// Итог спуска на эту минуту.
     pub fn report(&self, level: &Level) -> Report {
         Report {
-            level: level.data.id,
+            level: self.trip.unwrap_or(level.data.id),
             character: self.character,
             mode: self.rules.mode,
             time: self.time,
             lights: self.tally.lights,
-            lights_total: self.lights_total,
+            lights_total: self.before.lights_total.saturating_add(self.lights_total),
             goals: self.aims(level),
             today: self.today.map(|g| self.aim(g, self.done >> today(level) & 1 == 1)),
             falls: self.tally.falls,
@@ -774,7 +816,7 @@ impl Quest {
             return;
         }
         let (own, today) = (today(level), self.today);
-        for (i, g) in level.data.goals.iter().take(own).enumerate().chain(today.iter().map(|g| (own, g))) {
+        for (i, g) in self.asked(level).iter().take(own).enumerate().chain(today.iter().map(|g| (own, g))) {
             // В спуск дня вслух идёт одна его цель, иначе одно и то же прозвучало бы дважды.
             let aloud = today.is_none() || i == own;
             if self.done >> i & 1 == 1 {
@@ -821,6 +863,9 @@ impl Quest {
         a.avalanche = self.slide.as_ref().map(|s| s.view(&level.world, &self.route, &self.prey, t));
         self.pines.view(t, &self.flash, &mut a.trees);
         self.things.view(&level.world, t, &mut a.moving);
+        if !self.crew.is_empty() {
+            self.crew.view(&level.world, &self.pack, t, &mut a.mates);
+        }
         a.colliders.clear();
         self.things.colliders(&level.world, self.was.pos, &mut a.colliders);
         self.pines.colliders(self.was.pos, &mut a.colliders);

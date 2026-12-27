@@ -190,7 +190,7 @@ fn main() {
     let count: usize = arg(5).and_then(|v| v.parse().ok()).unwrap_or(12);
     let cols = if count > 6 { count.div_ceil(count.div_ceil(4)) } else { count.min(3) };
     let gpu = Gpu::new();
-    let mut renderer = Renderer::with_level(&gpu, world, &level.data, assets(), RenderConfig { scale: 1.0, ..RenderConfig::default() });
+    let mut renderer = Renderer::with_level(&gpu, world, &level.data, &[], assets(), RenderConfig { scale: 1.0, ..RenderConfig::default() });
     let mut fx = Fx::new(&gpu, world);
     fx.level(&level.data);
     // `RIDER=ski` снимает лыжника.

@@ -2,6 +2,7 @@
 //! `Actors` приходит от `quest` каждый кадр, здесь он превращается в экземпляры, лампы и параметры шейдеров.
 use crate::{
     assets::MeshRef,
+    crew::{self, Crew},
     cull::Frustum,
     level::{Kit, LevelScene, mesh_center, upright},
     scatter::GpuPoint,
@@ -10,6 +11,7 @@ use crate::{
 use bytemuck::{Pod, Zeroable};
 use core3d::{
     actors::*,
+    crew::MAX_MATES,
     level::StageProp,
     scene::Lamp,
 };
@@ -38,11 +40,15 @@ pub struct Draw {
 pub type BearSkin = [[Mat4; BEAR_BONES]; 2];
 
 pub const MAX_LIGHTS: usize = 64;
-pub const MAX_INST: usize = MAX_FALLING + MAX_MOVING + MAX_LIGHTS;
+pub const MAX_INST: usize = MAX_FALLING + MAX_MOVING + MAX_LIGHTS + MAX_MATES;
 /// Сколько подвижных огней могут одновременно светить на снег.
 const LIT: usize = 3;
+/// А сколько на спуске с факелами, где кроме них света почти нет.
+const TORCHES: usize = 8;
 /// Дальше огонёк не виден.
 const LIGHT_RANGE: f32 = 260.0;
+/// Сила света одного факела.
+const TORCH_POWER: f32 = 9.0;
 const LIGHT_COLOR: Vec3 = vec3(1.0, 0.52, 0.16);
 /// Собранный огонёк летит в фонарь на рюкзаке: сколько секунд, как высоко дугой, сколько искр тянется следом.
 const FLIGHT: f32 = 0.35;
@@ -51,7 +57,7 @@ const TAIL: usize = 3;
 /// Огоньки, их хвосты (вместе с последним подбором летят два-три) и ореол фонаря.
 /// Доля собранного, при которой фонарь светит как в свободном спуске, где собирать нечего.
 const LIT_SHARE: f32 = 0.5;
-pub const MAX_ORBS: usize = MAX_LIGHTS + 4 * TAIL + 1;
+pub const MAX_ORBS: usize = MAX_LIGHTS + 4 * TAIL + 1 + MAX_MATES;
 
 pub struct Cast {
     pub now: Box<Actors>,
@@ -225,6 +231,22 @@ impl Cast {
         self.stirred = changed || self.busy && !busy;
         self.busy = busy;
     }
+    /// Факелы спутников: палки в руках, а вдали ореол вместо пламени.
+    pub fn torches(&mut self, crew: &Crew, mesh: &MeshRef, fr: &Frustum, eye: Vec3) {
+        for (i, t) in crew.torches.iter().enumerate() {
+            let d = t.fire.distance(eye);
+            let (c, r) = crew::reach(t, mesh);
+            if d < 90.0 && fr.sphere(c, r) {
+                self.inst.push(ActorInst { cur: t.cur, prev: t.prev, p: Vec4::new(crate::scatter::PLAIN, 0.0, 1.0, t.live) });
+                self.draws.push(Draw { mesh: *mesh, shadow: MeshRef::default(), c, r, seen: true });
+            }
+            if fr.sphere(t.fire, 7.0) && self.orbs.len() + 1 < MAX_ORBS {
+                // Вблизи горит само пламя, ореол вокруг него слабый.
+                let power = 0.16 + 0.42 * ((d - 12.0) / 50.0).clamp(0.0, 1.0);
+                self.orbs.push(GpuPoint { pos: (t.fire + Vec3::Y * 0.12).to_array(), on_at: i as f32 * 1.7, color: (crew::FIRE_COLOR * t.live).to_array(), power });
+            }
+        }
+    }
     /// Что-то движется прямо сейчас: ближний кешированный каскад надо обновлять чаще.
     pub fn busy(&self) -> bool {
         self.busy
@@ -240,16 +262,32 @@ impl Cast {
         }
     }
 
-    /// Огоньки и фары рядом с камерой светят на снег: дописываются в конец ближних ламп кадра.
-    pub fn light(&mut self, f: &mut Frame, eye: Vec3) -> usize {
-        let mut best = [(f32::MAX, GpuLamp { pos: Vec4::ZERO, color: Vec4::ZERO }); LIT];
+    /// Огоньки, фары и факелы рядом с камерой светят на снег: дописываются в конец ближних ламп кадра.
+    pub fn light(&mut self, f: &mut Frame, eye: Vec3, crew: &[crew::Torch]) -> usize {
+        let room = if crew.is_empty() { LIT } else { TORCHES };
+        let mut best = [(f32::MAX, GpuLamp { pos: Vec4::ZERO, color: Vec4::ZERO }); TORCHES];
         let mut add = |d: f32, l: GpuLamp| {
-            let at = best.partition_point(|b| b.0 <= d);
-            if at < LIT {
-                best[at..].rotate_right(1);
+            let at = best[..room].partition_point(|b| b.0 <= d);
+            if at < room {
+                best[at..room].rotate_right(1);
                 best[at] = (d, l);
             }
         };
+        if !crew.is_empty() {
+            // Важнее тот свет, что впереди. Последний, кому не хватило места, задаёт предел: к нему остальные гаснут плавно,
+            // и при обгоне ни одно пятно на снегу не вспыхивает и не пропадает разом.
+            let from = eye + f.fwd.truncate().with_y(0.0).normalize_or_zero() * 16.0;
+            let mut far = [f32::MAX; MAX_MATES];
+            crew.iter().zip(&mut far).for_each(|(t, d)| *d = t.fire.distance(from));
+            far.sort_unstable_by(f32::total_cmp);
+            let limit = far[room].min(95.0);
+            for (i, t) in crew.iter().enumerate() {
+                let d = t.fire.distance(from);
+                if d < limit {
+                    add(d, GpuLamp { pos: (t.fire + Vec3::Y * 0.16).extend(TORCH_POWER * t.live * ((limit - d) / 14.0).min(1.0)), color: crew::FIRE_COLOR.extend((crew::BODY + 2 * i) as f32) });
+                }
+            }
+        }
         for o in self.orbs.iter().filter(|o| o.power > 0.38) {
             let p = Vec3::from(o.pos);
             let d = p.distance(eye);
@@ -310,7 +348,7 @@ mod tests {
         let mut f: Frame = Zeroable::zeroed();
         f.near_lamps[0].pos.w = 7.0;
         f.wind.w = NEAR_LAMPS as f32;
-        assert_eq!(c.light(&mut f, Vec3::ZERO), LIT);
+        assert_eq!(c.light(&mut f, Vec3::ZERO, &[]), LIT);
         assert_eq!(f.wind.w as usize, NEAR_LAMPS);
         assert_eq!(f.near_lamps[0].pos.w, 7.0);
         assert_eq!(f.near_lamps[NEAR_LAMPS - LIT].pos.x, 0.0, "ближайший первым");

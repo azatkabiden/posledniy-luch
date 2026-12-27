@@ -221,6 +221,8 @@ pub struct Fx {
     fires: Vec<Vec4>,
     near_smoke: Vec<Vec4>,
     near_fires: Vec<Vec4>,
+    /// Факелы спутников в этом кадре.
+    torches: Vec<Vec4>,
     u: FxU,
     clock: f32,
     wind: Option<Vec3>,
@@ -235,12 +237,24 @@ pub struct Fx {
 
 const SHADERS: &str = concat!(include_str!("../shaders/trail.metal"), "\n", include_str!("../shaders/bake.metal"), "\n", include_str!("../shaders/particles.metal"), "\n", include_str!("../shaders/air.metal"), "\n", include_str!("../shaders/events.metal"));
 
+/// След и частицы, которые на въезде в следующий участок всё равно переходят к нему. Свои копии стоили бы ему
+/// двадцать пять мегабайт, пока он ждёт у ворот.
+pub struct Shared {
+    trail: [Texture; 2],
+    dust: Buffer,
+    grain: Buffer,
+    grids: [Buffer; 2],
+    shade: Texture,
+}
+// Объекты Metal можно передавать между потоками; objc2 просто не объявляет этого для ресурсов.
+unsafe impl Send for Shared {}
+
 impl Fx {
     pub fn new(gpu: &Gpu, world: &World) -> Self {
-        Self::with(gpu, Kit::new(gpu), world)
+        Self::with(gpu, Kit::new(gpu), world, None)
     }
-    /// Эффекты уровня на готовых конвейерах прошлого.
-    pub fn with(gpu: &Gpu, kit: Arc<Kit>, world: &World) -> Self {
+    /// Эффекты уровня на готовых конвейерах прошлого, а у следующего участка долгого спуска и в его памяти.
+    pub fn with(gpu: &Gpu, kit: Arc<Kit>, world: &World, shared: Option<Shared>) -> Self {
         let (h, hz, sf) = (&world.near, &world.sun_horizon, &world.surface);
         let rock: Vec<u8> = sf.data.iter().map(|s| s.split().0.rock).collect();
         let rock_tex = gpu.texture_from(MTLPixelFormat::R8Unorm, sf.w, sf.h, 1, &rock, false);
@@ -255,6 +269,13 @@ impl Fx {
             cb.commit();
             b
         };
+        let Shared { trail, dust, grain, grids, shade } = shared.unwrap_or_else(|| Shared {
+            trail: Trail::maps(gpu),
+            dust: gpu.private_buffer(DUST as usize * PARTICLE),
+            grain: gpu.private_buffer(GRAINS as usize * PARTICLE),
+            grids: std::array::from_fn(|_| zero(gpu.private_buffer(grid_bytes))),
+            shade: gpu.texture(MTLPixelFormat::R16Float, GRID[0], GRID[2], MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite, MTLStorageMode::Private, false),
+        });
         Self {
             quality: 1.0,
             snowfall: 1.0,
@@ -273,22 +294,23 @@ impl Fx {
             age: 0.0,
             coarse: None,
             avalanche: None,
-            trail: Trail::new(gpu),
+            trail: Trail::on(trail),
             spray: Spray::new(world),
             bursts: Bursts::new(),
             dust: Pool::new(DUST),
             grains: Pool::new(GRAINS),
-            dust_buf: gpu.private_buffer(DUST as usize * PARTICLE),
-            grain_buf: gpu.private_buffer(GRAINS as usize * PARTICLE),
-            grids: std::array::from_fn(|_| zero(gpu.private_buffer(grid_bytes))),
+            dust_buf: dust,
+            grain_buf: grain,
+            grids,
             grid_org: Vec4::new(0.0, 0.0, 0.0, GRID_CELL),
-            shade: gpu.texture(MTLPixelFormat::R16Float, GRID[0], GRID[2], MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite, MTLStorageMode::Private, false),
+            shade,
             flip: 0,
             kit,
             ground_tex: None,
             rock_tex,
             near_smoke: Vec::with_capacity(smoke.len()),
-            near_fires: Vec::with_capacity(16),
+            near_fires: Vec::with_capacity(16 + core3d::crew::MAX_MATES),
+            torches: Vec::with_capacity(core3d::crew::MAX_MATES),
             smoke,
             fires,
             u: FxU {
@@ -307,6 +329,10 @@ impl Fx {
         }
     }
 
+    /// Память для следующего участка: до `carry_on` пишет в неё только этот.
+    pub fn share(&self) -> Shared {
+        Shared { trail: self.trail.maps.clone(), dust: self.dust_buf.clone(), grain: self.grain_buf.clone(), grids: self.grids.clone(), shade: self.shade.clone() }
+    }
     /// Конвейеры для следующего уровня.
     pub fn kit(&self) -> Arc<Kit> {
         self.kit.clone()
@@ -347,6 +373,25 @@ impl Fx {
         self.trail.pen.strokes(s, second, height, &mut self.old);
     }
 
+    /// Продолжить эффекты соседнего участка: след, летящий снег и ветер переходят как есть. Оба мира стоят в одних
+    /// координатах, а карты следа и частицы лежат в мировых, поэтому на границе не видно ничего.
+    pub fn carry_on(&mut self, from: &mut Fx) {
+        use std::mem::swap;
+        swap(&mut self.trail, &mut from.trail);
+        swap(&mut self.dust, &mut from.dust);
+        swap(&mut self.grains, &mut from.grains);
+        swap(&mut self.dust_buf, &mut from.dust_buf);
+        swap(&mut self.grain_buf, &mut from.grain_buf);
+        swap(&mut self.grids, &mut from.grids);
+        swap(&mut self.shade, &mut from.shade);
+        swap(&mut self.coarse, &mut from.coarse);
+        swap(&mut self.dice, &mut from.dice);
+        (self.quality, self.speed_lines, self.parts, self.calm, self.second) = (from.quality, from.speed_lines, from.parts, from.calm, from.second);
+        (self.storm, self.age, self.clock, self.wind, self.drift, self.ground) = (from.storm, from.age, from.clock, from.wind, from.drift, from.ground);
+        (self.grid_org, self.flip, self.back_first, self.sun) = (from.grid_org, from.flip, from.back_first, from.sun);
+        self.spray.carry_on(&from.spray);
+        self.events.carry_on(&from.events);
+    }
     /// Условия спуска: погода и сияние.
     pub fn set_ride(&mut self, r: &Ride) {
         self.ride = *r;
@@ -420,6 +465,7 @@ impl Fx {
         self.near_smoke.truncate(48);
         self.near_fires.clear();
         self.near_fires.extend(self.fires.iter().copied().chain((0..self.events.beacons.len()).map(|i| self.events.fire(i))).filter(|p| p.truncate().distance(eye) < 260.0).take(12));
+        self.near_fires.extend(self.torches.iter().filter(|p| p.truncate().distance(eye) < 160.0));
         // Отрицательный размер: пламени нет, только тёплый свет.
         self.near_fires.extend(self.events.glows.iter().flatten().map(|(p, t)| p.extend(-(1.0 - t / 0.9).max(0.0).powi(2))));
     }
@@ -523,6 +569,10 @@ pub struct Over<'a> {
 impl SceneEffects for Over<'_> {
     fn actors(&mut self, a: &Actors) {
         self.fx.events.set(a);
+    }
+    fn torches(&mut self, fires: &[Vec4]) {
+        self.fx.torches.clear();
+        self.fx.torches.extend_from_slice(fires);
     }
     fn ground(&mut self, height: &Texture, horizon: &Texture) {
         self.fx.ground_tex = Some([height.clone(), horizon.clone()]);
