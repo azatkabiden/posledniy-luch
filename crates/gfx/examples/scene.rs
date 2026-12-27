@@ -214,6 +214,7 @@ fn state(world: &World, v: &View, z: f32, side: f32, tod: f32, time: f32) -> Fra
         contact: contact(&root),
         tumbling: false,
         wind: vec3(1.2, 0.0, 0.6),
+        storm: 0.0,
     }
 }
 

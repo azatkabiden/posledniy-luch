@@ -681,6 +681,7 @@ impl Sim {
             contact,
             tumbling,
             wind: self.wind(),
+            storm: 0.0,
         }
     }
 

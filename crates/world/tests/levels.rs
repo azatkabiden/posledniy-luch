@@ -8,10 +8,11 @@ use world::{generate_level, level_jumps, level_trails};
 
 fn levels() -> &'static [Level] {
     static L: OnceLock<Vec<Level>> = OnceLock::new();
-    L.get_or_init(|| STORY.into_iter().map(generate_level).collect())
+    // Все трассы: и история, и те, что стоят рядом с ней.
+    L.get_or_init(|| LEVELS.iter().filter(|l| l.course).map(|l| generate_level(l.id)).collect())
 }
 /// Уровни со своей горой: по высоте и свету они в истории на месте, но встык с соседями не стоят.
-const APART: [LevelId; 1] = [LevelId::Glacier];
+const APART: [LevelId; 2] = [LevelId::Glacier, LevelId::Pass];
 fn level(id: LevelId) -> &'static Level {
     levels().iter().find(|l| l.data.id == id).unwrap()
 }
@@ -256,7 +257,15 @@ fn riding_area_has_no_steps() {
 /// Тихий ход тоже безопасен: кто сполз с края трещины на леднике, мягко приземляется и едет дальше.
 #[test]
 fn slow_riders_cross_the_crevasses() {
-    let Level { world: w, data } = level(LevelId::Glacier);
+    slowly(LevelId::Glacier, 1000.0);
+}
+/// На перевале новичок доезжает до самого низа и ни разу не падает.
+#[test]
+fn slow_riders_come_down_the_pass() {
+    slowly(LevelId::Pass, 1960.0);
+}
+fn slowly(id: LevelId, end: f32) {
+    let Level { world: w, data } = level(id);
     for who in [Character::Snowboarder, Character::Skier] {
         for (cruise, sweep) in [(8.0, 0.0), (10.0, 3.0), (12.0, 6.0)] {
             let mut s = sim::Sim::with(w, who);
@@ -264,18 +273,53 @@ fn slow_riders_cross_the_crevasses() {
             let mut p = sim::Autopilot::new(w);
             (p.cruise, p.sweep) = (cruise, sweep);
             let mut f = s.update(w, &sim::Input::default(), 1.0 / 60.0);
-            for i in 0..60 * 240 {
+            for i in 0..60 * 400 {
                 let at = f.pose.pos(Bone::Board).z - w.spawn.z;
-                assert!(!f.tumbling, "{who:?} на {cruise}: упал на {at:.0} м");
-                if at > 1000.0 {
+                assert!(!f.tumbling, "{id:?}, {who:?} на {cruise}: упал на {at:.0} м");
+                if at > end {
                     break;
                 }
-                assert!(i < 60 * 239, "{who:?} на {cruise}: застрял на {at:.0} м");
+                assert!(i < 60 * 399, "{who:?} на {cruise}: застрял на {at:.0} м");
                 let input = p.input(w, &f);
                 f = s.update(w, &input, 1.0 / 60.0);
             }
         }
     }
+}
+
+/// Широкие дуги у фонарей: размашистая езда по перевалу не цепляет ни столба, ни вешки.
+#[test]
+fn wide_turns_miss_the_lamps() {
+    let mut bad = vec![];
+    for id in [LevelId::Pass] {
+        let Level { world: w, data } = level(id);
+        for who in [Character::Snowboarder, Character::Skier] {
+            for (cruise, sweep) in [(12.0, 7.0), (14.0, 8.0), (17.0, 7.0), (19.0, 6.0)] {
+                let mut s = sim::Sim::with(w, who);
+                s.set_level(data);
+                let mut p = sim::Autopilot::new(w);
+                (p.cruise, p.sweep) = (cruise, sweep);
+                let mut f = s.update(w, &sim::Input::default(), 1.0 / 60.0);
+                let mut near = (f32::MAX, 0.0);
+                for _ in 0..60 * 300 {
+                    let at = f.pose.pos(Bone::Board);
+                    near = w.colliders.iter().filter(|c| matches!(c, Collider::Cylinder { height, .. } if *height == 3.2)).map(|c| (gap(c, xz(at)), at.z - w.spawn.z)).fold(near, |a, b| if b.0 < a.0 { b } else { a });
+                    assert!(!f.tumbling, "{id:?}, {who:?} на {cruise}, дуги {sweep}: упал на {:.0} м, до столба {:.1}", at.z - w.spawn.z, near.0);
+                    if s.finished() {
+                        break;
+                    }
+                    let input = p.input(w, &f);
+                    f = s.update(w, &input, 1.0 / 60.0);
+                }
+                let line = format!("{id:?}, {who:?} на {cruise}, дуги {sweep}: до столба {:.2} м на {:.0} м", near.0, near.1);
+                println!("{line}");
+                if !s.finished() || near.0 <= 0.8 {
+                    bad.push(line);
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
 }
 
 /// Заливаем рельеф водой и меряем лужи: из глубокой ямы не выехать.
@@ -396,7 +440,7 @@ fn rails_are_honest() {
         let l = level(id);
         l.data.rails.iter().filter(|r| r.points[0].z > l.world.spawn.z && r.points[0].z < l.world.finish.z).count()
     };
-    assert!(own(LevelId::Sawmill) >= 14 && own(LevelId::Village) >= 10 && own(LevelId::Summit) >= 1 && own(LevelId::BearForest) >= 3 && own(LevelId::Glacier) >= 4);
+    assert!(own(LevelId::Sawmill) >= 14 && own(LevelId::Village) >= 10 && own(LevelId::Summit) >= 1 && own(LevelId::BearForest) >= 3 && own(LevelId::Glacier) >= 4 && own(LevelId::Pass) >= 4);
 }
 
 #[test]

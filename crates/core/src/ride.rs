@@ -121,6 +121,22 @@ impl Ride {
         let (a, b) = info.tod;
         self.conditions.tod.unwrap_or(if info.course { a + (b - a) * progress } else { own })
     }
+    /// Сила своей метели уровня на этой доле пути. Там, где погоду выбирает игрок, ноль.
+    pub fn storm(&self, progress: f32) -> f32 {
+        let keys = self.level.info().storm;
+        let i = keys.partition_point(|k| k.0 <= progress);
+        match (i.checked_sub(1).map(|i| keys[i]), keys.get(i)) {
+            (Some((a, x)), Some(&(b, y))) => x + (y - x) * crate::atmosphere::smooth((progress - a) / (b - a)),
+            (Some((_, x)), None) => x,
+            (None, Some(&(_, y))) => y,
+            (None, None) => 0.0,
+        }
+    }
+    /// Условия кадра. Своя метель уровня сильнее погоды из меню: на перевале она и есть спуск.
+    /// `storm` лежит в `FrameState`, поэтому при перемотке назад метель возвращается вместе с местом.
+    pub fn now(&self, storm: f32) -> Conditions {
+        if self.level.info().storm.is_empty() { self.conditions } else { Conditions { weather: Weather::Storm, power: storm, ..self.conditions } }
+    }
 }
 
 #[cfg(test)]
@@ -136,6 +152,26 @@ mod tests {
         assert!((r.tod(0.9, 0.5) - 0.32).abs() < 1e-6);
         let c = Conditions { tod: Some(0.7), weather: Weather::Snow, power: 0.5, aurora: 0.0 };
         assert_eq!((Ride { conditions: c, ..r }.tod(0.1, 0.1), c.snowfall(), c.amount(Weather::Fog)), (0.7, 2.0, 0.0));
+    }
+
+    /// Метель перевала идёт по пути и не зависит от меню, а время суток из меню остаётся. Другим уровням своя погода не мешает.
+    #[test]
+    fn the_pass_brings_its_own_storm() {
+        let asked = Conditions { tod: Some(NIGHT), weather: Weather::Fog, power: 0.8, aurora: 0.3 };
+        let r = Ride { conditions: asked, ..Ride::new(LevelId::Pass, Character::Skier) };
+        let mut last = r.storm(0.0);
+        for i in 1..=1000 {
+            let s = r.storm(i as f32 / 1000.0);
+            assert!((0.0..=1.0).contains(&s) && (s - last).abs() < 0.02, "скачок метели на {i}");
+            last = s;
+        }
+        assert!(r.storm(0.3) > 0.8 && r.storm(0.85) == 0.0 && r.storm(1.0) == 0.0);
+        let c = r.now(r.storm(0.3));
+        assert_eq!((c.tod, c.aurora, c.amount(Weather::Fog)), (Some(NIGHT), 0.3, 0.0));
+        assert!(c.amount(Weather::Storm) > 0.8);
+        assert_eq!((r.now(0.0).snowfall(), r.now(0.0).amount(Weather::Storm)), (1.0, 0.0));
+        let other = Ride { level: LevelId::Summit, ..r };
+        assert_eq!((other.storm(0.3), other.now(0.0)), (0.0, asked));
     }
 
     #[test]
