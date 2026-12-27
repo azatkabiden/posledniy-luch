@@ -27,6 +27,11 @@ pub fn cpu_seconds() -> f64 {
 pub fn reduce_motion() -> bool {
     false
 }
+/// Языки человека по порядку. LANGUAGE перечисляет их через двоеточие, остальные называют один.
+pub fn languages() -> Vec<String> {
+    let all = ["LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"].map(|k| std::env::var(k).unwrap_or_default());
+    all.iter().flat_map(|v| v.split(':')).filter(|v| !v.is_empty()).map(String::from).collect()
+}
 pub fn work() -> Work {
     Work::default()
 }

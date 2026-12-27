@@ -1,7 +1,7 @@
 //! Рисование экранов. Мотив один: гирлянда. Она показывает загрузку, фокус и громкость.
 use crate::{
     hud::{Hud, Seg},
-    layout::{self, CONTROL_STEP, CONTROLS, DETAIL_STEP, HILL, Layout, Styles},
+    layout::{self, CONTROL_STEP, Cap, CONTROLS, DETAIL_STEP, HILL, Layout, Styles},
     line,
     menu::{Item, Kind, Menu, Screen},
     paint::{Color, NIGHT, Paint, Rect, cord_at},
@@ -9,6 +9,8 @@ use crate::{
 };
 use core3d::{
     actors::List,
+    both,
+    lang::{GAME, tr},
     level::{Character, Goal, LevelId, STORY},
 };
 use glam::{Vec2, vec2};
@@ -56,11 +58,11 @@ pub fn backdrop(p: &mut Paint, size: Vec2, alpha: f32) {
 pub fn title(p: &mut Paint, l: &Layout, lights: f32, backing: f32, time: f32) {
     let st = Styles { u: l.u };
     let u = l.u;
-    let w = p.text.width(layout::GAME, st.title());
+    let w = p.text.width(GAME.get(), st.title());
     // Вечер сгущается из левого верхнего угла; снег внизу и правая половина остаются светлыми.
     let (right, bottom) = (l.heading.x + w - 30.0 * u, l.rows.last().map_or(l.heading.y + 50.0 * u, |r| r.hit.bottom() - 50.0 * u));
     p.scrim(Rect::new(-400.0 * u, -400.0 * u, right + 400.0 * u, bottom + 400.0 * u), 160.0 * u, 460.0 * u, backing);
-    p.text(layout::GAME, l.heading, st.title(), CREAM);
+    p.text(GAME.get(), l.heading, st.title(), CREAM);
     let (a, b) = (l.heading + vec2(2.0, 32.0) * u, l.heading + vec2(w / u - 2.0, 30.0) * u);
     let sag = 15.0 * u;
     p.cord(a, b, sag, 1.6 * u, WIRE);
@@ -111,7 +113,7 @@ pub fn menu(p: &mut Paint, l: &Layout, m: &Menu, current: bool) {
         };
         let w = p.text(r.item.label(), r.label, style, color);
         if r.item == Item::Continue {
-            p.text(m.target().title(), r.label + vec2(w + 16.0 * u, 0.0), st.note(), MUTED);
+            p.text(m.target().title().get(), r.label + vec2(w + 16.0 * u, 0.0), st.note(), MUTED);
         }
         match r.item.kind() {
             Kind::Button => {}
@@ -124,9 +126,9 @@ pub fn menu(p: &mut Paint, l: &Layout, m: &Menu, current: bool) {
                         let pill = Rect::new(q.x, r.bulb.y - 15.0 * u, q.w, 30.0 * u);
                         p.rect(pill, 15.0 * u, AMBER.alpha(0.13 + 0.09 * lit));
                         p.border(pill, 15.0 * u, 1.5 * u, AMBER.alpha(0.55 + 0.45 * lit));
-                        p.text(o, at, style, CREAM.mix(AMBER, lit));
+                        p.text(o.get(), at, style, CREAM.mix(AMBER, lit));
                     } else {
-                        p.text(o, at, style, MUTED);
+                        p.text(o.get(), at, style, MUTED);
                     }
                 }
             }
@@ -167,8 +169,8 @@ fn hero(p: &mut Paint, l: &Layout, m: &Menu, st: Styles) {
     let u = st.u;
     let r = &l.rows[0];
     let about = match m.story.character {
-        Character::Snowboarder => "Доска, широкие дуги, грэбы",
-        Character::Skier => "Лыжи и палки, быстрые повороты",
+        Character::Snowboarder => tr("Доска, широкие дуги, грэбы", "A board, wide turns, grabs"),
+        Character::Skier => tr("Лыжи и палки, быстрые повороты", "Skis and poles, quick turns"),
     };
     p.text(about, vec2(l.heading.x, l.heading.y + 38.0 * u), st.note(), MUTED);
     let lit = m.lit(0);
@@ -177,7 +179,7 @@ fn hero(p: &mut Paint, l: &Layout, m: &Menu, st: Styles) {
     for (k, name) in names.iter().enumerate() {
         let on = k == m.value(r.item);
         let at = vec2(r.options[k].x + 10.0 * u, r.label.y);
-        let w = p.text(name, at, st.place(), if on { AMBER } else { MUTED });
+        let w = p.text(name.get(), at, st.place(), if on { AMBER } else { MUTED });
         if on {
             let (a, b, sag) = (at + vec2(0.0, 13.0 * u), at + vec2(w, 13.0 * u), 6.0 * u);
             p.cord(a, b, sag, 1.4 * u, WIRE);
@@ -236,8 +238,8 @@ fn hill(p: &mut Paint, l: &Layout, m: &Menu, st: Styles, current: bool) {
             p.dot(r.bulb, (3.0 + lit) * u, DARK_BULB);
         }
         let quiet = if open { 1.0 } else { 0.72 };
-        p.text(id.title(), r.label, st.item(), MUTED.mix(AMBER, lit).alpha(quiet));
-        p.text(story::hour(id), r.label + vec2(0.0, 20.0 * u), st.note(), MUTED.alpha(quiet));
+        p.text(id.title().get(), r.label, st.item(), MUTED.mix(AMBER, lit).alpha(quiet));
+        p.text(story::hour(id).get(), r.label + vec2(0.0, 20.0 * u), st.note(), MUTED.alpha(quiet));
     }
 }
 
@@ -259,14 +261,14 @@ fn card(p: &mut Paint, l: &Layout, m: &Menu, st: Styles) {
         at.y += k * DETAIL_STEP * u;
         at
     };
-    p.text(story::intro(id), down(0.0), st.note(), CREAM);
+    p.text(story::intro(id).get(), down(0.0), st.note(), CREAM);
     if id == LevelId::Free {
-        p.text("Без погони и целей", down(1.0), st.note(), MUTED);
+        p.text(tr("Без погони и целей", "No chase, no goals"), down(1.0), st.note(), MUTED);
         return;
     }
     if !m.story.is_open(id) {
         let before = STORY.iter().position(|s| *s == id).map_or(id, |i| STORY[i - 1]);
-        p.text(&line!("Сначала «{}»", before.title()), down(1.0), st.note(), MUTED);
+        p.text(&both!(line!, "Сначала «{}»", "First, finish {}", before.title()), down(1.0), st.note(), MUTED);
         return;
     }
     let best = m.story.best(id);
@@ -276,10 +278,10 @@ fn card(p: &mut Paint, l: &Layout, m: &Menu, st: Styles) {
     }
     down(0.3);
     if let Some(t) = best.time {
-        p.text(&line!("Лучшее время {}", story::clock(t)), down(1.0), st.note(), MUTED);
+        p.text(&both!(line!, "Лучшее время {}", "Best time {}", story::clock(t)), down(1.0), st.note(), MUTED);
     }
     if best.done {
-        p.text(&line!("Огоньков собрано {}", best.lights), down(1.0), st.note(), MUTED);
+        p.text(&both!(line!, "Огоньков собрано {}", "Lights gathered: {}", best.lights), down(1.0), st.note(), MUTED);
     }
 }
 
@@ -295,13 +297,13 @@ fn result(p: &mut Paint, l: &Layout, m: &Menu, st: Styles) {
     }
     at.y += DETAIL_STEP * 0.3 * u;
     let time = match r.best_time {
-        _ if *record => line!("Время {}, это лучший спуск", story::clock(r.time)),
-        Some(b) => line!("Время {}, лучшее {}", story::clock(r.time), story::clock(b)),
-        None => line!("Время {}", story::clock(r.time)),
+        _ if *record => both!(line!, "Время {}, это лучший спуск", "Time {}, your best run", story::clock(r.time)),
+        Some(b) => both!(line!, "Время {}, лучшее {}", "Time {}, best {}", story::clock(r.time), story::clock(b)),
+        None => both!(line!, "Время {}", "Time {}", story::clock(r.time)),
     };
     p.text(&time, at, st.note(), if *record { AMBER } else { MUTED });
     at.y += DETAIL_STEP * u;
-    p.text(&line!("Огоньков {} из {}", r.lights, r.lights_total), at, st.note(), MUTED);
+    p.text(&both!(line!, "Огоньков {} из {}", "Lights: {} of {}", r.lights, r.lights_total), at, st.note(), MUTED);
 }
 
 /// Уровень грузится дольше, чем длится затемнение: в темноте его имя и гирлянда.
@@ -324,22 +326,20 @@ fn controls(p: &mut Paint, l: &Layout, st: Styles) {
     let right = l.column.right();
     let (keys, pad) = (x + (right - x) * 0.33, x + (right - x) * 0.72);
     let top = l.heading.y + 46.0 * u;
-    p.text("Клавиатура", vec2(keys, top), st.key(), AMBER);
-    p.text("Геймпад", vec2(pad, top), st.key(), AMBER);
+    p.text(tr("Клавиатура", "Keyboard"), vec2(keys, top), st.key(), AMBER);
+    p.text(tr("Геймпад", "Gamepad"), vec2(pad, top), st.key(), AMBER);
     for (i, (what, caps, stick)) in CONTROLS.iter().enumerate() {
         let y = top + CONTROL_STEP * (i + 1) as f32 * u;
         let mid = y - st.note().px * 0.34;
-        p.text(what, vec2(x, y), st.note(), CREAM);
+        p.text(what.get(), vec2(x, y), st.note(), CREAM);
         let mut kx = keys;
         for k in *caps {
-            // «или» и «удержать» это слова между клавишами, а не клавиши.
-            if matches!(*k, "или" | "удержать") {
-                kx += p.text(k, vec2(kx + 2.0 * u, y), st.note(), MUTED) + 10.0 * u;
-            } else {
-                kx += key(p, st, k, kx, mid) + 6.0 * u;
-            }
+            kx += match k {
+                Cap::Word(w) => p.text(w.get(), vec2(kx + 2.0 * u, y), st.note(), MUTED) + 10.0 * u,
+                Cap::Key(k) => key(p, st, k.get(), kx, mid) + 6.0 * u,
+            };
         }
-        p.text(stick, vec2(pad, y), st.note(), MUTED);
+        p.text(stick.get(), vec2(pad, y), st.note(), MUTED);
     }
 }
 
@@ -353,13 +353,13 @@ pub fn hud(p: &mut Paint, h: &Hud, size: Vec2, scale: f32, still: bool) {
     if let Some((name, a)) = h.place() {
         // Дощечка на двух верёвках, как указатель на трассе: опускается сверху и поднимается обратно.
         p.alpha = if still { a } else { (a * 3.0).min(1.0) };
-        let w = p.text.width(name, st.place()) + 56.0 * u;
+        let w = p.text.width(name.get(), st.place()) + 56.0 * u;
         let plate = Rect::new((cx - w * 0.5).round(), (if still { 40.0 } else { -76.0 + 116.0 * a } * u).round(), w.round(), (62.0 * u).round());
         for x in [plate.x + 26.0 * u, plate.right() - 26.0 * u] {
             p.line(vec2(x, -4.0 * u), vec2(x, plate.y + 9.0 * u), 1.8 * u, Color::rgb(74, 50, 54));
         }
         self::plate(p, plate, 14.0 * u, u);
-        p.text_centered(name, cx, plate.y + 41.0 * u, st.place(), CREAM);
+        p.text_centered(name.get(), cx, plate.y + 41.0 * u, st.place(), CREAM);
     }
     let y = size.y - 64.0 * u;
     if let Some((text, a)) = h.toast() {
@@ -419,8 +419,8 @@ fn line(p: &mut Paint, st: Styles, segs: &[Seg], cx: f32, y: f32) {
     let mut width = -10.0 * u;
     for s in segs {
         width += match s {
-            Seg::Key(k) => key_width(p, st, k) + 10.0 * u,
-            Seg::Text(t) => p.text.width(t, st.note()) + 10.0 * u,
+            Seg::Key(k) => key_width(p, st, k.get()) + 10.0 * u,
+            Seg::Text(t) => p.text.width(t.get(), st.note()) + 10.0 * u,
         };
     }
     let mut x = (cx - width * 0.5).round();
@@ -429,8 +429,8 @@ fn line(p: &mut Paint, st: Styles, segs: &[Seg], cx: f32, y: f32) {
     for s in segs {
         x += 10.0 * u
             + match s {
-                Seg::Key(k) => key(p, st, k, x, mid),
-                Seg::Text(t) => p.text(t, vec2(x, y), st.note(), CREAM),
+                Seg::Key(k) => key(p, st, k.get(), x, mid),
+                Seg::Text(t) => p.text(t.get(), vec2(x, y), st.note(), CREAM),
             };
     }
 }

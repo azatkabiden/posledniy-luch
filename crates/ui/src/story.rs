@@ -1,5 +1,9 @@
 //! Слова истории: уровни, цели, герои, время. Рисования здесь нет.
-use core3d::level::{Character, Goal, LevelId};
+use core3d::{
+    both,
+    lang::{self, Lang, Text, t},
+    level::{Character, Goal, LevelId},
+};
 use std::fmt::{self, Write};
 
 /// Короткая строка на стеке: меню и надписи в пути собирают текст, не трогая память. Лишнее отбрасывается.
@@ -78,16 +82,23 @@ pub fn goals(id: LevelId) -> &'static [Goal] {
         LevelId::Village => &[Lights(10), Grind(90.0), Time(150.0)],
     }
 }
+/// Слово при числе на текущем языке: у русского три формы, у английского две.
+fn count(n: u32, ru: [&'static str; 3], en: [&'static str; 2]) -> &'static str {
+    match lang::now() {
+        Lang::Ru => plural(n, ru),
+        Lang::En => en[(n != 1) as usize],
+    }
+}
 pub fn goal(g: Goal) -> Line {
     match g {
-        Goal::Lights(n) => line!("Собрать {n} {}", plural(n as u32, ["огонёк", "огонька", "огоньков"])),
-        Goal::Clean => line!("Доехать без падений"),
-        Goal::Grind(m) => line!("Проскользить по перилам {m:.0} м"),
-        Goal::Flips(1) => line!("Сделать сальто или бочку"),
-        Goal::Flips(n) => line!("Сделать {n} сальто или {}", plural(n as u32, ["бочку", "бочки", "бочек"])),
-        Goal::Air(s) => line!("Провести в полёте {s:.0} {}", plural(s as u32, ["секунду", "секунды", "секунд"])),
-        Goal::Time(s) => line!("Спуститься быстрее {}", clock(s)),
-        Goal::Lead(m) => line!("Держать погоню дальше {m:.0} м"),
+        Goal::Lights(n) => both!(line!, "Собрать {n} {}", "Gather {n} {}", count(n as u32, ["огонёк", "огонька", "огоньков"], ["light", "lights"])),
+        Goal::Clean => both!(line!, "Доехать без падений", "Finish without a fall"),
+        Goal::Grind(m) => both!(line!, "Проскользить по перилам {m:.0} м", "Slide {m:.0} m on rails"),
+        Goal::Flips(1) => both!(line!, "Сделать сальто или бочку", "Land a flip or a barrel roll"),
+        Goal::Flips(n) => both!(line!, "Сделать {n} сальто или {}", "Land {n} flips or {}", count(n as u32, ["бочку", "бочки", "бочек"], ["barrel roll", "barrel rolls"])),
+        Goal::Air(s) => both!(line!, "Провести в полёте {s:.0} {}", "Spend {s:.0} {} in the air", count(s as u32, ["секунду", "секунды", "секунд"], ["second", "seconds"])),
+        Goal::Time(s) => both!(line!, "Спуститься быстрее {}", "Get down in under {}", clock(s)),
+        Goal::Lead(m) => both!(line!, "Держать погоню дальше {m:.0} м", "Stay {m:.0} m ahead of the chase"),
     }
 }
 
@@ -97,41 +108,41 @@ pub fn clock(s: f32) -> Line {
     line!("{}:{:02}", n / 60, n % 60)
 }
 
-pub fn hour(id: LevelId) -> &'static str {
+pub fn hour(id: LevelId) -> Text {
     match id {
-        LevelId::Free => "от заката до вечера",
-        LevelId::Summit => "последнее солнце",
-        LevelId::BearForest => "лучи сквозь сосны",
-        LevelId::Avalanche => "розовый снег",
-        LevelId::Sawmill => "сумерки",
-        LevelId::Village => "вечер в огнях",
+        LevelId::Free => t("от заката до вечера", "from sunset to evening"),
+        LevelId::Summit => t("последнее солнце", "the last of the sun"),
+        LevelId::BearForest => t("лучи сквозь сосны", "light through the pines"),
+        LevelId::Avalanche => t("розовый снег", "pink snow"),
+        LevelId::Sawmill => t("сумерки", "dusk"),
+        LevelId::Village => t("вечер в огнях", "an evening of lights"),
     }
 }
-pub fn intro(id: LevelId) -> &'static str {
+pub fn intro(id: LevelId) -> Text {
     match id {
-        LevelId::Free => "Вся гора одним спуском",
-        LevelId::Summit => "Облака внизу, первые прыжки",
-        LevelId::BearForest => "Узкие просеки. Кто-то не спит",
-        LevelId::Avalanche => "Кулуар, обрывы и гул за спиной",
-        LevelId::Sawmill => "Перила, брёвна, коньки крыш",
-        LevelId::Village => "Вельвет, гирлянды и праздник",
+        LevelId::Free => t("Вся гора одним спуском", "The whole mountain in one run"),
+        LevelId::Summit => t("Облака внизу, первые прыжки", "Clouds below, first jumps"),
+        LevelId::BearForest => t("Узкие просеки. Кто-то не спит", "Narrow trails. Someone is awake"),
+        LevelId::Avalanche => t("Кулуар, обрывы и гул за спиной", "A couloir, drops, a rumble behind"),
+        LevelId::Sawmill => t("Перила, брёвна, коньки крыш", "Rails, logs and rooftops"),
+        LevelId::Village => t("Вельвет, гирлянды и праздник", "Corduroy, garlands, a feast"),
     }
 }
 /// Заголовок финиша.
-pub fn finish(id: LevelId) -> &'static str {
+pub fn finish(id: LevelId) -> Text {
     match id {
-        LevelId::Free | LevelId::Village => "Вот и деревня",
-        LevelId::Summit => "Вершина позади",
-        LevelId::BearForest => "Лес позади",
-        LevelId::Avalanche => "Снова тихо",
-        LevelId::Sawmill => "Уже видно огни",
+        LevelId::Free | LevelId::Village => t("Вот и деревня", "Home in the village"),
+        LevelId::Summit => t("Вершина позади", "The summit is behind"),
+        LevelId::BearForest => t("Лес позади", "Out of the woods"),
+        LevelId::Avalanche => t("Снова тихо", "Quiet again"),
+        LevelId::Sawmill => t("Уже видно огни", "Lights in sight"),
     }
 }
 
-pub fn hero(c: Character) -> &'static str {
+pub fn hero(c: Character) -> Text {
     match c {
-        Character::Snowboarder => "Сноубордист",
-        Character::Skier => "Лыжник",
+        Character::Snowboarder => t("Сноубордист", "Snowboarder"),
+        Character::Skier => t("Лыжник", "Skier"),
     }
 }
 

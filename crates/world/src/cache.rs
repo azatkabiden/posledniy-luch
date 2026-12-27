@@ -237,7 +237,7 @@ pub fn current(path: &Path) -> bool {
 }
 fn read_head(path: &Path) -> io::Result<In<BufReader<File>>> {
     let mut i = In(BufReader::with_capacity(1 << 18, File::open(path)?));
-    if i.u()? != MAGIC || i.u()? != stamp() {
+    if i.u()? != MAGIC || !crate::compat::same(stamp(), i.u()?) {
         return Err(bad("другая версия мира"));
     }
     Ok(i)
@@ -288,7 +288,7 @@ fn parse<R: Read>(i: &mut In<R>) -> io::Result<World> {
     })?;
     let landmarks = i.list(|i| {
         let (pos, radius) = (i.v3()?, i.f()?);
-        Ok(Landmark { pos, radius, name: crate::NAMES.get(i.u()? as usize).ok_or(bad("неизвестное место"))? })
+        Ok(Landmark { pos, radius, name: *crate::NAMES.get(i.u()? as usize).ok_or(bad("неизвестное место"))? })
     })?;
     let (spawn, spawn_yaw, finish) = (i.v3()?, i.f()?, i.v3()?);
     Ok(World {
@@ -299,6 +299,31 @@ fn parse<R: Read>(i: &mut In<R>) -> io::Result<World> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Число для `compat::TWINS`.
+    #[test]
+    fn stamp_is_shown() {
+        println!("отпечаток {:#018x}", stamp());
+    }
+
+    /// Построить всё заново и сверить с готовым кешем: так проверяют пару для `compat::TWINS`.
+    #[test]
+    #[ignore = "строит все миры, минуты"]
+    fn twins() {
+        let old = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../cache");
+        let new = std::env::temp_dir().join("luch-test-twins");
+        let _ = std::fs::remove_dir_all(&new);
+        for id in core3d::level::STORY.into_iter().chain([core3d::level::LevelId::Free]) {
+            drop(crate::load_level(&new, id));
+        }
+        for f in std::fs::read_dir(&new).unwrap().flatten() {
+            let (a, b) = (std::fs::read(f.path()).unwrap(), std::fs::read(old.join(f.file_name())).unwrap());
+            // Отличаться может только сам отпечаток: восемь байт после метки.
+            assert!(a[..8] == b[..8] && a[16..] == b[16..], "{:?} построился другим", f.file_name());
+            println!("{:?}: тот же мир, прежний отпечаток {:#018x}", f.file_name(), u64::from_le_bytes(b[8..16].try_into().unwrap()));
+        }
+        let _ = std::fs::remove_dir_all(&new);
+    }
 
     #[test]
     fn parallel_writers_leave_a_whole_file() {

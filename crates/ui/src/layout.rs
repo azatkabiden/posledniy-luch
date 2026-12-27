@@ -5,6 +5,7 @@ use crate::{
     story,
     text::{Face, Style},
 };
+use core3d::lang::{GAME, Text, same, t};
 use glam::{Vec2, vec2};
 
 /// Все размеры интерфейса заданы для окна 1280×800 и растут вместе с ним.
@@ -94,7 +95,7 @@ impl Layout {
 
         // Высоты в единицах: заголовок, зазор под ним, строка.
         let wide = matches!(screen, Screen::Settings);
-        let (cap, gap, step) = match screen {
+        let (cap, gap, mut step) = match screen {
             Screen::Title | Screen::Loading => (66.0, 104.0, 44.0),
             Screen::Settings => (34.0, 54.0, 42.0),
             Screen::Hero => (34.0, 104.0, 46.0),
@@ -103,6 +104,10 @@ impl Layout {
             Screen::Controls => (34.0, 44.0 + CONTROLS_HEIGHT, 46.0),
             _ => (34.0, 62.0, 50.0),
         };
+        if wide {
+            // В низком окне длинный список садится плотнее, но строку всё ещё легко нажать.
+            step = step.min((h - 44.0 - cap - gap) / (items.len() - 1) as f32);
+        }
         // На карте два последних пункта стоят плотнее, отдельно от склона.
         let down = |i: usize| match screen {
             Screen::Levels if i >= LAMPS.len() => HILL_STEP * 4.0 + 66.0 + 44.0 * (i - LAMPS.len()) as f32,
@@ -159,7 +164,7 @@ impl Layout {
                 Kind::Choice(options) => {
                     let mut ox = control_x * u;
                     for (k, o) in options.iter().enumerate() {
-                        let ow = measure(o, style);
+                        let ow = measure(o.get(), style);
                         row.options[k] = Rect::new(ox - 10.0 * u, (mid - step * 0.5) * u, ow + 20.0 * u, step * u);
                         ox += ow + 26.0 * u;
                     }
@@ -188,35 +193,48 @@ impl Layout {
     }
 }
 
-pub const GAME: &str = "Последний луч";
 pub fn heading(m: &Menu, s: Screen) -> &'static str {
-    match s {
-        Screen::Hero => "Кто едет?",
-        Screen::Levels => "Карта горы",
+    let heading = match s {
+        Screen::Hero => t("Кто едет?", "Who’s riding?"),
+        Screen::Levels => t("Карта горы", "Mountain map"),
         Screen::Title | Screen::Loading => GAME,
-        Screen::Pause => "Передышка",
-        Screen::Settings => "Настройки",
-        Screen::Controls => "Управление",
+        Screen::Pause => t("Передышка", "Taking a breather"),
+        Screen::Settings => t("Настройки", "Settings"),
+        Screen::Controls => t("Управление", "Controls"),
         Screen::Finish => story::finish(m.playing),
-        Screen::Ride | Screen::Photo | Screen::Rest => "",
-    }
+        Screen::Ride | Screen::Photo | Screen::Rest => same(""),
+    };
+    heading.get()
 }
 
+/// Клавиша или слово между клавишами.
+pub enum Cap {
+    Key(Text),
+    Word(Text),
+}
+const fn key(s: &'static str) -> Cap {
+    Cap::Key(same(s))
+}
+const OR: Cap = Cap::Word(t("или", "or"));
+const STICK: Text = t("левый стик", "left stick");
+
 /// Строки экрана «Управление»: действие, клавиши, геймпад.
-pub const CONTROLS: [(&str, &[&str], &str); 12] = [
-    ("Поворот", &["A", "D", "или", "←", "→"], "левый стик"),
-    ("Быстрее, тише", &["W", "S", "или", "↑", "↓"], "триггеры"),
-    ("Прыжок, соскок", &["Пробел", "удержать"], "A"),
-    ("Сальто в полёте", &["W", "S"], "левый стик"),
-    ("Вращение, баланс", &["A", "D"], "левый стик"),
-    ("Бочка", &["Q", "E"], "LB, RB"),
-    ("Грэб", &["Shift"], "X"),
-    ("Обзор", &["Мышь"], "правый стик"),
-    ("Вернуться на трассу", &["R"], "Y"),
-    ("Режим фото", &["F"], "крестовина вверх"),
-    ("Пауза", &["Esc"], "Menu"),
-    ("Полный экран", if cfg!(metal) { &["⌃", "⌘", "F"] } else { &["F11"] }, ""),
+pub const CONTROLS: [(Text, &[Cap], Text); 12] = [
+    (t("Поворот", "Turn"), &[key("A"), key("D"), OR, key("←"), key("→")], STICK),
+    (t("Быстрее, тише", "Faster, slower"), &[key("W"), key("S"), OR, key("↑"), key("↓")], t("триггеры", "triggers")),
+    (t("Прыжок, соскок", "Jump, hop off"), &[Cap::Key(SPACE), Cap::Word(t("удержать", "hold"))], same("A")),
+    (t("Сальто в полёте", "Flip in the air"), &[key("W"), key("S")], STICK),
+    (t("Вращение, баланс", "Spin, balance"), &[key("A"), key("D")], STICK),
+    (t("Бочка", "Barrel roll"), &[key("Q"), key("E")], same("LB, RB")),
+    (t("Грэб", "Grab"), &[key("Shift")], same("X")),
+    (t("Обзор", "Look around"), &[Cap::Key(MOUSE)], t("правый стик", "right stick")),
+    (t("Вернуться на трассу", "Back to the trail"), &[key("R")], same("Y")),
+    (t("Режим фото", "Photo mode"), &[key("F")], t("крестовина вверх", "D-pad up")),
+    (t("Пауза", "Pause"), &[key("Esc")], same("Menu")),
+    (t("Полный экран", "Full screen"), if cfg!(metal) { &[key("⌃"), key("⌘"), key("F")] } else { &[key("F11")] }, same("")),
 ];
+pub const SPACE: Text = t("Пробел", "Space");
+pub const MOUSE: Text = t("Мышь", "Mouse");
 pub const CONTROL_STEP: f32 = 33.0;
 const CONTROLS_HEIGHT: f32 = CONTROL_STEP * (CONTROLS.len() + 1) as f32 + 12.0;
 

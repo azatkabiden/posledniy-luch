@@ -8,7 +8,9 @@ use crate::{
     system,
 };
 use core3d::{
+    both,
     glam::vec2,
+    lang::{self, Text, t, tr},
     level::{LevelId, STORY},
     rig::Bone,
 };
@@ -32,9 +34,9 @@ const LIMIT: f32 = 900.0;
 
 fn load(gpu: &Gpu, args: &Args) -> (Game, Settings) {
     let t = Instant::now();
-    let settings = Settings { quality: args.quality.unwrap_or(Settings::default().quality), seen: u16::MAX, ..Settings::default() };
+    let settings = Settings { lang: lang::now(), quality: args.quality.unwrap_or(Settings::default().quality), seen: u16::MAX, ..Settings::default() };
     let g = Game::load(gpu, &Paths::find().cache(), &settings, args.level.unwrap_or_default(), args.rider.unwrap_or_default(), args.size, true, &Progress::default());
-    eprintln!("загрузка: {:.2} с", t.elapsed().as_secs_f32());
+    both!(eprintln!, "загрузка: {:.2} с", "loading: {:.2} s", t.elapsed().as_secs_f32());
     (g, settings)
 }
 
@@ -51,7 +53,7 @@ fn find(g: &mut Game, at: At) -> f32 {
         t += DT;
     }
     if g.progress() < p - 0.01 && !g.at_finish() {
-        eprintln!("автопилот не доехал до {p}: остановился на {:.3}", g.progress());
+        both!(eprintln!, "автопилот не доехал до {p}: остановился на {:.3}", "the autopilot did not reach {p}: stopped at {:.3}", g.progress());
     }
     t
 }
@@ -94,7 +96,7 @@ impl Runner<'_> {
 }
 
 pub fn shot(gpu: &Gpu, args: &Args, out: &Path, at: At, screen: Option<Screen>) {
-    eprintln!("видеокарта: {}", gpu.describe());
+    both!(eprintln!, "видеокарта: {}", "graphics card: {}", gpu.describe());
     let (mut game, settings) = load(gpu, args);
     let t = target(gpu, args.size);
     if let Some(s) = screen {
@@ -110,8 +112,10 @@ pub fn shot(gpu: &Gpu, args: &Args, out: &Path, at: At, screen: Option<Screen>) 
     save(gpu, &t, out);
     let (g, s) = (&r.game, r.game.state());
     let p = s.pose.pos(Bone::Board);
-    println!(
+    both!(
+        println!,
         "{}: {when:.1} с, путь {:.3}, x {:.0} z {:.0}, tod {:.2}, {:.1} м/с, GPU {:.2} мс",
+        "{}: {when:.1} s, route {:.3}, x {:.0} z {:.0}, tod {:.2}, {:.1} m/s, GPU {:.2} ms",
         out.display(),
         g.progress(),
         p.x,
@@ -186,7 +190,7 @@ fn film_game(gpu: &Gpu, args: &Args, dir: &Path, from: At, to: At, fps: f32) {
             (n, next) = (n + 1, next + 1.0 / fps);
         }
     }
-    println!("{}: {n} кадров, {a:.1}..{b:.1} с спуска", dir.display());
+    both!(println!, "{}: {n} кадров, {a:.1}..{b:.1} с спуска", "{}: {n} frames, {a:.1}..{b:.1} s of the run", dir.display());
 }
 
 pub fn film(gpu: &Gpu, args: &Args, dir: &Path, from: At, to: At, fps: f32, ui: bool) {
@@ -210,10 +214,10 @@ pub fn film(gpu: &Gpu, args: &Args, dir: &Path, from: At, to: At, fps: f32, ui: 
         }
         save(gpu, &t, &dir.join(format!("{i:05}.png")));
     }
-    println!("{}: {count} кадров, {a:.1}..{b:.1} с спуска", dir.display());
+    both!(println!, "{}: {count} кадров, {a:.1}..{b:.1} с спуска", "{}: {count} frames, {a:.1}..{b:.1} s of the run", dir.display());
 }
 
-const ZONES: [&str; 3] = ["хребет", "лес", "деревня"];
+const ZONES: [Text; 3] = [t("хребет", "ridge"), t("лес", "forest"), t("деревня", "village")];
 fn zone(z: f32) -> usize {
     if z < 1100.0 { 0 } else { 1 + (z >= 2500.0) as usize }
 }
@@ -246,8 +250,14 @@ pub fn bench(gpu: &Gpu, args: &Args, seconds: f32, all: bool) {
         let r = measure(gpu, args, &mut game, settings, seconds);
         return print(args, &game, &r, load_s);
     }
-    println!("{}×{}, {seconds:.0} с на уровень", args.size.0, args.size.1);
-    println!("уровень             спуск, с  смена, с    GPU, мс       p95    CPU, мс       p95  выделений  память, МБ");
+    both!(println!, "{}×{}, {seconds:.0} с на уровень", "{}×{}, {seconds:.0} s per level", args.size.0, args.size.1);
+    println!(
+        "{}",
+        tr(
+            "уровень             спуск, с  смена, с    GPU, мс       p95    CPU, мс       p95  выделений  память, МБ",
+            "level                 run, s   swap, s    GPU, ms       p95    CPU, ms       p95     allocs  memory, MB"
+        )
+    );
     let mut change = load_s;
     for (i, id) in STORY.into_iter().chain([LevelId::Free]).enumerate() {
         if i > 0 {
@@ -276,7 +286,7 @@ pub fn bench(gpu: &Gpu, args: &Args, seconds: f32, all: bool) {
             system::memory_mb().1
         );
     }
-    println!("пик памяти за все уровни: {:.0} МБ", system::memory_mb().0);
+    both!(println!, "пик памяти за все уровни: {:.0} МБ", "peak memory over all levels: {:.0} MB", system::memory_mb().0);
 }
 
 /// Двенадцать равных отрезков трассы, между ними физика проматывается без рисования.
@@ -375,27 +385,29 @@ fn measure(gpu: &Gpu, args: &Args, game: &mut Game, settings: Settings, seconds:
 fn print(args: &Args, game: &Game, r: &Result, load_s: f32) {
     let on_gpu = |place: Option<usize>| gather(r.gpu.iter().filter(|g| place.is_none_or(|z| z == g.0)).map(|g| &g.1));
     // Хребет, лес и деревня есть только в свободном спуске.
-    let zones: &[&str] = if args.level.unwrap_or_default() == LevelId::Free { &ZONES } else { &[] };
+    let zones: &[Text] = if args.level.unwrap_or_default() == LevelId::Free { &ZONES } else { &[] };
     let (total, spent, busy) = (r.total, r.spent, r.busy);
     let st = game.stats();
-    println!("{}×{} (рендер {}×{}), спуск {total:.0} с, загрузка {load_s:.2} с", args.size.0, args.size.1, st.render_size.0, st.render_size.1);
+    both!(println!, "{}×{} (рендер {}×{}), спуск {total:.0} с, загрузка {load_s:.2} с", "{}×{} (rendered {}×{}), run {total:.0} s, loading {load_s:.2} s", args.size.0, args.size.1, st.render_size.0, st.render_size.1);
     println!("{}", stats::HEADER);
     println!("{}", stats::row("GPU", &on_gpu(None)));
     for (i, z) in zones.iter().enumerate() {
         println!("{}", stats::row(&format!("  {z}"), &on_gpu(Some(i))));
     }
-    println!("{}", stats::row("CPU, главный поток", &gather(r.cpu.iter().flat_map(|s| s.values()))));
+    println!("{}", stats::row(stats::MAIN.get(), &gather(r.cpu.iter().flat_map(|s| s.values()))));
     for (i, z) in zones.iter().enumerate() {
         println!("{}", stats::row(&format!("  {z}"), &r.cpu[i].summary()));
     }
-    println!("из него по частям:");
+    println!("{}", tr("из него по частям:", "of that, by part:"));
     r.costs.print();
     let n = r.frames.max(1) as f64;
-    print!("CPU, все потоки: {:.2} мс на кадр", busy * 1e3 / n);
+    both!(print!, "CPU, все потоки: {:.2} мс на кадр", "CPU, all threads: {:.2} ms per frame", busy * 1e3 / n);
     // Счётчики процессора отдаёт только macOS.
     if spent.cycles > 0.0 {
-        print!(
+        both!(
+            print!,
             ", {:.2} млн инструкций, частота {:.1} ГГц, на быстрых ядрах {:.0}%",
+            ", {:.2} M instructions, clock {:.1} GHz, {:.0}% on fast cores",
             spent.instructions / n * 1e-6,
             spent.cycles / busy * 1e-9,
             spent.fast_cycles / spent.cycles * 100.0
@@ -403,9 +415,9 @@ fn print(args: &Args, game: &Game, r: &Result, load_s: f32) {
     }
     println!();
     let a = r.allocs;
-    println!("выделений памяти в кадре: медиана {:.0}, p99 {:.0}, максимум {:.0}", a.median, a.p99, a.max);
+    both!(println!, "выделений памяти в кадре: медиана {:.0}, p99 {:.0}, максимум {:.0}", "allocations per frame: median {:.0}, p99 {:.0}, max {:.0}", a.median, a.p99, a.max);
     let (peak, now) = system::memory_mb();
-    println!("память: пик {peak:.0} МБ, сейчас {now:.0} МБ");
+    both!(println!, "память: пик {peak:.0} МБ, сейчас {now:.0} МБ", "memory: peak {peak:.0} MB, now {now:.0} MB");
     let names = gfx::PASS_NAMES.iter().zip(&st.passes).filter(|p| *p.1 > 0.0);
-    println!("последний кадр по проходам, мс: {}", names.map(|(n, v)| format!("{n} {v:.2}")).collect::<Vec<_>>().join(", "));
+    both!(println!, "последний кадр по проходам, мс: {}", "last frame by pass, ms: {}", names.map(|(n, v)| format!("{n} {v:.2}")).collect::<Vec<_>>().join(", "));
 }

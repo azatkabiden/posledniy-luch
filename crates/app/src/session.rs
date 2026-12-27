@@ -8,8 +8,10 @@ use crate::{
     stats::Part,
 };
 use core3d::{
+    both,
     frame::{Camera, FrameState},
     glam::{Vec2, vec2},
+    lang::{Text, t, tr},
     level::LevelId,
     rig::Bone,
 };
@@ -38,6 +40,8 @@ pub enum Command {
     Fullscreen(bool),
     /// Изменилась частота кадров.
     Rate,
+    /// Сменился язык: у окна другое имя.
+    Language,
 }
 
 pub struct Session {
@@ -64,7 +68,7 @@ pub struct Session {
     /// Лавина шла и в прошлом кадре.
     chased: bool,
     /// Что сказать, когда после погони снова посветлеет.
-    comfort: Option<&'static str>,
+    comfort: Option<Text>,
     /// Уровень, на который смотрят в меню, и как давно: задержались, значит пора читать его с диска.
     wish: Option<(LevelId, f32)>,
     time: f32,
@@ -245,7 +249,7 @@ impl Session {
 
     fn save_story(&self) {
         if let Err(e) = self.ui.menu.story.save(&self.paths.progress()) {
-            eprintln!("прогресс не сохранился: {e}");
+            both!(eprintln!, "прогресс не сохранился: {e}", "progress was not saved: {e}");
         }
     }
     /// Застрял или передумал: обратно на трассу.
@@ -312,6 +316,7 @@ impl Session {
                 match item {
                     Item::Fullscreen => self.commands.push(Command::Fullscreen(self.ui.menu.settings.fullscreen)),
                     Item::Rate => self.commands.push(Command::Rate),
+                    Item::Language => self.commands.push(Command::Language),
                     _ => {}
                 }
                 if let Some(g) = &mut self.game {
@@ -425,7 +430,7 @@ impl Session {
                 Order::Hint(t) => hud.tell(t),
                 Order::CheckpointReached(_) => {
                     g.cue(audio::Cue::Checkpoint);
-                    hud.news("Контрольная точка".into(), false);
+                    hud.news(tr("Контрольная точка", "Checkpoint").into(), false);
                 }
                 Order::GoalDone(goal) => {
                     g.cue(audio::Cue::Goal);
@@ -436,9 +441,9 @@ impl Session {
                         g.cue(audio::Cue::Caught);
                     }
                     self.comfort = match why {
-                        Caught::Bear => Some("Догнал. Есть секунда форы"),
-                        Caught::Avalanche => Some("Накрыло. Есть секунда форы"),
-                        Caught::Tree => Some("Придавило. Попробуем ещё раз"),
+                        Caught::Bear => Some(t("Догнал. Есть секунда форы", "He got you. Here’s a second’s head start")),
+                        Caught::Avalanche => Some(t("Накрыло. Есть секунда форы", "Buried. Here’s a second’s head start")),
+                        Caught::Tree => Some(t("Придавило. Попробуем ещё раз", "Pinned down. Let’s try again")),
                         Caught::Off => None,
                     };
                     self.veil.start(Swap::Return(c.progress));
@@ -450,7 +455,7 @@ impl Session {
                     (menu.report, menu.asked) = (Some((r, record)), None);
                     self.finished = Some(0.0);
                     if let Err(e) = menu.story.save(&self.paths.progress()) {
-                        eprintln!("прогресс не сохранился: {e}");
+                        both!(eprintln!, "прогресс не сохранился: {e}", "progress was not saved: {e}");
                     }
                 }
             }
@@ -493,7 +498,7 @@ impl Session {
         }
         self.arrive();
         if let Some(saved) = crate::photo::outcome() {
-            self.ui.hud.say(if saved { self.paths.saved_to() } else { "Снимок не записался. Проверь место на диске" });
+            self.ui.hud.say(if saved { self.paths.saved_to() } else { t("Снимок не записался. Проверь место на диске", "The photo wasn’t saved. Check your disk space") });
             self.dirty = true;
         }
         let screen = self.ui.menu.screen();

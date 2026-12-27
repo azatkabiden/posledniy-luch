@@ -30,6 +30,7 @@ unsafe extern "system" {
     fn K32GetProcessMemoryInfo(process: *mut c_void, m: *mut Memory, size: u32) -> i32;
     fn GetProcessTimes(process: *mut c_void, born: *mut u64, died: *mut u64, kernel: *mut u64, user: *mut u64) -> i32;
     fn AttachConsole(pid: u32) -> i32;
+    fn GetUserPreferredUILanguages(flags: u32, count: *mut u32, names: *mut u16, size: *mut u32) -> i32;
 }
 
 pub fn on_mains() -> bool {
@@ -61,6 +62,17 @@ pub fn reduce_motion() -> bool {
     let mut on = 1;
     // SAFETY: SPI_GETCLIENTAREAANIMATION пишет один BOOL.
     unsafe { SystemParametersInfoW(0x1042, 0, &mut on, 0) != 0 && on == 0 }
+}
+/// Языки человека по порядку.
+pub fn languages() -> Vec<String> {
+    const BY_NAME: u32 = 8;
+    let (mut count, mut names) = (0, [0u16; 512]);
+    let mut size = names.len() as u32;
+    // SAFETY: длина буфера передана; ответ это строки через ноль, в конце два нуля.
+    if unsafe { GetUserPreferredUILanguages(BY_NAME, &mut count, names.as_mut_ptr(), &mut size) } == 0 {
+        return vec![];
+    }
+    names.split(|c| *c == 0).filter(|n| !n.is_empty()).map(String::from_utf16_lossy).collect()
 }
 pub fn work() -> Work {
     Work::default()

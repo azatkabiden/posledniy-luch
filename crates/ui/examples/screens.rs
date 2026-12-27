@@ -2,6 +2,7 @@
 use gpu::{Gpu, Texture, mtl::*};
 use core3d::{
     glam::{Vec3, vec2},
+    lang::{self, Lang, t, tr},
     level::{Character, LevelId},
 };
 use ui::*;
@@ -57,7 +58,8 @@ fn main() {
     let gpu = Gpu::new();
     let refs = ["ridge", "forest", "village"].map(|n| load(&format!("shots/ui/bg-{n}.png")));
     let sizes = [("1280", 1280, 800, 1.0), ("3024", 3024, 1964, 2.0), ("narrow", 700, 1000, 1.0), ("small", 640, 480, 1.0)];
-    for (tag, w, h, scale) in sizes {
+    for (tag, w, h, scale, l) in sizes.into_iter().flat_map(|(tag, w, h, k)| Lang::ALL.map(|l| (format!("{tag}-{}", l.code()), w, h, k, l))) {
+        lang::set(l);
         let target = gpu.texture(MTLPixelFormat::BGRA8Unorm, w, h, MTLTextureUsage::RenderTarget, MTLStorageMode::Shared, false);
         let mut ui = Ui::new(&gpu, Settings::default());
         let shot = |name: &str, bg: usize, ui: &mut Ui| {
@@ -98,7 +100,7 @@ fn main() {
         ui.menu.nav(Nav::Down);
         shot("levels-locked", 1, &mut ui);
         ui.menu.open(Screen::Ride);
-        let l = [core3d::scene::Landmark { pos: Vec3::ZERO, radius: 9.0, name: "Тихая просека" }];
+        let l = [core3d::scene::Landmark { pos: Vec3::ZERO, radius: 9.0, name: t("Тихая просека", "The Quiet Glade") }];
         ui.hud.ride(5.0, &RideInfo { speed: 9.0, lessons: true, ..Default::default() }, &l, &mut 0);
         shot("ride", 0, &mut ui);
         ui.hud.restart();
@@ -106,16 +108,16 @@ fn main() {
         for (name, side, snow, bg) in [("bear", 0.7, false, 1), ("slide", 0.1, true, 0)] {
             (0..90).for_each(|_| _ = ui.hud.ride(0.02, &chased(side, snow), &[], &mut 0));
             if snow {
-                ui.hud.news("Сделать сальто или бочку".into(), true);
-                ui.hud.tell("Гребень. Здесь она не достанет");
+                ui.hud.news(story::goal(core3d::level::Goal::Flips(1)), true);
+                ui.hud.tell(t("Гребень. Здесь она не достанет", "The ridge. It can’t reach you here"));
             } else {
-                ui.hud.news("Сальто назад + 360".into(), false);
+                ui.hud.news(tr("Сальто назад + 360", "Backflip + 360").into(), false);
             }
             ui.hud.light(7);
             shot(name, bg, &mut ui);
             ui.hud.restart();
         }
-        ui.hud.say("Снимок сохранён в папку «Снимки»");
+        ui.hud.say(t("Снимок сохранён в папку «Снимки»", "Photo saved to the Photos folder"));
         shot("saved", 1, &mut ui);
         (ui.veil, ui.wait) = (1.0, Some((LevelId::Avalanche.title(), 0.4)));
         shot("wait", 1, &mut ui);

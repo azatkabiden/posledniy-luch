@@ -1,10 +1,12 @@
 //! Гора «Последнего луча»: рельеф, расстановка и запечённый свет. Всё детерминировано.
 mod bake;
 mod cache;
+mod compat;
 mod curve;
 pub mod dims;
 mod far;
 mod layout;
+mod places;
 mod relief;
 mod scatter;
 mod story;
@@ -18,6 +20,7 @@ use core3d::scene::{Landmark, Surface};
 use curve::{mix, smooth};
 use glam::{Vec2, Vec3, vec2, vec3};
 use layout::{FINISH_Z, LAMPS_Z, Layout, PISTE_HALF};
+pub(crate) use places::NAMES;
 use rayon::prelude::*;
 use relief::{Relief, vn, zones};
 use std::path::{Path, PathBuf};
@@ -30,13 +33,6 @@ const HI: Vec2 = vec2(448.0, 3984.0);
 /// Отрезано ровно 4096 м: плитки рельефа в рендере считаются от начала сетки, и при некратном сдвиге
 /// грубые уровни брали бы другие узлы, а силуэт пика менялся бы.
 const FAR_BACK: f32 = -3904.0;
-
-pub(crate) const NAMES: [&str; 27] = [
-    "Последний луч", "Закатный карниз", "Тёплая чаша", "Опушка", "Тихая просека", "Ледяной жёлоб", "Горбатый мостик", "Фонарная улица", "Часовня на пригорке", "Площадь у костра",
-    // Дальше места истории.
-    "Остриё", "Широкая спина", "Снежный карниз", "Большой прыжок", "Верхняя опушка", "Берлога", "Левая петля", "Правая петля", "Скальные ворота", "Чёрный зуб", "Синяя трещина", "Гребень-убежище",
-    "Верхний двор", "Цеха", "Верёвочный мост", "Раскат", "Перила вдоль улицы",
-];
 
 pub(crate) fn file(cache_dir: &Path) -> PathBuf {
     cache_dir.join("world.bin")

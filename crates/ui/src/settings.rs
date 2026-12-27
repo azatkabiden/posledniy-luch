@@ -1,4 +1,5 @@
 //! Настройки игрока. Хранятся простым текстом «ключ = значение»; незнакомое и испорченное молча пропускается.
+use core3d::lang::{Lang, tr};
 use std::fmt::Write;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -17,6 +18,7 @@ pub enum Rate {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Settings {
+    pub lang: Lang,
     pub quality: Quality,
     pub rate: Rate,
     pub fullscreen: bool,
@@ -36,7 +38,7 @@ pub struct Settings {
 }
 impl Default for Settings {
     fn default() -> Self {
-        Self { quality: Quality::Balanced, rate: Rate::Auto, fullscreen: true, master: 8, music: 7, effects: 8, invert: false, blur: None, shake: None, free: false, seen: 0 }
+        Self { lang: Lang::Ru, quality: Quality::Balanced, rate: Rate::Auto, fullscreen: true, master: 8, music: 7, effects: 8, invert: false, blur: None, shake: None, free: false, seen: 0 }
     }
 }
 
@@ -62,6 +64,7 @@ impl Settings {
             };
             let level = |old: u8| v.parse().map_or(old, |n: u8| n.min(10));
             match k.trim() {
+                "language" => s.lang = Lang::from_tag(v).unwrap_or(s.lang),
                 "quality" => s.quality = QUALITY.iter().position(|q| *q == v).map_or(s.quality, |i| Quality::ALL[i]),
                 "rate" => s.rate = RATE.iter().position(|q| *q == v).map_or(s.rate, |i| Rate::ALL[i]),
                 "fullscreen" => s.fullscreen = flag(s.fullscreen),
@@ -80,7 +83,11 @@ impl Settings {
     }
     pub fn to_text(&self) -> String {
         let yes = |b| if b { "yes" } else { "no" };
-        let mut t = String::from("# «Последний луч»: настройки. Можно править руками или удалить, тогда вернутся исходные.\n");
+        let mut t = String::from(tr(
+            "# «Последний луч»: настройки. Можно править руками или удалить, тогда вернутся исходные.\n",
+            "# Last Light: settings. Edit them by hand, or delete the file to get the defaults back.\n",
+        ));
+        let _ = writeln!(t, "language = {}   # ru, en", self.lang.code());
         let _ = writeln!(t, "quality = {}   # quiet, balanced, beautiful", QUALITY[self.quality as usize]);
         let _ = writeln!(t, "rate = {}   # auto, 60, 120", RATE[self.rate as usize]);
         let _ = writeln!(t, "fullscreen = {}", yes(self.fullscreen));
@@ -95,7 +102,7 @@ impl Settings {
             let _ = writeln!(t, "camera_shake = {}", yes(b));
         }
         let _ = writeln!(t, "free_ride = {}", yes(self.free));
-        let _ = writeln!(t, "hints_seen = {}   # 0 покажет подсказки заново", self.seen);
+        let _ = writeln!(t, "hints_seen = {}   # {}", self.seen, tr("0 покажет подсказки заново", "0 shows the hints again"));
         t
     }
 }
@@ -111,7 +118,7 @@ mod tests {
     use super::*;
     #[test]
     fn roundtrip_and_tolerance() {
-        let s = Settings { quality: Quality::Beautiful, rate: Rate::Fps60, fullscreen: false, master: 3, music: 0, effects: 10, invert: true, blur: Some(4), shake: Some(false), free: true, seen: 517 };
+        let s = Settings { lang: Lang::En, quality: Quality::Beautiful, rate: Rate::Fps60, fullscreen: false, master: 3, music: 0, effects: 10, invert: true, blur: Some(4), shake: Some(false), free: true, seen: 517 };
         assert_eq!(Settings::parse(&s.to_text()), s);
         assert_eq!(Settings::parse(""), Settings::default());
         // Нетронутое зависит от системы, выбранное игроком уже нет.

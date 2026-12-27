@@ -5,6 +5,7 @@ pub mod atmosphere;
 pub mod frame;
 pub mod grid;
 pub mod image;
+pub mod lang;
 pub mod level;
 pub mod mesh;
 pub mod noise;

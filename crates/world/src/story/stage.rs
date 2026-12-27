@@ -288,26 +288,14 @@ impl Stage<'_> {
         use EventKind::*;
         let mut v: Vec<(f32, EventKind)> = vec![];
         match self.k {
-            0 => v.extend([
-                (25.0, Hint("Наклоняйся влево и вправо, доска сама пойдёт в дугу")),
-                (235.0, Hint("Зажми прыжок перед кромкой и отпусти на самом краю")),
-                (560.0, Hint("В воздухе держи грэб: чем дольше, тем красивее")),
-                (1130.0, Hint("Впереди карниз. Держись прямо, внизу мягко")),
-                (1530.0, Hint("Главный трамплин. Отпусти прыжок и сразу жми назад: это сальто")),
-            ]),
             1 => {
                 let den = self.plan.items.iter().find(|i| i.kind == StageProp::Den).map(|i| (self.plan.point(i.z, i.off), self.plan.yaw(i.z) + i.turn));
                 let (p, yaw) = den.expect("берлога в плане");
                 let mouth = rotate(yaw, vec3(0.0, 0.0, DEN_BACK - DEN.z - 1.6));
                 let from = ground(self.near, p + vec2(mouth.x, mouth.z));
                 v.extend([
-                    (40.0, Hint("Просека узкая. Чем раньше начнёшь дугу, тем легче")),
                     (315.0, BearStart { from, gap: 24.0 }),
-                    (330.0, Hint("Медведь! Не тормози, он не любит быстрых")),
-                    (365.0, Hint("Сосны падают. Уходи туда, где просвет")),
-                    (800.0, Hint("По бревну можно проскользить: заезжай с сугроба")),
                     (1700.0, BearStop),
-                    (1760.0, Hint("Отстал. Можно выдохнуть")),
                 ]);
                 for (i, f) in self.plan.fallers.iter().enumerate() {
                     let across = self.plan.point(f.z, 0.0) - self.plan.point(f.z, f.off * f.side);
@@ -318,13 +306,8 @@ impl Stage<'_> {
                 }
             }
             2 => v.extend([
-                (60.0, Hint("Тихо. Слишком тихо")),
                 (240.0, AvalancheStart { gap: 95.0 }),
-                (250.0, Hint("Лавина! Вниз, и не оглядывайся")),
-                (375.0, Hint("Трещина впереди: прыгай с края")),
-                (520.0, Hint("Левее скалы круче и быстрее")),
                 (1790.0, AvalancheStop),
-                (1830.0, Hint("Гребень. Здесь она не достанет")),
             ]),
             3 => {
                 let roll = |d: f32, off: f32, count: u8| {
@@ -334,14 +317,8 @@ impl Stage<'_> {
                 };
                 let (a, b) = (roll(1110.0, 15.5, 6), roll(1470.0, 14.0, 9));
                 v.extend([
-                    (45.0, Hint("Лесопилка. Заезжай на перила с сугроба и держи баланс")),
-                    (260.0, Hint("С перил на перила: прыгай у самого конца")),
-                    (735.0, Hint("Сугроб слева ведёт прямо на конёк крыши")),
-                    (822.0, Hint("Ворота цеха открыты, внутри бокс")),
                     (1045.0, a),
-                    (1280.0, Hint("Слева верёвочный мост. Справа спокойнее")),
                     (1402.0, b),
-                    (1410.0, Hint("Брёвна! Держись правее")),
                 ]);
             }
             _ => {
@@ -354,12 +331,11 @@ impl Stage<'_> {
                 // Этот ратрак едет вдоль улицы: его обгоняют.
                 cross(2, StageProp::Groomer, (0.0, -4.5), (62.0, -5.5), 70.0);
                 v.extend([
-                    (30.0, Hint("Огни деревни. Последний спуск на сегодня")),
-                    (285.0, Hint("Перила вдоль улицы ждут")),
                     (1900.0, Fireworks { at: self.at(2052.0, 4.0) }),
                 ]);
             }
         }
+        v.extend(super::words::hints(self.k).iter().map(|(d, text)| (*d, Hint(*text))));
         let mut events: Vec<Event> = v.into_iter().map(|(d, kind)| Event { at: self.progress(d), kind }).collect();
         events.sort_by(|a, b| a.at.total_cmp(&b.at));
         self.out.data.events = events;

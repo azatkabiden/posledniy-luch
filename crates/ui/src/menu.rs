@@ -4,6 +4,7 @@ use crate::{
     layout::Layout,
     settings::{Quality, Rate, Settings},
 };
+use core3d::lang::{Lang, Text, same, t};
 use core3d::level::{Character, LevelId};
 use glam::Vec2;
 use quest::{Progress, Report};
@@ -54,6 +55,7 @@ pub enum Item {
     Blur,
     Shake,
     Invert,
+    Language,
     Controls,
     Back,
 }
@@ -61,49 +63,53 @@ pub enum Item {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
     Button,
-    Choice(&'static [&'static str]),
+    Choice(&'static [Text]),
     /// Громкость 0..=10, рисуется гирляндой.
     Level,
 }
 
 impl Item {
     pub fn label(self) -> &'static str {
-        match self {
-            Item::Begin => "Начать спуск",
-            Item::Continue => "Продолжить",
-            Item::Levels => "Карта горы",
-            Item::Hero => "Кто едет",
-            Item::Who => "",
-            Item::Go => "Дальше",
+        let label = match self {
+            Item::Who => same(""),
             Item::Level(id) => id.title(),
-            Item::Settings => "Настройки",
-            Item::Quit => "Выйти",
-            Item::Resume => "Продолжить",
-            Item::Photo => "Режим фото",
-            Item::Restart => "Начать сначала",
-            Item::Home => "Главное меню",
-            Item::Next => "Дальше вниз",
-            Item::Again => "Ещё раз",
-            Item::Rest => "Посидеть у костра",
-            Item::Quality => "Качество",
-            Item::Rate => "Частота кадров",
-            Item::Fullscreen => "Полный экран",
-            Item::Master => "Общая громкость",
-            Item::Music => "Музыка",
-            Item::Effects => "Снег и ветер",
-            Item::Blur => "Размытие на скорости",
-            Item::Shake => "Тряска камеры",
-            Item::Invert => "Инверсия обзора",
-            Item::Controls => "Управление",
-            Item::Back => "Назад",
-        }
+            Item::Begin => t("Начать спуск", "Start the run"),
+            Item::Continue => t("Продолжить", "Continue"),
+            Item::Levels => t("Карта горы", "Mountain map"),
+            Item::Hero => t("Кто едет", "Who’s riding"),
+            Item::Go => t("Дальше", "Next"),
+            Item::Settings => t("Настройки", "Settings"),
+            Item::Quit => t("Выйти", "Quit"),
+            Item::Resume => t("Продолжить", "Keep riding"),
+            Item::Photo => t("Режим фото", "Photo mode"),
+            Item::Restart => t("Начать сначала", "Start over"),
+            Item::Home => t("Главное меню", "Main menu"),
+            Item::Next => t("Дальше вниз", "Further down"),
+            Item::Again => t("Ещё раз", "Once more"),
+            Item::Rest => t("Посидеть у костра", "Sit by the fire"),
+            Item::Quality => t("Качество", "Quality"),
+            Item::Rate => t("Частота кадров", "Frame rate"),
+            Item::Fullscreen => t("Полный экран", "Full screen"),
+            Item::Master => t("Общая громкость", "Volume"),
+            Item::Music => t("Музыка", "Music"),
+            Item::Effects => t("Снег и ветер", "Snow and wind"),
+            Item::Blur => t("Размытие на скорости", "Speed blur"),
+            Item::Shake => t("Тряска камеры", "Camera shake"),
+            Item::Invert => t("Инверсия обзора", "Invert look"),
+            Item::Language => t("Язык", "Language"),
+            Item::Controls => t("Управление", "Controls"),
+            Item::Back => t("Назад", "Back"),
+        };
+        label.get()
     }
     pub fn kind(self) -> Kind {
         match self {
-            Item::Quality => Kind::Choice(&["Тихо", "Баланс", "Красиво"]),
-            Item::Rate => Kind::Choice(&["Авто", "60", "120"]),
-            Item::Who => Kind::Choice(&["Сноубордист", "Лыжник"]),
-            Item::Fullscreen | Item::Invert | Item::Shake => Kind::Choice(&["Нет", "Да"]),
+            Item::Quality => Kind::Choice(const { &[t("Тихо", "Quiet"), t("Баланс", "Balanced"), t("Красиво", "Beautiful")] }),
+            Item::Rate => Kind::Choice(const { &[t("Авто", "Auto"), same("60"), same("120")] }),
+            Item::Who => Kind::Choice(const { &[t("Сноубордист", "Snowboarder"), t("Лыжник", "Skier")] }),
+            Item::Fullscreen | Item::Invert | Item::Shake => Kind::Choice(const { &[t("Нет", "Off"), t("Да", "On")] }),
+            // Язык называет себя сам: так его найдёт и тот, кто не читает на текущем.
+            Item::Language => Kind::Choice(const { &[same("Русский"), same("English")] }),
             Item::Master | Item::Music | Item::Effects | Item::Blur => Kind::Level,
             _ => Kind::Button,
         }
@@ -123,7 +129,7 @@ impl Screen {
                 &[Level(Summit), Level(BearForest), Level(Avalanche), Level(Sawmill), Level(Village), Level(Free), Back]
             }
             Screen::Pause => &[Resume, Photo, Settings, Restart, Home, Quit],
-            Screen::Settings => &[Quality, Rate, Fullscreen, Master, Music, Effects, Blur, Shake, Invert, Controls, Back],
+            Screen::Settings => &[Quality, Rate, Fullscreen, Master, Music, Effects, Blur, Shake, Invert, Language, Controls, Back],
             Screen::Controls => &[Back],
             Screen::Finish if next => &[Next, Again, Home, Settings],
             // Внизу, в деревне, есть костёр.
@@ -177,7 +183,7 @@ pub enum Action {
     Opened,
 }
 
-pub const MAX_ROWS: usize = 11;
+pub const MAX_ROWS: usize = 12;
 
 pub struct Menu {
     pub settings: Settings,
@@ -439,6 +445,7 @@ impl Menu {
             Item::Blur => s.blur(self.reduce_motion) as usize,
             Item::Shake => s.shake(self.reduce_motion) as usize,
             Item::Invert => s.invert as usize,
+            Item::Language => s.lang as usize,
             Item::Who => self.story.character as usize,
             _ => 0,
         }
@@ -455,6 +462,10 @@ impl Menu {
             Item::Blur => s.blur = Some(v as u8),
             Item::Shake => s.shake = Some(v == 1),
             Item::Invert => s.invert = v == 1,
+            Item::Language => {
+                s.lang = Lang::ALL[v];
+                core3d::lang::set(s.lang);
+            }
             Item::Who => self.story.character = [Character::Snowboarder, Character::Skier][v],
             _ => {}
         }

@@ -1,6 +1,7 @@
 //! macOS.
 use super::Work;
 use std::alloc::Layout;
+use std::ffi::{CStr, c_char, c_void};
 
 #[link(name = "IOKit", kind = "framework")]
 unsafe extern "C" {
@@ -9,6 +10,35 @@ unsafe extern "C" {
 }
 pub fn on_mains() -> bool {
     unsafe { IOPSGetTimeRemainingEstimate() == -2.0 }
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    fn CFLocaleCopyPreferredLanguages() -> *const c_void;
+    fn CFArrayGetCount(array: *const c_void) -> isize;
+    fn CFArrayGetValueAtIndex(array: *const c_void, i: isize) -> *const c_void;
+    fn CFStringGetCString(s: *const c_void, to: *mut c_char, size: isize, encoding: u32) -> u8;
+    fn CFRelease(o: *const c_void);
+}
+/// Языки человека по порядку.
+pub fn languages() -> Vec<String> {
+    const UTF8: u32 = 0x0800_0100;
+    let mut out = vec![];
+    // SAFETY: массив строк по документации; читаем до освобождения, длина буфера передана.
+    unsafe {
+        let list = CFLocaleCopyPreferredLanguages();
+        if list.is_null() {
+            return out;
+        }
+        for i in 0..CFArrayGetCount(list) {
+            let mut name = [0 as c_char; 64];
+            if CFStringGetCString(CFArrayGetValueAtIndex(list, i), name.as_mut_ptr(), name.len() as isize, UTF8) != 0 {
+                out.push(CStr::from_ptr(name.as_ptr()).to_string_lossy().into_owned());
+            }
+        }
+        CFRelease(list);
+    }
+    out
 }
 
 /// Пик и текущая «память» процесса, как её показывает Мониторинг системы, МБ.

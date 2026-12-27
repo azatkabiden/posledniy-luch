@@ -27,7 +27,7 @@ mod stats;
 mod system;
 
 use args::{Args, Mode};
-use core3d::level::LevelId;
+use core3d::{lang::Lang, level::LevelId};
 use game::{Game, Progress};
 use std::sync::{Arc, mpsc};
 
@@ -36,15 +36,16 @@ static ALLOC: system::Counting = system::Counting;
 
 fn main() {
     system::console();
+    core3d::lang::set(language());
     let args = match Args::parse(std::env::args().skip(1)) {
         Ok(a) => a,
         Err(e) => {
-            eprintln!("{e}\n\n{}", args::HELP);
+            eprintln!("{e}\n\n{}", args::HELP.get());
             std::process::exit(2);
         }
     };
     match &args.mode {
-        Mode::Help => print!("{}", args::HELP),
+        Mode::Help => print!("{}", args::HELP.get()),
         Mode::Icon { out } => std::fs::write(out, icon::file(out)).expect("не записать иконку"),
         Mode::Play => play(&args),
         Mode::Shot { out, at, ui } => headless::shot(&gpu::Gpu::new(), &args, out, *at, *ui),
@@ -53,13 +54,23 @@ fn main() {
     }
 }
 
+/// Язык нужен ещё до разбора ключей: на нём пойдут и ошибки, и справка.
+fn language() -> Lang {
+    let keys: Vec<String> = std::env::args().skip(1).collect();
+    let asked = keys.iter().position(|k| k == "--lang").and_then(|i| Lang::from_tag(keys.get(i + 1)?));
+    // Кадры и замеры не должны зависеть от того, чей это компьютер.
+    let bare = keys.iter().any(|k| matches!(k.as_str(), "--shot" | "--film" | "--bench" | "--icon"));
+    asked.unwrap_or_else(|| if bare { Lang::default() } else { paths::Paths::find().load_settings().lang })
+}
+
 fn play(args: &Args) {
     // Без окна консоли упавшая игра исчезла бы молча.
     #[cfg(not(metal))]
-    std::panic::set_hook(Box::new(|i| gpu::fail(&format!("Игра остановилась из-за ошибки:\n{i}"))));
+    std::panic::set_hook(Box::new(|i| gpu::fail(&core3d::both!(format!, "Игра остановилась из-за ошибки:\n{i}", "The game stopped because of an error:\n{i}"))));
     let gpu = gpu::Gpu::new();
     let paths = paths::Paths::find();
     let mut settings = paths.load_settings();
+    settings.lang = core3d::lang::now();
     if let Some(q) = args.quality {
         settings.quality = q;
     } else if !paths.settled() && gpu.weak() {

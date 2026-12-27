@@ -1,6 +1,9 @@
 //! Уровни истории: что лежит на трассе и что на ней происходит.
 //! `world` строит `Level`, `quest` ведёт события, `sim` скользит по перилам, `models`/`gfx` рисуют.
-use crate::scene::{Lamp, TreeInstance, World};
+use crate::{
+    lang::{Text, t},
+    scene::{Lamp, TreeInstance, World},
+};
 use glam::{Vec2, Vec3};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
@@ -18,14 +21,14 @@ pub enum LevelId {
 pub const STORY: [LevelId; 5] = [LevelId::Summit, LevelId::BearForest, LevelId::Avalanche, LevelId::Sawmill, LevelId::Village];
 
 impl LevelId {
-    pub fn title(self) -> &'static str {
+    pub fn title(self) -> Text {
         match self {
-            Self::Free => "Свободный спуск",
-            Self::Summit => "Вершина",
-            Self::BearForest => "Медвежий лес",
-            Self::Avalanche => "Лавина",
-            Self::Sawmill => "Старая лесопилка",
-            Self::Village => "Огни деревни",
+            Self::Free => t("Свободный спуск", "Free ride"),
+            Self::Summit => t("Вершина", "The Summit"),
+            Self::BearForest => t("Медвежий лес", "Bear Woods"),
+            Self::Avalanche => t("Лавина", "Avalanche"),
+            Self::Sawmill => t("Старая лесопилка", "The Old Sawmill"),
+            Self::Village => t("Огни деревни", "Village Lights"),
         }
     }
     /// Время суток в начале и в конце. Уровни продолжают друг друга.
@@ -97,7 +100,7 @@ pub enum EventKind {
     Crossing { prop: StageProp, from: Vec3, to: Vec3, speed: f32 },
     Fireworks { at: Vec3 },
     /// Короткая фраза на экране (один раз за уровень).
-    Hint(&'static str),
+    Hint(Text),
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Event {

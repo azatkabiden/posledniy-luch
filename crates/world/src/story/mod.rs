@@ -3,10 +3,12 @@ mod place;
 mod plan;
 mod relief;
 mod stage;
+mod words;
 
 use crate::layout::Kicker;
 use crate::{Jump, bake, cache, far, near_grid, route, sink};
 use core3d::grid::Grid;
+use core3d::lang::Text;
 use core3d::level::{Level, LevelId};
 use core3d::scene::{Landmark, PropInstance, PropKind, World};
 use glam::{Vec2, Vec3, vec2, vec3};
@@ -155,7 +157,7 @@ fn build(k: usize, Around { mut far, sun }: Around) -> Level {
 }
 
 /// Места уровня: (точка, радиус, имя). Имена лежат в общем списке, из кеша они читаются по номеру.
-fn landmarks(s: &Slope, k: usize) -> Vec<(Vec2, f32, &'static str)> {
+fn landmarks(s: &Slope, k: usize) -> Vec<(Vec2, f32, Text)> {
     let at = |d: f32, off: f32| s.plan.point(start(k) + d, off);
     let n = |i: usize| crate::NAMES[10 + i];
     match k {

@@ -1,5 +1,10 @@
 //! Где лежат кеш, настройки и снимки. У собранной из исходников игры всё в папке проекта. У скачанной кеш и настройки
 //! там, где система хранит данные программ, а снимки в «Изображениях».
+use crate::system;
+use core3d::{
+    both,
+    lang::{GAME, Lang, Text, t},
+};
 use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicU32, Ordering::Relaxed},
@@ -9,10 +14,14 @@ use ui::Settings;
 #[derive(Clone)]
 pub struct Paths {
     pub root: PathBuf,
-    photos: PathBuf,
+    /// Системная папка «Изображения»; пусто, если снимки лежат рядом с остальным.
+    pictures: Option<PathBuf>,
 }
 
-const NAME: &str = "Последний луч";
+/// Имя папки с данными. От языка не зависит: иначе после его смены пропал бы прогресс.
+const DATA: &str = GAME.of(Lang::Ru);
+/// Снимки, когда они лежат рядом с игрой.
+const SHOTS: Text = t("Снимки", "Photos");
 
 fn writable(dir: &Path) -> bool {
     let probe = dir.join(".probe");
@@ -28,7 +37,7 @@ fn project(exe: &Path) -> Option<PathBuf> {
 impl Paths {
     /// Всё в одной папке.
     pub fn at(root: PathBuf) -> Self {
-        Self { photos: root.join("Снимки"), root }
+        Self { pictures: None, root }
     }
     pub fn find() -> Self {
         // Запуск «с нуля» и проверки в стороне от своих настроек: LUCH_ROOT=/куда/угодно ./play
@@ -39,13 +48,20 @@ impl Paths {
         if let Some(root) = project(&exe).filter(|r| writable(&r.join("cache"))) {
             return Self::at(root);
         }
-        let root = dirs::data_local_dir().unwrap_or_else(std::env::temp_dir).join(NAME);
+        let root = dirs::data_local_dir().unwrap_or_else(std::env::temp_dir).join(DATA);
         let _ = std::fs::create_dir_all(root.join("cache"));
-        Self { photos: dirs::picture_dir().map_or_else(|| root.join("Снимки"), |p| p.join(NAME)), root }
+        Self { pictures: dirs::picture_dir(), root }
+    }
+    fn photos(&self) -> PathBuf {
+        self.pictures.as_ref().map_or_else(|| self.root.join(SHOTS.get()), |p| p.join(GAME.get()))
     }
     /// Что сказать игроку о готовом снимке.
-    pub fn saved_to(&self) -> &'static str {
-        if self.photos.starts_with(&self.root) { "Снимок сохранён в папку «Снимки»" } else { "Снимок сохранён в «Изображения»" }
+    pub fn saved_to(&self) -> Text {
+        if self.pictures.is_none() {
+            t("Снимок сохранён в папку «Снимки»", "Photo saved to the Photos folder")
+        } else {
+            t("Снимок сохранён в «Изображения»", "Photo saved to Pictures")
+        }
     }
     pub fn cache(&self) -> PathBuf {
         self.root.join("cache")
@@ -57,15 +73,16 @@ impl Paths {
     pub fn settled(&self) -> bool {
         self.settings_file().exists()
     }
+    /// При первом запуске язык берётся у системы. В файле, где его ещё нет, игра была русской и такой остаётся.
     pub fn load_settings(&self) -> Settings {
         // Испорченный байт не должен стоить всех настроек сразу.
-        std::fs::read(self.settings_file()).map_or_else(|_| Settings::default(), |b| Settings::parse(&String::from_utf8_lossy(&b)))
+        std::fs::read(self.settings_file()).map_or_else(|_| Settings { lang: Lang::choose(system::languages()), ..Settings::default() }, |b| Settings::parse(&String::from_utf8_lossy(&b)))
     }
     /// Через временный файл: выключение посреди записи не оставит пустых настроек.
     pub fn save_settings(&self, s: &Settings) {
         let (to, tmp) = (self.settings_file(), self.cache().join("settings.tmp"));
         if let Err(e) = std::fs::write(&tmp, s.to_text()).and_then(|()| std::fs::rename(&tmp, &to)) {
-            eprintln!("настройки не сохранились: {e}");
+            both!(eprintln!, "настройки не сохранились: {e}", "settings were not saved: {e}");
         }
     }
     /// Пройденные уровни и выбранный герой.
@@ -75,7 +92,8 @@ impl Paths {
     /// Свободное имя для нового снимка. Файл появится позже, поэтому выданные номера не повторяются.
     pub fn next_photo(&self) -> PathBuf {
         static GIVEN: AtomicU32 = AtomicU32::new(0);
-        let name = |i| self.photos.join(format!("{NAME} {i:03}.png"));
+        let dir = self.photos();
+        let name = |i| dir.join(format!("{GAME} {i:03}.png"));
         let i = (GIVEN.load(Relaxed) + 1..).find(|i| !name(*i).exists()).unwrap();
         GIVEN.store(i, Relaxed);
         name(i)
