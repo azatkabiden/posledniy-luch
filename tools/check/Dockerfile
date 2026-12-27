@@ -1,4 +1,4 @@
-# Один образ для обеих проверок. Компилятор родной для Mac (arm64), а всё собранное и Wine это x86_64, их исполняет Rosetta.
+# One image for both checks. The compiler is native to the Mac (arm64); the build output and Wine are x86_64 and run through Rosetta.
 FROM debian:trixie-slim
 RUN dpkg --add-architecture amd64 && apt-get update -q && apt-get install -qy --no-install-recommends \
 	ca-certificates curl rsync pkg-config gcc libc6-dev gcc-x86-64-linux-gnu libc6-dev-amd64-cross clang lld llvm \

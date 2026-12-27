@@ -1,233 +1,233 @@
-# Последний луч
+# Last Light
 
-Спокойный сноуборд-спуск с закатного хребта через лес в вечернюю деревню с фонарями. Без движка: Rust. На Mac с Apple Silicon через Metal, на Windows, Linux и Intel Mac через wgpu ([почему так](adr/0002-portable-graphics.md)).
+A calm snowboard run from a sunset ridge through a forest to an evening village with lanterns. No engine: Rust. On a Mac with Apple Silicon it draws through Metal, on Windows, Linux and Intel Macs through wgpu ([why](adr/0002-portable-graphics.md)).
 
-## Что должно оставаться верным
+## What has to stay true
 
-1. **Картинка на уровне референсов** `references/img/0-0.jpg` (хребет), `1-0.jpg` (лес), `2-0.jpg` (деревня). Формулы света, снега, неба, хвои, райдера лежат в `references/src/scene.glsl` (`STYLE 0`): брать оттуда, а не придумывать заново. Кадр игры рядом с референсом должен читаться как та же игра.
-2. **Живое движение.** Райдер едет физикой кантов, а тело реагирует на неё: сгибается под нагрузкой, балансирует руками, смотрит в поворот. Ничто не щёлкает между позами.
-3. **Минимум ресурсов.** Плавные 120 к/с на M5 и тихий вентилятор. Любой эффект оплачивает себя из бюджета ниже.
-4. **Без наказаний.** Нет экрана проигрыша. Упал, встал, поехал; догнали, мягко вернулся к контрольной точке и сразу едешь дальше.
+1. **The picture matches the references** `references/img/0-0.jpg` (ridge), `1-0.jpg` (forest), `2-0.jpg` (village). The formulas for light, snow, sky, needles and the rider are in `references/src/scene.glsl` (`STYLE 0`): take them from there instead of inventing them again. A frame of the game next to its reference has to read as the same game.
+2. **Living movement.** The rider moves by edge physics and the body reacts to it: it bends under load, balances with the arms, looks into the turn. Nothing snaps between poses.
+3. **Few resources.** A smooth 120 fps on an M5 and a quiet fan. Every effect pays for itself out of the budget below.
+4. **No punishment.** There is no game over screen. You fall, get up and ride on; if something catches you, you return gently to a checkpoint and are riding again at once.
 
-## Бюджеты (MacBook, M5, экран 3024×1964, рендер ~1800×1170 + MetalFX)
+## Budgets (MacBook, M5, 3024×1964 display, rendered at ~1800×1170 + MetalFX)
 
-| Что | Бюджет |
+| What | Budget |
 | --- | --- |
-| GPU на кадр | ≤ 5 мс (цель 4) |
-| CPU на кадр, все потоки | ≤ 1.5 мс, главный ≤ 1 мс |
-| Память процесса | ≤ 700 МБ |
-| Запуск с готовым кешем / первый | ≤ 1.5 с / ≤ 12 с |
-| Выделения памяти в кадре | 0 на горячих путях |
+| GPU per frame | ≤ 5 ms (target 4) |
+| CPU per frame, all threads | ≤ 1.5 ms, main thread ≤ 1 ms |
+| Process memory | ≤ 700 MB |
+| Launch with a ready cache / first launch | ≤ 1.5 s / ≤ 12 s |
+| Memory allocations per frame | 0 on hot paths |
 
-Режимы: от сети до 120 к/с, от батареи до 60. На паузе и в свёрнутом окне рендер почти не работает.
+Modes: up to 120 fps on mains power, up to 60 on battery. On pause and in a minimised window the renderer does almost nothing.
 
-### Где мы сейчас
+### Where we are now
 
-Замер 27 декабря 2026: `--bench check --size 3024x1964`, M5, медиана трёх прогонов, рядом шли другие сборки. GPU это медиана / 99-й процентиль, мс; CPU это главный поток, медиана / 99-й процентиль, мс; память это значение после уровня, МБ.
+Measured on 27 December 2026: `--bench check --size 3024x1964`, M5, median of three runs, with other builds running alongside. GPU is median / 99th percentile, ms; CPU is the main thread, median / 99th percentile, ms; memory is the value after the level, MB.
 
-| Уровень | Metal, `balanced`: GPU | CPU | Память | Запасная графика, `balanced`: GPU | CPU | Память |
+| Level | Metal, `balanced`: GPU | CPU | Memory | Portable graphics, `balanced`: GPU | CPU | Memory |
 | --- | --- | --- | --- | --- | --- | --- |
-| Вершина | 4.67 / 5.23 | 0.28 / 1.00 | 618 | 6.27 / 6.85 | 0.90 / 1.14 | 830 |
-| Медвежий лес | 4.67 / 5.51 | 0.25 / 0.79 | 591 | 6.31 / 6.95 | 0.69 / 1.35 | 842 |
-| Лавина | 4.77 / 5.54 | 0.22 / 0.56 | 600 | 6.30 / 7.13 | 0.53 / 1.19 | 843 |
-| Старая лесопилка | 4.22 / 5.18 | 0.39 / 1.00 | 593 | 5.24 / 5.90 | 0.42 / 1.10 | 778 |
-| Огни деревни | 4.48 / 5.08 | 0.42 / 0.63 | 605 | 5.81 / 6.23 | 0.44 / 0.77 | 834 |
-| Свободный спуск | 4.53 / 5.19 | 0.35 / 0.69 | 636 | 5.09 / 5.90 | 0.50 / 1.05 | 828 |
+| The Summit | 4.67 / 5.23 | 0.28 / 1.00 | 618 | 6.27 / 6.85 | 0.90 / 1.14 | 830 |
+| Bear Woods | 4.67 / 5.51 | 0.25 / 0.79 | 591 | 6.31 / 6.95 | 0.69 / 1.35 | 842 |
+| Avalanche | 4.77 / 5.54 | 0.22 / 0.56 | 600 | 6.30 / 7.13 | 0.53 / 1.19 | 843 |
+| The Old Sawmill | 4.22 / 5.18 | 0.39 / 1.00 | 593 | 5.24 / 5.90 | 0.42 / 1.10 | 778 |
+| Village Lights | 4.48 / 5.08 | 0.42 / 0.63 | 605 | 5.81 / 6.23 | 0.44 / 0.77 | 834 |
+| Free Ride | 4.53 / 5.19 | 0.35 / 0.69 | 636 | 5.09 / 5.90 | 0.50 / 1.05 | 828 |
 
-| Весь прогон | Metal, `balanced` | Metal, `beautiful` | Запасная, `balanced` | Запасная, `beautiful` |
+| The whole run | Metal, `balanced` | Metal, `beautiful` | Portable, `balanced` | Portable, `beautiful` |
 | --- | --- | --- | --- | --- |
-| Худший уровень, GPU | 4.77 / 5.54 | 11.78 / 13.29 | 6.31 / 7.13 | 7.91 / 8.67 |
-| Пик памяти (раньше) | 661 (717) | 1073 (1115) | 973 (1196) | 1148 (1424) |
-| Разброс пика | 660–667 | 1038–1094 | 971–981 | 1131–1150 |
-| Выделений в кадре (раньше) | 0 | 0, изредка 1 | до 639 (1184) | до 639 (1221) |
+| Worst level, GPU | 4.77 / 5.54 | 11.78 / 13.29 | 6.31 / 7.13 | 7.91 / 8.67 |
+| Peak memory (before) | 661 (717) | 1073 (1115) | 973 (1196) | 1148 (1424) |
+| Spread of the peak | 660–667 | 1038–1094 | 971–981 | 1131–1150 |
+| Allocations per frame (before) | 0 | 0, rarely 1 | up to 639 (1184) | up to 639 (1221) |
 
-Запуск с кешем 0.1–0.2 с (`beautiful` 0.3), смена уровня 0.1–0.4 с, запуск без кеша 8.0 с на Metal и 12.0 с на запасной графике.
+Launch with a cache takes 0.1–0.2 s (`beautiful` 0.3), a level change 0.1–0.4 s, launch without a cache 8.0 s on Metal and 12.0 s on portable graphics.
 
-**Запас на новые эффекты при `balanced`.** Metal: 0.2 мс GPU по медиане на самом тяжёлом уровне (0.8 на лесопилке), 0.6 мс главного потока и 20–40 МБ (ещё один прогон дал пик 678). 99-й процентиль уже немного за пятью миллисекундами, поэтому новый эффект лучше оплачивать старым. На запасной графике бюджет 5 мс на M5 превышен на 1.3 мс, до кадра 120 Гц остаётся 2 мс.
+**Room for new effects at `balanced`.** Metal: 0.2 ms of GPU by median on the heaviest level (0.8 at the sawmill), 0.6 ms of the main thread and 20–40 MB (one more run peaked at 678). The 99th percentile is already slightly over five milliseconds, so a new effect is better paid for with an old one. On portable graphics the 5 ms budget on an M5 is exceeded by 1.3 ms, with 2 ms left before a 120 Hz frame.
 
-**`beautiful` на Mac вне бюджета.** 120 к/с на первых трёх уровнях он не держит, а масштабатор MetalFX один занимает около 250 МБ и 4.4 мс. Собственный апскейл вместо него сберёг бы эту память, хотя и тогда вышло бы больше 800 МБ, но при увеличении видны более зернистые силуэты и края теней, поэтому без решения по картинке замена не сделана.
+**`beautiful` on a Mac is over budget.** It does not hold 120 fps on the first three levels, and the MetalFX scaler alone takes about 250 MB and 4.4 ms. Our own upscaler in its place would save that memory, though the total would still be over 800 MB, but magnified it shows grainier silhouettes and shadow edges, so without a decision about the picture the swap has not been made.
 
-Крупнее всего на Metal: три картинки окна 70 МБ, история кадра 47, карта теней 24, след 20, служебная память драйвера 100–180 (от нас не зависит).
+The largest items on Metal: three window images 70 MB, frame history 47, shadow map 24, trail 20, driver memory 100–180 (out of our hands).
 
-## Мир
+## The world
 
-Координаты и типы: `crates/core`. Метры, Y вверх, спуск в +Z, правая система: если смотреть вниз по склону, экранное «вправо» это **−X**. Солнце впереди-справа (`atmosphere::sun_azimuth`).
+Coordinates and types: `crates/core`. Metres, Y up, downhill is +Z, right-handed: looking down the slope, "right" on screen is **−X**. The sun is ahead and to the right (`atmosphere::sun_azimuth`).
 
-Спуск 3–5 минут на средней 12–17 м/с: около 3.6 км по Z, перепад 850–950 м. `z = 0` старт.
+A run takes 3–5 minutes at an average of 12–17 m/s: about 3.6 km along Z, a drop of 850–950 m. `z = 0` is the start.
 
-- **0–1100 м, Закатный хребет.** Открытая целина, надувы, гребень с обрывами по бокам, скалы, панорама и острая вершина слева. `tod` 0 → 0.25.
-- **1100–2500 м, Лес.** Просеки между заснеженными елями, лучи солнца, туман в низинах, естественные трамплины, поваленные стволы, ручей с мостиком, 2–3 параллельные тропы, которые расходятся и сходятся. `tod` 0.25 → 0.65.
-- **2500–3600 м, Деревня.** Вельвет, фонари с гирляндами, домики по бокам, дым из труб, подъёмник, внизу площадь с кострищем. `tod` 0.65 → 1.0; лампы загораются по очереди, когда к ним подъезжаешь.
+- **0–1100 m, the Sunset Ridge.** Open powder, wind drifts, a crest with drops on both sides, rocks, a panorama and a sharp peak on the left. `tod` 0 → 0.25.
+- **1100–2500 m, the Forest.** Trails between snowy firs, sun rays, fog in the hollows, natural jumps, fallen trunks, a stream with a small bridge, 2–3 parallel paths that part and meet again. `tod` 0.25 → 0.65.
+- **2500–3600 m, the Village.** Corduroy, lamps with fairy lights, cabins on both sides, smoke from the chimneys, a lift, and a square with a fire pit at the bottom. `tod` 0.65 → 1.0; the lamps come on one by one as you ride up to them.
 
-Ширина катания 300–500 м; границы естественные (крутые борта, густой лес, скалы), без невидимых стен.
+The rideable width is 300–500 m; the borders are natural (steep banks, dense forest, rocks), with no invisible walls.
 
-## История: восемь уровней
+## The story: eight levels
 
-Перед стартом выбирают героя (сноубордист или лыжник) и режим: «История» или «Свободный спуск» (первоначальная гора целиком). История это один спуск с самой вершины в деревню, разбитый на семь уровней по 1.5–2.5 минуты, и тихий ночной спуск после неё. Конец уровня это начало следующего: та же высота, то же время суток, та же главная вершина на горизонте, которая становится всё выше над головой. Ледник стоит на соседнем плече того же хребта: время суток у него общее со стыком вершины и леса, а стык по земле остаётся между ними. Так же стоит перевал: между лавиной и лесопилкой. Каждый уровень это отдельный `World`, в памяти только текущий.
+Before the start you choose a rider (snowboarder or skier) and a mode: the Story or Free Ride (the original mountain as a whole). The story is a single descent from the very top to the village, split into seven levels of 1.5–2.5 minutes, and a quiet night ride after it. The end of one level is the start of the next: the same height, the same time of day, the same main peak on the horizon, rising ever higher overhead. The glacier stands on a neighbouring shoulder of the same ridge: it shares its time of day with the seam between the summit and the forest, while the seam in the ground stays between those two. The pass stands the same way between the avalanche and the sawmill. Each level is a separate `World`, and only the current one is in memory.
 
-| Уровень | `tod` | Характер | Испытание |
+| Level | `tod` | Character | Challenge |
 | --- | --- | --- | --- |
-| 1. Вершина | 0–0.20 | простор, облака внизу, спокойное обучение | первые прыжки, карниз, первое сальто; погони нет |
-| 2. Ледник | 0.20 | тишина, простор и скорость; солнце светит сквозь лёд | ледяной жёлоб, трещины с мостами и прыжками, грот, озеро; погони нет |
-| 3. Медвежий лес | 0.20–0.44 | узкие просеки, лучи, скорость | из берлоги выскакивает медведь и гонится; сосны падают поперёк трассы |
-| 4. Лавина | 0.44–0.62 | кулуар, обрывы, розовое послесвечение | сзади идёт лавина; трамплины через трещины, ледяные глыбы |
-| 5. Перевал | 0.62 | метель снаружи, тёплый свет впереди; к концу всё стихает | дорогу ведут фонари и вешки, на полпути хижина, последний прыжок уже под чистым небом; погони нет |
-| 6. Старая лесопилка | 0.62–0.80 | сумерки, первые фонари | перила, боксы, брёвна, коньки крыш, верёвочный мост, раскатившийся штабель |
-| 7. Огни деревни | 0.80–1.0 | вельвет, гирлянды, праздник | перила вдоль лестниц и крыши, ратрак и сани на трассе, финиш под фейерверк |
-| 8. Спуск с факелами | 1.5 | глубокая ночь, полого, лес и белая поляна | никакого: едут вместе с цепочкой огней, у костра всех ждут |
+| 1. The Summit | 0–0.20 | open space, clouds below, calm learning | first jumps, a cornice, the first flip; no chase |
+| 2. The Glacier | 0.20 | silence, space and speed; the sun shines through the ice | an ice chute, crevasses with bridges and jumps, a grotto, a lake; no chase |
+| 3. Bear Woods | 0.20–0.44 | narrow trails, sun rays, speed | a bear bursts out of its den and gives chase; pines fall across the trail |
+| 4. Avalanche | 0.44–0.62 | a couloir, drops, pink afterglow | an avalanche follows behind; jumps over crevasses, blocks of ice |
+| 5. The Pass | 0.62 | a snowstorm around you, warm light ahead; by the end all is calm | lanterns and marker poles show the way, there is a hut halfway, the last jump is already under a clear sky; no chase |
+| 6. The Old Sawmill | 0.62–0.80 | dusk, the first lamps | rails, boxes, logs, roof ridges, a rope bridge, a stack of logs rolling loose |
+| 7. Village Lights | 0.80–1.0 | corduroy, fairy lights, a celebration | rails along the stairs and roofs, a snowcat and a sleigh on the trail, a finish under fireworks |
+| 8. Torchlight | 1.5 | deep night, a gentle slope, forest and a white clearing | none: you ride along with a line of lights, and everyone is awaited by the fire |
 
-Вне истории рядом со «Свободным спуском» стоит «Вечерний парк» (`tod` 0.86–1.0), открытый сразу. Три линии рядом: посередине спокойная с низкими волнами, слева восемь прыжков от метра до двух с половиной, справа восемнадцать перил, боксов и брёвен с просветом на полторы секунды, чтобы связка не рвалась. На полянах линии сходятся, и линию меняют. Дерево и снег те же, что на лесопилке и в деревне; внизу костёр, у которого можно посидеть.
+Outside the story, next to Free Ride, is the Evening Park (`tod` 0.86–1.0), open from the start. Three lines run side by side: a calm one with low rollers in the middle, eight jumps from one metre to two and a half on the left, eighteen rails, boxes and logs on the right, with gaps of a second and a half so that a combo does not break. The lines meet in clearings, and that is where you change them. The wood and snow are the same as at the sawmill and in the village; at the bottom there is a fire to sit by.
 
-- Погоня честная и кинематографичная: медведь и лавина подстраивают темп, чтобы дышать в спину, но хорошая езда всегда уходит от них. Догнали: удар, затемнение, контрольная точка, секунда форы.
-- Кроме последнего, на уровне три-четыре необязательные цели и огоньки, которые светятся на красивых и смелых линиях. Прогресс хранится в `cache/`.
-- В воздухе: спины, сальто вперёд и назад, бочка влево и вправо, грэбы, и всё это сочетается. По перилам можно скользить прямо и боком, с балансом, без мгновенного срыва.
-- Скорость чувствуется: размытие к краям кадра, поле зрения, снежные струи, звук ветра. В настройках это отключается, при «уменьшить движение» выключено сразу.
+- The chase is fair and cinematic: the bear and the avalanche adjust their pace to breathe down your neck, but good riding always gets away from them. If they catch you: a hit, a fade to black, a checkpoint, a second's head start.
+- Every level except the last has three or four optional goals, and lights that glow on beautiful and daring lines. Progress is kept in `cache/`.
+- In the air: spins, front and back flips, barrel rolls left and right, grabs, and all of it combines. Rails can be ridden straight or sideways, with balance and without an instant fall.
+- Speed is felt: blur towards the edges of the frame, field of view, streaks of snow, the sound of the wind. It can be switched off in the settings and is off from the start with "reduce motion".
 
-## Модули
+## Modules
 
-Каждый крейт независим и проверяется сам. Общие типы меняются только в `core` и `gpu`.
+Each crate is independent and is checked on its own. Shared types change only in `core` and `gpu`.
 
-| Крейт | Отвечает | Вход для остальных |
+| Crate | Responsible for | Entry point for the others |
 | --- | --- | --- |
-| `core` (`core3d`) | типы, сетки, шум, скелет, свет суток, таблица уровней, спуск, язык | `level::LEVELS`, `ride::Ride`, `lang` |
-| `gpu` | устройство, шейдеры, `Frame`, `common.metal`, `viewer` | `Gpu`, `Frame::new`, `SceneEffects` |
-| `world` | рельеф, расстановка, запечённый свет | `world::load(cache_dir) -> World`, `world::load_level(cache_dir, LevelId) -> Level` |
-| `sim` | физика, анимация, камера, автопилот | `Sim::new(&World)`, `Sim::update(&World, &Input, dt) -> FrameState`, `Autopilot` |
-| `models` | процедурные модели и атласы | `rider()`, `tree(variant, lod)`, `prop(kind, lod)`, `bulb()`, `needle_atlas()` |
-| `gfx` | весь рендер сцены и постобработка | `Renderer::new`, `Renderer::render` |
-| `fx` | след, брызги, снегопад, дым, искры костра | `Fx: SceneEffects` |
-| `quest` | уровни: события, медведь, сосны, лавина, контрольные точки, цели, прогресс | `Quest::with(&Level, &Ride)`, `Quest::update(..) -> &Actors`, `Progress` |
-| `audio` | синтез звука и музыки | `Audio::new`, `Audio::update` |
-| `ui` | текст и меню поверх кадра | `Ui` |
-| `app` (бинарник `luch`) | окно, ввод, цикл, настройки, режимы снимка и замера | |
+| `core` (`core3d`) | types, grids, noise, skeleton, daylight, the level table, the ride, language | `level::LEVELS`, `ride::Ride`, `lang` |
+| `gpu` | device, shaders, `Frame`, `common.metal`, `viewer` | `Gpu`, `Frame::new`, `SceneEffects` |
+| `world` | terrain, placement, baked light | `world::load(cache_dir) -> World`, `world::load_level(cache_dir, LevelId) -> Level` |
+| `sim` | physics, animation, camera, autopilot | `Sim::new(&World)`, `Sim::update(&World, &Input, dt) -> FrameState`, `Autopilot` |
+| `models` | procedural models and atlases | `rider()`, `tree(variant, lod)`, `prop(kind, lod)`, `bulb()`, `needle_atlas()` |
+| `gfx` | all scene rendering and post-processing | `Renderer::new`, `Renderer::render` |
+| `fx` | trail, spray, snowfall, smoke, fire sparks | `Fx: SceneEffects` |
+| `quest` | levels: events, the bear, pines, the avalanche, checkpoints, goals, progress | `Quest::with(&Level, &Ride)`, `Quest::update(..) -> &Actors`, `Progress` |
+| `audio` | sound and music synthesis | `Audio::new`, `Audio::update` |
+| `ui` | text and menus over the frame | `Ui` |
+| `app` (the `luch` binary) | window, input, loop, settings, shot and benchmark modes | |
 
-`gfx` не зависит от `fx`, `sim`, `ui`: всё приходит через `FrameState`, `World`, `SceneEffects`.
+`gfx` does not depend on `fx`, `sim` or `ui`: everything arrives through `FrameState`, `World` and `SceneEffects`.
 
-### Уровни
+### Levels
 
-Всё об уровне до его загрузки лежит в одной таблице `LEVELS` (`core/src/levels.rs`): имя для файлов и ключа `--level`, названия и подписи, время суток, цели, что открывает прохождение, музыка, особенности. Порядок строк это порядок истории и карты. Остальные крейты читают `id.info()`; номеров и своих списков уровней у них нет.
+Everything about a level before it is loaded is in one table, `LEVELS` (`core/src/levels.rs`): the name for files and the `--level` option, titles and captions, time of day, goals, what finishing it opens, music, special features. The order of the rows is the order of the story and of the map. The other crates read `id.info()`; they keep no level numbers or lists of their own.
 
-- `story`: стоит фонарём на склоне карты, за его финишем идёт следующий такой уровень. `course`: есть контрольные точки, финиш и запись прохождения; без него это вольная гора.
-- Мир строит генератор в `world`: участок общей горы (`story/plan.rs`, `SITES`), вольная гора или свой модуль из списка `OWN` (`world/src/levels.rs`). У своего модуля отдельный файл кеша и отпечаток, поэтому новый уровень не заставляет пересобирать остальные. Тест проверяет, что генератор есть у каждой строки таблицы.
-- Файл кеша годен, пока не менялись исходники генератора. Если правка не изменила миры, пара отпечатков в `world/src/compat.rs` сохраняет старые файлы; её проверяет тест `twins`. Тексты уровня (`story/words.rs`, `places.rs`) в отпечаток не входят.
-- Уровень со своей горой собирает набор `world/src/levels/course.rs`: трасса это эскиз `Sketch` (ось, уклон, трамплины, перила, предметы, огоньки, контрольные точки), форма горы и украшения это черта `Mountain`. Образец: `levels/glacier.rs`.
-- Новый уровень в середине истории не закрывает уже открытые: продолжение для старых сохранений выбирает `Progress::current`.
+- `story`: stands as a lantern on the slope of the map, and its finish leads to the next such level. `course`: has checkpoints, a finish and a record of completion; without it this is an open mountain.
+- The world is built by a generator in `world`: a section of the shared mountain (`story/plan.rs`, `SITES`), the open mountain, or a module of its own from the `OWN` list (`world/src/levels.rs`). A module of its own has a separate cache file and fingerprint, so a new level does not force the others to be rebuilt. A test checks that every row of the table has a generator.
+- A cache file is valid until the generator's sources change. If an edit did not change the worlds, a pair of fingerprints in `world/src/compat.rs` keeps the old files; the `twins` test checks it. Level texts (`story/words.rs`, `places.rs`) are not part of the fingerprint.
+- A level with its own mountain is assembled by the kit `world/src/levels/course.rs`: the course is a `Sketch` (axis, slope, jumps, rails, props, lights, checkpoints), the shape of the mountain and its decoration are the `Mountain` trait. Example: `levels/glacier.rs`.
+- A new level in the middle of the story does not lock those already open: `Progress::current` picks where old saves continue.
 
-### Спуск
+### The ride
 
-`Ride` в `core` это уровень, герой, режим и условия. Собирает его `app`, дальше он расходится через `set_ride` в `sim`, `fx`, `gfx`, `audio` и через `Quest::with` в `quest`. Со значениями по умолчанию картинка и физика не меняются.
+`Ride` in `core` is a level, a rider, a mode and conditions. `app` puts it together, and from there it goes through `set_ride` to `sim`, `fx`, `gfx` and `audio`, and through `Quest::with` to `quest`. With default values the picture and the physics do not change.
 
-- `Conditions`: застывшее время суток (или пусто, тогда его ведёт уровень), погода с силой 0..1 и сияние 0..1. Эффекты спрашивают `amount(Weather::Fog)`, гуще ли снегопад говорит `snowfall()`. Время суток уже лежит в `FrameState::tod`.
-- Время и погоду выбирают в меню «Как едем», ночь открывает пройденная деревня. Названное ключом при запуске важнее. Сияние решает жребий: одна ночь из четырёх (`Session::draw_lots`).
-- Погода в кадре: `atmosphere::Air` переводит условия в туман, метель и порыв, `Renderer::weather` добавляет луну, сияние и слой облаков, `Frame::air` и `Frame::beam` отдают их шейдерам. Туман не гуще `THICKEST`: сосна за сорок метров, это полторы секунды на полном ходу, обязана читаться, за этим следит тест. За пределом видимости (`Air::sight`) рельеф, лес и огни не рисуются, это и оплачивает метель. Луна и отсвет сияния живут в рассеянном свете, теней у них нет.
-- Своя метель уровня: `LevelInfo::storm` это ключи (доля пути, сила). Силу кадра считает `Ride::storm` и кладёт в `FrameState::storm`, поэтому перемотка возвращает и погоду. Кадр, частицы, ветер и звук берут условия через `Ride::now`. На таком уровне метель сильнее погоды из меню: на перевале она и есть спуск, как медведь в лесу. Время суток и сияние из меню действуют и там, на остальных уровнях всё по-прежнему.
-- На перевале от любого места до следующего фонаря не больше 32 м, и в самый сильный порыв он сохраняет больше половины контраста. За этим следит тест `the_next_light_is_always_in_sight`.
-- Слой облаков лежит на высоте, найденной по пути уровня (`gfx::level::bank`): въезд на 0,42–0,64 пути, внутри около восьми секунд. Внутри мгла тёплая и светлеет на месте солнца (`Atmosphere::inside`). Рельеф и трассы не меняются.
-- Режимы описаны строками `MODES`: есть ли цели, погоня и надписи. Поведение проверяет эти признаки, а не сам режим. В дзене остаются огоньки, техника на трассе и салют, прохождение открывает следующий уровень, рекорды не пишутся.
+- `Conditions`: a fixed time of day (or empty, and then the level drives it), weather with a strength of 0..1 and an aurora of 0..1. Effects ask `amount(Weather::Fog)`; `snowfall()` says whether the snowfall is denser. The time of day is already in `FrameState::tod`.
+- Time and weather are chosen in the "How we ride" menu; finishing the village opens the night. Anything named by a launch option takes priority. The aurora is decided by lot: one night in four (`Session::draw_lots`).
+- Weather in the frame: `atmosphere::Air` turns the conditions into fog, blizzard and gusts, `Renderer::weather` adds the moon, the aurora and the cloud layer, and `Frame::air` and `Frame::beam` pass them to the shaders. Fog is never denser than `THICKEST`: a pine forty metres away, a second and a half at full speed, must be readable, and a test watches over it. Beyond the limit of visibility (`Air::sight`) terrain, forest and lights are not drawn, and that is what pays for the blizzard. The moon and the glow of the aurora live in the ambient light and cast no shadows.
+- A level's own storm: `LevelInfo::storm` is a list of keys (share of the route, strength). `Ride::storm` works out the strength for the frame and puts it in `FrameState::storm`, so rewinding brings the weather back too. The frame, particles, wind and sound take the conditions through `Ride::now`. On such a level the storm overrides the weather from the menu: on the pass it is the ride itself, like the bear in the forest. The time of day and the aurora from the menu work there too, and on the other levels everything is as before.
+- On the pass, the next lantern is never more than 32 m away from any point, and in the strongest gust it keeps more than half of its contrast. The test `the_next_light_is_always_in_sight` watches over this.
+- The cloud layer lies at a height found along the level's route (`gfx::level::bank`): you enter it at 0.42–0.64 of the route and stay inside for about eight seconds. The haze inside is warm and brighter where the sun is (`Atmosphere::inside`). Terrain and courses do not change.
+- Modes are described by the rows of `MODES`: whether there are goals, a chase and captions. Behaviour checks these flags, not the mode itself. Zen keeps the lights, the machines on the trail and the fireworks; finishing opens the next level, and records are not written.
 
-### Долгий спуск
+### The Long Way Down
 
-Одна поездка от вершины до деревни, около десяти минут, без меню и загрузок. Своего мира у него нет: в таблице уровней `LevelInfo::parts` перечисляет участки истории, а `Ride::trip` помнит, что едут именно его. `Ride::level` при этом нынешний участок.
+One ride from the summit to the village, about ten minutes, with no menus and no loading. It has no world of its own: in the level table `LevelInfo::parts` lists sections of the story, and `Ride::trip` remembers that this is the ride in progress. `Ride::level` is the current section.
 
-- Участки одной горы стоят в общих координатах, у границ их снег, поверхность и лес совпадают бит в бит. Поэтому уровень подменяется на ходу: на 0,70 пути следующий собирается в фоновом потоке, у ворот `Game::cross` меняет всё за один кадр. Ход, поза, камера, след, частицы, музыка и история сглаживания переходят как есть. Старый участок освобождается тоже в стороне.
-- Ледника в списке нет: это соседнее плечо со своими координатами, въехать туда без склейки нельзя.
-- Погонь нет: медведь, лавина, падающие сосны и брёвна торопят, а этот спуск про то, чтобы ехать и смотреть, как садится солнце. Молчат и подсказки, целей нет. Огоньки, трамплины, перила, ратраки, сани и салют остаются.
-- Три развилки: левая и правая петли в лесу (по четыреста с лишним метров между сосен, в семидесяти метрах от трассы) и дальняя сторона скалы в кулуаре. Все пути построены в самих уровнях, а здесь их вход виден заранее: два костра стоят открытыми воротами. Костры ставит `app/src/forks.rs` после загрузки, поэтому миры уровней и их кеш не меняются. Петля дольше трассы секунды на четыре, наказания за выбор нет.
-- Счёт (`quest::Carry`: время, огоньки, падения, рекорды) идёт сквозь ворота. На въезде он ложится в `progress.txt` строкой `trip`, своей у каждого героя: прерванный спуск продолжается с начала последнего участка. «Начать сначала» и финиш её стирают.
-- Перемотка доходит до ворот, но не за них: прошлое осталось в другом мире.
-- Не успел собраться следующий участок: едем по старому, за воротами ещё двести метров общего снега.
+- Sections of one mountain stand in shared coordinates, and at their borders the snow, the surface and the forest match bit for bit. So the level is swapped on the move: at 0.70 of the route the next one is assembled in a background thread, and at the gate `Game::cross` changes everything within one frame. Motion, pose, camera, trail, particles, music and the anti-aliasing history carry over as they are. The old section is released off to the side as well.
+- The glacier is not in the list: it is a neighbouring shoulder with its own coordinates, and you cannot ride into it without a splice.
+- There are no chases: the bear, the avalanche, falling pines and logs hurry you, and this ride is about moving and watching the sun go down. Hints are silent too, and there are no goals. Lights, jumps, rails, snowcats, the sleigh and the fireworks stay.
+- Three forks: a left and a right loop in the forest (a little over four hundred metres each among the pines, seventy metres from the trail) and the far side of the rock in the couloir. All these paths are built into the levels themselves, but here their entrance can be seen in advance: two fires stand like an open gate. `app/src/forks.rs` places the fires after loading, so the level worlds and their cache do not change. A loop takes about four seconds longer than the trail, and there is no penalty for choosing it.
+- The tally (`quest::Carry`: time, lights, falls, records) goes through the gates. On entry it is written to `progress.txt` as a `trip` line, one for each rider: an interrupted ride continues from the start of the last section. "Start over" and the finish erase it.
+- Rewind reaches back to the gate but not beyond it: the past stayed in another world.
+- If the next section is not ready in time, you ride on over the old one: past the gate there are another two hundred metres of shared snow.
 
-### Спуск с факелами
+### Torchlight
 
-Десять спутников едут змейкой к деревне, у каждого в руке факел. Собирать, обгонять и доказывать нечего: ни огоньков, ни целей, ни прыжков, одна строка в начале и одна у костра. Сколько спутников на уровне, говорит `LevelInfo::mates`.
+Ten companions snake down to the village, each with a torch in hand. There is nothing to collect, overtake or prove: no lights, no goals, no jumps, one line at the start and one by the fire. `LevelInfo::mates` says how many companions a level has.
 
-- Где кто едет, решает `quest::crew`: места по линии трассы через 13 м, трое стартуют позади игрока. Темп держится игрока: отстал, и цепочка не торопится, уехал вперёд, и она прибавляет, но никогда не останавливается ради него. Столкнуться нельзя: спутник за секунду с лишним видит, что его догоняют, и уступает снег. За 46 м до финиша каждый сворачивает к своему месту у костра и ждёт лицом к огню.
-- Как они движутся, снято с настоящей физики (`sim::crew`): круг из 48 поз на одну змейку и такой же круг стойки для каждого героя, полсекунды при загрузке уровня. Кадру спутник стоит нескольких смешений поз, а снимку перемотки нескольких чисел.
-- Рисует их `gfx::crew`: те же модели героев, наряд это таблица красок, дальше пятнадцати метров упрощённая модель. Пламя рисует `fx` теми же язычками, что у костра, размер 0,3.
-- Свет: на этом уровне подвижных ламп восемь вместо трёх. Предел дальности задаёт девятый по близости факел: к нему остальные гаснут плавно, поэтому пятна на снегу не вспыхивают при обгоне.
-- Рекорд времени пишется, как везде, но на финише о нём не спорят: спешить некуда.
+- `quest::crew` decides who rides where: places along the line of the course every 13 m, with three starting behind the player. The pace follows the player: fall behind and the line takes its time, ride ahead and it speeds up, but it never stops for them. You cannot collide: a companion sees more than a second ahead that someone is catching up, and gives way. 46 m before the finish each turns off to their own place by the fire and waits, facing the flames.
+- Their movement is recorded from the real physics (`sim::crew`): a cycle of 48 poses for one weave and a matching cycle of the stance for each rider, half a second when the level loads. In a frame a companion costs a few pose blends, in a rewind snapshot a few numbers.
+- `gfx::crew` draws them: the same rider models, an outfit is a table of dyes, and beyond fifteen metres a simplified model is used. `fx` draws the flame with the same tongues as the fire, at size 0.3.
+- Light: this level has eight moving lamps instead of three. The range limit is set by the ninth nearest torch: the others fade out smoothly towards it, so the patches on the snow do not flash when you overtake.
+- A time record is written as everywhere, but the finish does not argue about it: there is no hurry.
 
-### Перемотка
-Удержание `Tab` или B ведёт спуск назад, до девяти с половиной секунд, в любой момент и сколько угодно раз. Живёт в `app/src/rewind.rs`.
+### Rewind
+Holding `Tab` or B takes the ride back, up to nine and a half seconds, at any moment and as many times as you like. It lives in `app/src/rewind.rs`.
 
-- Двадцать раз в секунду в кольцо из 190 мест ложится точный снимок: физика с тканью и кувырком (`sim::Moment`), события уровня (`quest::Moment`), автопилот, трюки, камера. Кольцо выделено при загрузке, 8 МБ.
-- На экран идёт смесь двух соседних снимков. Отпустили: лента доезжает до ближайшего более раннего снимка, и дальше всё считается из него бит в бит. Те же нажатия дают тот же спуск.
-- Новое поле в `Sim`, `Quest` или `Autopilot` обязано попасть в список `moment!`: сохраняется оно или нет. Иначе код не соберётся.
-- Время спуска не отматывается, иначе рекорд складывался бы из удачных кусков. Падения, огоньки, цели и возвраты отматываются: спуск снова чистый.
-- Снегопад, дым и ракеты идут вспять вместе с миром. Брызги вспять не бывают: они быстро оседают. След впереди закрывается снегом, след позади проводится заново по снимкам.
-- «С начала» темнеет и светлеет за четверть секунды и ничего не загружает. Подсказки, которые уже звучали, молчат.
+- Twenty times a second an exact snapshot goes into a ring of 190 slots: physics with cloth and tumbling (`sim::Moment`), level events (`quest::Moment`), the autopilot, tricks, the camera. The ring is allocated on loading, 8 MB.
+- The screen shows a blend of two neighbouring snapshots. Let go, and the tape runs on to the nearest earlier snapshot, and everything after that is computed from it bit for bit. The same key presses give the same ride.
+- A new field in `Sim`, `Quest` or `Autopilot` has to be added to the `moment!` list: whether it is saved or not. Otherwise the code does not build.
+- Ride time is not rewound, or a record could be put together from lucky pieces. Falls, lights, goals and returns are: the ride is clean again.
+- Snowfall, smoke and rockets go backwards with the world. Spray never does: it settles quickly. The trail ahead is covered with snow, and the trail behind is drawn again from the snapshots.
+- "Start over" goes dark and light again in a quarter of a second and loads nothing. Hints that have already been given stay silent.
 
-### Цели, связки и журнал
+### Goals, combos and the journal
 
-- `Quest::aims` отдаёт ход каждой цели: набрано `have` из `of`. Половина, последний шаг и выполнение приходят просьбами `Order`, половина и последний шаг по разу за спуск, даже если его отматывали.
-- Связка живёт в `app/src/moves.rs`: трюк или перила сразу после прошлых, с паузой на снегу до 1,8 с. Простой прыжок её держит, но звеном не считается, падение гасит молча. Говорят о ней с третьего звена. Очков нет.
-- Журнал: `quest::journal::ENTRIES`, места, трюки и встречи с постоянными именами. Слова о местах лежат в `core/src/places.rs`, там же их берёт мир. Новая запись это строка в таблице и условие в `Watch::look` или `moves::kinds`. На диск находки ложатся, когда спуск не идёт.
-- Всё, о чём спуск может сказать, перечислено в `app/src/notice.rs`. Надписи из новостей делает только `notice::show`.
-- «Продолжить» после всей истории ведёт на уровень, где до всех целей ближе всего, потом туда, где журнал не полон, потом на вольную гору (`Progress::current`).
+- `Quest::aims` gives the progress of each goal: `have` out of `of`. Halfway, the last step and completion arrive as `Order` requests; halfway and the last step come once per run each, even if they were rewound.
+- A combo lives in `app/src/moves.rs`: a trick or a rail right after the previous ones, with a pause on the snow of up to 1.8 s. A plain jump keeps it going but does not count as a link, and a fall ends it silently. It is mentioned from the third link on. There are no points.
+- The journal: `quest::journal::ENTRIES`, places, tricks and encounters with permanent names. The words about places are in `core/src/places.rs`, and the world takes them from there too. A new entry is a row in the table and a condition in `Watch::look` or `moves::kinds`. Finds are written to disk when no ride is in progress.
+- Everything a ride can mention is listed in `app/src/notice.rs`. Only `notice::show` turns news into captions.
+- "Continue" after the whole story leads to the level closest to having all its goals done, then to where the journal is incomplete, then to the open mountain (`Progress::current`).
 
-### Спуск дня
+### Run of the day
 
-Пункт «Сегодня» в главном меню: уровень, небо и маленькая цель из одной даты, без сети и случайности (`core::daily`). Счёт целый, поэтому у одной даты на всех системах одно и то же. Влево и вправо листают прошлые дни, в будущее нельзя. Ни серий, ни наград: пройденный день тихо горит, пропущенный ничего не стоит.
+The "Today" item in the main menu: a level, a sky and a small goal made from the date alone, with no network and no randomness (`core::daily`). The arithmetic is integer, so one date gives the same thing on every system. Left and right leaf through past days; the future is closed. There are no streaks and no rewards: a finished day glows quietly, a missed one costs nothing.
 
-- Уровень и небо тянут на день по числу, выигрывает большее. Новый уровень забирает только свои дни. Берутся уровни с финишем из тех, что уже открыты; ночь, если её открыла деревня.
-- Небо из таблицы `SKIES`, каждое просмотрено на каждом уровне. `Sky::suits`: облака только там, где море облаков внизу, а вечерний уровень только с зажжёнными огнями.
-- Цель это половина цели уровня или один трюк. Говорят только о ней, цели уровня засчитываются молча. «Как едем» действует и здесь: в дзене цели нет.
-- Проеханный день лежит в прогрессе (`day 2026-12-24 village evening-snow`) и уже не меняется. Дата берётся на старте, полночь посреди спуска ничего не сдвигает.
+- The level and the sky each draw a number for the day, and the largest wins. A new level takes only its own days. Levels with a finish are picked from those already open; night, if the village has opened it.
+- The sky comes from the `SKIES` table, and each has been looked at on every level. `Sky::suits`: clouds only where there is a sea of clouds below, an evening level only with its lights on.
+- The goal is half of a level goal or a single trick. Only this one is mentioned; the level's own goals are counted silently. "How we ride" applies here too: in zen there is no goal.
+- A finished day is stored in the progress (`day 2026-12-24 village evening-snow`) and never changes after that. The date is taken at the start, so midnight in the middle of a run shifts nothing.
 
-### Призрак
+### The ghost
 
-Строка «Призрак» в «Как едем?», по умолчанию «Нет». Рядом едет лучший спуск этого уровня этим героем. Живёт в `app/src/ghost.rs`, рисуют его шейдеры `ghost_*` в `mesh.metal`.
+The "Ghost" row in "How do we ride?", "Off" by default. The best run of this level by this rider goes alongside. It lives in `app/src/ghost.rs`, and the `ghost_*` shaders in `mesh.metal` draw it.
 
-- Часы у призрака и спуска одни, `Quest::time()`. Перемотка время не возвращает, поэтому на ней призрак стоит и гаснет, а потом продолжает с того же места. На финише он впереди ровно на разницу времён: перемотка стоит секунд герою, а не подарок призраку.
-- Восемь раз в секунду в запись ложатся доска, таз, лыжи и повороты костей, между ними плавная кривая. Это около 40 КБ на минуту спуска. Место под запись взято при загрузке, в кадре выделений нет.
-- Файл `cache/ghost-<уровень>-<герой>.bin` со своей версией и суммой. Пишет его отдельный поток на финише, если спуск быстрее записанного, даже когда показ выключен. Битый, чужой или старый файл молча не показывается.
-- В файле лежат приметы горы. Уровень перестроили: запись больше не подходит, и призрака нет, пока не проедут снова.
-- Он гаснет весь сразу у камеры, у героя и на линии между ними, поэтому путь не закрывает. В 2,4 м сбоку виден полностью.
-- Рисуется после эффектов: сначала одна глубина, потом цвет, поэтому виден только ближний слой. К краю силуэта свет плотнее, середина прозрачная. Он пишет свой вектор движения, иначе апскейл размазывает фигуру. На снег ложится слабый отсвет. Яркость поделена на выдержку: ночью и на солнце он одинаково тихий. На солнечном снегу фигура плотнее и краснее (`GHOST_DAY`), иначе свет на свету теряется. Теней, следа и звука у него нет.
-- В дзене призрака нет, и дзен ничего не записывает.
-- `--ghost N` ставит рядом призрака того же автопилота на N секунд впереди: для снимков и замеров.
+- The ghost and the run share one clock, `Quest::time()`. Rewinding does not give time back, so the ghost stands still and fades during it, then continues from the same place. At the finish it is ahead by exactly the difference in times: a rewind costs the rider seconds and is not a gift to the ghost.
+- Eight times a second the board, the pelvis, the skis and the bone rotations go into the recording, with a smooth curve between them. That is about 40 KB per minute of riding. Space for the recording is taken on loading, so there are no allocations in the frame.
+- The file is `cache/ghost-<level>-<rider>.bin` with its own version and checksum. A separate thread writes it at the finish if the run is faster than the recorded one, even when the display is off. A damaged, foreign or old file is silently not shown.
+- The file holds the features of the mountain. If the level was rebuilt, the recording no longer fits, and there is no ghost until the level is ridden again.
+- It fades as a whole near the camera, near the rider and on the line between them, so it never covers the way. At 2.4 m to the side it is fully visible.
+- It is drawn after the effects: depth alone first, then colour, so only the nearest layer is seen. The light is denser towards the edge of the silhouette, and the middle is transparent. It writes its own motion vector, otherwise the upscaler smears the figure. A faint glow falls on the snow. Its brightness is divided by the exposure: it is equally quiet at night and in the sun. On sunlit snow the figure is denser and redder (`GHOST_DAY`), otherwise light on light gets lost. It has no shadow, trail or sound.
+- There is no ghost in zen, and zen records nothing.
+- `--ghost N` puts a ghost of the same autopilot alongside, N seconds ahead: for shots and measurements.
 
-### Наряды
+### Outfits
 
-Шесть нарядов на героя, таблица в `core::outfits`. Модель одна: у каждой вершины в `wind[1]` лежит номер краски (`Dye`), а шейдер умножает цвет на строку таблицы из 32 множителей. У обычного наряда это ровно единицы, поэтому он не меняется ни на бит. Рисунок доски меняется перекраской его частей, и часть можно слить с соседней.
+Six outfits per rider, with the table in `core::outfits`. There is one model: each vertex holds the number of its dye (`Dye`) in `wind[1]`, and the shader multiplies the colour by a row of a table of 32 multipliers. For the usual outfit these are exactly ones, so it does not change by a single bit. The board design changes by recolouring its parts, and a part can be merged with its neighbour.
 
-Что открыто, в файл не пишется: `Progress::closet` считает это по журналу и целям, поэтому старые находки засчитаны сразу. Закрытый наряд можно примерить на экране героя, он виден силуэтом и не сохраняется. О новом говорит финиш.
+What is open is not written to the file: `Progress::closet` works it out from the journal and the goals, so old finds count at once. A locked outfit can be tried on at the rider screen, where it shows as a silhouette and is not saved. The finish tells you about a new one.
 
-### Язык
+### Language
 
-Каждая строка для игрока сразу на двух языках: `t("по-русски", "in English")` это `Text`, который можно хранить; `tr(..)` отдаёт готовую строку, `both!(format!, "…{x}", "…{x}")` подставляет значения. Язык один на процесс, меняется на лету, памяти в кадре не просит. Непереведённую строку находит тест `ui/tests/words.rs`, он же меряет ширину текста на всех экранах.
+Every line for the player is written in two languages at once: `t("по-русски", "in English")` is a `Text` that can be stored; `tr(..)` returns the finished string, and `both!(format!, "…{x}", "…{x}")` fills in values. There is one language per process, it changes on the fly and asks for no memory in the frame. The `ui/tests/words.rs` test finds an untranslated line and also measures the width of the text on every screen.
 
-Слов на склоне нет: указатели, канатка и лесопилка объясняются рисунком (`Drawing` в `models/src/props.rs`), номера одинаковы на обоих языках.
+There are no words on the slope: signposts, the cable car and the sawmill are explained by drawings (`Drawing` in `models/src/props.rs`), and numbers are the same in both languages.
 
-### Сохранения
+### Saves
 
-`cache/progress.txt` и `cache/settings.txt`: простой текст, уровни, режимы и герои по именам. Имена после выпуска не меняются. Незнакомые строки, ключи и поля переживают запись, поэтому файл новой версии можно открыть старой. Кроме прохождения в прогрессе есть рекорды каждого героя (`record_of`: время, огоньки, полёт, скольжение, связка), журнал находок (`find`, `found`) и наряды (`wear`, `outfit`). Время из файла первой версии общее на обоих: с ним герой сравнивается, пока не проехал уровень сам (`rival`).
+`cache/progress.txt` and `cache/settings.txt`: plain text, with levels, modes and riders by name. Names do not change after a release. Unknown lines, keys and fields survive a write, so a file from a newer version can be opened by an older one. Besides completion, the progress holds each rider's records (`record_of`: time, lights, flight, slide, combo), the journal of finds (`find`, `found`) and outfits (`wear`, `outfit`). The time from a first-version file is shared by both: a rider is compared with it until they have ridden the level themselves (`rival`).
 
-Призраки лежат рядом отдельными файлами `ghost-*.bin`: их можно удалить, прогресс от этого не меняется.
+Ghosts lie next to them in separate `ghost-*.bin` files: they can be deleted without changing the progress.
 
-### Кадр
+### The frame
 
-1. `fx.compute`: частицы, карты следа.
-2. Тени солнца: каскад 0 каждый кадр, каскады 1–2 кешируются. Горы и дальний лес затеняет запечённый `sun_horizon`.
-3. Основной проход (один, тайловая память): райдер, пропсы, деревья, рельеф, небо, `fx.draw`. Цвет RG11B10, движение RG16F, линейная глубина R32F (memoryless), глубина обратная.
-4. MetalFX (временной апскейл, он же сглаживание); на остальных системах свой временной апскейл в `upscale.rs`.
-5. Блум, экспозиция, `grade()`, виньетка, зерно, интерфейс. Один проход в drawable.
+1. `fx.compute`: particles, trail maps.
+2. Sun shadows: cascade 0 every frame, cascades 1–2 are cached. Mountains and distant forest are shaded by the baked `sun_horizon`.
+3. The main pass (a single one, tile memory): rider, props, trees, terrain, sky, `fx.draw`. Colour RG11B10, motion RG16F, linear depth R32F (memoryless), reversed depth.
+4. MetalFX (temporal upscaling, which is also the anti-aliasing); on other systems our own temporal upscaler in `upscale.rs`.
+5. Bloom, exposure, `grade()`, vignette, grain, interface. One pass into the drawable.
 
-### Приёмы, на которых держится бюджет
+### Techniques the budget rests on
 
-- Свет, который не меняется, запекается: видимость солнца, AO, карта ламп, свет ламп на деревьях и домах.
-- Материал в вершинах, а не в текстурах. Шум в шейдерах заменён заранее созданными тайловыми текстурами с мипами.
-- LOD деревьев: полная модель, упрощённая, импостер, лес на рельефе. Переход без щелчков (дизеринг).
-- Отсечение по пирамиде на CPU по ячейкам, инстансинг, ноль выделений в кадре.
-- Сияние и луну лёд отражает без повторного неба: `ice_aurora` в `terrain.metal` берёт две выборки шума, днём ветка не работает.
-- Лёд не занимает памяти: в четырёх байтах `Surface` он записан невозможным для снега сочетанием «сплошная скала и рыхлый снег» (`core/src/ice.rs`). Читать `rock` и `powder` там, где бывает лёд, можно только через `split()`. Глубину и трещины рисует одна плитка расстояний до трещин, отражается только небо по формуле. Код льда включает константа шейдера, поэтому остальные уровни его не выполняют.
-- 16-битные `half` в шейдерах везде, где хватает точности.
+- Light that does not change is baked: sun visibility, AO, the lamp map, lamp light on trees and houses.
+- Material lives in vertices, not in textures. Noise in the shaders is replaced with tiling textures made in advance, with mips.
+- Tree LOD: full model, simplified, impostor, forest on the terrain. The transitions do not pop (dithering).
+- Frustum culling on the CPU by cells, instancing, zero allocations in a frame.
+- Ice reflects the aurora and the moon without a second sky: `ice_aurora` in `terrain.metal` takes two noise samples, and by day the branch does not run.
+- Ice takes no memory: in the four bytes of `Surface` it is written as a combination impossible for snow, "solid rock and loose snow" (`core/src/ice.rs`). Where ice can occur, `rock` and `powder` may only be read through `split()`. Depth and cracks are drawn by a single tile of distances to cracks, and only the sky is reflected, by formula. A shader constant switches the ice code on, so the other levels do not execute it.
+- 16-bit `half` in the shaders wherever the precision is enough.
 
-## Правила работы
+## Working rules
 
-- Сборка только через `./x` (обёртка cargo, всё остаётся в папке проекта). Долгоживущие кеши в `cache/`, снимки для проверки в `shots/`. В git их нет, картинки для README лежат в `docs/images/`.
-- Новые зависимости только маленькие и нужные. Движки, физические и аудио-библиотеки не берём.
-- Комментарии и тексты на русском, идентификаторы на английском. Комментарий объясняет «почему».
-- `unsafe` только на границе с Metal и системой.
-- Генерация детерминирована: один и тот же сид даёт тот же мир.
-- Красота проверяется глазами: снимок рядом с референсом. Скорость проверяется замером, а не рассуждением.
+- Build only through `./x` (a cargo wrapper, everything stays in the project folder). Long-lived caches go in `cache/`, shots for checking in `shots/`. They are not in git; pictures for the README are in `docs/images/`.
+- New dependencies only if they are small and necessary. No engines, physics libraries or audio libraries.
+- Comments, documents and identifiers are in English. A comment explains the "why".
+- `unsafe` only at the border with Metal and the system.
+- Generation is deterministic: the same seed gives the same world.
+- Beauty is checked by eye: a shot next to the reference. Speed is checked by measuring, not by reasoning.

@@ -1,6 +1,6 @@
 #!/bin/sh
-# Собрать (если нужно) и запустить игру.
+# Build the game if needed and run it.
 cd "$(dirname "$0")" || exit 1
 bin="${CARGO_TARGET_DIR:-target}/release/luch"
-[ -x "$bin" ] || echo "Первая сборка займёт пару минут…"
+[ -x "$bin" ] || echo "The first build takes a few minutes…"
 ./x build --release -q -p app && exec "$bin" "$@"

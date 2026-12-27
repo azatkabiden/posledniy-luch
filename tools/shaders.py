@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Переводит шейдеры .metal в WGSL для Windows, Linux и Mac с Intel.
+"""Translates the .metal shaders to WGSL for Windows, Linux and Intel Macs.
 
-Источник картинки один: .metal. Скрипт переписывает его на Slang (язык почти тот же, отличаются привязки
-ресурсов и точки входа), а компилятор slangc выдаёт WGSL. Результат лежит в crates/gpu/wgsl и хранится в git,
-поэтому для сборки игры slangc не нужен: он нужен только тому, кто меняет шейдеры.
+The picture has one source: .metal. The script rewrites it in Slang (almost the same language, only resource bindings
+and entry points differ), and the slangc compiler produces WGSL. The result is in crates/gpu/wgsl and is kept in git,
+so building the game does not need slangc: only those who change the shaders do.
 
-    SLANGC=/путь/к/slangc python3 tools/shaders.py
+    SLANGC=/path/to/slangc python3 tools/shaders.py
 """
 import os, re, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -19,10 +19,10 @@ read = lambda p: (ROOT / p).read_text()
 gfx = lambda n: read(f"crates/gfx/shaders/{n}.metal")
 fx = lambda n: read(f"crates/fx/shaders/{n}.metal")
 
-# Номера привязок: группа 0 это ресурсы, группа 1 это сэмплеры. Повторяет crates/gpu/src/portable/bind.rs.
+# Binding numbers: group 0 is resources, group 1 is samplers. Mirrors crates/gpu/src/portable/bind.rs.
 BUFFER, TEXTURE, GRID, FRAGMENT, FETCH = 0, 16, 60, 64, 112
 
-# Запись в текстуру требует формата в самом шейдере. Подмена форматов: portable/format.rs.
+# Writing to a texture needs the format in the shader itself. Format substitution: portable/format.rs.
 STORAGE = {
     "tile_detail:0": "rg32float", "tile_mount:0": "rg32float", "tile_grad:1": "rgba16float", "tile_noise:0": "rgba16float",
     "tile_ice:0": "rgba8unorm", "bake_puff:0": "rgba8unorm", "bake_light:1": "rgba8unorm", "bake_light:2": "rgba8unorm", "bake_curl:0": "rgba16float", "bake_noise:0": "rgba8unorm",
@@ -42,11 +42,11 @@ PRELUDE = """
 #define discard_fragment() discard
 #define distance_squared(a, b) dot((a) - (b), (a) - (b))
 typedef float half; typedef float2 half2; typedef float3 half3; typedef float4 half4; typedef uint ushort; typedef float2x2 half2x2; typedef float3x3 half3x3;
-// Столбцы матриц Metal лежат в строках: M * v = mul(v, M).
+// Metal matrix columns are stored in rows: M * v = mul(v, M).
 float4 operator*(float4x4 m, float4 v) { return mul(v, m); }
 float3 operator*(float3x3 m, float3 v) { return mul(v, m); }
 float2 operator*(float2x2 m, float2 v) { return mul(v, m); }
-// Края бывают в обратном порядке, а у встроенной функции вне Metal это не определено.
+// The edges may come in reverse order, and outside Metal the built-in function leaves that undefined.
 __generic<int N> vector<float, N> smooth_step(vector<float, N> a, vector<float, N> b, vector<float, N> x) { let t = saturate((x - a) / (b - a)); return t * t * (3. - 2. * t); }
 float smooth_step(float a, float b, float x) { float t = saturate((x - a) / (b - a)); return t * t * (3. - 2. * t); }
 struct Gradient { float2 x, y; }; struct Level { float v; }; struct Bias { float v; };
@@ -83,7 +83,7 @@ extension Texture2DArray<float4> {
     float4 sample(SamplerState s, float2 p, uint c, Level l) { return this.SampleLevel(s, float3(p, float(c)), l.v); }
 }
 """
-# Глубину вне Metal нельзя читать с линейным фильтром, поэтому обычные выборки идут через ближайший сосед.
+# Outside Metal depth cannot be read with a linear filter, so ordinary samples use the nearest neighbour.
 DEPTH = """
 typealias ShadowMap = DepthTexture2DArray;
 extension ShadowMap {
@@ -100,7 +100,7 @@ extension DepthMap {
 """
 
 COMMON = read("crates/gpu/shaders/common.metal")
-# Эти точки входа есть только у пути через Metal.
+# Only the Metal path has these entry points.
 NATIVE = {"ui_fs"}
 SCENE = "constant int BONES = %d, BEAR_BONES = %d;\n"
 
@@ -145,7 +145,7 @@ def close(s, i, a="(", b=")"):
 
 
 def types(s):
-    """Имена типов, одинаковые в телах, структурах и параметрах."""
+    """Type names that are the same in bodies, structs and parameters."""
     s = re.sub(r"texture(2d|3d|2d_array)<\s*(?:float|half)\s*(?:,\s*access::(?:sample|read))?\s*>", lambda m: {"2d": "Texture2D<float4>", "3d": "Texture3D<float4>", "2d_array": "Texture2DArray<float4>"}[m.group(1)], s)
     s = s.replace("depth2d_array<float>", "ShadowMap").replace("depth2d<float>", "DepthMap")
     return s
@@ -176,13 +176,13 @@ class Port:
         s = re.sub(r"\bout\b", "out_v", s)
         s = re.sub(r"\binline\b ", "", s)
         s = re.sub(r"\bdevice const\b", "const device", s)
-        # Два преобразователя: одна особенность MSL, одно правило.
+        # Two converters: one MSL quirk, one rule.
         self.consts = re.findall(r"constant bool (\w+) \[\[function_constant\((\d+)\)\]\];", s)
         s = re.sub(r"constant bool (\w+) \[\[function_constant\((\d+)\)\]\];", r"[vk::constant_id(\2)] const bool \1 = false;", s)
         s = re.sub(r"constexpr sampler \w+\(.*?\);", "", s)
         s = re.sub(r"(\w+)\.sample\(vol, ", r"sample_zero(\1, ", s)
         s = re.sub(r"\.(sample|gather)\((lin|rep|sm|si),", lambda m: f".{m[1]}({SAMPLER_NAMES[m[2]]},", s)
-        # Выражение из констант специализации вешает slangc, поэтому подставляется текстом.
+        # An expression of specialization constants hangs slangc, so it is pasted in as text.
         s = re.sub(r"constant bool (\w+) = ([^;]+);", r"\n#define \1 (\2)\n", s)
         s = re.sub(r"(?<=\n)constant (?=[\w ]+(?:\[\w*\])?\s*=)", "static const ", s)
         s = types(s)
@@ -196,7 +196,7 @@ class Port:
         self.common = s
 
     def packed(self, s):
-        """Байты и половинки: в WGSL таких типов нет, поля хранятся словами."""
+        """Bytes and halves: WGSL has no such types, the fields are stored as words."""
         s = re.sub(r"\b(\w+(?:\[\w+\])?\.normal)\[(\d)\]", r"s8(\1, \2)", s)
         s = re.sub(r"\b(\w+(?:\[\w+\])?\.(?:albedo|wind|params))\[(\d)\]", r"u8(\1, \2)", s)
         s = re.sub(r"float2\(half2\((\w+(?:\[\w+\])?\.uv)\)\)", r"unpack_half2(\1)", s)
@@ -207,7 +207,7 @@ class Port:
         return s.replace("uchar3(", "uint3(").replace("char3(", "int3(")
 
     def resources(self, s):
-        """Структура из одних текстур становится набором глобальных: параметр и аргумент исчезают."""
+        """A struct made only of textures becomes a set of globals: the parameter and the argument disappear."""
         self.maps = {}
         for m in list(re.finditer(r"struct (\w+) \{([^}]*)\};", s)):
             f = struct_fields(m.group(2))
@@ -262,7 +262,7 @@ class Port:
                             pre = "noperspective "
                 arr = ""
                 if ty in VEC:
-                    # Упакованные поля хранятся словами и распаковываются там, где читаются.
+                    # Packed fields are stored as words and unpacked where they are read.
                     ty = VEC[ty]
                 lines.append(f"    {pre}{ty} {n}{arr}{sem};")
             self.io[name] = io
@@ -271,7 +271,7 @@ class Port:
         return re.sub(r"struct (\w+) \{([^{}]*)\};", fix, s)
 
     def helpers(self, s):
-        """Ссылки в параметрах обычных функций."""
+        """References in the parameters of ordinary functions."""
         s = re.sub(r"\bconstant Shell &(\w+)(?=[,)])", r"Shell \1", s)
         s = re.sub(r"\bconstant (\w+) &(\w+)(?=[,)])", r"ConstantBuffer<\1> \2", s)
         s = re.sub(r"\bconst device atomic_uint \*(\w+)", r"StructuredBuffer<uint> \1", s)
@@ -289,7 +289,7 @@ class Port:
         s = re.sub(r"gradient2d gr\((.*?)\);", self.gradient, s)
         s = re.sub(r"atomic_load_explicit\(&(\w+\[.*?\]), memory_order_relaxed\)", r"\1", s)
         s = re.sub(r"atomic_fetch_add_explicit\(&(\w+)\[(.*?)\], (\w+), memory_order_relaxed\)", r"\1[\2].add(\3)", s)
-        # Ссылка, через которую пишут: запись идёт прямо в буфер.
+        # A reference that is written through: the write goes straight to the buffer.
         for m in re.finditer(r"(?<!const )\bdevice (\w+) &(\w+) = ([^;]+);", s):
             s = s.replace(f" {m[2]} = p;", f" {m[3]} = p;")
         s = re.sub(r"\b(?:const device|constant|thread|device) (\w+) &(\w+) = ", r"\1 \2 = ", s)
@@ -341,7 +341,7 @@ class Port:
                     f = STORAGE.get(f"{name}:{n}", "rgba16float")
                     ch = {"rg32float": "float2"}.get(f, "float4")
                     if m.group(2) == "RW":
-                        # Читать и писать одну текстуру вне Metal нельзя: читается снимок, который делает движок.
+                        # Outside Metal one texture cannot be read and written at once: a snapshot made by the engine is read.
                         g.append(bind(tex(n + 8)) + f"{kind}<float4> {var}_old;")
                         body = re.sub(rf"\b{var}\.read\(", f"{var}_old.read(", body)
                     f = f.replace("float", "f").replace("8unorm", "8")
@@ -360,9 +360,9 @@ class Port:
                     t = {"atomic_uint": "Atomic<uint>"}.get(m.group(1), m.group(1))
                     g.append(b + f"RWStructuredBuffer<{t}> {m.group(2)};")
                 else:
-                    raise SystemExit(f"{name}: непонятный буфер {p}")
+                    raise SystemExit(f"{name}: unknown buffer {p}")
             else:
-                raise SystemExit(f"{name}: непонятный параметр {p}")
+                raise SystemExit(f"{name}: unknown parameter {p}")
         kind = {"vertex": "vertex", "fragment": "fragment", "kernel": "compute"}[stage]
         head = f'[shader("{kind}")]\n' + (ret_attr if stage == "kernel" else "")
         sem = " : SV_Target0" if stage == "fragment" and ret in ("float4", "half4") else ""
@@ -381,10 +381,10 @@ class Port:
 
 
 def polish(s):
-    """То, что slangc пишет законно, а naga не принимает."""
-    # У карт глубины номер мипа целый.
+    """What slangc is right to write but naga does not accept."""
+    # Depth maps take an integer mip number.
     s = re.sub(r"(fn \w+\( \w+ : texture_depth[^}]*textureSampleLevel[^;]*, )\(0\.0f\)\)\);", r"\1 0i));", s)
-    # В вычислительных шейдерах нет производных: мип всегда нулевой.
+    # Compute shaders have no derivatives: the mip is always zero.
     if "@compute" in s:
         at = 0
         while (i := s.find("textureSample(", at)) >= 0:
@@ -392,7 +392,7 @@ def polish(s):
             e = close(s, a)
             s = f"{s[:i]}textureSampleLevel({s[a + 1:e]}, 0.0){s[e + 1:]}"
             at = a
-    # Указатель на uniform в функцию не передать, а указатель на поле структуры naga не переводит для Vulkan: пусть будет значение.
+    # A pointer to a uniform cannot be passed to a function, and naga does not translate a pointer to a struct field for Vulkan: pass a value.
     while m := re.search(r"fn (\w+)\(([^)]*?)(\w+) : ptr<(?:uniform, |function, (?=PF3_))(\w+)>", s):
         fn, before, var, ty = m.groups()
         k = before.count(" : ")
@@ -438,12 +438,12 @@ def main():
     bad = [r for r in res if r[3]]
     for lib, name, _, err in bad[:int(os.environ.get("ERRORS", 3))]:
         print(f"== {lib} {name}\n{err[:2500]}")
-    print(f"готово {len(res) - len(bad)}, с ошибками {len(bad)}")
+    print(f"done {len(res) - len(bad)}, with errors {len(bad)}")
     if bad:
         sys.exit(1)
     if not sys.argv[1:]:
         rows = "\n".join(f'    ("{l}", "{n}", include_str!("../../wgsl/{o}")),' for l, n, o, _ in res)
-        (ROOT / "crates/gpu/src/portable/shaders.rs").write_text(f"//! Создаёт tools/shaders.py: библиотека, точка входа, WGSL.\npub const SHADERS: &[(&str, &str, &str)] = &[\n{rows}\n];\n")
+        (ROOT / "crates/gpu/src/portable/shaders.rs").write_text(f"//! Generated by tools/shaders.py: library, entry point, WGSL.\npub const SHADERS: &[(&str, &str, &str)] = &[\n{rows}\n];\n")
 
 
 main()
