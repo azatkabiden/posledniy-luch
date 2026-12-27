@@ -118,7 +118,7 @@ fn ghost_fs( _S6 : pixelInput_0, @builtin(position) pos_1 : vec4<f32>) -> GhostO
     var _S7 : vec3<f32> = vec3<f32>(t_1);
     var edge_0 : f32 = smooth_step_0(0.0f, 0.75f, 1.0f - abs(dot(normalize(_S6.n_0), ev_0 / _S7)));
     var o_0 : GhostOut_0;
-    o_0.color_1 = vec4<f32>(k_0.tone_0.xyz * (vec3<f32>(0.75f) + vec3<f32>(0.5f) * sqrt(_S6.tint_0)) * vec3<f32>((0.60000002384185791f + 0.55000001192092896f * edge_0)), (0.23999999463558197f + 0.68000000715255737f * edge_0) * k_0.tone_0.w * (1.0f - fog_amount_0(ev_0 / _S7, t_1)));
+    o_0.color_1 = vec4<f32>(k_0.tone_0.xyz * (vec3<f32>(0.75f) + vec3<f32>(0.5f) * sqrt(_S6.tint_0)) * vec3<f32>((0.60000002384185791f + 0.55000001192092896f * edge_0)), (mix(0.23999999463558197f, 0.5f, k_0.foot_0.w) + mix(0.68000000715255737f, 0.46000000834465027f, k_0.foot_0.w) * edge_0) * k_0.tone_0.w * (1.0f - fog_amount_0(ev_0 / _S7, t_1)));
     o_0.motion_0 = motion_px_0(_S6.cur_1, _S6.prev_1);
     return o_0;
 }

@@ -91,7 +91,7 @@ impl Air {
         // Клочья внутри облака то гуще, то реже.
         let wisp = if calm { 0.85 } else { 0.82 + 0.18 * (time * 1.7).sin() * (time * 0.63 + 1.0).sin() };
         let snow = 0.0016 * c.amount(Weather::Snow);
-        let d = 0.0165 * fog * (0.35 + 0.65 * fog) + 0.0205 * cloud * wisp + storm * (0.0095 + 0.0085 * gust) + snow;
+        let d = 0.0165 * fog * (0.35 + 0.65 * fog) + 0.0165 * cloud * wisp + storm * (0.0095 + 0.0085 * gust) + snow;
         Self { fog: d.min(THICKEST), storm, gust }
     }
     /// Сколько неба и дали закрыто, 0..1.
@@ -161,13 +161,14 @@ impl Atmosphere {
         let mut own = self.fog.lerp(sky, 0.75);
         // Днём мгла белая, с намёком на закат; ночью она остаётся синей.
         let grey = own.dot(v(0.30, 0.55, 0.15));
-        own = own.lerp(v(1.0, 0.97, 1.05) * grey, 0.48 * (1.0 - moon(tod))) * 1.15;
+        own = own.lerp(v(1.0, 0.97, 1.05) * grey, 0.40 * (1.0 - moon(tod))) * 1.15;
         own *= (0.50 / (own.max_element() * self.exposure)).min(1.0);
         let l = |a: Vec3, b: Vec3| a.lerp(b, k);
         // В сумерках небо напротив заката светлее на этот множитель (sky_base): без поправки мгла и небо за ней разошлись бы.
         let anti = Vec3::ONE.lerp(v(1.6, 1.25, 1.1), smooth((tod - 0.45) / 0.45));
         self.fog = l(self.fog, own);
-        self.fog_sun = l(self.fog_sun, own * v(1.16, 1.08, 1.02));
+        // Со стороны солнца мгла чуть теплее: где закат, понятно и в тумане.
+        self.fog_sun = l(self.fog_sun, own * v(1.16, 1.08, 1.02).lerp(v(1.38, 1.14, 0.94), 1.0 - moon(tod)));
         self.horizon = l(self.horizon, own);
         self.mid = l(self.mid, own / anti);
         self.zenith = l(self.zenith, own * 0.66);
@@ -185,6 +186,24 @@ impl Atmosphere {
         self.fog_density += air.fog;
         self
     }
+    /// Внутри облака, `k` насколько глубоко: закат пропитывает его насквозь, а на месте солнца стоит мягкое золотое пятно.
+    /// Небо и даль получают один и тот же свет, поэтому шва между ними нет. `clear` это тот же час при ясном небе.
+    pub fn inside(mut self, k: f32, clear: &Self) -> Self {
+        if k <= 0.0 {
+            return self;
+        }
+        let w = v(0.30, 0.55, 0.15);
+        let tint = |c: Vec3| c / c.dot(w).max(1e-4);
+        let warm = |c: Vec3, by: Vec3, a: f32| c.lerp(tint(by) * c.dot(w), a * k);
+        let sun = clear.fog_sun.lerp(clear.horizon, 0.5);
+        for c in [&mut self.fog, &mut self.mid, &mut self.zenith, &mut self.cloud_lit, &mut self.cloud_dark, &mut self.amb_up, &mut self.amb_down] {
+            *c = warm(*c, sun, 0.17);
+        }
+        self.horizon = warm(self.horizon, sun, 0.30) * (1.0 + 0.10 * k);
+        self.fog_sun = warm(self.fog_sun, sun, 0.62) * (1.0 + 0.55 * k);
+        self.glow = self.glow.lerp(tint(sun) * self.fog.dot(w) * 1.7, k);
+        self
+    }
     /// Под сплошным слоем облаков: солнца и звёзд нет, купол ровный, даль тонет раньше.
     pub fn under(mut self, k: f32) -> Self {
         if k <= 0.0 {
@@ -192,8 +211,8 @@ impl Atmosphere {
         }
         let w = v(0.30, 0.55, 0.15);
         let lid = self.mid * 0.45 + self.cloud_dark * 0.35 + self.horizon * 0.10;
-        // Сквозь слой закат почти не просвечивает: остаётся спокойный сизый свет.
-        let lid = lid.lerp(v(0.92, 0.98, 1.22) * lid.dot(w), 0.55);
+        // Сквозь слой закат просвечивает слабо: остаётся спокойный сизый свет, а у самого горизонта тёплая полоса.
+        let lid = lid.lerp(v(0.92, 0.98, 1.22) * lid.dot(w), 0.38);
         let l = |a: Vec3, b: Vec3| a.lerp(b, k * 0.85);
         let tint = lid / lid.dot(w).max(1e-4);
         for a in [&mut self.amb_up, &mut self.amb_down] {
@@ -203,7 +222,7 @@ impl Atmosphere {
         self.fog_sun = l(self.fog_sun, lid * v(1.25, 1.10, 1.0));
         self.zenith = l(self.zenith, lid * 0.80);
         self.mid = l(self.mid, lid);
-        self.horizon = l(self.horizon, lid * 1.25);
+        self.horizon = l(self.horizon, (lid * 1.25).lerp(self.horizon, 0.20));
         self.cloud_lit = l(self.cloud_lit, lid * 1.35);
         self.cloud_dark = l(self.cloud_dark, lid * 0.75);
         self.glow *= 1.0 - 0.9 * k;

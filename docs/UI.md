@@ -265,10 +265,10 @@ Level phrases. The short form is for danger on a finished level; advice is not s
 
 | Now | Russian | English |
 | --- | --- | --- |
-| Медведь! Не тормози, он не любит быстрых | Медведь! Не тормози / Медведь! | A bear! Do not slow down / A bear! |
+| Медведь! Не тормози, он не любит быстрых | Медведь! Не тормози / Медведь! | A bear! Don’t slow down / A bear! |
 | Сосны падают. Уходи туда, где просвет | Сосны падают! Ищи просвет / Сосны падают! | Falling pines! Find the gap / Falling pines! |
 | Лавина! Вниз, и не оглядывайся | Лавина! Только вниз / Лавина! | Avalanche! Straight down / Avalanche! |
-| Трещина впереди: прыгай с края | Трещина: прыгай с края / Трещина! | Crevasse: jump at the edge / Crevasse! |
+| Трещина впереди: прыгай с края | Трещина! Прыгай с края / Трещина! | Crevasse! Jump at the edge / Crevasse! |
 | Брёвна! Держись правее | Брёвна! Держись правее / Брёвна! | Logs! Keep to the right / Logs! |
 | Впереди карниз. Держись прямо, внизу мягко | Карниз. Внизу мягко | A ledge. Soft below |
 | По бревну можно проскользить: заезжай с сугроба | На бревно можно с сугроба | The drift leads onto the log |

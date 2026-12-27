@@ -102,6 +102,17 @@ inline float caps_occ(float3 p, float3 d, float len, float3 a, float3 b, float r
     return smoothstep(r - pen, r + pen, dist);
 }
 
+// Сияние в толще льда: занавес без тонких лучей, потому что лёд всё равно размывает отражение по вертикали. Одна выборка-складка и одна
+// яркость, без цикла. Азимут, ход складок и цвета те же, что у занавеса в небе (sky.metal, aurora), поэтому полосы лежат под своими лучами.
+inline float3 ice_aurora(texture2d<float> noise, constant Frame &f, float3 r) {
+    float flat_ = max(length(r.xz), .02), h = r.y / flat_, a = atan2(r.x, r.z) / 6.2831853, t = f.eye.w;
+    float2 w = noise.sample(s_rep0, float2(a * 2. + t * .00055, .21 + t * .0009), level(3.)).rg;
+    float2 q = noise.sample(s_rep0, float2(a * 9. + w.x * .7 + t * .0016, .62 + t * .0021), level(2.)).rg;
+    float x = (h * 4.7 * (1. + 2.3 * (w.x - .5) + .20 * (w.y - .5)) - .92) / 1.25;
+    float up = smoothstep(-.55, .30, x) * exp(-max(x, 0.) * .75), ray = .20 + 1.35 * smoothstep(.32, .70, q.x);
+    return mix(float3(.14, 1., .40), float3(.62, .34, 1.20), smoothstep(.15, 1.3, x)) * (up * ray * f.air.w);
+}
+
 // Лёд рельефа. Поверхность гладкая и отражает только небо, вся глубина ложная: взгляд преломляется и читает плитку трещин
 // на нескольких глубинах, поэтому трещина видна стенкой, уходящей вниз. Плитка льда лежит на месте mount: ближнему рельефу он не нужен.
 inline float3 ice_ground(Maps m, constant Frame &f, constant Scene &s, float3 p, float2 g, float3 v, float t, float noise, float sky, float scratch) {
@@ -166,6 +177,13 @@ inline float3 ice_ground(Maps m, constant Frame &f, constant Scene &s, float3 p,
     // Небо в отражении, под сводом сам лёд: у горизонта лёд становится зеркалом заката.
     float3 r = reflect(-v, n); r.y = abs(r.y); float fr = .022 + .978 * pow5(1. - max(nv, 0.)); if (wall) fr *= .60 * smoothstep(.05, .55, r.y); fr *= 1. - .55 * bed;
     c = c * (1. - fr) + mix(float3(.030, .150, .210), sky_base(f, r), smoothstep(.40, .85, sky)) * fr;
+    // Ночью в озере лежит сияние и дорожка луны. Лёд ловит их слабее, чем закат, поэтому отражение чуть усилено, иначе его не видно.
+    if (f.misc.x > 1. || f.air.w > 0.) {
+        float open = smoothstep(.40, .85, sky) * (1. - .7 * white) * (wall ? .35 : 1.); float3 night = 0.;
+        if (f.air.w > 0.) night += ice_aurora(m.noise, f, r) * (.04 + .34 * fr);
+        float3 h = normalize(v + l); float glint = min(ggx(max(dot(n, h), 0.), .13), 30.) * (.022 + .978 * pow5(1. - max(dot(v, h), 0.)));
+        night += float3(1., .82, .58) * (glint * .11 * smoothstep(1., 1.5, f.misc.x) * f.misc.y); c += night * open;
+    }
     if (SUN && sun_vis > .003) { float3 h = normalize(v + l); float rough = wall ? .26 : .15 + .10 * milk; c += f.sun_color.rgb * sun_vis * min(ggx(max(dot(n, h), 0.), rough), 30.) * (.022 + .978 * pow5(1. - max(dot(v, h), 0.))) * .25 * max(dot(n, l), 0.); }
     if (LAMPS && s.lamp_color.w > 0.) {
         float2 lu = grid_uv(s.lamp_grid, s.lamp_size, p.xz);

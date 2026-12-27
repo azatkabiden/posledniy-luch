@@ -23,13 +23,13 @@ const HINTS: &[(LevelId, &[(f32, Phrase)])] = &[
         (1130.0, tip(t("Карниз. Внизу мягко", "A ledge. Soft below"))),
     ]),
     (LevelId::BearForest, &[
-        (330.0, danger(t("Медведь! Не тормози", "A bear! Do not slow down"), t("Медведь!", "A bear!"))),
+        (330.0, danger(t("Медведь! Не тормози", "A bear! Don’t slow down"), t("Медведь!", "A bear!"))),
         (365.0, danger(t("Сосны падают! Ищи просвет", "Falling pines! Find the gap"), t("Сосны падают!", "Falling pines!"))),
         (800.0, tip(t("На бревно можно с сугроба", "The drift leads onto the log"))),
     ]),
     (LevelId::Avalanche, &[
         (250.0, danger(t("Лавина! Только вниз", "Avalanche! Straight down"), t("Лавина!", "Avalanche!"))),
-        (375.0, danger(t("Трещина: прыгай с края", "Crevasse: jump at the edge"), t("Трещина!", "Crevasse!"))),
+        (375.0, danger(t("Трещина! Прыгай с края", "Crevasse! Jump at the edge"), t("Трещина!", "Crevasse!"))),
         (520.0, tip(t("Левее круче и быстрее", "Left is steeper and faster"))),
     ]),
     (LevelId::Sawmill, &[
