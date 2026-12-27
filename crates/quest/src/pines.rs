@@ -80,6 +80,18 @@ pub struct Pines {
     items: Vec<Pine>,
     pub fallen: Vec<Hurdle>,
 }
+/// Копия сразу с местом под любой уровень: снимки перемотки переживают его смену и не выделяют память на ходу.
+impl Clone for Pines {
+    fn clone(&self) -> Self {
+        let mut out = Self { items: Vec::with_capacity(MAX_FALLING), fallen: Vec::with_capacity(MAX_FALLING) };
+        out.clone_from(self);
+        out
+    }
+    fn clone_from(&mut self, o: &Self) {
+        self.items.clone_from(&o.items);
+        self.fallen.clone_from(&o.fallen);
+    }
+}
 
 impl Pine {
     fn axis(&self, th: f32) -> Vec3 {
@@ -203,6 +215,7 @@ impl Pine {
 }
 
 impl Pines {
+    pub const HEAP: usize = MAX_FALLING * (size_of::<Pine>() + size_of::<Hurdle>());
     pub fn new(level: &Level, route: &Route) -> Self {
         let mut items: Vec<Pine> = level
             .data

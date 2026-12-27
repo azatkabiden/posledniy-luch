@@ -21,6 +21,7 @@ mod pad;
 mod pad;
 mod paths;
 mod photo;
+mod rewind;
 mod rumble;
 mod session;
 mod stats;

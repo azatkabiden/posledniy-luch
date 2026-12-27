@@ -14,9 +14,11 @@ mod math;
 mod moving;
 mod pines;
 mod progress;
+mod tape;
 mod view;
 
 pub use progress::{Best, Progress, Record};
+pub use tape::Moment;
 pub use view::Boom;
 
 use avalanche::{Slab, Slide};

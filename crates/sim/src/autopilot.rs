@@ -52,7 +52,39 @@ pub struct Autopilot {
     pub tricks: bool,
 }
 
+core3d::moment! {
+    /// Настроение автопилота для перемотки: с ним он повторяет те же решения.
+    Pilot of Autopilot {
+        at: Option<f32>,
+        phase: f32,
+        last: f32,
+        steer: f32,
+        dense: f32,
+        line: f32,
+        dir: Vec3,
+        turn: f32,
+        pull: Vec3,
+        room: f32,
+        air: f32,
+        jump: f32,
+        jumps: u32,
+        cooldown: f32,
+        hop: Option<f32>,
+        show: bool,
+    } but { solid, live, cruise, sweep, tricks, }
+}
+
 impl Autopilot {
+    pub fn moment(&self) -> Pilot {
+        self.copy_of()
+    }
+    pub fn save(&self, m: &mut Pilot) {
+        self.copy_to(m);
+    }
+    pub fn load(&mut self, m: &Pilot) {
+        self.copy_from(m);
+    }
+
     pub fn new(world: &World) -> Self {
         Self {
             solid: Obstacles::new(world.colliders.clone()),

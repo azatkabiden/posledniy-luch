@@ -30,7 +30,7 @@ pub struct Turns {
     pub roll: f32,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Moves {
     air: f32,
     turns: Turns,

@@ -47,6 +47,8 @@ const HOPPERS: (f32, f32) = (24.0, 2600.0);
 const STARS: usize = 240;
 const SHELL_PUFFS: usize = 7;
 const RUSH: f32 = 300.0;
+/// Полуширина полосы, в которой перемотка стирает след: доска поперёк хода вместе с отвалом.
+const WIPE: f32 = 1.35;
 /// Во сколько раз картинка лавины меньше кадра по каждой оси.
 const COARSE: f32 = 3.0;
 
@@ -161,6 +163,14 @@ pub struct Fx {
     /// Правая лыжа; `None` на сноуборде.
     second: Option<BoardContact>,
     strokes: Strokes,
+    /// Идёт перемотка: во сколько раз быстрее обычного мир бежит назад.
+    back: Option<f32>,
+    /// Старый след, который перемотка проводит заново.
+    old: Strokes,
+    /// Пройденное место прошлого кадра перемотки.
+    wiped: Option<Vec3>,
+    /// Возраст частиц. Отдельно от `clock`: тот при перемотке идёт назад.
+    age: f32,
     coarse: Option<Coarse>,
     avalanche: Option<(AvalancheU, bool)>,
     trail: Trail,
@@ -244,6 +254,10 @@ impl Fx {
             events: Events::new(rock),
             second: None,
             strokes: Strokes::new(),
+            back: None,
+            old: Strokes::new(),
+            wiped: None,
+            age: 0.0,
             coarse: None,
             avalanche: None,
             trail: Trail::new(gpu, &lib),
@@ -293,6 +307,27 @@ impl Fx {
         self.grains.clear();
         self.events.reset();
         self.avalanche = None;
+        (self.back, self.wiped) = (None, None);
+        self.old.clear();
+    }
+
+    /// Перемотка: `Some` во сколько раз быстрее обычного мир бежит назад, `None` снова вперёд. Снегопад, дым и
+    /// позёмка идут вспять вместе с миром. Брызги вспять не бывают: они быстро оседают, а новых нет. След впереди
+    /// райдера закрывается снегом.
+    pub fn rewind(&mut self, back: Option<f32>) {
+        if back.is_none() && self.back.is_some() {
+            self.wiped = None;
+            self.spray.reset();
+            self.events.settle();
+        }
+        self.back = back;
+    }
+    /// Провести старый след заново: точки по порядку, `first` начинает новую линию.
+    pub fn retrace(&mut self, s: &FrameState, second: Option<&BoardContact>, first: bool) {
+        if first {
+            self.trail.pen = Default::default();
+        }
+        self.trail.pen.strokes(s, second, &self.height, &mut self.old);
     }
 
     /// Условия спуска: погода и сияние.
@@ -328,9 +363,15 @@ impl Fx {
     }
 
     fn update_uniforms(&mut self, s: &FrameState, dt: f32) {
+        // Частицы и при перемотке стареют вперёд, только быстрее, а воздух бежит туда же, куда и мир.
+        let (own, dt) = match self.back {
+            Some(k) => (dt * 3.0, -dt * k),
+            None => (dt, dt),
+        };
+        self.age += own;
         self.clock += dt;
         // Порывы сглаживаем: столб дыма и снегопад не должны дёргаться вместе с ветром.
-        let k = 1.0 - (-dt / 2.5).exp();
+        let k = 1.0 - (-dt.abs() / 2.5).exp();
         let wind = self.wind.map_or(s.wind, |w| w.lerp(s.wind, k));
         self.wind = Some(wind);
         let prev = self.drift;
@@ -348,7 +389,7 @@ impl Fx {
         u.grid_cur = self.grid_org;
         u.wind = wind.extend(self.clock);
         u.drift = self.drift.extend(fall * self.snowfall);
-        u.drift_prev = prev.extend(dt);
+        u.drift_prev = prev.extend(own);
         u.ground = self.ground.extend(ridge);
         u.board = [Bone::BoardTail, Bone::BoardNose].map(|b| s.pose.pos(b).extend(0.0));
         self.back_first = s.camera.dir.dot(s.velocity) >= 0.0;
@@ -464,13 +505,29 @@ impl SceneEffects for Fx {
         e.setLabel(Some(&NSString::from_str("fx")));
         self.bursts.n = 0;
         self.strokes.clear();
-        self.spray.emit(s, self.second.as_ref(), &self.height, &mut self.bursts);
-        self.events.emit(s, &self.height, &mut self.bursts, &mut self.strokes);
-        self.trail.pen.strokes(s, self.second.as_ref(), &self.height, &mut self.strokes);
-        self.trail.encode(&e, s.pose.pos(Bone::Board), self.strokes.as_slice());
+        let board = s.pose.pos(Bone::Board);
+        if let Some(k) = self.back {
+            self.events.unwind(dt, dt * k);
+            self.trail.encode(&e, board, &[]);
+            // Кругами вдоль пройденного за кадр, затем поверх ложится старый след: он уцелеет и под самой доской.
+            let from = self.wiped.replace(board).filter(|p| p.distance(board) < 8.0).unwrap_or(board);
+            let n = (from.distance(board) / 0.8).ceil().max(1.0) as u32;
+            (1..=n).for_each(|i| self.trail.wipe(&e, from.lerp(board, i as f32 / n as f32), WIPE));
+            for (p, r) in self.events.prints() {
+                self.trail.wipe(&e, p, r);
+            }
+            self.trail.encode(&e, board, self.old.as_slice());
+        } else {
+            self.spray.emit(s, self.second.as_ref(), &self.height, &mut self.bursts);
+            self.events.emit(s, &self.height, &mut self.bursts, &mut self.strokes);
+            self.trail.pen.strokes(s, self.second.as_ref(), &self.height, &mut self.strokes);
+            self.trail.encode(&e, board, self.old.as_slice());
+            self.trail.encode(&e, board, self.strokes.as_slice());
+        }
+        self.old.clear();
 
-        self.dust.expire(self.clock);
-        self.grains.expire(self.clock);
+        self.dust.expire(self.age);
+        self.grains.expire(self.age);
         let (prev, cur) = (&self.grids[self.flip ^ 1], &self.grids[self.flip]);
         unsafe {
             e.setBuffer_offset_atIndex(Some(frame_buffer), 0, slots::FRAME);
@@ -489,7 +546,7 @@ impl SceneEffects for Fx {
             // Пыль прореживаем осторожнее: клубов мало, и каждый заметен.
             let q = if b.dust { 0.35 + 0.65 * self.quality } else { self.quality };
             let (pool, buf) = if b.dust { (&mut self.dust, &self.dust_buf) } else { (&mut self.grains, &self.grain_buf) };
-            let (first, n) = pool.alloc((b.count * q + self.dice.f()) as u32, self.clock, b.e.life.y);
+            let (first, n) = pool.alloc((b.count * q + self.dice.f()) as u32, self.age, b.e.life.y);
             if n == 0 {
                 continue;
             }

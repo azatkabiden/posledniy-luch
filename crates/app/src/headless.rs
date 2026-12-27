@@ -181,7 +181,11 @@ fn film_game(gpu: &Gpu, args: &Args, dir: &Path, from: At, to: At, fps: f32) {
     s.stage(Screen::Ride);
     let mut now = (a - WARM).max(0.0);
     let (mut n, mut next) = (0, a);
+    let mut keys = args.script.iter().peekable();
     while now <= b {
+        while let Some((_, code, down)) = keys.next_if(|k| k.0 <= now - a) {
+            s.key(*code, *down, false);
+        }
         s.touch();
         s.tick(DT);
         draw(gpu, |cb| s.render(gpu, cb, &t));

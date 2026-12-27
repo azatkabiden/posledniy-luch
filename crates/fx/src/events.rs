@@ -239,6 +239,45 @@ impl Events {
         self.fresh = true;
     }
 
+    /// Кадр перемотки: новых частиц нет, вспышки гаснут, ракеты летят вспять, облако лавины идёт за валом назад.
+    pub fn unwind(&mut self, dt: f32, back: f32) {
+        for g in &mut self.glows {
+            *g = g.map(|(p, t)| (p, t + dt * 2.0)).filter(|g| g.1 < 0.9);
+        }
+        self.rush.k.y *= (-dt * 9.0).exp();
+        self.fly *= (-dt * 9.0).exp();
+        (self.eye, self.grinding) = (None, false);
+        self.salvo(0.0);
+        match (self.avalanche, &mut self.cloud) {
+            (Some(a), Some(c)) => {
+                let step = a.speed.max(0.0) * back;
+                (c.travel, c.ran, c.time) = ((c.travel - step).max(0.0), (c.ran - step).max(0.0), (c.time - back).max(0.0));
+                (c.last, c.alive) = (a, 1.0);
+            }
+            (Some(a), none) => *none = Some(Cloud { last: a, travel: 400.0, time: 9.0, alive: 1.0, veil: 0.0, covered: 0.0, ran: 60.0, crack: None, arms: 0.0 }),
+            (None, Some(c)) => c.alive -= dt * 2.5,
+            _ => {}
+        }
+        if let Some(c) = &mut self.cloud {
+            let k = (-dt * 5.0).exp();
+            (c.veil, c.covered) = (c.veil * k, c.covered * k);
+        }
+        if self.cloud.as_ref().is_some_and(|c| c.alive <= 0.0) {
+            self.cloud = None;
+        }
+        self.fresh = false;
+    }
+    /// Перемотка кончилась там, где лавины ещё нет: её облаку здесь делать нечего.
+    pub fn settle(&mut self) {
+        if self.avalanche.is_none() {
+            self.cloud = None;
+        }
+    }
+    /// Под кем перемотка стирает следы: место и радиус.
+    pub fn prints(&self) -> impl Iterator<Item = (Vec3, f32)> {
+        self.bear.iter().map(|b| (b.pos, 1.5)).chain(self.moving.iter().map(|m| (m.transform.w_axis.truncate(), if m.prop == StageProp::Groomer { 4.5 } else { 2.2 })))
+    }
+
     pub fn emit(&mut self, s: &FrameState, height: &Grid<f32>, out: &mut Bursts, pen: &mut Strokes) {
         let dt = s.dt.min(0.1);
         self.frame = self.frame.wrapping_add(1);

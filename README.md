@@ -92,6 +92,7 @@ sudo pacman -S vulkan-icd-loader vulkan-radeon alsa-lib    # Arch
 | Бочка в полёте | <kbd>Q</kbd> <kbd>E</kbd> | LB RB |
 | Грэб в полёте | <kbd>Shift</kbd> | X |
 | Обзор | мышь или два пальца на трекпаде | правый стик |
+| Отмотать назад | <kbd>Tab</kbd>: удержать | B |
 | Вернуться на трассу | <kbd>R</kbd> | Y |
 | Режим фото | <kbd>F</kbd> | крестовина вверх |
 | Пауза | <kbd>Esc</kbd> | Menu |

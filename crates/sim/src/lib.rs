@@ -17,8 +17,10 @@ mod route;
 mod shapes;
 mod skel;
 mod skier;
+mod tape;
 
-pub use autopilot::Autopilot;
+pub use autopilot::{Autopilot, Pilot};
+pub use tape::Moment;
 
 use camera::{Chase, Subject, View};
 use cloth::Cloth;

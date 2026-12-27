@@ -13,6 +13,8 @@ pub struct Drive {
     pub roll: f32,
     pub jump: bool,
     pub grab: bool,
+    /// Перемотать назад, пока держат.
+    pub back: bool,
     /// Поворот взгляда за кадр, радианы: + вправо, + вверх.
     pub look: Vec2,
     /// Полёт в режиме фото: вперёд и вверх.
@@ -88,6 +90,8 @@ pub struct Held {
     repeat: f32,
     /// Кнопка прыжка нажата ещё в меню: до отпускания это не прыжок.
     spent: bool,
+    /// То же с кнопкой перемотки: ею же листают меню и выходят из него.
+    done: bool,
 }
 
 fn deadzone(v: Vec2) -> Vec2 {
@@ -112,7 +116,7 @@ impl Held {
     }
     /// Открыто меню: чем подтвердили пункт, тем на снегу не прыгают.
     pub fn in_menu(&mut self) {
-        self.spent = true;
+        (self.spent, self.done) = (true, true);
     }
     fn axis(&self, neg: [u16; 2], pos: [u16; 2]) -> f32 {
         let on = |k: [u16; 2]| k.iter().any(|c| self.is(*c)) as i32 as f32;
@@ -164,12 +168,15 @@ impl Held {
         let keys = self.axis([key::DOWN, key::S], [key::UP, key::W]);
         let jump = self.is(key::SPACE) || p.a;
         self.spent &= jump;
+        let back = self.is(key::TAB) || p.b;
+        self.done &= back;
         Drive {
             steer: (self.axis([key::LEFT, key::A], [key::RIGHT, key::D]) + l.x).clamp(-1.0, 1.0),
             pitch: (keys + lean).clamp(-1.0, 1.0),
             roll: (self.axis([key::Q; 2], [key::E; 2]) + side(1) - side(0)).clamp(-1.0, 1.0),
             jump: jump && !self.spent,
             grab: self.shift || p.x,
+            back: back && !self.done,
             look,
             fly: vec2(keys + l.y, self.axis([key::Q; 2], [key::E; 2]) + p.triggers[1] - p.triggers[0]).clamp(Vec2::NEG_ONE, Vec2::ONE),
             pad: self.on_pad,
@@ -204,6 +211,18 @@ mod tests {
         h.take(0.01, false);
         h.press(key::SPACE, true);
         assert!(h.take(0.01, false).jump);
+    }
+
+    #[test]
+    fn leaving_the_menu_with_b_does_not_rewind() {
+        let mut h = Held::default();
+        h.in_menu();
+        h.poll(Pad { connected: true, b: true, ..Default::default() }, 0.01);
+        assert!(!h.take(0.01, false).back && !h.take(0.01, false).back);
+        h.poll(Pad { connected: true, ..Default::default() }, 0.01);
+        h.take(0.01, false);
+        h.press(key::TAB, true);
+        assert!(h.take(0.01, false).back);
     }
 
     #[test]

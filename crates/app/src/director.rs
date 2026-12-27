@@ -239,6 +239,8 @@ pub struct Veil {
     swap: Option<Swap>,
     t: f32,
     level: f32,
+    /// Повтор спуска: ждать нечего, поэтому всё вдвое короче.
+    brisk: bool,
     /// Держать темноту: уровень ещё собирается.
     pub hold: bool,
 }
@@ -246,6 +248,8 @@ impl Veil {
     const OUT: f32 = 0.18;
     const HOLD: f32 = 0.06;
     const IN: f32 = 0.36;
+    /// Весь повтор вместе: 0,25 с.
+    const BRISK: f32 = 0.42;
     pub fn start(&mut self, s: Swap) {
         match self.swap {
             None => (self.swap, self.t) = (Some(s), self.level * Self::OUT),
@@ -256,12 +260,26 @@ impl Veil {
             _ => {}
         }
     }
+    /// Возврат к контрольной точке больше не нужен: свет возвращается с того места, до которого стемнело.
+    pub fn cancel(&mut self) {
+        if self.swap.is_some_and(|s| s.weight() == 0) {
+            self.swap = None;
+            self.t = (1.0 - self.level) * Self::IN;
+        }
+    }
+    /// Впереди новый спуск, а не возврат на том же.
+    pub fn starting(&self) -> bool {
+        self.hold || self.swap.is_some_and(|s| s.weight() == 1)
+    }
     pub fn busy(&self) -> bool {
         self.level > 0.0 || self.swap.is_some()
     }
     /// Возвращает (темнота, что подменить ровно в этом кадре).
     pub fn update(&mut self, dt: f32) -> (f32, Option<Swap>) {
-        self.t += dt;
+        if let Some(s) = self.swap {
+            self.brisk = s == Swap::Restart;
+        }
+        self.t += if self.brisk { dt / Self::BRISK } else { dt };
         let mut now = None;
         if self.swap.is_some() {
             self.level = (self.t / Self::OUT).min(1.0);
@@ -304,6 +322,21 @@ mod tests {
         let load = Swap::Load(LevelId::Village);
         assert_eq!(after(&[load, Swap::Restart]), Some(load));
         assert_eq!(after(&[Swap::Return(0.5), Swap::Hero]), Some(Swap::Return(0.5)));
+    }
+    #[test]
+    fn restart_is_dark_for_less_than_a_third_of_a_second() {
+        let mut v = Veil::default();
+        v.start(Swap::Restart);
+        let mut n = 0;
+        while v.busy() && n < 999 {
+            v.update(1.0 / 240.0);
+            n += 1;
+        }
+        assert!(n as f32 / 240.0 <= 0.30, "{n}");
+        v.start(Swap::Return(0.5));
+        (0..10).for_each(|_| _ = v.update(0.01));
+        v.cancel();
+        assert!((0..60).all(|_| v.update(0.01).1.is_none()) && !v.busy(), "перемотка отменяет возврат");
     }
     #[test]
     fn veil_swaps_once_in_full_dark() {

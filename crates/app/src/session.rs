@@ -66,6 +66,8 @@ pub struct Session {
     arrived: f32,
     finished: Option<f32>,
     glance: Glance,
+    /// В прошлом кадре шла перемотка.
+    unwound: bool,
     /// Лавина шла и в прошлом кадре.
     chased: bool,
     /// Что сказать, когда после погони снова посветлеет.
@@ -114,6 +116,7 @@ impl Session {
             arrived: 0.0,
             finished: None,
             glance: Glance::default(),
+            unwound: false,
             chased: false,
             comfort: None,
             wish: None,
@@ -517,6 +520,7 @@ impl Session {
             self.swap(s);
         }
         self.arrive();
+        self.ui.veil = self.ui.veil.max(self.game.as_ref().map_or(0.0, Game::dark));
         if let Some(saved) = crate::photo::outcome() {
             self.ui.hud.say(if saved { self.paths.saved_to() } else { t("Снимок не записался. Проверь место на диске", "The photo wasn’t saved. Check your disk space") });
             self.dirty = true;
@@ -540,6 +544,8 @@ impl Session {
         if let Some(g) = &mut self.game {
             g.set_paused(resting);
             g.freeze(!live && !resting);
+            // В темноте смены спуска перематывать нечего: прошлое сейчас исчезнет.
+            g.hold_back(drive.back && screen == Screen::Ride && !self.veil.starting());
             if live && g.level().is_some() {
                 if screen != Screen::Ride {
                     g.wait(dt);
@@ -554,7 +560,11 @@ impl Session {
             self.listen();
         }
         if live && screen == Screen::Ride {
-            self.riding(&drive, dt);
+            if self.game.as_ref().is_some_and(Game::rewinding) {
+                self.unwinding();
+            } else {
+                self.riding(&drive, dt);
+            }
         }
         self.film(&drive, live, screen, dt);
         if self.capture && !self.armed {
@@ -591,6 +601,15 @@ impl Session {
         }
     }
 
+    /// Кадр перемотки: всё, что было решено о будущем, отменяется.
+    fn unwinding(&mut self) {
+        self.veil.cancel();
+        self.glance.stop();
+        (self.comfort, self.arrived, self.chased) = (None, 0.0, true);
+        // Финиш остаётся пересечённым, только если лента до него не дошла.
+        self.finished = None;
+        self.unwound = true;
+    }
     /// Езда: надписи в пути и конец спуска.
     fn riding(&mut self, drive: &Drive, dt: f32) {
         let Some(g) = &self.game else { return };
@@ -631,6 +650,12 @@ impl Session {
             threat: if slide.level > bear.level { slide } else { bear },
             pad: drive.pad,
         };
+        if std::mem::take(&mut self.unwound) {
+            self.finished = g.over().then_some(0.0);
+            if !g.over() {
+                self.ui.menu.report = None;
+            }
+        }
         let parked = g.at_finish();
         let words = g.ride_info().mode.info().words;
         let menu = &mut self.ui.menu;
@@ -877,6 +902,66 @@ mod tests {
         // Второй запуск: герой помнится, продолжение на последнем открытом уровне.
         let saved = quest::Progress::load(&Paths::at(root.clone()).progress());
         assert_eq!((saved.character, saved.current()), (Character::Skier, LevelId::Village));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Поймал медведь, кнопка перемотки: темноты и возврата нет, райдер снова едет. Потом повтор без ожидания.
+    #[test]
+    #[ignore = "собирает мир"]
+    fn rewind_undoes_a_catch_and_retry_is_instant() {
+        let (mut s, root) = start("luch-test-rewind", LevelId::BearForest);
+        s.ui.menu.begun = true;
+        s.ui.menu.open(Screen::Ride);
+        s.act(Some(Action::Play(LevelId::BearForest)));
+        lit(&mut s);
+        s.auto = true;
+        while s.game.as_ref().unwrap().actors().bear.is_none_or(|b| b.gap > 20.0 || b.gap < 0.0) {
+            run(&mut s, 0.1);
+        }
+        s.auto = false;
+        s.held.press(key::DOWN, true);
+        while !s.veil.busy() {
+            run(&mut s, 0.02);
+        }
+        let hit = rider(&s);
+        s.held.press(key::DOWN, false);
+        s.held.press(key::TAB, true);
+        run(&mut s, 2.5);
+        assert!(s.game.as_ref().unwrap().rewinding() && !s.veil.busy() && s.ui.veil == 0.0);
+        s.held.press(key::TAB, false);
+        run(&mut s, 0.2);
+        let g = s.game.as_ref().unwrap();
+        assert!(!g.rewinding() && rider(&s).distance(hit) > 12.0 && g.state().velocity.length() > 5.0, "едет дальше с прежней скоростью");
+        // Пауза посреди перемотки и главное меню: ничего не залипает.
+        s.held.press(key::TAB, true);
+        run(&mut s, 0.5);
+        press(&mut s, key::ESC);
+        assert_eq!(s.ui.menu.screen(), Screen::Pause);
+        s.held.press(key::TAB, false);
+        press(&mut s, key::ESC);
+        run(&mut s, 0.3);
+        assert!(!s.game.as_ref().unwrap().rewinding());
+
+        let hints = |s: &mut Session| {
+            let g = s.game.as_mut().unwrap();
+            let mut n = 0;
+            for _ in 0..60 * 12 {
+                g.autopilot(1.0 / 60.0);
+                n += std::iter::from_fn(|| g.take_order()).filter(|o| matches!(o, Order::Hint(_))).count();
+            }
+            n
+        };
+        s.act(Some(Action::Restart));
+        let (mut dark, mut worst) = (0.0, 0.0f32);
+        while s.veil.busy() {
+            let t = Instant::now();
+            s.tick(1.0 / 60.0);
+            worst = worst.max(t.elapsed().as_secs_f32());
+            dark += 1.0 / 60.0;
+        }
+        println!("повтор: {dark:.2} с, самый долгий кадр {:.1} мс", worst * 1e3);
+        assert!(dark <= 0.32 && rider(&s).distance(s.game.as_ref().unwrap().world().unwrap().spawn) < 4.0);
+        assert_eq!(hints(&mut s), 0, "подсказки начала уже звучали");
         let _ = std::fs::remove_dir_all(root);
     }
 

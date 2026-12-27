@@ -241,7 +241,7 @@ const OR: Cap = Cap::Word(t("или", "or"));
 const STICK: Text = t("левый стик", "left stick");
 
 /// Строки экрана «Управление»: действие, клавиши, геймпад.
-pub const CONTROLS: [(Text, &[Cap], Text); 12] = [
+pub const CONTROLS: [(Text, &[Cap], Text); 13] = [
     (t("Поворот", "Turn"), &[key("A"), key("D"), OR, key("←"), key("→")], STICK),
     (t("Быстрее, тише", "Faster, slower"), &[key("W"), key("S"), OR, key("↑"), key("↓")], t("триггеры", "triggers")),
     (t("Прыжок, соскок", "Jump, hop off"), &[Cap::Key(SPACE), Cap::Word(t("удержать", "hold"))], same("A")),
@@ -250,6 +250,7 @@ pub const CONTROLS: [(Text, &[Cap], Text); 12] = [
     (t("Бочка", "Barrel roll"), &[key("Q"), key("E")], same("LB, RB")),
     (t("Грэб", "Grab"), &[key("Shift")], same("X")),
     (t("Обзор", "Look around"), &[Cap::Key(MOUSE)], t("правый стик", "right stick")),
+    (t("Отмотать назад", "Rewind"), &[key("Tab"), Cap::Word(t("удержать", "hold"))], same("B")),
     (t("Вернуться на трассу", "Back to the trail"), &[key("R")], same("Y")),
     (t("Режим фото", "Photo mode"), &[key("F")], t("крестовина вверх", "D-pad up")),
     (t("Пауза", "Pause"), &[key("Esc")], same("Menu")),
@@ -257,7 +258,7 @@ pub const CONTROLS: [(Text, &[Cap], Text); 12] = [
 ];
 pub const SPACE: Text = t("Пробел", "Space");
 pub const MOUSE: Text = t("Мышь", "Mouse");
-pub const CONTROL_STEP: f32 = 33.0;
+pub const CONTROL_STEP: f32 = 30.5;
 const CONTROLS_HEIGHT: f32 = CONTROL_STEP * (CONTROLS.len() + 1) as f32 + 12.0;
 
 #[cfg(test)]

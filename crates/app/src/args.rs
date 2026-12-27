@@ -77,6 +77,7 @@ pub const HELP: Text = t(
 Для --shot ещё: --scale 2,
   --ui title|hero|levels|modes|ride|pause|settings|controls|photo|finish.
 --film с --ui ride снимает игру целиком: с надписями, погоней и взглядом камеры.
+  --script \"2:+tab 5:-tab\"             нажатия по секундам от первого кадра; tab это перемотка
 ",
     "\
 Last Light
@@ -105,6 +106,7 @@ For all three: --size 1920x1080, --quality quiet|balanced|beautiful.
 For --shot also: --scale 2,
   --ui title|hero|levels|modes|ride|pause|settings|controls|photo|finish.
 --film with --ui ride records the whole game: words, chase and camera glances.
+  --script \"2:+tab 5:-tab\"             key presses, seconds from the first frame; tab rewinds
 ",
 );
 
@@ -169,7 +171,7 @@ fn script(s: &str) -> Result<Vec<(f32, u16, bool)>, String> {
     for t in s.split_whitespace() {
         let (when, k) = t.split_once(':').ok_or_else(|| both!(format!, "«{t}» нужно в виде 2:space", "{t:?} should look like 2:space"))?;
         let (when, name) = (number(when)?, k.trim_start_matches(['+', '-']));
-        let names = [("space", SPACE), ("enter", ENTER), ("esc", ESC), ("left", LEFT), ("right", RIGHT), ("up", UP), ("down", DOWN), ("w", W), ("a", A), ("s", S), ("d", D), ("r", R), ("f", F), ("q", Q), ("e", E)];
+        let names = [("space", SPACE), ("enter", ENTER), ("esc", ESC), ("left", LEFT), ("right", RIGHT), ("up", UP), ("down", DOWN), ("w", W), ("a", A), ("s", S), ("d", D), ("r", R), ("f", F), ("q", Q), ("e", E), ("tab", TAB)];
         let code = names.iter().find(|n| n.0 == name).ok_or_else(|| both!(format!, "нет клавиши «{name}»", "there is no key {name:?}"))?.1;
         if !k.starts_with('-') {
             out.push((when, code, true));
