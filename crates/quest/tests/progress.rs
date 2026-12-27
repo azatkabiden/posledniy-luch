@@ -58,7 +58,7 @@ fn unknown_keys_survive() {
     std::fs::create_dir_all(p.parent().unwrap()).unwrap();
     // Файл из будущего: чужая версия, уровень, поле, герой и целая строка.
     let text = "luch-progress 7\ncharacter skier\nsummit time=80.000 lights=4 goals=1 medal=gold\nrecord summit skier time=80.000 lights=4 wind=3\nfind thermos\nfind red-kite\noutfit skier yellow-parka\n\
-                glacier time=50.000 lights=1 goals=0\nrecord glacier skier time=50.000 lights=1\noutfit sledger blue\nghost summit 1,2,3\n";
+                moonwalk time=50.000 lights=1 goals=0\nrecord moonwalk skier time=50.000 lights=1\noutfit sledger blue\nghost summit 1,2,3\n";
     std::fs::write(&p, text).unwrap();
     let mut a = Progress::load(&p);
     assert_eq!(a.record_of(LevelId::Summit, Character::Skier), Record { time: Some(80.0), lights: 4, ..Default::default() });
@@ -101,7 +101,7 @@ fn records_are_per_hero_and_zen_only_opens_the_way() {
 fn finished_story_leads_to_what_is_left() {
     let p = path("left");
     std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-    let text = "luch-progress 1\ncharacter skier\nsummit time=137.330 lights=4 goals=6\nbear-forest time=117.843 lights=8 goals=0\navalanche time=97.690 lights=6 goals=2\n\
+    let text = "luch-progress 1\ncharacter skier\nsummit time=137.330 lights=4 goals=6\nglacier time=141.000 lights=5 goals=1\nbear-forest time=117.843 lights=8 goals=0\navalanche time=97.690 lights=6 goals=2\n\
                 sawmill time=130.365 lights=14 goals=3\nvillage time=114.319 lights=8 goals=4\n";
     std::fs::write(&p, text).unwrap();
     let mut a = Progress::load(&p);
@@ -118,7 +118,7 @@ fn finished_story_leads_to_what_is_left() {
     STORY.iter().for_each(|l| assert!(!a.record(&mut all(*l)), "старый общий рекорд лучше"));
     assert_eq!(a.current(), LevelId::Summit, "цели сделаны, журнал ещё пуст");
     ENTRIES.iter().filter(|e| e.level() == Some(LevelId::Summit)).for_each(|e| assert!(a.find(e.key)));
-    assert_eq!(a.current(), LevelId::BearForest);
+    assert_eq!(a.current(), LevelId::Glacier);
     ENTRIES.iter().for_each(|e| _ = a.find(e.key));
     assert_eq!(a.current(), LevelId::Free);
     assert!(quest::Page::ALL.iter().all(|p| a.unseen(*p) == 0 && a.page(*p).count() >= 8));
@@ -143,4 +143,22 @@ fn free_ride_keeps_its_own_records() {
     // Дзен рекордов не пишет.
     assert!(!a.record(&mut Report { mode: Mode::Zen, ..ride(10.0, 9.0, 9.0, 9) }) && a == b);
     std::fs::remove_dir_all(p.parent().unwrap()).unwrap();
+}
+
+/// Ледник вставлен посреди истории: старые сохранения едут дальше как ехали, а новичку он предложен по порядку.
+#[test]
+fn a_level_in_the_middle_locks_nobody() {
+    let mut a = Progress::default();
+    a.record(&mut report(LevelId::Summit, Character::Snowboarder, Mode::Usual, 90.0, 5));
+    assert!(a.is_open(LevelId::Glacier) && a.is_open(LevelId::BearForest) && a.current() == LevelId::Glacier);
+    a.record(&mut report(LevelId::Glacier, Character::Snowboarder, Mode::Usual, 120.0, 5));
+    assert_eq!(a.current(), LevelId::BearForest);
+    // Сохранение прошлой сборки: лес пройден, о леднике ни слова.
+    let mut old = Progress::default();
+    old.record(&mut report(LevelId::Summit, Character::Skier, Mode::Usual, 90.0, 5));
+    old.record(&mut report(LevelId::BearForest, Character::Skier, Mode::Usual, 90.0, 5));
+    assert!(old.current() == LevelId::Avalanche && old.is_open(LevelId::Glacier) && !old.is_open(LevelId::Sawmill));
+    // История пройдена до того, как появился ледник: зовём на него.
+    [LevelId::Avalanche, LevelId::Sawmill, LevelId::Village].iter().for_each(|l| _ = old.record(&mut report(*l, Character::Skier, Mode::Usual, 90.0, 5)));
+    assert_eq!(old.current(), LevelId::Glacier);
 }

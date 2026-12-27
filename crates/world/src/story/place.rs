@@ -99,6 +99,9 @@ pub fn footprint(kind: core3d::level::StageProp) -> f32 {
         Groomer | LogStack => 3.6,
         Beacon | Sleigh | Snowgun => 2.2,
         IceBlock => 1.8,
+        IceArch => 9.0,
+        Serac => 3.0,
+        IceHole => 2.0,
         Flag | KickerLip | RollingLog => 0.8,
     }
 }

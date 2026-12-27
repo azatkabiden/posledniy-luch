@@ -694,8 +694,8 @@ mod tests {
     fn next_launch_continues_with_one_press() {
         let mut m = at(Screen::Title);
         pass(&mut m, LevelId::Summit);
-        assert_eq!((m.focused(), m.wanted()), (Some(Item::Continue), Some(LevelId::BearForest)));
-        assert_eq!(m.nav(Accept), Some(Action::Play(LevelId::BearForest)));
+        assert_eq!((m.focused(), m.wanted()), (Some(Item::Continue), Some(LevelId::Glacier)));
+        assert_eq!(m.nav(Accept), Some(Action::Play(LevelId::Glacier)));
         let mut m = at(Screen::Title);
         m.settings.aside = Some(LevelId::Free);
         assert_eq!(m.nav(Accept), Some(Action::Play(LevelId::Free)));
@@ -929,7 +929,7 @@ mod tests {
         let mut m = at(Screen::Levels);
         let l = laid(&m);
         assert_eq!(m.pointer(&l, l.rows[2].bulb, Pointer::Down), None, "закрытый фонарь не нажимается");
-        assert_eq!(m.focused(), Some(Item::Level(LevelId::Avalanche)), "но о нём можно прочитать");
+        assert_eq!(m.focused(), Some(Item::Level(LevelId::BearForest)), "но о нём можно прочитать");
         assert_eq!(m.pointer(&l, l.rows[0].bulb, Pointer::Down), Some(Action::Play(LevelId::Summit)));
     }
 }

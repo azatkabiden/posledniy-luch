@@ -72,7 +72,8 @@ fn top(w: &World, marks: &Marks, z0: f32, z1: f32, m: f32, name: &str) {
         let s = w.surface_at(p.x, p.y);
         let vis = smooth((0.30 - w.sun_horizon.bilinear(p)) / 0.12);
         let mut c = DARK.lerp(LIT, (n.dot(sun).max(0.0) * 1.35 * (0.45 + 0.55 * vis)).min(1.0)) * (0.45 + 0.55 * s.sky as f32 / 255.0);
-        c = c.lerp(vec3(0.30, 0.24, 0.22), s.rock as f32 / 255.0 * 0.9);
+        let (s, ice) = s.split();
+        c = c.lerp(vec3(0.30, 0.24, 0.22), s.rock as f32 / 255.0 * 0.9).lerp(vec3(0.25, 0.55, 0.72), ice as f32 / 255.0 * 0.8);
         c = c.lerp(c * vec3(0.80, 1.0, 1.1), s.groomed as f32 / 255.0);
         if w.lamp_map.contains(p) {
             c += vec3(1.0, 0.55, 0.2) * (w.lamp_map.bilinear(p) * 0.12).min(0.6);
@@ -351,7 +352,8 @@ fn pano(w: &World, level: Option<&LevelData>, eye: Vec3, yaw: f32, pitch: f32, t
             let stone = vec3(0.13, 0.105, 0.11).lerp(vec3(0.25, 0.20, 0.19), noise2(vec2(p.y * 0.035, p.x * 0.004), 1));
             let mut albedo = snow;
             if near {
-                albedo = snow.lerp(stone, w.surface_at(p.x, p.z).rock as f32 / 255.0);
+                let (s, ice) = w.surface_at(p.x, p.z).split();
+                albedo = snow.lerp(stone, s.rock as f32 / 255.0).lerp(vec3(0.16, 0.42, 0.58), ice as f32 / 255.0);
             } else {
                 let r = smooth((0.75 - n.y + 0.16 * (noise2(xz * 0.012, 2) - 0.5) + 0.10 * (noise2(xz * 0.05, 3) - 0.5)) / 0.14);
                 albedo = albedo.lerp(stone, r);

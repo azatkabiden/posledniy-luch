@@ -114,7 +114,7 @@ Contrast of cream against the middle value of the shadow around the letters: sun
 | **Pace against the record** | Remove | Finish |
 | **Place name** | First visit only | Name in `said`. Then only in the journal |
 | **Journal find** | First time only | Its name |
-| **Key lesson** | First ride only | Turn, jump, flip, grab on level 1, balance on level 4. The rest is in Controls |
+| **Key lesson** | First ride only | Turn, jump, flip, grab on level 1, balance on level 5. The rest is in Controls |
 | **Level advice** | First ride only | One short line |
 | **Mood phrases, "it fell behind", "it caught up"** | Remove | The world and the music say it |
 | **Fall** | First two falls of a session, or after 3 s on the snow | Key and `hold to rewind` |
@@ -150,7 +150,7 @@ Appear / hold / leave, in seconds. Everything only fades, with a smooth curve; n
 
 ![Six moments](images/ui/ride.jpg)
 
-**Danger** appears at once and replaces what is on screen. The event has to come early enough to act: the logs in level 4 are called about 3 s ahead. Rewind also appears at once, because the player holds the key.
+**Danger** appears at once and replaces what is on screen. The event has to come early enough to act: the logs in level 5 are called about 3 s ahead. Rewind also appears at once, because the player holds the key.
 
 **Everything else** waits until all of this is true:
 

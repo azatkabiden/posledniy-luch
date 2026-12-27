@@ -48,6 +48,16 @@ pub const SHED_SUNK: f32 = 1.0;
 pub const STACK: Vec3 = Vec3::new(2.6, 1.03, 1.6);
 /// Ледяная глыба при scale = 1: половины габаритов.
 pub const ICE: Vec3 = Vec3::new(1.0, 0.72, 0.95);
+/// Серак: радиус и высота ледяной башни при scale = 1.
+pub const SERAC: Vec3 = Vec3::new(1.5, 5.4, 1.5);
+/// Звено грота: длина вдоль Z, полуширина прохода и его высота. Модель скошена под уклон `ARCH_SLOPE`,
+/// поэтому звенья стоят на прямом участке ровно с таким уклоном и сходятся без ступеней.
+pub const ARCH_LEN: f32 = 12.0;
+pub const ARCH_PASS: f32 = 5.6;
+pub const ARCH_TOP: f32 = 6.2;
+pub const ARCH_SLOPE: f32 = 0.24;
+/// Рыбацкая лунка: фонарь на колышке, место огня относительно лунки.
+pub const HOLE_LAMP: Vec3 = Vec3::new(0.95, 1.15, 0.30);
 /// Костёр контрольной точки: пламя на этой высоте.
 pub const BEACON_FIRE: f32 = 1.25;
 pub const BEACON_RADIUS: f32 = 0.5;

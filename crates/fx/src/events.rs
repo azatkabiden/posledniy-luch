@@ -133,7 +133,7 @@ fn crown(rock: &Grid<Surface>, height: &Grid<f32>, front: Vec3, dir: Vec3, half:
         (-6..=6).map(|i| {
             let x = i as f32 / 6.0 * half * 0.85;
             let q = (p + side * x + dir * (arc(x, half) + 1.5) - Vec3::new(rock.origin.x, 0.0, rock.origin.y)) / rock.cell;
-            rock.at(q.x.round() as i32, q.z.round() as i32).rock as f32 / 255.0
+            rock.at(q.x.round() as i32, q.z.round() as i32).split().0.rock as f32 / 255.0
         }).sum::<f32>() / 13.0
     };
     let (mut best, mut top) = ((f32::MAX, front), f32::NEG_INFINITY);

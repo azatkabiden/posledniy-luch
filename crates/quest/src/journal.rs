@@ -129,7 +129,7 @@ pub static ENTRIES: [Entry; COUNT] = {
     }
     out
 };
-const _: () = assert!(COUNT <= 64, "записям не хватит бит в `Watch`");
+const _: () = assert!(COUNT <= 128, "записям не хватит бит в `Watch`");
 
 pub fn entry(key: &str) -> Option<&'static Entry> {
     ENTRIES.iter().find(|e| e.key == key)
@@ -137,7 +137,7 @@ pub fn entry(key: &str) -> Option<&'static Entry> {
 
 /// Что уже замечено за этот спуск. Встреченное дважды называется один раз, знает ли о нём журнал, решает игра.
 #[derive(Clone, Copy, Default)]
-pub(crate) struct Watch(u64);
+pub(crate) struct Watch(u128);
 /// На таком расстоянии мимо чего-то проехали, а не увидели вдали, м.
 const NEAR: f32 = 24.0;
 const PINE: f32 = 60.0;

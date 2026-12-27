@@ -41,6 +41,28 @@ kernel void tile_noise(uint2 id [[thread_position_in_grid]], texture2d<float, ac
     out.write(float4(pfbm(uv, 16, 5, 100u), pfbm(uv, 16, 5, 120u), sq(r / t), 1), id);
 }
 
+// Лёд изнутри: r и g расстояние до ближайшей трещины (крупная и мелкая сеть, 1 это четверть ячейки), b пузыри воздуха, a муть.
+// Хранится расстояние, а не сама линия: шейдер режет её любой толщины, и вблизи она остаётся резкой.
+inline float shard(float2 uv, int per, uint seed) {
+    float2 p = uv * float(per); int2 c = int2(floor(p)); float2 f = p - float2(c), near = 0.; float best = 1e9, edge = 1e9;
+    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) { int2 o = int2(i, j); float2 r = float2(o) + float2(ph(c + o, per, seed), ph(c + o, per, seed + 1u)) * .92 + .04 - f; float d = dot(r, r); if (d < best) { best = d; near = r; } }
+    for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) { int2 o = int2(i, j); float2 r = float2(o) + float2(ph(c + o, per, seed), ph(c + o, per, seed + 1u)) * .92 + .04 - f, e = r - near; if (dot(e, e) > 1e-5) edge = min(edge, dot(.5 * (near + r), normalize(e))); }
+    return edge;
+}
+kernel void tile_ice(uint2 id [[thread_position_in_grid]], texture2d<float, access::write> out [[texture(0)]]) {
+    float2 uv = (float2(id) + .5) / float2(out.get_width(), out.get_height());
+    float2 w = float2(pfbm(uv, 6, 4, 201u), pfbm(uv, 6, 4, 217u)) - .47, z = float2(pfbm(uv, 24, 3, 231u), pfbm(uv, 24, 3, 239u)) - .44;
+    float big = shard(uv + w * .050 + z * .010, 4, 251u), fine = shard(uv + w * .040 + z * .018, 11, 257u);
+    // Пузыри стоят стопками: в каждой ячейке свой круг, у половины ячеек его нет.
+    float2 q = uv * 34.; int2 c = int2(floor(q)); float air = 0.;
+    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+        int2 o = c + int2(i, j); float h = ph(o, 34, 263u); if (h < .66) continue;
+        float2 r = float2(int2(i, j)) + float2(ph(o, 34, 269u), ph(o, 34, 271u)) - (q - float2(c)); float s = .07 + .36 * pow(ph(o, 34, 277u), 3.);
+        air = max(air, smoothstep(s, s * .72, length(r + z * .25)) * (.2 + .8 * ph(o, 34, 283u)));
+    }
+    out.write(saturate(float4(big * 4., fine * 4., air, pfbm(uv + w * .10, 5, 5, 281u) * 1.05)), id);
+}
+
 // Тени отдельных деревьев: азимут солнца постоянен, поэтому для каждой точки снега достаточно
 // запомнить tan угла места, под которым видна верхушка кроны. Дальше всё решает сравнение с высотой солнца.
 struct TS { float4 pos [[position]]; float2 q [[center_no_perspective]]; float3 base [[flat]]; float2 dims [[flat]]; float2 w; };

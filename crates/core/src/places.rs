@@ -18,7 +18,7 @@ const fn p(key: &'static str, name: Text, level: LevelId, about: Text) -> Place 
     Place { key, name, level, about }
 }
 
-pub const PLACES: [Place; 27] = [
+pub const PLACES: [Place; 32] = [
     p("place-top", GAME, Free, t("Самый верх. Вся гора внизу", "The very top. The whole mountain below")),
     p("place-sunset-cornice", t("Закатный карниз", "Sunset Cornice"), Free, t("Снег держит последнее солнце", "The snow holds the last of the sun")),
     p("place-warm-bowl", t("Тёплая чаша", "The Warm Bowl"), Free, t("Круглая, тихая, вся в золоте", "Round, quiet and full of gold")),
@@ -47,4 +47,9 @@ pub const PLACES: [Place; 27] = [
     p("place-rope-bridge", t("Верёвочный мост", "The Rope Bridge"), Sawmill, t("Качается, но держит", "It sways, but it holds")),
     p("place-log-run", t("Раскат", "The Log Run"), Sawmill, t("Брёвнам здесь не лежится", "The logs here cannot lie still")),
     p("place-street-rails", t("Перила вдоль улицы", "The Street Rails"), Village, t("Вниз, не касаясь ступеней", "Down without touching a step")),
+    p("place-blue-walls", t("Синие стены", "The Blue Walls"), Glacier, t("Лёд старше всех сосен внизу", "Ice older than any pine below")),
+    p("place-blue-chute", t("Синий жёлоб", "The Blue Chute"), Glacier, t("Гладко, как стекло. Дуги пошире", "Smooth as glass. Turn wide")),
+    p("place-crevasses", t("Трещины", "The Crevasses"), Glacier, t("Через каждую есть снежный мост", "Each has a bridge of snow")),
+    p("place-ice-grotto", t("Ледяной грот", "The Ice Grotto"), Glacier, t("Солнце светит прямо сквозь стены", "The sun shines through its walls")),
+    p("place-great-lake", t("Большое озеро", "The Great Lake"), Glacier, t("Лёд гудит, но держит", "The ice hums, but it holds")),
 ];

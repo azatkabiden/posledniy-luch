@@ -120,11 +120,15 @@ impl Progress {
         let later = STORY.iter().skip_while(|l| **l != id).any(|l| done(*l));
         id.opener().is_none_or(done) || done(id) || later
     }
-    /// С чего предложить продолжить. Пока история идёт, это самый дальний открытый уровень. Потом тот, где до всех
-    /// целей ближе всего, за ним тот, где журнал ещё не полон, а когда найдено всё, вся гора одним спуском.
+    /// С чего предложить продолжить. Пока история идёт, это самый дальний открытый уровень, а когда он пройден, первый
+    /// из пропущенных: новый уровень может появиться посреди истории. Потом тот, где до всех целей ближе всего, за ним
+    /// тот, где журнал ещё не полон, а когда найдено всё, вся гора одним спуском.
     pub fn current(&self) -> LevelId {
-        if !STORY.iter().all(|l| self.best(*l).done) {
-            return STORY.iter().rev().copied().find(|l| self.is_open(*l)).unwrap_or_default();
+        let waits = |k: usize| self.is_open(STORY[k]) && !self.best(STORY[k]).done;
+        if let Some(first) = (0..STORY.len()).find(|k| waits(*k)) {
+            let far = STORY.iter().rposition(|l| self.is_open(*l)).unwrap_or(0);
+            // Одно прохождение может открыть сразу два соседних, и ехать их лучше по порядку.
+            return STORY[if !waits(far) { first } else if far > 0 && waits(far - 1) { far - 1 } else { far }];
         }
         let left = |l: LevelId| (0..l.info().goals.len()).filter(|i| self.best(l).goals >> i & 1 == 0).count();
         let goals = STORY.iter().copied().filter(|l| left(*l) > 0).min_by_key(|l| left(*l));

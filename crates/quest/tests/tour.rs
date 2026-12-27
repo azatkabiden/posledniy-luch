@@ -1,7 +1,7 @@
 //! Весь сюжет автопилотом, за каждого героя: доезжает, не врезается в технику, а камера не теряет его за хвоей.
 use core3d::frame::FrameState;
 use core3d::glam::{Vec2, Vec3};
-use core3d::level::{Character, Level, STORY, StageProp};
+use core3d::level::{Character, Level, LevelId, STORY, StageProp};
 use core3d::rig::Bone;
 use core3d::scene::World;
 use quest::{Order, Quest, RideFacts};
@@ -139,7 +139,7 @@ fn skier_rides_the_whole_story() {
 /// Игрок часто съезжает в лес сам. Широкие дуги уводят туда же: столкновения здесь не важны, важно, что героя видно.
 #[test]
 fn the_camera_follows_through_the_woods() {
-    let l = world::load_level(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../cache"), STORY[1]);
+    let l = world::load_level(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../cache"), LevelId::BearForest);
     let (mut bad, mut lost) = (false, 0.0);
     for who in [Character::Snowboarder, Character::Skier] {
         for sweep in [10.0, 14.0, 18.0] {

@@ -25,6 +25,13 @@ pub const HALF_EDGE: f32 = 0.60;
 /// Предельный наклон тела в дуге при полном отклонении руля, рад: в целине и на вельвете.
 const LEAN_MAX: [f32; 2] = [0.84, 0.97];
 pub const AIR_DENSITY: f32 = 1.05;
+/// Лёд: кант держит слабее и доска идёт в дуге с заметным увозом, но всё это плавно и одинаково на каждом метре.
+/// Просят у льда меньше, чем он может дать, поэтому срыва не бывает: только шире дуга.
+const ICE_GRIP: f32 = 0.70;
+const ICE_LEAN: f32 = 0.52;
+const ICE_SLIP: f32 = 0.030;
+const ICE_GLIDE: f32 = 0.009;
+const ICE_AIR: f32 = 0.38;
 
 /// Снег под доской, сглаженный по времени.
 #[derive(Clone, Copy, Default, Debug)]
@@ -33,6 +40,7 @@ pub struct Snow {
     /// Глубина рыхлого снега, м.
     pub powder: f32,
     pub rock: f32,
+    pub ice: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -200,8 +208,8 @@ impl Ride {
     }
 
     pub(crate) fn sample_snow(&self, world: &World) -> Snow {
-        let s = world.surface_at(self.pos.x, self.pos.z);
-        Snow { groomed: s.groomed as f32 / 255.0, powder: s.powder as f32 / 255.0, rock: s.rock as f32 / 255.0 }
+        let (s, ice) = world.surface_at(self.pos.x, self.pos.z).split();
+        Snow { groomed: s.groomed as f32 / 255.0, powder: s.powder as f32 / 255.0, rock: s.rock as f32 / 255.0, ice: ice as f32 / 255.0 }
     }
 
     pub fn step(&mut self, world: &World, hazards: &Hazards, rails: &Rails, input: &Input, dt: f32) -> Outcome {
@@ -345,6 +353,8 @@ impl Ride {
         self.snow.groomed += (s.groomed - self.snow.groomed) * k;
         self.snow.powder += (s.powder - self.snow.powder) * k;
         self.snow.rock += (s.rock - self.snow.rock) * k;
+        // Со снега на лёд хватка уходит плавно, за треть секунды: внезапного срыва на границе нет.
+        self.snow.ice += (s.ice - self.snow.ice) * ease(5.0, dt);
         let snow = self.snow;
 
         // --- направление движения ---
@@ -372,13 +382,13 @@ impl Ride {
             self.parked = true;
         }
         let edge = self.edge.x.abs();
-        let grip = lerp(0.92, 1.05, snow.groomed) * lerp(1.0, 0.4, snow.rock);
+        let grip = lerp(0.92, 1.05, snow.groomed) * lerp(1.0, 0.4, snow.rock) * lerp(1.0, ICE_GRIP, snow.ice);
         // Бесскользящая дуга: R = Rsc·cos(угла); перегруз прогибает доску чуть сильнее.
         let flex = 1.0 + 0.07 * (self.load - 1.0).clamp(-0.5, 2.0);
         let carve = flex / (BOARD_SIDECUT_RADIUS * edge.min(1.2).cos());
         // На малой скорости доску можно довернуть ногами со скольжением.
         let pivot = 1.0 + 1.6 * smooth((6.0 - speed) / 4.0);
-        let limit = soft_min(gn * lerp(LEAN_MAX[0], LEAN_MAX[1], snow.groomed).tan() * lerp(1.0, 0.7, snow.rock), (speed * speed + 0.4) * carve * pivot);
+        let limit = soft_min(gn * lerp(LEAN_MAX[0], LEAN_MAX[1], snow.groomed).tan() * lerp(1.0, 0.7, snow.rock) * lerp(1.0, ICE_LEAN, snow.ice), (speed * speed + 0.4) * carve * pivot);
         // В приседе перед прыжком руль в основном закручивает плечи, а не уводит с линии вылета.
         let shaped = self.steer * (0.6 + 0.4 * self.steer.abs()) * if self.crouch { 0.4 } else { 1.0 };
         // Прямо никто не едет на плоской доске: лёгкие переезды с канта на кант, пока руль свободен.
@@ -436,7 +446,7 @@ impl Ride {
             self.brake_side = if lat.abs() > 0.12 * gn { lat.signum() } else if beta.abs() > 0.25 { beta.signum() } else if self.ski { self.sway_t.sin().signum() } else { -self.dir };
         }
         // Угол увода, при котором кант держит полную силу: на вельвете почти чистый рез.
-        let slip = lerp(0.105, 0.060, snow.groomed) + 0.05 * snow.rock;
+        let slip = lerp(0.105, 0.060, snow.groomed) + 0.05 * snow.rock + ICE_SLIP * snow.ice;
         let ratio = (lat.abs() / (gn * mu)).min(0.94);
         let across = slow.atan2(lat.abs() + 0.08 * gn) * (1.0 - self.plough);
         let side = if self.brake_side != 0.0 { self.brake_side } else { lat.signum() };
@@ -478,7 +488,7 @@ impl Ride {
         let float = 1.0 / (1.0 + (speed / 7.5).powi(2));
         let sink = snow.powder * (0.06 + 0.30 * float) * load.min(2.5).sqrt() + 0.012 * edge.abs() * load.min(3.0);
         self.depth += (sink - self.depth) * ease(20.0, dt);
-        let glide = 0.040 + 0.022 * snow.powder.min(0.6) + 0.35 * snow.rock + 0.018 * edge.abs();
+        let glide = lerp(0.040 + 0.022 * snow.powder.min(0.6) + 0.35 * snow.rock + 0.018 * edge.abs(), ICE_GLIDE + 0.012 * edge.abs(), snow.ice);
         let plough = snow.powder * (0.16 * float + 0.045) * smooth(speed / 2.0);
         let rub = (lift * (glide + plough)).min(vf.abs() / dt);
         push -= self.fwd * (rub * vf.signum());
@@ -486,7 +496,8 @@ impl Ride {
         // Воздух: присед уменьшает площадь; у предела скорости куртку раздувает.
         let area = lerp(0.62, 0.30, smooth(self.tuck)) - 0.05 * smooth(edge.abs());
         let over = (speed - 27.0).max(0.0);
-        let air = 0.5 * AIR_DENSITY * area / MASS * speed * speed + 0.10 * over * over;
+        // По льду с ледника тянет попутный ветер: на почти ровном озере ход держится до самого берега.
+        let air = 0.5 * AIR_DENSITY * area / MASS * speed * speed * lerp(1.0, ICE_AIR, snow.ice) + 0.10 * over * over;
         let mut acc = gt + push - e * air;
         // С места райдер подталкивается корпусом: и старт бодрее, и на ровном не застрять.
         if !self.parked && self.brake < 0.1 && speed < 5.0 {

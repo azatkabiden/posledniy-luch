@@ -42,6 +42,8 @@ pub struct BoardContact {
     pub crash: f32,
     pub groomed: f32,
     pub powder: f32,
+    /// Лёд под доской, 0..1.
+    pub ice: f32,
 }
 
 #[derive(Clone, Copy, Debug)]

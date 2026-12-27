@@ -210,6 +210,7 @@ impl Tracker {
         c.load = ok(k.load, 0.0, 4.0);
         c.groomed = ok(k.groomed, 0.0, 1.0);
         c.powder = ok(k.powder, 0.0, 1.0);
+        c.ice = ok(k.ice, 0.0, 1.0);
         c.ground = if k.grounded { 1.0 } else { 0.0 };
         c.tumble = if fs.tumbling { 1.0 } else { 0.0 };
         c.height = if k.grounded { 0.0 } else { ok(pelvis.y - 0.9 - world.height(pelvis.x, pelvis.z), 0.0, 60.0) };

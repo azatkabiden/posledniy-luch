@@ -30,10 +30,10 @@ def main():
     found = set()
     with tempfile.TemporaryDirectory() as tmp:
         shot = os.path.join(tmp, "a.png")
-        runs = [["--bench", "2", "--level", l, "--quality", q] for l in ("1", "2", "3", "4", "5", "free") for q in ("quiet", "balanced", "beautiful")]
+        runs = [["--bench", "2", "--level", l, "--quality", q] for l in ("summit", "glacier", "bear-forest", "avalanche", "sawmill", "village", "free") for q in ("quiet", "balanced", "beautiful")]
         runs += [["--shot", shot, "--ui", u] for u in ("title", "hero", "levels", "ride", "pause", "settings", "controls", "photo", "finish")]
         for q in ("quiet", "balanced", "beautiful"):
-            runs += [["--shot", shot, "--level", l, "--at", at, "--rider", r, "--quality", q] for l, at in (("2", "35s"), ("3", "60s"), ("4", "0.5"), ("5", "0.9")) for r in ("board", "ski")]
+            runs += [["--shot", shot, "--level", l, "--at", at, "--rider", r, "--quality", q] for l, at in (("glacier", "0.55"), ("bear-forest", "35s"), ("avalanche", "60s"), ("sawmill", "0.5"), ("village", "0.9")) for r in ("board", "ski")]
         def run(job):
             r = [os.path.join(tmp, f"{job[0]}.png") if i == shot else i for i in job[1]]
             return r, subprocess.run([game, *r], env={**os.environ, "LUCH_VARIANTS": "1"}, capture_output=True, text=True)

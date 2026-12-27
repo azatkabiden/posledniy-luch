@@ -116,10 +116,17 @@ pub enum StageProp {
     Den,
     Snowgun,
     RopeBridge,
+    /// Ледяная башня на леднике, 5.4 м.
+    Serac,
+    /// Звено ледяного грота, 12 м вдоль Z, внутри едут.
+    IceArch,
+    /// Рыбацкая лунка на озере: ящик, удочка и фонарь.
+    IceHole,
 }
-pub const STAGE_PROPS: [StageProp; 14] = [
+pub const STAGE_PROPS: [StageProp; 17] = [
     StageProp::Gate, StageProp::Flag, StageProp::KickerLip, StageProp::Groomer, StageProp::Sleigh, StageProp::SawmillHall, StageProp::SawmillShed,
     StageProp::LogStack, StageProp::RollingLog, StageProp::IceBlock, StageProp::Beacon, StageProp::Den, StageProp::Snowgun, StageProp::RopeBridge,
+    StageProp::Serac, StageProp::IceArch, StageProp::IceHole,
 ];
 #[derive(Clone, Copy, Debug)]
 pub struct StageInstance {

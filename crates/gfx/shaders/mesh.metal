@@ -28,7 +28,7 @@ struct MV {
     float2 uv;
     float4 cur, prev;
     half fade;
-    half load;             // снеговая нагрузка дерева, -1 у остальных моделей, -3 лёд
+    half load;             // снеговая нагрузка дерева, -1 у остальных моделей, -3 лёд, -4 толща ледника
 };
 
 inline float3 vn(VertexIn v) { return float3(char3(v.normal[0], v.normal[1], v.normal[2])) / 127.; }
@@ -67,7 +67,7 @@ inline MV mesh_out(VertexIn v, Inst i, constant Frame &f, constant Scene &s, tex
     }
     o.uv = float2(half2(v.uv));
     o.pos = f.view_proj * float4(w, 1); o.cur = f.view_proj_nj * float4(w, 1); o.prev = f.prev_view_proj_nj * float4(pw, 1);
-    o.fade = 1.h; o.load = i.snow < -2.5 ? -3.h : v.wind[0] + v.wind[1] > 0 ? half(max(i.snow, -1.)) : -1.h;
+    o.fade = 1.h; o.load = i.snow < -2.5 ? half(i.snow) : v.wind[0] + v.wind[1] > 0 ? half(max(i.snow, -1.)) : -1.h;
     return o;
 }
 vertex MV mesh_vs(uint vid [[vertex_id]], uint iid [[instance_id]], const device VertexIn *vb [[buffer(0)]], constant Frame &f [[buffer(1)]], constant Scene &s [[buffer(2)]],
@@ -157,6 +157,25 @@ inline float3 ice(constant Frame &f, constant Scene &s, depth2d_array<float> sm,
     for (int i = first; i < cnt; i++) { float3 d = f.near_lamps[i].pos.xyz - p; float r2 = dot(d, d) + .05; if (r2 < 200.) c += f.near_lamps[i].color.rgb * f.near_lamps[i].pos.w / r2 * body * .3; }
     return c;
 }
+// Толща ледника: сераки и грот. Та же синева, что у стен рельефа (ice_ground): лёд мутнее глыбы, солнце в нём вязнет, и светлеют только тонкие места.
+inline float3 ice_deep(constant Frame &f, constant Scene &s, depth2d_array<float> sm, Surf u, float3 p, float3 n, float3 v, float hvis, float4 lamp, float noise, texture2d<float> noise_t) {
+    float3 in_ = refract(-v, n, .763), q = p + in_ * .5, a = abs(n); float2 uv = a.y > max(a.x, a.z) ? q.xz : a.x > a.z ? q.zy : q.xy;
+    float n1 = noise_t.sample(s_two, uv * .052).r, n2 = noise_t.sample(s_two, uv * .21 + .3).g, vein = smoothstep(.030, .0, abs(n2 - .47));
+    float thin = saturate(dot(u.albedo, float3(.33)) * 1.9 - .12), milk = smoothstep(.36, .62, n1) * .65 + thin * .35, nv = max(dot(n, v), 0.);
+    float3 body = mix(float3(.004, .125, .290), float3(.100, .450, .670), milk) + vein * float3(.05, .10, .11);
+    float3 c = body * (sky_irr(s, n) * .7 + sky_irr(s, normalize(in_ + float3(0, .5, 0))) * .4) * u.ao;
+    float3 r = reflect(-v, n); float fr = (.022 + .978 * pow5(1. - nv)) * .60 * smoothstep(.0, .5, r.y); c = c * (1. - fr) + sky_base(f, r) * fr * u.ao * u.ao;
+    if (SUN && hvis > .003) {
+        float4 cp = cascade_pos(f, s, p, n, noise); float vis = hvis * (cp.w < 0. ? 1. : shadow_soft(s, sm, cp, noise, 4)); float3 l = f.sun_dir.xyz, h = normalize(v + l); float nl = dot(n, l), th = saturate(.35 + .65 * dot(-v, l)) * saturate(.45 - .75 * nl);
+        c += f.sun_color.rgb * vis * (body * max((nl + .3) / 1.3, 0.) / 3.14159265 + min(ggx(max(dot(n, h), 0.), .24), 16.) * (.022 + .978 * pow5(1. - max(dot(v, h), 0.))) * .25 * max(nl, 0.));
+        // Солнце с той стороны: бирюза в толще, тёплый край там, где лёд тонкий.
+        c += f.sun_color.rgb * hvis * th * (mix(float3(.012, .33, .52), float3(.55, .62, .48), thin * thin * .8) * (.05 + .17 * milk + .10 * thin));
+    }
+    if (LAMPS && lamp.w > .001) { float3 d = normalize(lamp.xyz + float3(0, 1e-3, 0)); c += s.lamp_color.rgb * lamp.w * body * (.35 + .65 * max(dot(n, d), 0.)) / 3.14159265; }
+    int cnt = int(f.wind.w), first = max(cnt - int(s.extra.w), 1);
+    for (int i = first; i < cnt; i++) { float3 d = f.near_lamps[i].pos.xyz - p; float r2 = dot(d, d) + .05; if (r2 < 200.) c += f.near_lamps[i].color.rgb * f.near_lamps[i].pos.w / r2 * body * .3; }
+    return c;
+}
 inline float3 light_all(constant Frame &f, constant Scene &s, depth2d_array<float> sm, Surf u, float3 p, float3 n, float3 v, float hvis, float4 lamp, float needle, float noise, bool lamps, bool sun, bool dyn) {
     float3 rad = u.albedo * sky_irr(s, n) * u.ao + u.emissive;
     if (sun && hvis > .003) {
@@ -218,7 +237,8 @@ fragment GOut mesh_fs(MV in [[stage_in]], constant Frame &f [[buffer(1)]], const
     needle *= 1. - u.snow;
     u.emissive = alb * float(in.params.g) * 16. * (SKINNED ? 1. : float(in.misc.w));
     float3 rad = light_all(f, s, sm, u, in.w, n, v, in.misc.z, float4(in.lamp), needle, blue(bn, in.pos.xy, f.jitter.z), LAMPS, SUN, SKINNED || ACTOR);
-    if (in.load < -1.5h) rad = mix(ice(f, s, sm, u, in.w, n, v, float(in.misc.z), float4(in.lamp), blue(bn, in.pos.xy, f.jitter.z), noise_t), rad, smoothstep(.25, .6, u.snow));
+    if (in.load < -3.5h) rad = mix(ice_deep(f, s, sm, u, in.w, n, v, float(in.misc.z), float4(in.lamp), blue(bn, in.pos.xy, f.jitter.z), noise_t), rad, smoothstep(.25, .6, u.snow));
+    else if (in.load < -1.5h) rad = mix(ice(f, s, sm, u, in.w, n, v, float(in.misc.z), float4(in.lamp), blue(bn, in.pos.xy, f.jitter.z), noise_t), rad, smoothstep(.25, .6, u.snow));
     // Гладкое стекло и лак отражают небо.
     if (u.rough < .3) { float3 r = reflect(-v, n); r.y = abs(r.y); float fr = .04 + .96 * pow5(1. - max(dot(n, v), 0.)); rad += sky_base(f, r) * (SKINNED && u.rough < .16 ? float3(1., .62, .36) * .55 : float3(fr) * .8) * (1. - u.rough * 2.); }
     GOut o; o.color = float4(rad, 1); o.motion = motion_px(f, in.cur, in.prev); o.depth = 1. / in.pos.w; return o;

@@ -10,6 +10,11 @@ fn levels() -> &'static [Level] {
     static L: OnceLock<Vec<Level>> = OnceLock::new();
     L.get_or_init(|| STORY.into_iter().map(generate_level).collect())
 }
+/// Уровни со своей горой: по высоте и свету они в истории на месте, но встык с соседями не стоят.
+const APART: [LevelId; 1] = [LevelId::Glacier];
+fn level(id: LevelId) -> &'static Level {
+    levels().iter().find(|l| l.data.id == id).unwrap()
+}
 fn xz(p: Vec3) -> Vec2 {
     vec2(p.x, p.z)
 }
@@ -148,11 +153,12 @@ fn routes_are_rideable_and_smooth() {
         println!("{}: уклон {lo:.1}..{hi:.1}°, кривизна {bend:.4} на {worst:.0} м, путь {len:.0} м, перепад {:.0} м", l.data.id.title(), w.spawn.y - w.finish.y);
         let top = if l.data.id == LevelId::Avalanche { 36.0 } else { 27.0 };
         assert!(lo > 0.3 && hi < top && bend < 0.032 && (1900.0..2400.0).contains(&len));
-        // Площадь деревни почти плоская, выше неё катится всегда.
-        assert!(ax.iter().filter(|(p, _)| p.y < w.finish.z - 90.0 && free(*p)).all(|(p, d)| slope(w, *p, *d) > 5.0));
+        // Площадь деревни почти плоская, выше неё катится всегда. Замёрзшее озеро плоское всё, но лёд скользит и на двух градусах.
+        let least = |p: Vec2| if l.data.id == LevelId::Glacier && p.y > w.spawn.z + 1460.0 { 1.4 } else { 5.0 };
+        assert!(ax.iter().filter(|(p, _)| p.y < w.finish.z - 90.0 && free(*p)).all(|(p, d)| slope(w, *p, *d) > least(*p)));
     }
     // Кулуар: средняя крутизна между первыми воротами и убежищем.
-    let w = &levels()[2].world;
+    let w = &level(LevelId::Avalanche).world;
     let v: Vec<f32> = axis(w).iter().filter(|(p, _)| (280.0..1700.0).contains(&(p.y - w.spawn.z))).map(|(p, d)| slope(w, *p, *d)).collect();
     let mean = v.iter().sum::<f32>() / v.len() as f32;
     println!("кулуар в среднем {mean:.1}°");
@@ -168,7 +174,9 @@ fn landings_are_downhill_and_clear() {
             for t in (4..50).step_by(2) {
                 let p = xz(j.lip) + j.dir * t as f32;
                 if t > 20 || (t > 8 && l.data.id != LevelId::Avalanche) {
-                    assert!(slope(w, p, j.dir) > 5.0, "{:?}: плоско на {:.0} + {t}: {:.1}°", l.data.id, j.lip.z - w.spawn.z, slope(w, p, j.dir));
+                    // За трамплином ледника трещина: её дальняя стенка почти ровная, и выкатиться из неё можно на любом ходу.
+                    let least = if l.data.id == LevelId::Glacier && t <= 14 { -6.0 } else { 5.0 };
+                    assert!(slope(w, p, j.dir) > least, "{:?}: плоско на {:.0} + {t}: {:.1}°", l.data.id, j.lip.z - w.spawn.z, slope(w, p, j.dir));
                 }
                 for c in &near {
                     assert!(gap(c, p) > j.half_width.min(9.0) - 1.6, "{:?}: {c:?} на приземлении {:.0} + {t}, {:.1} м", l.data.id, j.lip.z - w.spawn.z, gap(c, p));
@@ -218,13 +226,19 @@ fn riding_area_has_no_steps() {
             let axis = w.route.iter().min_by(|a, b| (a.z - p.y).abs().total_cmp(&(b.z - p.y).abs())).unwrap().x;
             for i in 1..w.near.w - 1 {
                 let q = w.near.node(i, j);
-                // У острия вершины и в кулуаре рядом с трассой уже скалы.
-                let wide = if l.data.id == LevelId::Avalanche { 11.0 } else if l.data.id == LevelId::Summit && p.y < w.spawn.z + 300.0 { 16.0 } else { 40.0 };
+                // У острия вершины и в кулуаре рядом с трассой уже скалы, а на леднике над стенами стоят изломы.
+                let walls = l.data.id == LevelId::Glacier && [(-200.0, 330.0), (944.0, 1240.0)].iter().any(|(a, b)| (*a..*b).contains(&(p.y - w.spawn.z)));
+                let wide = if l.data.id == LevelId::Avalanche { 11.0 } else if l.data.id == LevelId::Summit && p.y < w.spawn.z + 300.0 || walls { 16.0 } else { 40.0 };
                 if (q.x - axis).abs() > wide || by_jump(&js, q) || by_bridge(l, q) || built.iter().any(|(b, r)| b.distance(q) < *r) {
                     continue;
                 }
                 let k = j * w.near.w + i;
-                if (-4..=4).any(|a: i32| (-4..=4).any(|b: i32| w.surface.data[(k as i32 + 2 * a * w.near.w as i32 + 2 * b).max(0) as usize].rock > 30)) {
+                if (-4..=4).any(|a: i32| (-4..=4).any(|b: i32| {
+                    let near = (k as i32 + 2 * a * w.near.w as i32 + 2 * b).max(0) as usize;
+                    let (s, ice) = w.surface.data[near].split();
+                    // Скалы и отвесные стены льда: по ним не едут, а вдоль них.
+                    s.rock > 30 || (ice > 30 || walls) && w.near.bspline(w.near.node(near % w.near.w, near / w.near.w)).1.length() > 0.6
+                })) {
                     continue;
                 }
                 let h = &w.near.data;
@@ -236,6 +250,31 @@ fn riding_area_has_no_steps() {
         }
         println!("{:?}: резче всего {:.3} м на {:.0} м, x = {:.0}", l.data.id, worst.0, worst.1.y - w.spawn.z, worst.1.x);
         assert!(worst.0 < 0.20);
+    }
+}
+
+/// Тихий ход тоже безопасен: кто сполз с края трещины на леднике, мягко приземляется и едет дальше.
+#[test]
+fn slow_riders_cross_the_crevasses() {
+    let Level { world: w, data } = level(LevelId::Glacier);
+    for who in [Character::Snowboarder, Character::Skier] {
+        for (cruise, sweep) in [(8.0, 0.0), (10.0, 3.0), (12.0, 6.0)] {
+            let mut s = sim::Sim::with(w, who);
+            s.set_level(data);
+            let mut p = sim::Autopilot::new(w);
+            (p.cruise, p.sweep) = (cruise, sweep);
+            let mut f = s.update(w, &sim::Input::default(), 1.0 / 60.0);
+            for i in 0..60 * 240 {
+                let at = f.pose.pos(Bone::Board).z - w.spawn.z;
+                assert!(!f.tumbling, "{who:?} на {cruise}: упал на {at:.0} м");
+                if at > 1000.0 {
+                    break;
+                }
+                assert!(i < 60 * 239, "{who:?} на {cruise}: застрял на {at:.0} м");
+                let input = p.input(w, &f);
+                f = s.update(w, &input, 1.0 / 60.0);
+            }
+        }
     }
 }
 
@@ -353,11 +392,11 @@ fn rails_are_honest() {
         println!("{:?}: {} перил, просвет {:.2}..{:.2} м", l.data.id, l.data.rails.len(), worst.0, worst.1);
     }
     assert!(bad.is_empty(), "{bad:#?}");
-    let own = |k: usize| {
-        let l = &levels()[k];
+    let own = |id: LevelId| {
+        let l = level(id);
         l.data.rails.iter().filter(|r| r.points[0].z > l.world.spawn.z && r.points[0].z < l.world.finish.z).count()
     };
-    assert!(own(3) >= 14 && own(4) >= 10 && own(0) >= 1 && own(1) >= 3);
+    assert!(own(LevelId::Sawmill) >= 14 && own(LevelId::Village) >= 10 && own(LevelId::Summit) >= 1 && own(LevelId::BearForest) >= 3 && own(LevelId::Glacier) >= 4);
 }
 
 #[test]
@@ -454,7 +493,8 @@ fn checkpoints_are_safe() {
 
 #[test]
 fn levels_continue_each_other() {
-    for s in levels().windows(2) {
+    let chain: Vec<&Level> = levels().iter().filter(|l| !APART.contains(&l.data.id)).collect();
+    for s in chain.windows(2) {
         let (a, b) = (&s[0].world, &s[1].world);
         assert!(a.finish.distance(b.spawn) < 0.01, "стык {:?}: {} и {}", s[0].data.id, a.finish, b.spawn);
         assert_eq!(s[0].data.id.tod().1, s[1].data.id.tod().0);
@@ -484,7 +524,7 @@ fn levels_continue_each_other() {
     }
     // Деревня стоит там же, где в свободном спуске.
     let free = world::generate_level(LevelId::Free);
-    let last = &levels()[4].world;
+    let last = &level(LevelId::Village).world;
     assert!((free.world.finish.y - last.finish.y).abs() < 1.0 && xz(free.world.finish).distance(xz(last.finish)) < 60.0, "{} {}", free.world.finish, last.finish);
     assert!((3..=6).contains(&free.data.rails.len()) && free.data.events.is_empty());
 }
@@ -554,6 +594,21 @@ fn everything_stands_on_the_snow() {
             assert!(w.lamp_map.bilinear(xz(x.pos)) > 0.3, "под лампой темно");
         }
     }
+}
+
+/// Код льда занимает место невозможного прежде сочетания. Если оно встретится в чужом мире, снег там вдруг станет льдом.
+#[test]
+fn ice_is_only_where_it_was_made() {
+    for l in levels() {
+        let ice = l.world.surface.data.iter().filter(|s| s.ice() > 0.0).count();
+        println!("{:?}: льда {ice} м²", l.data.id);
+        assert_eq!(ice > 0, l.data.id == LevelId::Glacier);
+    }
+    assert!(world::generate().surface.data.iter().all(|s| s.ice() == 0.0));
+    // По озеру едут почти до финиша, и на оси сплошной лёд.
+    let w = &level(LevelId::Glacier).world;
+    let lake: Vec<f32> = axis(w).iter().filter(|(p, _)| (1580.0..1980.0).contains(&(p.y - w.spawn.z))).map(|(p, _)| w.surface_at(p.x, p.y).ice()).collect();
+    assert!(lake.iter().filter(|i| **i > 0.5).count() as f32 > 0.8 * lake.len() as f32);
 }
 
 fn digest(l: &Level) -> u64 {

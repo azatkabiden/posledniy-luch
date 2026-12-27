@@ -5,6 +5,7 @@ mod cache;
 mod geo;
 mod groomer;
 mod house;
+mod icy;
 mod kit;
 mod mesher;
 mod piece;

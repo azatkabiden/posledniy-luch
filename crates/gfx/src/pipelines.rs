@@ -105,7 +105,8 @@ pub fn render(gpu: &Gpu, libs: &Libraries, lib: usize, vs: &str, fs: Option<&str
 pub const LIGHTS: [(bool, bool); 3] = [(true, false), (true, true), (false, true)];
 
 pub struct Pipelines {
-    pub near: [RenderPso; 3],
+    /// [мир со льдом][свет]
+    pub near: [[RenderPso; 3]; 2],
     pub far: [RenderPso; 2],
     /// [карточки хвои][переход][свет]
     pub mesh: [[[RenderPso; 3]; 2]; 2],
@@ -162,8 +163,10 @@ impl Pipelines {
             c[..consts.len()].copy_from_slice(consts);
             s.push(Spec { lib, vs, fs, consts: c, pass });
         };
-        for (sun, lamps) in LIGHTS {
-            add(TERRAIN, "terrain_vs", Some("terrain_fs"), &[false, lamps, sun], Pass::Main);
+        for ice in [false, true] {
+            for (sun, lamps) in LIGHTS {
+                add(TERRAIN, "terrain_vs", Some("terrain_fs"), &[false, lamps, sun, ice], Pass::Main);
+            }
         }
         for sun in [true, false] {
             add(TERRAIN, "terrain_vs", Some("terrain_fs"), &[true, false, sun], Pass::Main);
@@ -235,7 +238,7 @@ impl Pipelines {
         let mut n = || r.next().unwrap();
         let mut c = || k.next().unwrap();
         Self {
-            near: [n(), n(), n()],
+            near: [[n(), n(), n()], [n(), n(), n()]],
             far: [n(), n()],
             mesh: [[[n(), n(), n()], [n(), n(), n()]], [[n(), n(), n()], [n(), n(), n()]]],
             rider: [n(), n(), n()],

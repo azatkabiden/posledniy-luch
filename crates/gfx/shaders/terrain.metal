@@ -2,6 +2,7 @@
 constant bool FAR [[function_constant(0)]];
 constant bool LAMPS [[function_constant(1)]];
 constant bool SUN [[function_constant(2)]];
+constant bool ICE [[function_constant(3)]]; // мир со льдом: остальные уровни рисуются прежним кодом
 constant float MOUNT_T = 1100., MOUNT_A = 95.; // период и размах мелкого рельефа дальних гор, м
 
 struct TV {
@@ -100,6 +101,90 @@ inline float caps_occ(float3 p, float3 d, float len, float3 a, float3 b, float r
     return smoothstep(r - pen, r + pen, dist);
 }
 
+// Лёд рельефа. Поверхность гладкая и отражает только небо, вся глубина ложная: взгляд преломляется и читает плитку трещин
+// на нескольких глубинах, поэтому трещина видна стенкой, уходящей вниз. Плитка льда лежит на месте mount: ближнему рельефу он не нужен.
+inline float3 ice_ground(Maps m, constant Frame &f, constant Scene &s, float3 p, float2 g, float3 v, float t, float noise, float sky, float scratch) {
+    float mb = s.lod.z; float3 ng = normalize(float3(-g.x, 1., -g.y)), a = abs(ng); bool wall = a.y < .74; bool side = a.x > a.z;
+    // Стена смотрится сбоку, озеро и дно жёлоба сверху.
+    float2 uv = wall ? float2(side ? p.z : p.x, p.y) : p.xz;
+    float3 e1 = wall ? (side ? float3(0, 0, 1) : float3(1, 0, 0)) : float3(1, 0, 0), e2 = wall ? float3(0, 1, 0) : float3(0, 0, 1);
+    float near_ = 1. - smoothstep(60., 160., t), nz = m.noise.sample(s_two, uv * .011, bias(mb)).r, nz2 = m.noise.sample(s_two, uv.yx * .047 + .3, bias(mb)).g;
+    // Мелкий рельеф: на озере едва заметная волна, на стене вымытые борозды.
+    float2 b1 = unpack(m.detail.sample(s_two, wall ? float2(uv.x * .21, uv.y * .05) : uv * .021, bias(mb)), 2.).rg, b2 = unpack(m.detail.sample(s_two, uv.yx * .16, bias(mb)), 2.).rg;
+    float2 bump = wall ? b1 * 1.5 + b2 * .55 : b1 * .10 + b2 * .035; float3 n = normalize(ng + (e1 * bump.x + e2 * bump.y) * -1.);
+    float nv = dot(n, v); if (nv < .03) { n = normalize(n + v * (.03 - nv)); nv = .03; }
+    // Преломлённый взгляд в осях поверхности: метров вбок на метр глубины.
+    float3 in_ = refract(-v, n, .763); float down = max(-dot(in_, ng), .35); float2 dir = float2(dot(in_, e1), dot(in_, e2)) / down;
+    float crack = 0., fine = 0., air = 0.; float2x2 turn = float2x2(float2(.83, .56), float2(-.56, .83));
+    float broken = smoothstep(.36, .56, nz2); // сеть трещин рваная: где-то лёд чист на много метров
+    float2 net = wall ? float2(9., 34.) : float2(16.); float open = net.x * .0625, px = max(t * .0011 / clamp(nv, .14, 1.), .007), bevel = 0.;
+    if (near_ > 0.) {
+        // Четыре среза по глубине со сдвигом на шум: сглаживание по кадрам сливает их в сплошную стенку.
+        for (int i = 0; i < 4; i++) {
+            float d = (float(i) + noise) * .11, w = .022 + .045 * d; float r = m.mount.sample(s_two, (uv + dir * d) / net, bias(mb - 1.)).r * open; // метры до трещины
+            crack = max(crack, saturate((w + px - r) / px * .5) * exp(-d * 4.6) * saturate(w / px));
+        }
+        float2 q = turn * uv; float2 qd = turn * dir;
+        float r2 = m.mount.sample(s_two, (q + qd * .05) / 9.4, bias(mb)).g * .214; fine = saturate(1. - r2 / max(t * .0011, .007)) * broken * saturate(9. / t);
+        // Стена колется столбами: у каждой трещины скошенный край.
+        if (wall) { float o = .012; bevel = (m.mount.sample(s_two, uv / net + float2(o, 0), bias(mb)).r - m.mount.sample(s_two, uv / net - float2(o, 0), bias(mb)).r) * near_; n = normalize(n - e1 * bevel * 1.1); }
+        air = m.mount.sample(s_two, (q + qd * .30) / 6.7 + .4, bias(mb)).b * smoothstep(.52, .66, nz) * near_ * (wall ? 0. : .38);
+    }
+    crack *= mix(.55, 1., broken) * near_ * (1. - smoothstep(.06, .22, px));
+    float milk = m.mount.sample(s_two, (uv + dir * .9) / 33., bias(mb)).a; milk = smoothstep(.34, .74, milk + .35 * (nz - .5));
+    // Годовые слои стены: полосы чистого и пузырчатого льда.
+    float band = 0.; if (wall) { float y = p.y * .62 + 3.5 * nz + .06 * (p.x + p.z); band = smoothstep(.15, .95, sin(y * 2.1) * .5 + sin(y * 5.3 + 1.7) * .3 + .4 * (nz2 - .3)); milk = max(milk * .8, band * .75); }
+    float3 deep = wall ? float3(.004, .130, .290) : float3(.006, .070, .115), pale = wall ? float3(.110, .470, .680) : float3(.060, .290, .390);
+    // Дно жёлоба не озеро: это тот же ледник, только отполированный, поэтому он синее и отражает слабее.
+    float bed = wall ? 0. : smoothstep(.992, .974, a.y); deep = mix(deep, float3(.008, .150, .290), bed); pale = mix(pale, float3(.130, .460, .640), bed);
+    float3 body = mix(deep, pale, milk);
+    float3 up = sky_irr(s, wall ? normalize(n + float3(0, .4, 0)) : n), c = body * up * sky;
+    if (wall) c *= 1. - .55 * crack; // в трещине стены света нет, там самая густая синева
+    // Под сводом грота пол подсвечен солнцем, прошедшим сквозь лёд.
+    if (SUN) c += f.sun_color.rgb * float3(.012, .045, .060) * (.35 + milk) * (1. - smoothstep(.50, .75, sky));
+    // Трещины и пузыри белые, но видны сквозь толщу, поэтому холоднее снега.
+    float white = saturate(crack * (wall ? 0. : 1.1) + fine * .30 + air * .55 + scratch * .35);
+    c = mix(c, float3(.60, .78, .86) * up * sky, white * .72);
+    float sun_vis = 0.; float3 l = f.sun_dir.xyz;
+    if (SUN) {
+        float hz = m.sun_h.sample(s_cl0, grid_uv(s.sunh_grid, s.sunh_size, p.xz)).r, over = hz - f.sun_dir.w; float vis = 1. - smoothstep(-.014, .014, over);
+        if (vis > .003) {
+            float4 q = cascade_pos(f, s, p, ng, noise); float far_t = 1.;
+            if (q.w < 0. || q.w > 1.5) { float th = m.tree_h.sample(s_cl0, grid_uv(s.tree_grid, s.tree_size, p.xz)).r; far_t = horizon_vis(f.sun_dir.w, th, .018); if (q.w > 1.5) far_t = mix(1., far_t, smoothstep(.36, .46, max(abs(q.x - .5), abs(q.y - .5)))); }
+            sun_vis = vis * far_t * (q.w < 0. ? 1. : shadow_soft(s, m.shadow, q, noise, 5));
+        }
+        float nl = dot(n, l), wrap = max((nl + .30) / 1.30, 0.);
+        c += f.sun_color.rgb * sun_vis * (mix(body, float3(.60, .78, .86), white * .6) * wrap / 3.14159265);
+        // Низкое солнце светит сквозь гребень: чем тоньше лёд между ним и глазом, тем теплее и ярче. У подошвы остаётся синева.
+        if (wall) {
+            float thin = exp(-max(over, 0.) * 3.0) * smoothstep(-.35, .25, dot(-v, l) + .35 * (1. - abs(dot(ng, l)))) * (1. - vis);
+            float3 tint = mix(float3(.012, .36, .60), float3(.90, .74, .46), exp(-max(over, 0.) * 26.));
+            c += f.sun_color.rgb * tint * thin * (.10 + .16 * milk + .10 * crack + .16 * exp(-max(over, 0.) * 26.));
+        }
+    }
+    // Небо в отражении, под сводом сам лёд: у горизонта лёд становится зеркалом заката.
+    float3 r = reflect(-v, n); r.y = abs(r.y); float fr = .022 + .978 * pow5(1. - max(nv, 0.)); if (wall) fr *= .60 * smoothstep(.05, .55, r.y); fr *= 1. - .55 * bed;
+    c = c * (1. - fr) + mix(float3(.030, .150, .210), sky_base(f, r), smoothstep(.40, .85, sky)) * fr;
+    if (SUN && sun_vis > .003) { float3 h = normalize(v + l); float rough = wall ? .26 : .15 + .10 * milk; c += f.sun_color.rgb * sun_vis * min(ggx(max(dot(n, h), 0.), rough), 30.) * (.022 + .978 * pow5(1. - max(dot(v, h), 0.))) * .25 * max(dot(n, l), 0.); }
+    if (LAMPS && s.lamp_color.w > 0.) {
+        float2 lu = grid_uv(s.lamp_grid, s.lamp_size, p.xz);
+        if (all(lu > 0.) && all(lu < 1.)) {
+            float e = m.lamp_map.sample(s_cl0, lu).r; float4 ld = m.lamp_dir.sample(s_cl0, lu); e *= lamp_wave(f, ld.w);
+            // Свет фонаря расходится в толще, а на поверхности тянется к глазу дорожкой.
+            if (e > .002) { float3 d = normalize(ld.xyz + float3(0, 1e-3, 0)), h = normalize(v + d); c += s.lamp_color.rgb * e * (mix(body, float3(.7, .8, .85), max(white, .12)) / 3.14159265 + min(ggx(max(dot(n, h), 0.), .24), 12.) * (.03 + .97 * pow5(1. - max(dot(v, h), 0.))) * .25); }
+        }
+    }
+    for (int i = 0; i < int(f.wind.w); i++) {
+        if (i == 1) i = max(int(f.wind.w) - int(s.extra.w), 1); if (i >= int(f.wind.w)) break;
+        float3 d = f.near_lamps[i].pos.xyz - p; float d2 = dot(d, d) + .02; if (d2 > 400.) continue;
+        c += body * f.near_lamps[i].color.rgb * f.near_lamps[i].pos.w * max(dot(n, d) * rsqrt(d2) + .12, 0.) / d2 * (1. - smoothstep(200., 400., d2)) / 3.14159265;
+    }
+    // Райдер закрывает льду небо под собой.
+    float3 rd = p - f.rider.xyz; float r2 = dot(rd.xz, rd.xz);
+    if (r2 < 9.) { float hgt = max(-rd.y - .55, 0.); c *= 1. - .50 * exp(-r2 / (.10 + .22 * hgt * hgt + .12)) / (1. + 1.6 * hgt * hgt); }
+    return c;
+}
+
 fragment GOut terrain_fs(TV in [[stage_in]], constant Frame &f [[buffer(1)]], constant Scene &s [[buffer(2)]], constant float4 *body [[buffer(4)]], const device float2 *groom [[buffer(5)]], Maps m) {
     float3 p = in.w, ev = f.eye.xyz - p; float t = length(ev); float3 v = ev / t;
     float noise = blue(m.blue, in.pos.xy, f.jitter.z), mb = s.lod.z;
@@ -144,6 +229,18 @@ fragment GOut terrain_fs(TV in [[stage_in]], constant Frame &f [[buffer(1)]], co
         float4 sf = m.surface.sample(s_cl, uv);
         float groomed = smoothstep(.25, .75, sf.r), rock = sf.b, sky = sf.a;
         float nyb = rsqrt(1. + dot(g, g));
+        float ic = 0.;
+        if (ICE && sf.g > .01) {
+            // Граница со снегом рваная: позёмка лежит языками, а не по клеткам карты.
+            float i1 = m.noise.sample(s_two, float2(p.x * .094 + p.z * .02, p.z * .041), bias(mb)).r, i2 = m.noise.sample(s_two, p.xz * .43, bias(mb)).g;
+            ic = smoothstep(.44, .56, sf.g + .62 * (i1 - .47) + .30 * (i2 - .47));
+        }
+        float3 frozen = 0.;
+        if (ICE && ic > .004) {
+            float2 iw = trail_w(f, p.xz); float cut = 0.; if (s.lod.w > 0. && iw.y > 0. && t < 80.) cut = .45 * smoothstep(.03, .22, trail_at(m.tr0, m.tr1, iw, p.xz).r);
+            frozen = ice_ground(m, f, s, p, g, v, t, noise, sky, cut);
+            if (ic > .996) { GOut o; o.color = float4(frozen, 1); o.motion = motion_px(f, in.cur, in.prev); o.depth = 1. / in.pos.w; return o; }
+        }
         // Микрорельеф: два поворота одной плитки с несоизмеримыми масштабами и маской, повтор не читается.
         float2 a1 = float2x2(float2(.9, -.42), float2(.42, .9)) * p.xz, a2 = float2x2(float2(.73, .68), float2(-.68, .73)) * p.xz;
         float mask = m.noise.sample(s_two, p.xz * .0065).r;
@@ -196,6 +293,7 @@ fragment GOut terrain_fs(TV in [[stage_in]], constant Frame &f [[buffer(1)]], co
             float rn = m.noise.sample(s_two, p.xz * .071, bias(mb)).r, rn2 = m.noise.sample(s_two, p.zx * .31, bias(mb)).b;
             rk = saturate(smoothstep(.30, .55, rock + .55 * (rn - .5) + .20 * (rn2 - .5)) + smoothstep(.66, .52, nyb + .16 * (rn - .5) + .10 * (rn2 - .5)));
             rk *= 1. - smoothstep(.35, .75, da.b * .6 + rn * .5) * .55 * smoothstep(.45, .8, nyb);
+            if (ICE) rk *= smoothstep(.02, .20, rock) * (1. - smoothstep(.05, .30, sf.g)); // на леднике крутизна это лёд, а не порода
             if (rk > .01) { float2 r2 = unpack(m.detail.sample(s_two, float2(p.x + p.z, p.y * 1.7) * .11, bias(mb)), 2.).rg; gd = mix(gd, g * 1.05 + r2 * 2.4, rk); }
         }
         float3 n = normalize(float3(-gd.x, 1., -gd.y)), ng = normalize(float3(-g.x, 1., -g.y));
@@ -273,6 +371,7 @@ fragment GOut terrain_fs(TV in [[stage_in]], constant Frame &f [[buffer(1)]], co
             float3 d = f.near_lamps[0].pos.xyz - p; float d2 = dot(d, d) + .02;
             if (d2 < 60.) { float nl = dot(n, d) * rsqrt(d2); nl = max((nl + .12) / 1.12, 0.); rad += u.albedo * f.near_lamps[0].color.rgb * f.near_lamps[0].pos.w * nl / d2 * (1. - smoothstep(30., 60., d2)) / 3.14159265 * mix(.35, 1., smoothstep(.2, 1.4, sqrt(r2))); }
         }
+        if (ICE) rad = mix(rad, frozen, ic);
     }
     GOut o; o.color = float4(rad, 1); o.motion = motion_px(f, in.cur, in.prev); o.depth = 1. / in.pos.w; return o;
 }

@@ -237,7 +237,7 @@ impl Fx {
     /// Эффекты уровня на готовых конвейерах прошлого.
     pub fn with(gpu: &Gpu, kit: Arc<Kit>, world: &World) -> Self {
         let (h, hz, sf) = (&world.near, &world.sun_horizon, &world.surface);
-        let rock: Vec<u8> = sf.data.iter().map(|s| s.rock).collect();
+        let rock: Vec<u8> = sf.data.iter().map(|s| s.split().0.rock).collect();
         let rock_tex = gpu.texture_from(MTLPixelFormat::R8Unorm, sf.w, sf.h, 1, &rock, false);
         let smoke: Vec<Vec4> = world.smoke.iter().enumerate().map(|(i, p)| p.extend((i as f32 * 0.618).fract())).collect();
         let fires: Vec<Vec4> = world.props.iter().filter(|p| p.kind == PropKind::FirePit).map(|p| (p.pos + Vec3::Y * 0.12 * p.scale).extend(p.scale)).collect();

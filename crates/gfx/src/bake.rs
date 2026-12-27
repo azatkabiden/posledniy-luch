@@ -14,6 +14,8 @@ pub struct Tiles {
     pub detail: Texture,
     pub mount: Texture,
     pub noise: Texture,
+    /// Трещины, пузыри и муть внутри льда.
+    pub ice: Texture,
     pub blue: Texture,
 }
 
@@ -43,14 +45,16 @@ pub fn tiles(gpu: &Gpu, libs: &Libraries) -> Tiles {
     let noise = gpu.texture(MTLPixelFormat::RGB10A2Unorm, 512, 512, RW, MTLStorageMode::Private, true);
     let e = cb.computeCommandEncoder().unwrap();
     kernel(&e, &gpu.compute(&libs.0[BAKE], "tile_noise"), &[&noise], 512);
+    let ice = gpu.texture(MTLPixelFormat::RGBA8Unorm, 1024, 1024, RW, MTLStorageMode::Private, true);
+    kernel(&e, &gpu.compute(&libs.0[BAKE], "tile_ice"), &[&ice], 1024);
     e.endEncoding();
     let b = cb.blitCommandEncoder().unwrap();
-    for t in [&detail, &mount, &noise] {
+    for t in [&detail, &mount, &noise, &ice] {
         b.generateMipmapsForTexture(t);
     }
     b.endEncoding();
     cb.commit();
-    Tiles { detail, mount, noise, blue: gpu.texture_from(MTLPixelFormat::R16Unorm, BLUE, BLUE, 2, bytemuck::cast_slice(&blue_noise()), false) }
+    Tiles { detail, mount, noise, ice, blue: gpu.texture_from(MTLPixelFormat::R16Unorm, BLUE, BLUE, 2, bytemuck::cast_slice(&blue_noise()), false) }
 }
 
 const BLUE: usize = 64;

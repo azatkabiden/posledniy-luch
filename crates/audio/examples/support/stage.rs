@@ -83,6 +83,7 @@ pub struct Moment {
     pub depth: f32,
     pub groomed: f32,
     pub powder: f32,
+    pub ice: f32,
     /// Высота над снегом; больше нуля значит в воздухе.
     pub air: f32,
     pub lift: f32,
@@ -92,7 +93,7 @@ pub struct Moment {
 }
 impl Default for Moment {
     fn default() -> Self {
-        Self { speed: 12.0, edge: 0.0, skid: 0.0, load: 1.0, depth: 0.12, groomed: 0.0, powder: 0.65, air: 0.0, lift: 0.0, impact: 0.0, crash: 0.0, tumbling: false }
+        Self { speed: 12.0, edge: 0.0, skid: 0.0, load: 1.0, depth: 0.12, groomed: 0.0, powder: 0.65, ice: 0.0, air: 0.0, lift: 0.0, impact: 0.0, crash: 0.0, tumbling: false }
     }
 }
 
@@ -118,7 +119,7 @@ pub fn frame(m: &Moment, t: f32, dt: f32, x: f32, z: f32, tod: f32) -> FrameStat
         velocity,
         contact: BoardContact {
             grounded: m.air <= 0.0, tail: pos - fwd * 0.6, nose: pos + fwd * 0.6, edge: m.edge, skid: m.skid, speed: m.speed, depth: m.depth, load: m.load, impact: m.impact, crash: m.crash,
-            groomed: m.groomed, powder: m.powder,
+            groomed: m.groomed, powder: m.powder, ice: m.ice,
         },
         tumbling: m.tumbling,
         wind: Vec3::new(1.5, 0.0, -1.0),

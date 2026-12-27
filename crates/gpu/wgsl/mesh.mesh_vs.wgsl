@@ -378,7 +378,7 @@ fn mesh_out_0( _S4 : ptr<function, VertexIn_std430_0>,  _S5 : ptr<function, Inst
     o_0.fade_0 = 1.0f;
     if((_S27 < -2.5f))
     {
-        on_0 = -3.0f;
+        on_0 = _S27;
     }
     else
     {

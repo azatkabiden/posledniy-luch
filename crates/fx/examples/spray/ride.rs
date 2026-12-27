@@ -139,6 +139,7 @@ impl Ride {
             impact,
             groomed,
             powder,
+            ice: 0.0,
             crash: 0.0,
         };
         let focus = self.pos;

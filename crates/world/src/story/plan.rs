@@ -78,7 +78,7 @@ impl Bump {
         }
     }
     /// Отрезок вдоль пути, где волны профиля молчат.
-    fn calm(&self) -> (f32, f32) {
+    pub fn calm(&self) -> (f32, f32) {
         match self.shape {
             Shape::Kick { run, .. } => (-run - 12.0, if self.h > 0.9 { 34.0 + 14.0 * self.h } else { 4.0 }),
             Shape::Drop { run, .. } => (-0.7 * run, 60.0),

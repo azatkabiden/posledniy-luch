@@ -46,6 +46,7 @@ pub const SHADERS: &[(&str, &str, &str)] = &[
     ("bake.metal", "tile_mount", include_str!("../../wgsl/bake.tile_mount.wgsl")),
     ("bake.metal", "tile_grad", include_str!("../../wgsl/bake.tile_grad.wgsl")),
     ("bake.metal", "tile_noise", include_str!("../../wgsl/bake.tile_noise.wgsl")),
+    ("bake.metal", "tile_ice", include_str!("../../wgsl/bake.tile_ice.wgsl")),
     ("bake.metal", "treeshadow_vs", include_str!("../../wgsl/bake.treeshadow_vs.wgsl")),
     ("bake.metal", "treeshadow_fs", include_str!("../../wgsl/bake.treeshadow_fs.wgsl")),
     ("fx", "trail_clear", include_str!("../../wgsl/fx.trail_clear.wgsl")),
