@@ -111,7 +111,10 @@ struct Arrival {
 unsafe impl Send for Arrival {}
 impl Arrival {
     /// Собрать уровень целиком. Зовётся в своём потоке.
-    fn build(gpu: &Gpu, builder: &LevelBuilder, kit: Arc<fx::Kit>, level: Level, ride: Ride) -> Self {
+    fn build(gpu: &Gpu, builder: &LevelBuilder, kit: Arc<fx::Kit>, mut level: Level, ride: Ride) -> Self {
+        if ride.trip.is_some() {
+            crate::forks::mark(&mut level);
+        }
         let ear = audio::Ear::new(&level.world, &level.data);
         let ((stage, scene), crew) = std::thread::scope(|s| {
             let crew = s.spawn({
@@ -243,7 +246,13 @@ impl Game {
     pub fn load(gpu: &Gpu, cache: &Path, settings: &Settings, ride: Ride, out: (usize, usize), mute: bool, progress: &Progress) -> Self {
         let ride = if ride.level.is_trip() { Ride { trip: Some(ride.level), level: ride.level.info().parts[0], ..ride } } else { ride };
         let (level, assets) = std::thread::scope(|s| {
-            let w = s.spawn(|| world::load_level(cache, ride.level));
+            let w = s.spawn(|| {
+                let mut level = world::load_level(cache, ride.level);
+                if ride.trip.is_some() {
+                    crate::forks::mark(&mut level);
+                }
+                level
+            });
             let a = s.spawn(|| assets(cache));
             let w = w.join().expect("мир");
             progress.step(0.35, 0.6);
