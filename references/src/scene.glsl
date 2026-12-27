@@ -1,8 +1,8 @@
 #ifndef MOFF
 #define MOFF vec2(20.3,7.7)
 #endif
-// SCENE: 0 закат на хребте, 1 рассвет в лесу над облаками, 2 вечер с фонариками
-// STYLE: 0 кино, 1 гуашь, 2 игрушечный мир
+// SCENE: 0 sunset on the ridge, 1 dawn in the forest above the clouds, 2 evening with lanterns
+// STYLE: 0 cinema, 1 gouache, 2 toy world
 #define PI 3.14159265
 uniform vec2 uRes; uniform int uFrame;
 out vec4 outCol;
@@ -28,7 +28,7 @@ float smax(float a,float b,float k){ return -smin(-a,-b,k); }
 float sq(float x){ return x*x; }
 mat2 rot(float a){ float c=cos(a),s=sin(a); return mat2(c,-s,s,c); }
 
-// ---------- настройки сцен ----------
+// ---------- scene settings ----------
 #if SCENE==0
 const vec3 SUN=normalize(vec3(.66,.155,1.)); const vec3 SUNC=vec3(1.,.50,.22)*8.; const float SLOPE=.30;
 #elif SCENE==1
@@ -44,7 +44,7 @@ const float TA=2.3,TW=.25,TP=.35;
 #endif
 float trackX(float z){ return TA*(sin(z*TW+TP)-sin(TP)); }
 
-// ---------- рельеф ----------
+// ---------- terrain ----------
 float mountains(vec2 p,int oct){
   vec2 q=p/2100.+vec2(3.7,1.9)+float(SCENE)*vec2(5.3,2.1)+(SCENE==0?MOFF:vec2(0.));
   float a=0.,b=1.; vec2 d=vec2(0.);
@@ -89,7 +89,7 @@ float height(vec2 p,int oct){
   }
   return y;
 }
-float detail(vec2 p){ // след доски, рябь, вельвет
+float detail(vec2 p){ // board track, ripples, corduroy
   float h=0.;
 #if STYLE!=2
   #if SCENE==2&&STYLE==1
@@ -114,7 +114,7 @@ float detail(vec2 p){ // след доски, рябь, вельвет
   return h;
 }
 
-// ---------- ёлки ----------
+// ---------- firs ----------
 const float CELL=7.;
 float treeDensity(vec2 c){
 #if SCENE==0
@@ -183,7 +183,7 @@ float trees(vec3 p){
   float d=fir(q,H,R,h.z,s); gTreeSnow=s; gTreeId=h.w;
   return min(d,edge);
 }
-float farTrees(vec2 p,float y,float L){ // лес вдали как рельеф
+float farTrees(vec2 p,float y,float L){ // distant forest as terrain
   if(L<420.) return 0.;
   float cs=12.; vec2 ic=floor(p/cs); vec4 h=hash4(ic+3.);
   float dens=smoothstep(.36,.6,noise(p/230.+2.))*smoothstep(130.,-60.,y+60.*noise(p/90.))*smoothstep(420.,700.,L);
@@ -191,12 +191,12 @@ float farTrees(vec2 p,float y,float L){ // лес вдали как рельеф
   vec2 f=p-(ic+.3+.4*h.yz)*cs; float H=7.+8.*h.w; return max(H*(1.-length(f)/(3.+1.2*h.y)),0.);
 }
 
-// ---------- райдер ----------
+// ---------- rider ----------
 vec3 RP; const float YAW=.56; const float LEAN=.33; 
 float cap(vec3 p,vec3 a,vec3 b,float r1,float r2){ vec3 pa=p-a,ba=b-a; float h=clamp(dot(pa,ba)/dot(ba,ba),0.,1.); return length(pa-ba*h)-mix(r1,r2,h); }
 float rbox(vec3 p,vec3 b,float r){ vec3 q=abs(p)-b+r; return length(max(q,0.))+min(max(q.x,max(q.y,q.z)),0.)-r; }
 vec3 toRider(vec3 p){
-  vec3 q=p-RP; float a=atan(SLOPE); q.yz=mat2(cos(a),-sin(a),sin(a),cos(a))*q.yz; // плоскость склона
+  vec3 q=p-RP; float a=atan(SLOPE); q.yz=mat2(cos(a),-sin(a),sin(a),cos(a))*q.yz; // the plane of the slope
   float c=cos(YAW),s=sin(YAW); q=vec3(c*q.x-s*q.z,q.y,s*q.x+c*q.z); q.x=-q.x; 
   return q;
 }
@@ -209,7 +209,7 @@ vec2 mn(vec2 a,vec2 b){ return a.x<b.x?a:b; }
 vec2 rider(vec3 pw){
   vec3 q0=toRider(pw); float bs=length(q0-vec3(.3,.85,-.2))-1.75; if(bs>.6) return vec2(bs,3.);
   vec2 res=vec2(1e9,3.);
-  // доска
+  // board
   vec3 b=leanR(q0,LEAN); b.y-=.05; float bz=abs(b.z); b.y-=.30*pow(max(bz-.56,0.),1.6)*1.7;
   float wd=(STYLE==2?.165:.128)+.022*smoothstep(.2,.7,bz); vec2 bq=vec2(b.x,max(bz-.62,0.)); float bd=length(bq)-wd; bd=max(max(abs(b.x)-wd,bz-.80),length(vec2(b.x,max(bz-.66,0.)))-wd);
   res=mn(res,vec2(length(max(vec2(bd,abs(b.y)-.008),0.))+min(max(bd,abs(b.y)-.008),0.)-.007,7.));
@@ -219,16 +219,16 @@ vec2 rider(vec3 pw){
 #else
   float hs=1.;
 #endif
-  // крепления и ботинки
+  // bindings and boots
   vec3 s=q; s.z=abs(s.z)-.27; res=mn(res,vec2(rbox(s-vec3(0,.10,0),vec3(.075,.05,.065),.02),13.));
   float boot=min(cap(s,vec3(-.07,.12,0),vec3(.10,.115,0),.066,.055),cap(s,vec3(-.055,.14,0),vec3(-.01,.30,.01),.07,.078)); res=mn(res,vec2(boot-(STYLE==2?.028:0.),14.));
-  // ноги
+  // legs
   float fold=.010*sin(q.y*46.+4.*noise3(q*7.))+.016*(noise3(q*vec3(9,14,9))-.5);
   float leg=1e9;
   leg=min(leg,smin(cap(q,vec3(-.01,.26,.28),vec3(.23,.50,.30),.092,.093),cap(q,vec3(.23,.50,.30),vec3(-.09,.70,.10),.093,.125),.05));
   leg=min(leg,smin(cap(q,vec3(-.01,.26,-.28),vec3(.25,.47,-.22),.092,.093),cap(q,vec3(.25,.47,-.22),vec3(-.09,.70,-.08),.093,.125),.05));
   leg=smin(leg,cap(q,vec3(-.10,.72,-.07),vec3(-.10,.72,.09),.135,.135),.06); res=mn(res,vec2(leg+fold*.8-(STYLE==2?.032:0.),4.));
-  // куртка
+  // jacket
   float t=cap(q,vec3(-.09,.76,.01),vec3(.05,1.21,.04),.165,.165); t=smin(t,cap(q,vec3(.045,1.27,-.12),vec3(.05,1.27,.20),.10,.10),.12);
   float arF=smin(cap(q,vec3(.05,1.28,.21),vec3(.15,1.08,.43),.075,.066),cap(q,vec3(.15,1.08,.43),vec3(.27,1.03,.66),.066,.052),.03);
   float arB=smin(cap(q,vec3(.045,1.28,-.14),vec3(-.04,1.10,-.38),.075,.066),cap(q,vec3(-.04,1.10,-.38),vec3(.08,1.13,-.62),.066,.052),.03);
@@ -236,27 +236,27 @@ vec2 rider(vec3 pw){
   if(STYLE==2) jk-=.035;
   res=mn(res,vec2(jk,3.));
   float gl=min(cap(q,vec3(.28,1.03,.68),vec3(.33,1.03,.76),.056,.046),cap(q,vec3(.085,1.135,-.64),vec3(.12,1.17,-.70),.056,.046)); res=mn(res,vec2(gl-(STYLE==2?.026:0.),14.));
-  // рюкзак
+  // backpack
   vec3 k=q-vec3(-.20,1.07,.03); k.xy=rot(-.29)*k.xy; float bp=rbox(k,vec3(.095,.21,.145),.06)+fold*.4; bp=min(bp,rbox(k-vec3(-.10,-.06,0),vec3(.04,.10,.105),.03)); res=mn(res,vec2(bp,15.));
   float rl=max(length(k.xy-vec2(-.01,.255))-.062,abs(k.z)-.17); res=mn(res,vec2(rl,16.));
-  // голова
-  vec3 hd=vec3(.105,1.52,.075); vec3 h=(q-hd)/hs; h.y+=(hs-1.)*-.07; vec3 hh=h; hh.xz=rot(.75)*hh.xz; // смотрит вперёд по ходу
+  // head
+  vec3 hd=vec3(.105,1.52,.075); vec3 h=(q-hd)/hs; h.y+=(hs-1.)*-.07; vec3 hh=h; hh.xz=rot(.75)*hh.xz; // looks ahead, in the direction of travel
   float face=length(h*vec3(1.,.9,1.))-.098; res=mn(res,vec2(face*hs,5.));
   float bn=max(length((hh-vec3(-.012,.02,0))*vec3(1,.92,1))-.118,-(hh.y-.012+.10*hh.x)); bn=min(bn,length(vec2(max(abs(length(hh.xz+vec2(.012,0.))-.112)-.008,0.),max(abs(hh.y-.03+.10*hh.x)-.026,0.)))-.008);
   bn+=.0045*sin(atan(hh.z,hh.x)*34.)*smoothstep(.16,.08,hh.y); res=mn(res,vec2(bn*hs,6.));
   float pom=length(hh-vec3(-.03,.175,0))-.048+.018*(noise3(hh*70.)-.5); res=mn(res,vec2(pom*hs,8.));
   float gg=max(abs(length(hh.xz)-.112)-.014,abs(hh.y+.015)-.036); gg=max(gg,-hh.x+.02); res=mn(res,vec2(gg*hs,17.));
-  // шарф
+  // scarf
   float sc=length(vec2(length((q-vec3(.075,1.40,.065)).xz)-.092,(q.y-1.405)*.8))-.044; 
   vec3 w=q-vec3(-.02,1.41,.0); float u=clamp(-w.z,0.,.80); w.y+=.30*u-.10*sin(u*9.+.5)*u; w.x+=.08*sin(u*8.+1.)*u+.42*u; float tl=length(vec3(max(abs(w.y)-.062-.02*u,0.),max(abs(w.x)-.006,0.),w.z+u))-.009; 
   res=mn(res,vec2(min(sc,tl),8.));
-  // фонарик на рюкзаке
+  // lantern on the backpack
   vec3 l=q-LAMPL; float lg=rbox(l,vec3(.036,.052,.036),.012); float lc=min(rbox(l-vec3(0,.064,0),vec3(.045,.012,.045),.008),rbox(l+vec3(0,.060,0),vec3(.043,.009,.043),.006)); lc=min(lc,abs(length(l.xy-vec2(0,.10))-.032)+abs(l.z)*.7-.005); 
   res=mn(res,vec2(lg,12.)); res=mn(res,vec2(lc,13.));
   res.x*=.72; return res;
 }
 
-// ---------- фонари и домики ----------
+// ---------- lamps and cabins ----------
 #if SCENE==2
 #define NLP 14
 #define NCB 5
@@ -279,7 +279,7 @@ vec2 cabin(vec3 p,int i){
   float nn=STYLE==1?0.:.10*(noise(q.xz*1.1)-.5); vec3 sq=vec3(max(ax-3.05,0.),max(abs(rf-.36)-.10+nn,0.),max(abs(q.z)-3.5,0.)); res=mn(res,vec2(length(sq)-.24,10.));
   float ch=rbox(q-vec3(1.1,4.7,.9),vec3(.36,1.1,.36),.04); res=mn(res,vec2(ch,19.)); res=mn(res,vec2(rbox(q-vec3(1.1,5.92,.9),vec3(.44,.16,.44),.14),10.));
   res=mn(res,vec2(rbox(q-vec3(0,.15,-3.6),vec3(1.7,.25,.8),.05),18.));
-  // окна
+  // windows
   vec3 w=q; w.x=abs(abs(w.x)-1.35); float w1=max(rbox(w-vec3(0,1.75,-3.),vec3(.52,.55,.07),.01),0.);
   float w2=rbox(q-vec3(0,3.55,-3.),vec3(.42,.40,.07),.01); vec3 v=q; v.z=abs(v.z)-1.2; v.x=abs(v.x); float w3=rbox(v-vec3(2.35,1.75,0),vec3(.07,.55,.55),.01);
   res=mn(res,vec2(min(min(w1,w2),w3),11.)); res=mn(res,vec2(rbox(q-vec3(0,1.25,-3.),vec3(.48,1.0,.08),.02),20.));
@@ -292,7 +292,7 @@ vec2 lamps(vec3 p){
   float g=rbox(q,vec3(.10,.145,.10),.03); res=mn(res,vec2(g,12.));
   float c=min(rbox(q-vec3(0,.175,0),vec3(.145,.028,.145),.012),rbox(q+vec3(0,.165,0),vec3(.12,.02,.12),.01)); vec3 a=abs(q); c=min(c,max(length(a.xz-.112)-.012,a.y-.17)); c=min(c,max(length(q.xz)-.012,abs(q.y-.27)-.09)); res=mn(res,vec2(c,13.));
   res=mn(res,vec2(rbox(q-vec3(0,.225,0),vec3(.12,.035,.12),.034),10.));
-  // гирлянда вдоль трассы
+  // fairy lights along the trail
   float z0=zo+floor((p.z-zo)/PS)*PS; if(z0>=zo-.1&&z0<zo+PS*5.9){ int j=int(floor((z0-zo)/PS+.5))*2+(side>0.?1:0); vec3 A=LP[j]+vec3(side*.42,.40,0),B=LP[j+2]+vec3(side*.42,.40,0); float u=clamp((p.z-A.z)/PS,0.,1.);
     vec3 C=mix(A,B,u); C.y-=1.05*4.*u*(1.-u); float w=length(p.xy-C.xy); res=mn(res,vec2(w*.8-.009,13.));
     float ub=(floor(u*13.)+.5)/13.; vec3 D=mix(A,B,ub); D.y-=1.05*4.*ub*(1.-ub)+.075; res=mn(res,vec2(length((p-D)*vec3(1,.8,1))-.042,21.)); }
@@ -304,7 +304,7 @@ vec3 LP[NL]; vec3 LC[NL];
 void initScene(){ LP[0]=RP+fromRider(LAMPL,LEAN); LC[0]=vec3(1.,.55,.2)*(SCENE==1?.5:.35); }
 #endif
 
-// ---------- поле расстояний ----------
+// ---------- distance field ----------
 vec2 mapNear(vec3 p){
   float hb=p.y-baseH(p.xz); vec2 res=vec2(hb*.85,1.);
   if(hb<.5) res.x=(hb-detail(p.xz))*.72;
@@ -339,7 +339,7 @@ float shadowFar(vec3 p,vec3 l){ float t=20.; for(int i=0;i<60;i++){ vec3 q=p+l*t
 vec3 normalNear(vec3 p,float t){ float e=.0008*t+.0006; vec2 k=vec2(1,-1); return normalize(k.xyy*mapNear(p+k.xyy*e).x+k.yyx*mapNear(p+k.yyx*e).x+k.yxy*mapNear(p+k.yxy*e).x+k.xxx*mapNear(p+k.xxx*e).x); }
 vec3 normalFar(vec3 p,float t){ float e=max(.0011*t,.4); int o=STYLE==0?10:(STYLE==1?5:3); return normalize(vec3(hFar(p.xz-vec2(e,0),o)-hFar(p.xz+vec2(e,0),o),2.*e,hFar(p.xz-vec2(0,e),o)-hFar(p.xz+vec2(0,e),o))); }
 
-// ---------- небо ----------
+// ---------- sky ----------
 vec3 sky(vec3 rd,bool disc){
   float e=max(rd.y,0.); float s=max(dot(rd,normalize(vec3(SUN.x,max(SUN.y,0.),SUN.z))),0.); vec3 c;
 #if SCENE==0
@@ -352,7 +352,7 @@ vec3 sky(vec3 rd,bool disc){
   vec3 zen=vec3(.012,.022,.068),mid=vec3(.055,.075,.19),hor=vec3(.55,.24,.17); float az=pow(s,2.5);
   c=mix(mix(vec3(.12,.11,.21),hor,az),mid,smoothstep(0.,.20,e)); c=mix(c,zen,smoothstep(.08,.6,e)); c+=vec3(.5,.17,.06)*pow(s,10.)*exp(-e*9.);
 #endif
-  // облака
+  // clouds
   vec2 uv=rd.xz/(e+.10); float n=fbm(uv*vec2(.55,1.5)+vec2(3.,float(SCENE)*7.)); n+=.35*(fbm(uv*2.3+n*1.5)-.5);
 #if STYLE==1
   float cd=smoothstep(.56,.585,n)*.6+smoothstep(.66,.68,n)*.4;
@@ -376,7 +376,7 @@ vec3 sky(vec3 rd,bool disc){
   return c;
 }
 
-// ---------- материалы ----------
+// ---------- materials ----------
 struct Mat{ vec3 a; float r; vec3 e; float sss; float sheen; };
 Mat material(float id,vec3 p,inout vec3 n,float t){
   Mat m; m.a=vec3(.9,.925,.96); m.r=.6; m.e=vec3(0.); m.sss=.35; m.sheen=0.;
@@ -449,7 +449,7 @@ vec3 shade(vec3 ro,vec3 rd,float t,float id){
   vec3 p=ro+rd*t; bool far=t>=NEAR; vec3 n=far?normalFar(p,t):normalNear(p,t); if(dot(n,rd)>0.) n=normalize(n-rd*dot(n,rd)*1.02);
   Mat m=material(id,p,n,t); vec3 v=-rd; vec3 c=m.e; vec3 po=p+n*(.006+.0008*t);
 #if STYLE==1
-  // гуашь: два-три плоских тона с живой кромкой
+  // gouache: two or three flat tones with a lively edge
   float br=noise3(p*(far?.02:2.6))*.6+noise3(p*(far?.07:9.))*.4-.5; vec3 amb=envApprox(n);
   float lit=0.;
   #if SCENE!=2
@@ -461,7 +461,7 @@ vec3 shade(vec3 ro,vec3 rd,float t,float id){
   #endif
   return c;
 #else
-  // небо и один отскок света
+  // the sky and one bounce of light
   vec3 gd=cosDir(n); vec3 gi;
   if(far){ gi=sky(normalize(gd+vec3(0,.2,0)),false)*smoothstep(-.2,.3,gd.y)+envApprox(n)*.35*(1.-smoothstep(-.2,.3,gd.y)); }
   else { float gt=.02; vec2 r=vec2(1.,0.); bool hit=false; for(int i=0;i<46;i++){ r=mapNear(po+gd*gt); if(r.x<.004){hit=true;break;} gt+=r.x; if(gt>32.) break; }
@@ -491,7 +491,7 @@ vec3 shade(vec3 ro,vec3 rd,float t,float id){
 #endif
 }
 
-// ---------- воздух ----------
+// ---------- air ----------
 vec3 fogCol(vec3 rd){ vec3 f=normalize(vec3(rd.x,max(rd.y,.012),rd.z)); float s=max(dot(rd,SUN),0.);
 #if SCENE==0
   return mix(vec3(.50,.36,.47),vec3(1.45,.68,.32),pow(s,5.))*.9;
@@ -509,14 +509,14 @@ float cloudTop(vec2 p){ return -48.+30.*(fbm(p/420.)-.5)*2.+7.*noise(p/45.); }
 
 vec3 trace(vec3 ro,vec3 rd){
   vec2 h=march(ro,rd); float t=h.x; vec3 c=t<0.?sky(rd,true):shade(ro,rd,t,h.y); float T=t<0.?20000.:t; float s=max(dot(rd,SUN),0.);
-  // дымка с высотой
+  // haze by height
   float hb=(SCENE==1?.00013:.000085)*(STYLE==1?1.25:1.); float k=.0021; float od=t<0.?0.:hb*T*(1.-exp(-min(rd.y*T,1500.)*k-0.))/(max(abs(rd.y*T*k),1e-4)*sign(rd.y+1e-9)); od=max(od,0.); if(t>0.) od+=smoothstep(500.,2600.,T)*max(1.-(ro.y+rd.y*T+230.)/260.,0.)*1.1; float fa=1.-exp(-od);
 #if STYLE==1
   fa=floor(fa*9.+.5*rnd())/9.;
 #endif
   c=mix(c,fogCol(rd),fa);
 #if SCENE==1
-  { // море облаков
+  { // sea of clouds
     float yt=10.,yb=-140.; if(rd.y<-.0005){ float t0=max((yt-60.-ro.y)/rd.y,150.),t1=min(min((yb-ro.y)/rd.y,T),9000.); if(t1>t0){ float tr=1.; vec3 ac=vec3(0.); const int N=26; for(int i=0;i<N;i++){ float u0=(float(i)+rnd())/float(N); float a=t0*pow(t1/t0,u0); float ds=a*log(t1/t0)/float(N); vec3 p=ro+rd*a; float tp=cloudTop(p.xz); float d=smoothstep(0.,14.,tp-p.y); 
         #if STYLE==1
         d=step(3.,tp-p.y);
@@ -527,16 +527,16 @@ vec3 trace(vec3 ro,vec3 rd){
           #endif
           vec3 cc=mix(vec3(.60,.56,.70),vec3(1.60,1.02,.76),sl*(1.-dp*.7)); cc=mix(cc,fogCol(rd),1.-exp(-a*.00022)); ac+=tr*al*cc; tr*=1.-al; } } c=c*tr+ac; } } }
 #endif
-  // лучи солнца
+  // sun rays
 #if SCENE!=2
   { float D=min(T,SCENE==1?95.:60.); float a=rnd()*D; vec3 p=ro+rd*a; float g=.76; float ph=(1.-g*g)/(4.*PI*pow(1.+g*g-2.*g*s,1.5)); float sg=(SCENE==1?.0050:.0012)*(STYLE==2?.7:1.); c+=SUNC*ph*sg*D*shadow(p,SUN,120.); }
 #endif
-  // ореолы ламп
+  // lamp halos
 #if SCENE==2
   { float sg=STYLE==1?.0045:.0075; for(int i=0;i<NL;i++){ vec3 q=ro-LP[i]; float b=dot(rd,q),cc=dot(q,q); float si=1./sqrt(max(cc-b*b,.0016)); c+=LC[i]*sg*si*(atan((min(T,300.)+b)*si)-atan(b*si))*.17*exp(-.012*length(LP[i]-ro)); }
     for(int k=0;k<NCB;k+=2){ vec2 o=rot(-CR[k])*vec2(1.1,.9); vec3 b=CB[k]+vec3(o.x,6.1,o.y); vec3 m=b+vec3(2.,5.,1.); float tc=dot(m-ro,rd); if(length(ro+rd*tc-m)<7.){ float tr=1.; for(int i=0;i<16;i++){ float a=tc-7.+14.*(float(i)+rnd())/16.; if(a>T) break; tr*=exp(-smokeD(ro+rd*a,b)*.875*.55); } c=mix(vec3(.12,.095,.13)+vec3(.05,.02,.0),c,tr); } } }
 #endif
-  // снежный шлейф
+  // snow plume
   { float tc=dot(RP+vec3(1.2,.3,-1.1)-ro,rd); float R=3.2; float t0=max(tc-R,0.),t1=min(tc+R,T); if(t1>t0&&length(ro+rd*tc-RP-vec3(1.2,.3,-1.1))<R){ float tr=1.; vec3 ac=vec3(0.); const int N=30; float ds=(t1-t0)/float(N); for(int i=0;i<N;i++){ vec3 p=ro+rd*(t0+(float(i)+rnd())*ds); float d=sprayD(p); if(d>0.){
           #if STYLE==1
           d=d>.62?22.:0.;
@@ -553,7 +553,7 @@ vec3 trace(vec3 ro,vec3 rd){
           for(int j=0;j<4;j++){ vec3 e=LP[j]-p; L+=LC[j]/(dot(e,e)+.4)*.22; } { vec3 e=LP[NL-1]-p; L+=LC[NL-1]/(dot(e,e)+.15)*.22; }
           #endif
           ac+=tr*al*L; tr*=1.-al; } } c=c*tr+ac; } }
-  // снежинки в воздухе
+  // snowflakes in the air
   { float am=SCENE==2?.62:(SCENE==1?.30:.24); if(STYLE==2) am*=.8; for(int i=0;i<11;i++){ float d=1.3*pow(1.36,float(i)); if(d>T) break; vec3 p=ro+rd*d/max(rd.z,.3); float cs=.42+.035*d; vec2 g=p.xy/cs+float(i)*17.3; vec4 r=hash4(g); if(r.x>am) continue; vec2 f=(fract(g)-.5-(r.yz-.5)*.7)*cs; float sz=.0045+.0055*r.w+.0007*d; if(STYLE!=0) sz*=1.6; float a=smoothstep(sz,sz*.45,length(f)); if(a<=0.) continue; vec3 L=envApprox(vec3(0,1,0))*(SCENE==2?4.:1.2);
       #if SCENE!=2
       L+=SUNC*(.12+.5*pow(s,8.));
