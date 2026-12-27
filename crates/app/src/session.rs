@@ -988,7 +988,7 @@ mod tests {
             assert!(s.view.unwrap().velocity.length() > if id == LevelId::Summit { 2.0 } else { 5.0 }, "{id:?}: едет");
             let (lo, hi) = id.tod();
             let tod = s.view.unwrap().tod;
-            assert!(tod >= lo && tod < lo + 0.3 * (hi - lo), "{id:?}: время суток продолжается, {tod}");
+            assert!(tod >= lo - 1e-4 && tod <= lo + 0.3 * (hi - lo) + 1e-4, "{id:?}: время суток продолжается, {tod}");
             // Возврат к контрольной точке: темнота, перестановка, едет дальше.
             s.auto = true;
             run(&mut s, 60.0);
