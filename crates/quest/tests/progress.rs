@@ -255,3 +255,39 @@ fn ridden_days() {
     assert!((0..3650).all(|i| c.has_ridden(Day(i))) && c.has_ridden(d.day));
     std::fs::remove_dir_all(p.parent().unwrap()).unwrap();
 }
+
+/// A hero from a newer version and a new field of an interrupted trip wait in the file like everything unknown.
+#[test]
+fn unknown_hero_and_trip_field_survive() {
+    let p = path("hero");
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    let text = "luch-progress 7\ncharacter sledger\ntrip skier bear-forest time=200.000 lights=3 of=12 falls=1 returns=0 air=1.00 rail=2.00 combo=2 owls=4\n";
+    std::fs::write(&p, text).unwrap();
+    let mut a = Progress::load(&p);
+    assert_eq!(a.character, Character::default());
+    a.save(&p).unwrap();
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), text);
+    // The trip is over: its tail goes with it.
+    a.set_trip(Character::Skier, None);
+    a.save(&p).unwrap();
+    assert!(!std::fs::read_to_string(&p).unwrap().contains("owls"));
+    std::fs::remove_dir_all(p.parent().unwrap()).unwrap();
+}
+
+/// The file exists but cannot be read (foreign rights, disk failure): the game starts clean and the old progress stays nearby.
+#[cfg(unix)]
+#[test]
+fn unreadable_file_is_kept() {
+    use std::os::unix::fs::PermissionsExt;
+    let p = path("locked");
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(&p, "luch-progress 2\ncharacter skier\nsummit time=90.000 lights=4 goals=1\n").unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0)).unwrap();
+    let a = Progress::load(&p);
+    assert_eq!(a, Progress::default());
+    a.save(&p).unwrap();
+    let kept = p.with_extension("old");
+    std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(Progress::load(&kept).best(LevelId::Summit).done);
+    std::fs::remove_dir_all(p.parent().unwrap()).unwrap();
+}

@@ -37,6 +37,8 @@ const HEROES: usize = Character::ALL.len();
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Progress {
     pub character: Character,
+    /// A hero from a newer version: the name stays in the file until another hero is picked.
+    stranger: Option<String>,
     /// По строкам `LEVELS`; в файле по именам, поэтому порядок в таблице можно менять.
     best: [Best; LEVELS.len()],
     records: [[Record; HEROES]; LEVELS.len()],
@@ -46,6 +48,7 @@ pub struct Progress {
     outfits: [Option<String>; HEROES],
     /// Прерванный долгий спуск каждого героя: участок, с которого ехать дальше, и счёт до него.
     trips: [Option<(LevelId, Carry)>; HEROES],
+    trip_tails: [String; HEROES],
     /// Проеханные спуски дня. Уровень и небо записаны вместе с датой, поэтому новый уровень в игре их не меняет.
     days: Vec<(Day, LevelId, &'static Sky)>,
     /// Незнакомые пары в строках уровней и рекордов: хвост пишется обратно как был.
@@ -116,6 +119,7 @@ impl Progress {
     }
     pub fn set_trip(&mut self, who: Character, trip: Option<(LevelId, Carry)>) {
         self.trips[hero(who)] = trip;
+        self.trip_tails[hero(who)].clear();
     }
     /// Имя выбранного наряда; пусто, пока герой в своём обычном.
     pub fn outfit(&self, who: Character) -> Option<&str> {
@@ -228,7 +232,7 @@ impl Progress {
     }
 
     fn text(&self) -> String {
-        let mut s = format!("{MAGIC} {}\ncharacter {}\n", self.newer.unwrap_or(VERSION), self.character.key());
+        let mut s = format!("{MAGIC} {}\ncharacter {}\n", self.newer.unwrap_or(VERSION), self.stranger.as_deref().filter(|_| self.character == Character::default()).unwrap_or(self.character.key()));
         for ((l, b), tail) in LEVELS.iter().zip(&self.best).zip(&self.tails).filter(|((_, b), _)| b.done) {
             let _ = writeln!(s, "{} time={:.3} lights={} goals={}{tail}", l.key, b.time.unwrap_or(0.0), b.lights, b.goals);
         }
@@ -252,10 +256,10 @@ impl Progress {
                 let _ = writeln!(s, "outfit {} {k}", who.key());
             }
         }
-        for (who, (part, c)) in Character::ALL.iter().zip(&self.trips).filter_map(|(w, t)| Some((w, t.as_ref()?))) {
+        for ((who, tail), (part, c)) in Character::ALL.iter().zip(&self.trip_tails).zip(&self.trips).filter_map(|(w, t)| Some((w, t.as_ref()?))) {
             let _ = writeln!(
                 s,
-                "trip {} {} time={:.3} lights={} of={} falls={} returns={} air={:.2} rail={:.2} combo={}",
+                "trip {} {} time={:.3} lights={} of={} falls={} returns={} air={:.2} rail={:.2} combo={}{tail}",
                 who.key(),
                 part.info().key,
                 c.time,
@@ -297,14 +301,19 @@ impl Progress {
         let who = |w: &str| Character::from_key(w).map(hero);
         match (key, words) {
             (MAGIC, _) => self.newer = words.first().and_then(|v| v.parse().ok()).filter(|v| *v > VERSION),
-            ("character", [w, ..]) => self.character = Character::from_key(w).unwrap_or_default(),
+            ("character", [w, ..]) => {
+                let known = Character::from_key(w);
+                self.stranger = known.is_none().then(|| (*w).into());
+                self.character = known.unwrap_or_default();
+            }
             ("find", [k]) if is_key(k) => {
                 self.note(Cow::Owned((*k).into()));
             }
             ("outfit", [w, k]) if is_key(k) && who(w).is_some() => self.outfits[who(w).unwrap_or(0)] = Some((*k).into()),
             ("trip", [w, part, pairs @ ..]) => {
                 let (Some(w), Some(part)) = (who(w), LevelId::from_key(part).filter(|p| LEVELS.iter().any(|l| l.parts.contains(p)))) else { return false };
-                let mut c = Carry::default();
+                let (mut c, tail) = (Carry::default(), &mut self.trip_tails[w]);
+                tail.clear();
                 for (k, v) in pairs.iter().filter_map(|p| p.split_once('=')) {
                     match k {
                         "time" => c.time = seconds(v).unwrap_or(0.0),
@@ -315,7 +324,7 @@ impl Progress {
                         "air" => c.air = seconds(v).unwrap_or(0.0),
                         "rail" => c.rail = seconds(v).unwrap_or(0.0),
                         "combo" => c.combo = v.parse().unwrap_or(0),
-                        _ => {}
+                        _ => _ = write!(tail, " {k}={v}"),
                     }
                 }
                 self.trips[w] = Some((part, c));
@@ -361,7 +370,16 @@ impl Progress {
     }
     /// Нет файла или он испорчен: начинаем с чистого листа, игра не падает.
     pub fn load(path: &Path) -> Self {
-        let mut out = std::fs::read(path).map(|b| Self::parse(&String::from_utf8_lossy(&b))).unwrap_or_default();
+        let mut out = match std::fs::read(path) {
+            Ok(b) => Self::parse(&String::from_utf8_lossy(&b)),
+            Err(e) => {
+                // The file exists but could not be read: set it aside, or the first save would wipe all the progress.
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    let _ = std::fs::rename(path, path.with_extension("old"));
+                }
+                Self::default()
+            }
+        };
         // Находки случаются на ходу: место под все выделено сразу.
         out.found.reserve(ENTRIES.len());
         out
