@@ -2,7 +2,7 @@
 use crate::{
     ending,
     hud::{Hud, Notice, Seg, fall_segments},
-    layout::{self, CONTROL_STEP, Cap, CONTROLS, DETAIL_STEP, HILL, Layout, RideStyles, Styles},
+    layout::{self, CONTROL_STEP, Cap, CONTROLS, DETAIL_STEP, HILL, Layout, RideStyles, Row, Styles},
     line,
     menu::{Item, Kind, MAX_ROWS, Menu, Screen},
     paint::{Color, NIGHT, Paint, Rect, cord_at},
@@ -14,8 +14,9 @@ use core3d::{
     both,
     lang::{GAME, Text, t, tr},
     level::{Character, Goal},
+    outfits::OUTFITS,
 };
-use glam::{Vec2, vec2};
+use glam::{Vec2, Vec3, vec2};
 use quest::{Page, journal::ENTRIES};
 
 const CREAM: Color = Color::rgb(255, 243, 226);
@@ -149,6 +150,7 @@ pub fn menu(p: &mut Paint, l: &Layout, m: &Menu, current: bool) {
                     }
                 }
             }
+            Kind::Outfits => outfits(p, r, m, st, lit),
             Kind::Level => level(p, r.control, r.bulb.y, m.value(r.item), lit, u),
         }
     }
@@ -200,6 +202,37 @@ fn hero(p: &mut Paint, l: &Layout, m: &Menu, st: Styles) {
         if on {
             chosen(p, at, w, u);
         }
+    }
+}
+/// Наряды: кружок на каждый, вокруг выбранного кольцо, рядом его имя. Закрытый это тёмная точка, и вместо имени сказано,
+/// как его открыть.
+fn outfits(p: &mut Paint, r: &Row, m: &Menu, st: Styles, lit: f32) {
+    let (u, who, now) = (st.u, m.story.character, m.value(r.item));
+    let (radius, ring, _) = layout::SWATCH;
+    // Краски моделей линейные, а интерфейс рисует в гамме экрана; на закате одежда чуть светлее своей краски.
+    let paint = |c: Vec3| {
+        let [r, g, b] = (c * 1.25).to_array().map(|v| (v.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0) as u8);
+        Color::rgb(r, g, b)
+    };
+    for (k, (o, q)) in OUTFITS.iter().zip(&r.options).enumerate() {
+        let (at, open) = (vec2(q.x + q.w * 0.5, r.bulb.y), m.story.has_outfit(k));
+        if open {
+            // Кокетка только подсвечивает верх: узнают наряд по куртке.
+            let [jacket, yoke] = o.swatch(who);
+            let [jacket, yoke] = [jacket, yoke.lerp(jacket, 0.45)].map(paint);
+            p.gradient(Rect::new(at.x - radius * u, at.y - radius * u, 2.0 * radius * u, 2.0 * radius * u), radius * u, yoke, jacket);
+        } else {
+            p.dot(at, 3.2 * u, DARK_BULB);
+        }
+        if k == now {
+            p.border(Rect::new(at.x - ring * u, at.y - ring * u, 2.0 * ring * u, 2.0 * ring * u), ring * u, 1.5 * u, AMBER.alpha(if open { 0.55 + 0.45 * lit } else { 0.5 }));
+        }
+    }
+    let at = vec2(r.control.right() + 12.0 * u, r.label.y);
+    if m.story.has_outfit(now) {
+        p.text(OUTFITS[now].name.get(), at, st.note(), CREAM);
+    } else {
+        p.text(&story::need(OUTFITS[now].need, m.story.toward(OUTFITS[now].need).0), at, st.note(), MUTED);
     }
 }
 /// Гирлянда под выбранным.

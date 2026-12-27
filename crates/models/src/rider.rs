@@ -8,7 +8,7 @@ use crate::{
 };
 use core3d::{
     level::Character,
-    mesh::{Material, MeshData, SkinWeights, SkinnedMesh, Vertex},
+    mesh::{Dye, Material, MeshData, SkinWeights, SkinnedMesh, Vertex},
     noise::noise3,
     rig::{BIND, BOARD_LENGTH, BOARD_TIP_WIDTH, BOARD_WAIST, Bone, POLE_DOWN, SKIS},
 };
@@ -48,6 +48,10 @@ fn worn(mut m: Material, p: Vec3, amount: f32) -> Material {
 /// Складки ткани из референса.
 fn fold(q: Vec3) -> f32 {
     0.007 * (q.y * 46.0 + 4.0 * noise3(q * 7.0)).sin() + 0.015 * (noise3(q * v(9.0, 14.0, 9.0)) - 0.5)
+}
+/// Краска области по её номеру.
+fn dyed<const N: usize>(list: [Dye; N]) -> impl Fn(u32) -> Dye + Sync {
+    move |r| list[r as usize]
 }
 /// Мягкая гармошка вокруг сустава: `s` расстояние вдоль конечности от сустава.
 fn crumple(s: f32, q: Vec3, width: f32, amp: f32) -> f32 {
@@ -638,7 +642,10 @@ impl Tail {
             let a = self.joint(0) + self.step() * (self.len * 0.992) + self.wide * (k * self.half.1 * 0.93);
             let e = d + (self.wide * (hash1(i as f32) - 0.5 + k * 0.25) + self.out() * (hash1(i as f32 + 7.0) - 0.5) * 0.4) * 0.30;
             let q = |t: f32| a + e * t;
-            g.tube(&[q(-0.004), q(0.008), q(0.024), q(0.044)], &[0.0046, 0.0034, 0.0044, 0.0020], 5, if i % 3 == 1 { SCARF_LIGHT } else { SCARF });
+            let (m, dye) = if i % 3 == 1 { (SCARF_LIGHT, Dye::ScarfStripe) } else { (SCARF, Dye::Scarf) };
+            let from = g.m.vertices.len();
+            g.tube(&[q(-0.004), q(0.008), q(0.024), q(0.044)], &[0.0046, 0.0034, 0.0044, 0.0020], 5, m);
+            g.m.vertices[from..].iter_mut().for_each(|q| q.wind[1] = dye as u8);
         }
     }
 }
@@ -713,17 +720,17 @@ fn straps(l: bool) -> Vec<Built> {
         let rev = move |t: f32| if s < 0.0 { 1.0 - t } else { t };
         let pad = move |t: f32| 0.0265 - 0.0085 * smoothstep(0.65, 1.0, rev(t));
         let n = if l { 7 } else { 24 };
-        out.push(Piece::raw(ribbon(&base, &shoulder, n, 0.003, &pad, 0.013), Normal::Crease(0.45)).mat(tint(0.62)).skin(skin).build(l));
-        out.push(Piece::raw(ribbon(&base, &web, n * 2 / 3, 0.001, &|_| 0.0115, 0.005), Normal::Crease(0.45)).mat(tint(0.45)).skin(skin).build(l));
+        out.push(Piece::raw(ribbon(&base, &shoulder, n, 0.003, &pad, 0.013), Normal::Crease(0.45)).mat(tint(0.62)).dye(|_| Dye::Pack).skin(skin).build(l));
+        out.push(Piece::raw(ribbon(&base, &web, n * 2 / 3, 0.001, &|_| 0.0115, 0.005), Normal::Crease(0.45)).mat(tint(0.45)).dye(|_| Dye::Pack).skin(skin).build(l));
         if !l {
-            out.push(Piece::raw(ribbon(&base, &shoulder, n, 0.015, &move |t| pad(t) * 0.42, 0.0042), Normal::Crease(0.45)).mat(tint(1.35)).skin(skin).build(l));
+            out.push(Piece::raw(ribbon(&base, &shoulder, n, 0.015, &move |t| pad(t) * 0.42, 0.0042), Normal::Crease(0.45)).mat(tint(1.35)).dye(|_| Dye::Pack).skin(skin).build(l));
         }
     }
     if l {
         return out;
     }
     let chest = [[-0.13, 1.168, -0.112], [-0.16, 1.165, -0.05], [-0.16, 1.165, 0.05], [-0.13, 1.168, 0.112]].map(|q| v(q[0], q[1], q[2]));
-    out.push(Piece::raw(ribbon(&base, &chest, 10, 0.004, &|_| 0.0095, 0.005), Normal::Crease(0.45)).mat(tint(0.45)).skin(skin).build(l));
+    out.push(Piece::raw(ribbon(&base, &chest, 10, 0.004, &|_| 0.0095, 0.005), Normal::Crease(0.45)).mat(tint(0.45)).dye(|_| Dye::Pack).skin(skin).build(l));
     let mut g = Geo::default();
     let mut buckle = |p: Vec3, half: Vec3, off: f32, m: Material| {
         let mut p = p;
@@ -751,7 +758,7 @@ fn straps(l: bool) -> Vec<Built> {
             let (sn, cs) = (u * TAU).sin_cos();
             joint(bone) + v(0.0, 0.006 - 0.098 * t, 0.0) + wide * (0.0095 * cs.signum() * cs.abs().powf(0.4)) + n * (0.0012 * sn.signum() * sn.abs().powf(0.4) + 0.004 * smoothstep(0.9, 1.0, t))
         };
-        out.push(Piece::raw(sleeve(8, 8, |u, t| end(1.0 - u, t)), Normal::Crease(0.4)).mat(tint(0.55)).skin(move |_| W::one(bone)).build(l));
+        out.push(Piece::raw(sleeve(8, 8, |u, t| end(1.0 - u, t)), Normal::Crease(0.4)).mat(tint(0.55)).dye(|_| Dye::Pack).skin(move |_| W::one(bone)).build(l));
     }
     out
 }
@@ -836,6 +843,25 @@ fn base_rays(p: Vec3) -> f32 {
     if q.length() < 0.10 { 0.10 - q.length() } else { (q.x.atan2(q.y) * 11.0).cos() * 0.05 - 0.004 }
 }
 
+/// Краски рисунка: номера областей у доски и у лыж одни и те же.
+pub(crate) fn art_dye(region: u32) -> Dye {
+    match region {
+        0 => Dye::Sun,
+        1 => Dye::Ring,
+        2 => Dye::Rock,
+        3 => Dye::Snow,
+        4 => Dye::WaveDark,
+        5 => Dye::Wave,
+        6 => Dye::Stripe,
+        7 | 9 => Dye::Tail,
+        8 => Dye::Sky,
+        20 => Dye::Side,
+        22 => Dye::Letters,
+        23 => Dye::Rays,
+        24 => Dye::Base,
+        _ => Dye::None,
+    }
+}
 fn board(lod1: bool) -> Built {
     let (nv, l) = (if lod1 { 22 } else { 52 }, lod1);
     let base = |p: Vec3| p.y < rocker(p.z) - THICK + 0.0008;
@@ -890,7 +916,8 @@ fn board(lod1: bool) -> Built {
             };
             m.albedo *= 0.92 + 0.16 * noise3(p * v(60.0, 1.0, 6.0));
             m
-        });
+        })
+        .dye(art_dye);
     // Разрезы идут сквозь обе стороны; лишние швы уходят при упрощении.
     for f in top_art() {
         b = b.cut(f);
@@ -1054,6 +1081,7 @@ fn parts(lod1: bool, who: Character) -> Vec<(Layer, Built)> {
                         }
                         m
                     })
+                    .dye(dyed([Dye::Jacket, Dye::Yoke, Dye::Band, Dye::JacketTrim, Dye::None]))
                     .skin(jacket_w)
                     .build(l),
             ]
@@ -1074,6 +1102,7 @@ fn parts(lod1: bool, who: Character) -> Vec<(Layer, Built)> {
                         m.albedo *= 1.0 + 0.35 * smoothstep(0.010, -0.004, ellipsoid(q - v(-0.075, 0.0, 0.0), v(0.05, 0.085, 0.066))) - 0.25 * smoothstep(0.23, 0.19, p.y);
                         worn(m, p, 0.12)
                     })
+                    .dye(dyed([Dye::Pants, Dye::Pants, Dye::None]))
                     .skin(move |p| if ski { leg_ski_w(p) } else { leg_w(p) })
                     .build(l),
             ]
@@ -1196,6 +1225,7 @@ fn parts(lod1: bool, who: Character) -> Vec<(Layer, Built)> {
                         m.albedo *= mix(0.30, 1.35, smoothstep(0.042, 0.054, p.distance(POM)));
                         m
                     })
+                    .dye(|_| Dye::Pom)
                     .skin(|_| W::one(Bone::Pom))
                     .build(l),
             );
@@ -1230,6 +1260,7 @@ fn parts(lod1: bool, who: Character) -> Vec<(Layer, Built)> {
                         m.albedo *= mix(0.66, 1.08, rib * 0.5 + 0.5) * (0.94 + 0.12 * noise3(p * 60.0));
                         m
                     })
+                    .dye(dyed([Dye::Hat, Dye::HatTrim]))
                     .skin(head_w)
                     .build(l),
             );
@@ -1244,14 +1275,14 @@ let ring_w = |p: Vec3| W::one(Bone::Chest).mix(W::one(Bone::Neck), smoothstep(1.
                 if p.distance(KNOT) < 0.045 { 0.4 } else { (q.z.atan2(q.x) * 1.4324 + (p.y - 1.41) * 2.0).rem_euclid(1.0) - 0.5 }
             };
             let mut out = vec![
-                Piece::sdf(scarf_ring, v(-0.14, 1.31, -0.16), v(0.18, 1.50, 0.16), 0.0044, 3000, false, l).band(stripe, 0.11).region(move |c| (stripe(c).abs() < 0.11) as u32).mat(move |r, p, _| knit(r, p)).skin(ring_w).build(l),
+                Piece::sdf(scarf_ring, v(-0.14, 1.31, -0.16), v(0.18, 1.50, 0.16), 0.0044, 3000, false, l).band(stripe, 0.11).region(move |c| (stripe(c).abs() < 0.11) as u32).mat(move |r, p, _| knit(r, p)).dye(dyed([Dye::Scarf, Dye::ScarfStripe])).skin(ring_w).build(l),
             ];
             for t in TAILS {
                 let n = t.bones as f32 / 9.0;
                 let (nu, nw) = if l { (8, (16.0 * n) as usize) } else { (24, (46.0 * n) as usize) };
                 // Сечение обходится так, чтобы лицевая сторона смотрела наружу.
                 let ribbon = Piece::raw(sleeve(nu, nw, move |u, x| t.point(1.0 - u, x)), Normal::Crease(-1.0)).target(if l { 0 } else { (2300.0 * n) as usize });
-                out.push(ribbon.skin(move |p| t.w(p)).mat(move |r, p, _| knit(r, p)).band(move |p| t.stripe(p), 0.14).region(move |c| (t.stripe(c).abs() < 0.14) as u32).build(l));
+                out.push(ribbon.skin(move |p| t.w(p)).mat(move |r, p, _| knit(r, p)).dye(dyed([Dye::Scarf, Dye::ScarfStripe])).band(move |p| t.stripe(p), 0.14).region(move |c| (t.stripe(c).abs() < 0.14) as u32).build(l));
             }
             out
         })),
@@ -1265,12 +1296,14 @@ let ring_w = |p: Vec3| W::one(Bone::Chest).mix(W::one(Bone::Neck), smoothstep(1.
                         m.albedo *= if r == 1 { 0.55 } else { mix(0.45, 0.92, smoothstep(-0.07, -0.05, p.x - PK.x)) };
                         worn(m, p, 0.14)
                     })
+                    .dye(|_| Dye::Pack)
                     .skin(pack_w)
                     .build(l),
                 Piece::sdf(pack_lid, PK + v(-0.10, 0.06, -0.17), PK + v(0.13, 0.22, 0.17), 0.0056, 1500, false, l)
                     .cut(strap_v)
                     .region(|c| (strap_v(c) < 0.0) as u32)
                     .mat(|r, p, _| { let mut m = [PACK, STRAP][r as usize]; if r == 0 { m.albedo *= 0.82 } worn(m, p, 0.14) })
+                    .dye(dyed([Dye::Pack, Dye::None]))
                     .skin(|p| W::one(Bone::Pack).mix(W::one(Bone::PackLid), smoothstep(0.27, 0.335, p.x)))
                     .build(l),
                 Piece::sdf(pack_pocket, PK + v(0.03, -0.17, -0.12), PK + v(0.15, 0.05, 0.12), 0.0056, 1300, false, l)
@@ -1279,10 +1312,12 @@ let ring_w = |p: Vec3| W::one(Bone::Chest).mix(W::one(Bone::Neck), smoothstep(1.
                     .band(|p| p.y - PK.y + 0.005 + 0.25 * (p.x - PK.x - 0.132), 0.0022)
                     .region(|c| if c.y > PK.y - 0.040 && strap_v(c) < 0.0 { 1 } else if (c.y - PK.y + 0.005 + 0.25 * (c.x - PK.x - 0.132)).abs() < 0.0022 { 2 } else { 0 })
                     .mat(|r, p, _| { let mut m = [PACK, STRAP, DARK][r as usize]; if r == 0 { m.albedo *= 1.18 } worn(m, p, 0.14) })
+                    .dye(dyed([Dye::Pack, Dye::None, Dye::None]))
                     .skin(pack_w)
                     .build(l),
                 Piece::sdf(pack_side, PK + v(-0.07, -0.19, -0.19), PK + v(0.07, -0.03, -0.07), 0.0060, 360, false, l)
                     .mat(|_, p, _| { let mut m = PACK; m.albedo *= mix(1.1, 0.6, smoothstep(0.040, 0.046, p.y - PK.y + 0.112)); worn(m, p, 0.14) })
+                    .dye(|_| Dye::Pack)
                     .skin(pack_w)
                     .build(l),
                 Piece::sdf(flask_cup, PK + v(-0.06, -0.20, 0.09), PK + v(0.07, -0.05, 0.225), 0.0044, 560, false, l)
@@ -1292,6 +1327,7 @@ let ring_w = |p: Vec3| W::one(Bone::Chest).mix(W::one(Bone::Neck), smoothstep(1.
                         m.albedo *= if inside { 0.35 } else { mix(1.1, 0.6, smoothstep(-0.082, -0.078, p.y - PK.y)) };
                         worn(m, p, 0.14)
                     })
+                    .dye(|_| Dye::Pack)
                     .skin(pack_w)
                     .build(l),
                 Piece::raw(if l { sleeve(8, 8, roll_point) } else { sleeve(20, 46, roll_point) }, Normal::Crease(0.5))
@@ -1349,7 +1385,7 @@ fn split(who: Character) -> Vec<(Layer, SkinnedMesh)> {
     parts(false, who).into_iter().map(|(l, (mesh, skin))| (l, SkinnedMesh { mesh, skin })).collect()
 }
 /// Свобода ткани для рендера: r размах дрожи вдоль нормали (255 это 2.5 см), b фаза.
-/// Размах меньше зазора до соседнего слоя, у жёстких вещей и под лямками ноль.
+/// Краска в g остаётся. Размах меньше зазора до соседнего слоя, у жёстких вещей и под лямками ноль.
 fn loose(layer: Layer, q: &Vertex, w: &SkinWeights) -> [u8; 4] {
     let (p, n) = (Vec3::from(q.pos), v(q.normal[0] as f32, q.normal[1] as f32, q.normal[2] as f32) / 127.0);
     // У тонкой ткани лицо и изнанка обязаны ходить вместе: нормали у них встречные, значит и фаза встречная.
@@ -1372,7 +1408,7 @@ fn loose(layer: Layer, q: &Vertex, w: &SkinWeights) -> [u8; 4] {
         },
         _ => (0.0, false),
     };
-    [(mm / 25.0 * 255.0) as u8, 0, if back { 128 } else { 0 }, 0]
+    [(mm / 25.0 * 255.0) as u8, q.wind[1], if back { 128 } else { 0 }, 0]
 }
 fn build(lod1: bool, who: Character) -> SkinnedMesh {
     let mut out = SkinnedMesh::default();

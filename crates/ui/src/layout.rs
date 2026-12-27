@@ -6,6 +6,7 @@ use crate::{
     text::{Face, Style},
 };
 use core3d::lang::{GAME, Text, same, t};
+use core3d::outfits::OUTFITS;
 use glam::{Vec2, vec2};
 use quest::Page;
 
@@ -56,6 +57,12 @@ impl Styles {
     pub fn key(&self) -> Style { self.make(Face::Strong, 15.0, 0.0) }
 }
 
+/// Вариантов в строке бывает не больше.
+pub const OPTIONS: usize = 6;
+const _: () = assert!(OUTFITS.len() <= OPTIONS, "нарядам не хватит места в строке");
+/// Кружок наряда: радиус, радиус кольца вокруг выбранного и шаг.
+pub const SWATCH: (f32, f32, f32) = (8.0, 12.0, 30.0);
+
 #[derive(Clone, Copy, Debug)]
 pub struct Row {
     pub item: Item,
@@ -69,7 +76,7 @@ pub struct Row {
     pub label: Vec2,
     /// Гирлянда громкости или весь ряд вариантов.
     pub control: Rect,
-    pub options: [Rect; 5],
+    pub options: [Rect; OPTIONS],
     pub count: usize,
 }
 impl Row {
@@ -228,7 +235,7 @@ impl Layout {
                 bulb: vec2(x - INDENT + 6.0, mid) * u,
                 label: vec2(x, y) * u,
                 control: Rect::default(),
-                options: [Rect::default(); 5],
+                options: [Rect::default(); OPTIONS],
                 count: 0,
             };
             if i < lamps {
@@ -241,6 +248,15 @@ impl Layout {
                 Kind::Button => {}
                 Kind::Level => {
                     row.control = Rect::new(control_x * u, (mid - step * 0.5) * u, 220f32.min(row_right - control_x - 12.0) * u, step * u);
+                    row.hit.w = (row_right - x + INDENT + 6.0) * u;
+                }
+                Kind::Outfits => {
+                    let (from, pitch) = (row.label.x + label_w + 20.0 * u, SWATCH.2 * u);
+                    row.count = OUTFITS.len();
+                    for (k, o) in row.options[..row.count].iter_mut().enumerate() {
+                        *o = Rect::new(from + pitch * k as f32, (mid - step * 0.5) * u, pitch, step * u);
+                    }
+                    row.control = Rect::new(from, row.options[0].y, pitch * row.count as f32, step * u);
                     row.hit.w = (row_right - x + INDENT + 6.0) * u;
                 }
                 Kind::Choice(options) => {
@@ -298,7 +314,7 @@ pub fn told(m: &Menu, s: Screen, roomy: bool) -> (bool, ending::Rows) {
     let quiet = |r: &quest::Report| !r.mode.info().goals;
     match s {
         Screen::Finish => match m.report.as_ref().filter(|(r, _)| !quiet(r)) {
-            Some((r, record)) => (r.lights_total > 0, ending::rows(r, *record, &m.finds, roomy)),
+            Some((r, record)) => (r.lights_total > 0, ending::rows(r, *record, &m.finds, m.story.closet() & !m.closet, roomy)),
             None => Default::default(),
         },
         Screen::Pause => (false, m.ride.as_ref().filter(|r| !quiet(r)).map(ending::now).unwrap_or_default()),

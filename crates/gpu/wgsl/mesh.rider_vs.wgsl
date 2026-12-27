@@ -41,6 +41,7 @@ struct SkinU_std140_0
     @align(16) prev_0 : _Array_std140_matrixx3Cfloatx2C4x2C4x3E56_0,
     @align(16) cloth_0 : Cloth_std140_0,
     @align(16) cloth_prev_0 : Cloth_std140_0,
+    @align(16) dye_0 : array<vec4<f32>, i32(32)>,
 };
 
 @binding(3) @group(0) var<uniform> k_0 : SkinU_std140_0;
@@ -298,7 +299,7 @@ fn rider_vs(@builtin(vertex_index) vid_0 : u32) -> MV_0
     o_0.n_1 = n_2;
     var al_0 : vec4<f32> = vec4<f32>(u8x4_0(_S9.albedo_0)) / _S14;
     var _S24 : vec3<f32> = al_0.xyz;
-    o_0.albedo_1 = _S24 * _S24;
+    o_0.albedo_1 = _S24 * _S24 * k_0.dye_0[((u8_0(_S9.wind_0, i32(1))) & (u32(31)))].xyz;
     o_0.params_1 = vec4<f32>(u8x4_0(_S9.params_0)) / _S14;
     var vis_0 : f32;
     if(SUN_0)

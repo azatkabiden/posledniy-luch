@@ -1,7 +1,7 @@
 //! Деталь персонажа: сетка, цветовые границы, материал и веса костей.
 use crate::mesher::{Raw, cut, gradient, polygonize, refine, simplify, simplify_regions};
 use core3d::{
-    mesh::{Material, MeshData, SkinWeights, Vertex},
+    mesh::{Dye, Material, MeshData, SkinWeights, Vertex},
     rig::{BONES, Bone},
 };
 use glam::Vec3;
@@ -57,6 +57,8 @@ pub struct Piece<'a> {
     pub region: Fun<'a, u32>,
     pub mat: Box<dyn Fn(u32, Vec3, Vec3) -> Material + Sync + 'a>,
     pub skin: Fun<'a, W>,
+    /// Краска каждой цветовой области.
+    pub dye: Box<dyn Fn(u32) -> Dye + Sync + 'a>,
     /// Сколько треугольников оставить после цветовых разрезов (0 = не упрощать).
     pub target: usize,
 }
@@ -67,7 +69,7 @@ impl<'a> Piece<'a> {
         Self::raw(raw, Normal::Field(cell * 0.7)).with_field(field).target(if lod1 { 0 } else { target })
     }
     pub fn raw(raw: Raw, normal: Normal) -> Self {
-        Self { raw, field: None, normal, cuts: vec![], region: Box::new(|_| 0), mat: Box::new(|_, _, _| Material::SNOW), skin: Box::new(|_| W::one(Bone::Chest)), target: 0 }
+        Self { raw, field: None, normal, cuts: vec![], region: Box::new(|_| 0), mat: Box::new(|_, _, _| Material::SNOW), skin: Box::new(|_| W::one(Bone::Chest)), dye: Box::new(|_| Dye::None), target: 0 }
     }
     pub fn target(mut self, n: usize) -> Self {
         self.target = n;
@@ -102,6 +104,10 @@ impl<'a> Piece<'a> {
         self.skin = Box::new(f);
         self
     }
+    pub fn dye(mut self, f: impl Fn(u32) -> Dye + Sync + 'a) -> Self {
+        self.dye = Box::new(f);
+        self
+    }
     pub fn build(mut self, lod1: bool) -> (MeshData, Vec<SkinWeights>) {
         if !lod1 {
             let mut locked = Vec::new();
@@ -134,7 +140,9 @@ impl<'a> Piece<'a> {
                     Normal::Crease(k) => around[v as usize].iter().map(|&g| face[g as usize]).filter(|g| g.dot(face[i]) >= k * g.length() * face[i].length()).sum::<Vec3>().normalize_or(Vec3::Y),
                 };
                 let id = *seen.entry((v, reg, (n * 900.0).to_array().map(|x| x as i16))).or_insert_with(|| {
-                    m.vertices.push(Vertex::new(p, n, &(self.mat)(reg, p, n), 1.0));
+                    let mut q = Vertex::new(p, n, &(self.mat)(reg, p, n), 1.0);
+                    q.wind[1] = (self.dye)(reg) as u8;
+                    m.vertices.push(q);
                     skin.push((self.skin)(p).pack());
                     m.vertices.len() as u32 - 1
                 });

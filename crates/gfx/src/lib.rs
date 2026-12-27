@@ -26,7 +26,7 @@ pub use timing::{PASS_NAMES, PASSES, Pass, Stats};
 
 use actors::{ActorInst, BearSkin, Cast};
 use assets::{BankBuilder, MeshRef, Skinned, Span};
-use core3d::{atmosphere::{Atmosphere, MOON}, frame::FrameState, level::*, ride::{Ride, Weather}, rig::{BONES, Bone}, scene::World};
+use core3d::{atmosphere::{Atmosphere, MOON}, frame::FrameState, level::*, mesh::DYES, outfits::{self, Look}, ride::{Ride, Weather}, rig::{BONES, Bone}, scene::World};
 use cull::Frustum;
 use glam::{Mat4, Vec2, Vec3, Vec4, vec2, vec4};
 use gpu::{mtl::*, *};
@@ -94,6 +94,10 @@ pub struct Renderer {
     /// Оба героя: [меш, упрощённый для тени].
     riders: [[Skinned; 2]; 2],
     who: Character,
+    /// Наряд, его краски и то, что видно сейчас: герой переодевается за долю секунды, а не щелчком.
+    look: Look,
+    dyes: [Vec4; DYES],
+    worn: [Vec4; DYES],
     bear: [Skinned; 2],
     bulb: MeshRef,
     orb: MeshRef,
@@ -141,6 +145,8 @@ pub struct Renderer {
 
 const VERTEX_TEX: [usize; 10] = [0, 1, 7, 8, 9, 10, 11, 12, 14, 19];
 const IDS_CAP: usize = 1 << 18;
+/// За столько секунд новый наряд проступает на две трети.
+const DRESS: f32 = 0.07;
 
 impl Renderer {
     /// Рендер вместе со свободным спуском или первым уровнем. Историю открывает `RendererAssets::with`.
@@ -198,10 +204,13 @@ impl Renderer {
             calm: false,
             aim: Vec3::ZERO,
             who: Character::Snowboarder,
+            look: Look::default(),
+            dyes: [Vec4::ONE; DYES],
+            worn: [Vec4::ONE; DYES],
             bear: hero(&story.bear, &story.bear_shadow),
             no_trail: level::blank(gpu),
             frames: Ring::new(gpu, cell),
-            skins: Ring::new(gpu, BONES * 128 + 2 * std::mem::size_of::<ClothU>()),
+            skins: Ring::new(gpu, BONES * 128 + 2 * std::mem::size_of::<ClothU>() + DYES * 16),
             ids_ring: Ring::new(gpu, IDS_CAP * 4),
             nodes_ring: Ring::new(gpu, 8192 * 16),
             actor_ring: Ring::new(gpu, actors::MAX_INST * std::mem::size_of::<ActorInst>()),
@@ -280,6 +289,15 @@ impl Renderer {
         if self.who != c {
             self.who = c;
             self.prev_skin = None;
+            self.dyes = outfits::dyes(c, self.look);
+            self.worn = self.dyes;
+        }
+    }
+    /// Во что герой одет. Модель та же, меняется таблица красок. Звать можно каждый кадр.
+    pub fn set_look(&mut self, l: Look) {
+        if self.look != l {
+            self.look = l;
+            self.dyes = outfits::dyes(self.who, l);
         }
     }
     fn hero(&self) -> &[Skinned; 2] {
@@ -567,6 +585,11 @@ impl Renderer {
         let cloth = ClothU::next(self.prev_cloth.as_ref(), state.wind - state.velocity, rider, state.dt);
         let cloth_prev = if cut { cloth } else { self.prev_cloth.unwrap_or(cloth) };
         write(&sb, BONES * 128, &[cloth, cloth_prev]);
+        if self.worn != self.dyes {
+            let k = if cut { 1.0 } else { 1.0 - (-state.dt.max(0.004) / DRESS).exp() };
+            self.worn.iter_mut().zip(&self.dyes).for_each(|(a, b)| *a = if a.abs_diff_eq(*b, 0.004) { *b } else { a.lerp(*b, k) });
+        }
+        write(&sb, BONES * 128 + 2 * std::mem::size_of::<ClothU>(), &self.worn);
         let ids = self.ids_ring.write(slot, &self.ids).clone();
         let nodes = self.nodes_ring.write(slot, &lv.terrain.nodes).clone();
         self.actor_ring.write(slot, &self.cast.inst);

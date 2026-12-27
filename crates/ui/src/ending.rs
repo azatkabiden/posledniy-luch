@@ -8,6 +8,7 @@ use core3d::{
     both,
     lang::{self, Lang, Text, t},
     level::Goal,
+    outfits::OUTFITS,
 };
 use quest::{Aim, Entry, Page, Report};
 
@@ -67,9 +68,15 @@ pub fn pace(d: f32) -> Line {
 }
 /// «В журнале: Сани, Полный оборот и ещё 3».
 fn found(finds: &Finds) -> Option<Line> {
+    listed(both!(line!, "В журнале: ", "In the journal: "), finds.iter().map(|e| e.name))
+}
+/// «Новый наряд: Хвоя». `fresh`: биты нарядов, которые открылись за этот спуск.
+fn dressed(fresh: u8) -> Option<Line> {
+    let head = if fresh.count_ones() == 1 { both!(line!, "Новый наряд: ", "New outfit: ") } else { both!(line!, "Новые наряды: ", "New outfits: ") };
+    listed(head, OUTFITS.iter().enumerate().filter(|(i, _)| fresh >> i & 1 == 1).map(|(_, o)| o.name))
+}
+fn listed(mut s: Line, mut names: impl Iterator<Item = Text>) -> Option<Line> {
     use std::fmt::Write;
-    let mut s = both!(line!, "В журнале: ", "In the journal: ");
-    let mut names = finds.iter().map(|e| e.name);
     let _ = write!(s, "{}", names.next()?);
     if let Some(n) = names.next() {
         let _ = write!(s, ", {n}");
@@ -92,8 +99,8 @@ pub fn now(r: &Report) -> Rows {
     }
     out
 }
-/// Всё о законченном спуске. `roomy`: окно не низкое, есть место и для находок.
-pub fn rows(r: &Report, record: bool, finds: &Finds, roomy: bool) -> Rows {
+/// Всё о законченном спуске. `roomy`: окно не низкое, есть место для находок и для нового наряда.
+pub fn rows(r: &Report, record: bool, finds: &Finds, outfits: u8, roomy: bool) -> Rows {
     let mut out = now(r);
     let time = if record && r.pace.is_none() { both!(line!, "Время {}, это лучший спуск", "Time {}, your best run", story::clock(r.time)) } else { both!(line!, "Время {}", "Time {}", story::clock(r.time)) };
     out.push(Row { best: record, gap: !out.is_empty(), ..plain(time) });
@@ -109,9 +116,7 @@ pub fn rows(r: &Report, record: bool, finds: &Finds, roomy: bool) -> Rows {
         ];
         more.into_iter().filter(|m| m.0).for_each(|m| out.push(Row { best: m.1, ..plain(m.2) }));
     }
-    if let Some(s) = found(finds).filter(|_| roomy) {
-        out.push(plain(s));
-    }
+    [found(finds), dressed(outfits)].into_iter().flatten().filter(|_| roomy).for_each(|s| out.push(plain(s)));
     out
 }
 pub fn height(rows: &Rows) -> f32 {

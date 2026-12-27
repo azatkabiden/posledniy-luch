@@ -1,5 +1,6 @@
 //! Файл прогресса: запись, чтение, порча.
 use core3d::level::{Character, LevelId, STORY};
+use core3d::outfits::{Need, OUTFITS};
 use core3d::ride::Mode;
 use quest::journal::ENTRIES;
 use quest::{Progress, Record, Report};
@@ -161,4 +162,32 @@ fn a_level_in_the_middle_locks_nobody() {
     // История пройдена до того, как появился ледник: зовём на него.
     [LevelId::Avalanche, LevelId::Sawmill, LevelId::Village].iter().for_each(|l| _ = old.record(&mut report(*l, Character::Skier, Mode::Usual, 90.0, 5)));
     assert_eq!(old.current(), LevelId::Glacier);
+}
+
+/// Наряды считаются по тому, что уже найдено: старый файл открывает их сразу, без отдельной записи.
+#[test]
+fn outfits_open_by_finds_and_goals() {
+    let p = Progress::default();
+    assert_eq!((p.closet(), p.dressed(Character::Skier)), (1, 0));
+    for (i, o) in OUTFITS.iter().enumerate() {
+        let (have, of) = p.toward(o.need);
+        assert!(have <= of && p.has_outfit(i) == (i == 0), "{}", o.key);
+        // До любого наряда можно дойти, и для этого не нужно найти всё.
+        let all = |page| ENTRIES.iter().filter(|e| e.page == page).count();
+        match o.need {
+            Need::Places(n) => assert!((n as usize) < all(quest::Page::Places)),
+            Need::Tricks(n) => assert!((n as usize) < all(quest::Page::Tricks)),
+            Need::Goals(n) => assert!((n as usize) < core3d::level::LEVELS.iter().map(|l| l.goals.len()).sum()),
+            Need::Campfire => assert!(ENTRIES.iter().any(|e| e.key == "meet-campfire")),
+            Need::Nothing => {}
+        }
+    }
+    let file = path("outfits");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "luch-progress 1\nsummit time=91.250 lights=9 goals=5\nbear-forest time=120.5 lights=3 goals=2\nfind meet-campfire\noutfit skier embers\noutfit snowboarder yellow-parka\n").unwrap();
+    let a = Progress::load(&file);
+    assert_eq!(a.closet(), 1 | 1 << 1 | 1 << 5);
+    assert_eq!((a.dressed(Character::Skier), a.dressed(Character::Snowboarder)), (5, 0));
+    assert_eq!(a.outfit(Character::Snowboarder), Some("yellow-parka"), "незнакомый наряд остаётся в файле");
+    std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
 }

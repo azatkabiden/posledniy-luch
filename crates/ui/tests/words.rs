@@ -4,6 +4,7 @@ use core3d::{
     glam::vec2,
     lang::{self, Lang},
     level::{Character, LEVELS, LevelId},
+    outfits::OUTFITS,
     ride::MODES,
 };
 use quest::{Page, journal::ENTRIES};
@@ -287,6 +288,20 @@ fn both_languages_fit_every_screen() {
                                 (1..30).for_each(|n| seen.push(ui::ending::unseen(n, p).to_string()));
                             }
                             m.turn_to(Page::Places);
+                        }
+                        Screen::Hero => {
+                            let r = lay.rows.iter().find(|r| r.item == ui::Item::Outfit).expect("строка нарядов");
+                            let room = w - r.control.right() - 12.0 * lay.u;
+                            for o in &OUTFITS {
+                                detail(o.name.get(), room);
+                                seen.push(o.name.get().into());
+                                let of = m.story.toward(o.need).1;
+                                for have in 0..of.max(1) {
+                                    let t = story::need(o.need, have);
+                                    detail(&t, room);
+                                    seen.push(t.to_string());
+                                }
+                            }
                         }
                         Screen::Modes => {
                             MODES.iter().for_each(|m| detail(m.about.get(), w - lay.heading.x));
