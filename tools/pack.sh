@@ -1,5 +1,5 @@
 #!/bin/bash
-# Архив для раздачи: tools/pack.sh windows|linux|macos. Кладёт его в dist/.
+# Release archive: tools/pack.sh windows|linux|macos. Puts it in dist/.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 name="posledniy-luch-$1"

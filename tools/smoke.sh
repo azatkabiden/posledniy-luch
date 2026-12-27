@@ -1,5 +1,5 @@
 #!/bin/bash
-# Настоящие кадры без окна: игра запускается, уровни строятся, картинка не пустая.
+# Real frames without a window: the game starts, levels are built, the picture is not empty.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 bin=target/release/luch
@@ -7,7 +7,7 @@ bin=target/release/luch
 bin=${LUCH_BIN:-$bin}
 mkdir -p shots/ci
 export RUST_BACKTRACE=1
-# Процессор вместо видеокарты рисует кадр секундами: разогрев короче обычного.
+# Without a graphics card the CPU takes seconds per frame, so the warm-up is shorter than usual.
 export LUCH_WARM=0.2
 bad=0
 run() {
@@ -15,14 +15,14 @@ run() {
 	shift
 	echo "== $name"
 	if ! "$bin" --shot "shots/ci/$name.png" "$@" 2>&1; then
-		echo "$name: игра упала"
+		echo "$name: the game crashed"
 		bad=1
 		return
 	fi
-	# Однотонный кадр сжимается почти в ноль.
+	# A frame of one flat colour compresses to almost nothing.
 	local size
 	size=$(wc -c <"shots/ci/$name.png")
-	echo "$name: $size байт"
+	echo "$name: $size bytes"
 	[ "$size" -gt 60000 ] || bad=1
 }
 run title --size 960x540 --ui title

@@ -29,12 +29,12 @@ objc2-metal-fx = "0.3.2"
 objc2-quartz-core = "0.3.2"
 block2 = "0.6.2"
 dispatch2 = "0.3.1"
-# Всё, кроме Mac с Apple Silicon.
+# Everything except Macs with Apple Silicon.
 wgpu = { version = "31", default-features = false, features = ["std", "vulkan", "dx12", "metal", "wgsl", "naga-ir"] }
 naga = { version = "31", features = ["wgsl-in"] }
 pollster = "1"
 
-# Генераторы мира и моделей и физика должны быть быстрыми и в dev-сборке.
+# The world and model generators and the physics have to be fast in a dev build too.
 [profile.dev]
 opt-level = 2
 debug = "line-tables-only"
