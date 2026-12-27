@@ -6,6 +6,8 @@ mod scenes;
 pub mod score;
 pub mod voices;
 
+use core3d::level::{LevelId, Theme};
+
 use crate::dsp::*;
 use crate::link::{self, Controls};
 use crate::reverb::Fdn;
@@ -110,7 +112,7 @@ pub struct Music {
     drum_lp: [Svf; 2],
     level: Glide,
     /// Уровень истории (`LevelId` числом), 0 свободный спуск.
-    stage: u8,
+    stage: LevelId,
     scene: Scene,
     next: Option<Scene>,
     /// Кто сейчас гонится и сколько секунд как отстал.
@@ -167,7 +169,7 @@ impl Music {
             skins: Glide::new(1.0, 0.045, 0.16),
             drum_lp: [Svf::new(6000.0, 0.6); 2],
             level: Glide::new(0.0, 0.5, 0.3),
-            stage: 0,
+            stage: LevelId::Free,
             scene: Scene::Calm,
             next: None,
             chaser: None,
@@ -188,8 +190,13 @@ impl Music {
     /// Тема по времени суток, с запасом на границах: туда-обратно темы не дёргаются.
     /// В истории у каждого уровня тема своя.
     fn wanted(&self, tod: f32) -> usize {
-        if self.stage > 0 {
-            return [RIDGE, RIDGE, GLADE, DUSK, MILL, LANTERNS][(self.stage as usize).min(5)];
+        match self.stage.info().theme {
+            Theme::ByHour => {}
+            Theme::Ridge => return RIDGE,
+            Theme::Glade => return GLADE,
+            Theme::Dusk => return DUSK,
+            Theme::Mill => return MILL,
+            Theme::Lanterns => return LANTERNS,
         }
         const EDGE: [f32; 3] = [0.22, 0.47, 0.64];
         let raw = |t: f32| EDGE.iter().filter(|e| t >= **e).count();

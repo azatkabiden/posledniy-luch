@@ -9,7 +9,8 @@ use core3d::{
     actors::Actors,
     atmosphere::smooth,
     frame::FrameState,
-    level::{Character, Level, LevelId, STORY},
+    level::{LEVELS, Level, LevelId},
+    ride::Ride,
     rig::Bone,
     scene::World,
 };
@@ -59,18 +60,23 @@ struct Stage {
     fresh: bool,
 }
 impl Stage {
-    fn new(gpu: &Gpu, builder: Option<&LevelBuilder>, level: Level, who: Character) -> (Self, Option<LevelScene>) {
+    fn new(gpu: &Gpu, builder: Option<&LevelBuilder>, level: Level, ride: &Ride) -> (Self, Option<LevelScene>) {
         let ((scene, mut sim), mut fx) = std::thread::scope(|s| {
             let level = &level;
             let scene = s.spawn(move || builder.map(|b| b.build(&level.world, &level.data)));
-            let sim = s.spawn(move || Moved((Sim::with(&level.world, who), Autopilot::new(&level.world))));
+            let sim = s.spawn(move || Moved((Sim::with(&level.world, ride.hero), Autopilot::new(&level.world))));
             let fx = Fx::new(gpu, &level.world);
             ((scene.join().expect("уровень"), sim.join().expect("физика").take()), fx)
         });
         fx.level(&level.data);
         sim.0.set_level(&level.data);
-        let quest = Quest::new(&level, who);
+        let quest = Quest::with(&level, ride);
         (Self { sim: sim.0, auto: sim.1, quest, fx, moves: Moves::default(), boom: Boom::default(), fresh: true, level }, scene)
+    }
+    /// Другой герой, режим или условия. Место и ход райдера остаются.
+    fn set_ride(&mut self, ride: &Ride) {
+        self.sim.set_ride(&self.level.world, ride);
+        self.fx.set_ride(ride);
     }
     /// Дальние горы уже в видеопамяти, физике и звуку они не нужны.
     fn release(&mut self) {
@@ -78,7 +84,8 @@ impl Stage {
     }
 }
 struct Arrival {
-    who: Character,
+    /// Каким спуск был, когда уровень начали собирать.
+    ride: Ride,
     stage: Stage,
     scene: LevelScene,
 }
@@ -93,7 +100,7 @@ pub struct Game {
     look: Quality,
     builder: LevelBuilder,
     audio: Option<audio::Audio>,
-    who: Character,
+    ride: Ride,
     /// Пусто, только пока под затемнением один уровень сменяется другим.
     stage: Option<Stage>,
     /// Мир следующего уровня, прочитанный заранее.
@@ -166,10 +173,9 @@ const RETURN_SPEED: f32 = 5.0;
 const ROLL_SPEED: f32 = 8.0;
 
 impl Game {
-    #[allow(clippy::too_many_arguments)]
-    pub fn load(gpu: &Gpu, cache: &Path, settings: &Settings, id: LevelId, who: Character, out: (usize, usize), mute: bool, progress: &Progress) -> Self {
+    pub fn load(gpu: &Gpu, cache: &Path, settings: &Settings, ride: Ride, out: (usize, usize), mute: bool, progress: &Progress) -> Self {
         let (level, assets) = std::thread::scope(|s| {
-            let w = s.spawn(|| world::load_level(cache, id));
+            let w = s.spawn(|| world::load_level(cache, ride.level));
             let a = s.spawn(|| assets(cache));
             let w = w.join().expect("мир");
             progress.step(0.35, 0.6);
@@ -182,23 +188,24 @@ impl Game {
             let data = &level.data;
             let r = s.spawn(move || Moved(Renderer::with_level(gpu, world, data, assets, config(settings.quality, 0.0))));
             let fx = Fx::new(gpu, world);
-            let mut sim = Sim::with(world, who);
+            let mut sim = Sim::with(world, ride.hero);
             sim.set_level(data);
             let auto = Autopilot::new(world);
-            let quest = Quest::new(&level, who);
+            let quest = Quest::with(&level, &ride);
             (r.join().expect("рендер").take(), (fx, sim, auto, quest))
         });
         stage.0.level(&level.data);
         renderer.resize(out.0, out.1);
-        renderer.set_rider(who);
+        renderer.set_ride(&ride);
         let mut audio = if mute { None } else { audio::Audio::new(&level.world) };
         if let Some(a) = &mut audio {
-            a.set_character(who);
+            a.set_ride(&ride);
             a.set_level(&level.world, &level.data);
         }
-        let (fx, mut sim, auto, quest) = stage;
-        let state = sim.update(&level.world, &Input::default(), 1.0 / 60.0);
+        let (fx, sim, auto, quest) = stage;
         let mut stage = Stage { level, sim, auto, quest, fx, moves: Moves::default(), boom: Boom::default(), fresh: true };
+        stage.set_ride(&ride);
+        let state = stage.sim.update(&stage.level.world, &Input::default(), 1.0 / 60.0);
         stage.release();
         let mut g = Self {
             gpu: gpu.clone(),
@@ -208,7 +215,7 @@ impl Game {
             height: out.1,
             look: settings.quality,
             audio,
-            who,
+            ride,
             stage: Some(stage),
             spare: None,
             coming: None,
@@ -250,13 +257,15 @@ impl Game {
             a.leave();
         }
         (self.trick, self.push) = (None, 0.0);
+        self.ride.level = id;
+        self.renderer.set_ride(&self.ride);
         let ready = self.spare.take().filter(|s| s.0 == id).map(|s| s.1);
         let (tx, rx) = channel();
-        let (gpu, builder, cache, who) = (self.gpu.clone(), self.builder.clone(), self.cache.clone(), self.who);
+        let (gpu, builder, cache, ride) = (self.gpu.clone(), self.builder.clone(), self.cache.clone(), self.ride);
         spawn("уровень", move || {
             let level = ready.and_then(|r| r.recv().ok()).unwrap_or_else(|| world::load_level(&cache, id));
-            let (stage, scene) = Stage::new(&gpu, Some(&builder), level, who);
-            let _ = tx.send(Arrival { who, stage, scene: scene.expect("сцена") });
+            let (stage, scene) = Stage::new(&gpu, Some(&builder), level, &ride);
+            let _ = tx.send(Arrival { ride, stage, scene: scene.expect("сцена") });
         });
         self.coming = Some((id, rx, Instant::now()));
     }
@@ -267,19 +276,20 @@ impl Game {
     /// Забрать готовый уровень. true ровно один раз, когда он встал на место.
     pub fn arrive(&mut self) -> bool {
         let Some((_, rx, _)) = &self.coming else { return false };
-        let Arrival { who, mut stage, scene } = match rx.try_recv() {
+        let Arrival { ride, mut stage, scene } = match rx.try_recv() {
             Ok(a) => a,
             Err(TryRecvError::Empty) => return false,
             Err(TryRecvError::Disconnected) => panic!("уровень не собрался"),
         };
         self.coming = None;
-        if who != self.who {
-            // Героя сменили, пока уровень собирался.
-            stage.quest = Quest::new(&stage.level, self.who);
-            stage.sim.set_character(&stage.level.world, self.who);
+        if ride != self.ride {
+            // Героя или режим сменили, пока уровень собирался.
+            stage.quest = Quest::with(&stage.level, &self.ride);
         }
+        stage.set_ride(&self.ride);
         self.renderer.install(scene);
         if let Some(a) = &mut self.audio {
+            a.set_ride(&self.ride);
             a.set_level(&stage.level.world, &stage.level.data);
         }
         stage.release();
@@ -293,7 +303,7 @@ impl Game {
             system::background();
             let pool = rayon::ThreadPoolBuilder::new().num_threads(2).start_handler(|_| system::background()).build();
             let Ok(pool) = pool else { return };
-            for id in STORY.into_iter().chain([LevelId::Free]) {
+            for id in LEVELS.iter().map(|l| l.id) {
                 if !world::cached(&cache, id) {
                     pool.install(|| drop(world::load_level(&cache, id)));
                 }
@@ -411,18 +421,25 @@ impl Game {
             }
         }
     }
-    pub fn set_character(&mut self, who: Character) {
-        if self.who == who {
+    pub fn ride_info(&self) -> &Ride {
+        &self.ride
+    }
+    /// Герой, режим и условия спуска: отсюда они расходятся по всем частям. Уровень меняет только `leave_for`.
+    pub fn set_ride(&mut self, ride: Ride) {
+        let ride = Ride { level: self.ride.level, ..ride };
+        let was = std::mem::replace(&mut self.ride, ride);
+        if was == ride {
             return;
         }
-        self.who = who;
-        self.renderer.set_rider(who);
+        self.renderer.set_ride(&ride);
         if let Some(a) = &mut self.audio {
-            a.set_character(who);
+            a.set_ride(&ride);
         }
         if let Some(s) = &mut self.stage {
-            s.quest = Quest::new(&s.level, who);
-            s.sim.set_character(&s.level.world, who);
+            if (was.hero, was.mode) != (ride.hero, ride.mode) {
+                s.quest = Quest::with(&s.level, &ride);
+            }
+            s.set_ride(&ride);
         }
     }
 
@@ -434,11 +451,7 @@ impl Game {
             st.sim.update(world, input, dt)
         });
         let progress = st.sim.progress(world);
-        let id = st.level.data.id;
-        if id != LevelId::Free {
-            let (a, b) = id.tod();
-            s.tod = a + (b - a) * progress;
-        }
+        s.tod = self.ride.tod(s.tod, progress);
         let grind = moves::grind(&st.sim);
         let (facts, trick) = st.moves.update(&st.sim, grind.as_ref(), progress, dt);
         self.cost.time(Part::Quest, || st.quest.update(&st.level, &s, &facts, dt));
@@ -459,7 +472,7 @@ impl Game {
     /// Тронуться со старта. `rolling`: спуск продолжает прошлый уровень, поэтому из темноты выезжают уже на ходу.
     pub fn launch(&mut self, rolling: bool) {
         self.push = PUSH;
-        if rolling && !matches!(self.level(), Some(LevelId::Summit | LevelId::Free)) {
+        if rolling && self.ride.level.info().rolling {
             self.put(0.0, ROLL_SPEED);
         }
         if let Some(s) = &mut self.stage {
@@ -487,11 +500,11 @@ impl Game {
         s.moves.reset();
         self.trick = None;
     }
-    /// Вернуться на трассу: в истории к контрольной точке (придёт `Order::ReturnTo`), в свободном спуске
+    /// Вернуться на трассу: на трассе к контрольной точке (придёт `Order::ReturnTo`), на вольной горе
     /// рядом с местом остановки. true, если переставлять надо самим.
     pub fn give_up(&mut self) -> bool {
         let Some(s) = &mut self.stage else { return false };
-        if s.level.data.id == LevelId::Free {
+        if !s.level.data.id.info().course {
             return true;
         }
         s.quest.give_up(&s.level);
@@ -506,11 +519,11 @@ impl Game {
     }
     /// Весь спуск сначала.
     pub fn restart(&mut self) {
-        let who = self.who;
+        let ride = self.ride;
         let Some(s) = &mut self.stage else { return };
         s.sim.respawn(&s.level.world);
         s.auto = Autopilot::new(&s.level.world);
-        s.quest = Quest::new(&s.level, who);
+        s.quest = Quest::with(&s.level, &ride);
         s.fx.reset();
         s.moves.reset();
         s.fresh = true;

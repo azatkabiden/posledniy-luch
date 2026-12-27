@@ -1,7 +1,15 @@
 //! Тихие надписи поверх спуска: подсказки управления, названия мест, трюки, огоньки, погоня за спиной.
 //! Каждая подсказка по управлению появляется один раз за всю жизнь настроек, когда может пригодиться.
-use crate::story::Line;
-use core3d::{atmosphere::smooth, glam::Vec3, scene::Landmark};
+use crate::{
+    layout::{MOUSE, SPACE},
+    story::Line,
+};
+use core3d::{
+    atmosphere::smooth,
+    glam::Vec3,
+    lang::{GAME, Text as Words, same, t},
+    scene::Landmark,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
@@ -19,10 +27,20 @@ pub enum Hint {
 }
 
 pub enum Seg {
-    Key(&'static str),
-    Text(&'static str),
+    Key(Words),
+    Text(Words),
 }
 use Seg::{Key, Text};
+const fn key(s: &'static str) -> Seg {
+    Key(same(s))
+}
+const JUMP: Seg = Text(t("удержать и отпустить: прыжок", "hold and let go: jump"));
+const GRAB: Seg = Text(t("в полёте: грэб", "in the air: grab"));
+const ROLL: Seg = Text(t("в полёте: бочка", "in the air: barrel roll"));
+const HOP: Seg = Text(t("спрыгнуть", "hop off"));
+const RETURN: Seg = Text(t("вернуться на трассу", "back to the trail"));
+const SNAP: Seg = Text(t("снимок", "take a photo"));
+const BACK: Seg = Text(t("назад", "back"));
 
 impl Hint {
     /// В том порядке, в каком учат: сначала ехать, потом летать.
@@ -36,26 +54,26 @@ impl Hint {
     }
     pub fn segments(self, pad: bool) -> &'static [Seg] {
         match (self, pad) {
-            (Hint::Steer, false) => &[Key("A"), Key("D"), Text("поворот")],
-            (Hint::Steer, true) => &[Text("Левый стик: поворот")],
-            (Hint::Jump, false) => &[Key("Пробел"), Text("удержать и отпустить: прыжок")],
-            (Hint::Jump, true) => &[Key("A"), Text("удержать и отпустить: прыжок")],
-            (Hint::Flip, false) => &[Key("W"), Key("S"), Text("в полёте: сальто")],
-            (Hint::Flip, true) => &[Text("Левый стик вверх или вниз в полёте: сальто")],
-            (Hint::Grab, false) => &[Key("Shift"), Text("в полёте: грэб")],
-            (Hint::Grab, true) => &[Key("X"), Text("в полёте: грэб")],
-            (Hint::Roll, false) => &[Key("Q"), Key("E"), Text("в полёте: бочка")],
-            (Hint::Roll, true) => &[Key("LB"), Key("RB"), Text("в полёте: бочка")],
-            (Hint::Spin, false) => &[Key("A"), Key("D"), Text("в полёте: вращение")],
-            (Hint::Spin, true) => &[Text("Левый стик вбок в полёте: вращение")],
-            (Hint::Balance, false) => &[Key("A"), Key("D"), Text("баланс"), Key("Пробел"), Text("спрыгнуть")],
-            (Hint::Balance, true) => &[Text("Левый стик: баланс"), Key("A"), Text("спрыгнуть")],
-            (Hint::Look, false) => &[Key("Мышь"), Text("оглядеться")],
-            (Hint::Look, true) => &[Text("Правый стик: оглядеться")],
-            (Hint::Return, false) => &[Key("R"), Text("вернуться на трассу")],
-            (Hint::Return, true) => &[Key("Y"), Text("вернуться на трассу")],
-            (Hint::Photo, false) => &[Key("Мышь"), Text("обзор"), Key("W A S D"), Text("полёт"), Key("Пробел"), Text("снимок"), Key("Esc"), Text("назад")],
-            (Hint::Photo, true) => &[Text("Стики: полёт и обзор"), Key("A"), Text("снимок"), Key("B"), Text("назад")],
+            (Hint::Steer, false) => const { &[key("A"), key("D"), Text(t("поворот", "turn"))] },
+            (Hint::Steer, true) => const { &[Text(t("Левый стик: поворот", "Left stick: turn"))] },
+            (Hint::Jump, false) => const { &[Key(SPACE), JUMP] },
+            (Hint::Jump, true) => const { &[key("A"), JUMP] },
+            (Hint::Flip, false) => const { &[key("W"), key("S"), Text(t("в полёте: сальто", "in the air: flip"))] },
+            (Hint::Flip, true) => const { &[Text(t("Левый стик вверх или вниз в полёте: сальто", "Left stick up or down in the air: flip"))] },
+            (Hint::Grab, false) => const { &[key("Shift"), GRAB] },
+            (Hint::Grab, true) => const { &[key("X"), GRAB] },
+            (Hint::Roll, false) => const { &[key("Q"), key("E"), ROLL] },
+            (Hint::Roll, true) => const { &[key("LB"), key("RB"), ROLL] },
+            (Hint::Spin, false) => const { &[key("A"), key("D"), Text(t("в полёте: вращение", "in the air: spin"))] },
+            (Hint::Spin, true) => const { &[Text(t("Левый стик вбок в полёте: вращение", "Left stick sideways in the air: spin"))] },
+            (Hint::Balance, false) => const { &[key("A"), key("D"), Text(t("баланс", "balance")), Key(SPACE), HOP] },
+            (Hint::Balance, true) => const { &[Text(t("Левый стик: баланс", "Left stick: balance")), key("A"), HOP] },
+            (Hint::Look, false) => const { &[Key(MOUSE), Text(t("оглядеться", "look around"))] },
+            (Hint::Look, true) => const { &[Text(t("Правый стик: оглядеться", "Right stick: look around"))] },
+            (Hint::Return, false) => const { &[key("R"), RETURN] },
+            (Hint::Return, true) => const { &[key("Y"), RETURN] },
+            (Hint::Photo, false) => const { &[Key(MOUSE), Text(t("обзор", "look")), key("W A S D"), Text(t("полёт", "fly")), Key(SPACE), SNAP, key("Esc"), BACK] },
+            (Hint::Photo, true) => const { &[Text(t("Стики: полёт и обзор", "Sticks: fly and look")), key("A"), SNAP, key("B"), BACK] },
         }
     }
 }
@@ -119,12 +137,12 @@ pub struct Hud {
     /// Был прыжок, после которого ещё ничему не учили.
     jumped: bool,
     pub pad: bool,
-    place: Option<(&'static str, f32)>,
-    last_place: Option<&'static str>,
-    toast: Option<(&'static str, f32)>,
+    place: Option<(Words, f32)>,
+    last_place: Option<Words>,
+    toast: Option<(Words, f32)>,
     /// Фраза уровня и та, что ждёт за ней.
-    told: Option<(&'static str, f32)>,
-    tell_next: Option<&'static str>,
+    told: Option<(Words, f32)>,
+    tell_next: Option<Words>,
     news: Vec<News>,
     news_age: f32,
     /// Огоньки: собрано, сколько ещё показывать, видимость, вспышка подбора.
@@ -171,7 +189,7 @@ impl Hud {
             && let Some(l) = landmarks.iter().find(|l| l.pos.distance_squared(info.pos) < l.radius * l.radius)
             && self.last_place != Some(l.name)
             // Вершина названа как сама игра, а её название только что было на экране.
-            && l.name != crate::layout::GAME
+            && l.name != GAME
         {
             (self.place, self.last_place) = (Some((l.name, 0.0)), Some(l.name));
         }
@@ -225,15 +243,15 @@ impl Hud {
             self.leaving = t.max(0.01);
         }
     }
-    pub fn say(&mut self, text: &'static str) {
+    pub fn say(&mut self, text: Words) {
         self.toast = Some((text, 0.0));
     }
     /// Фраза уровня. Подсказка по управлению уступает ей место.
-    pub fn tell(&mut self, text: &'static str) {
+    pub fn tell(&mut self, text: Words) {
         self.tell_next = Some(text);
         self.hide_hint();
         if let Some((s, t)) = &mut self.told {
-            *t = t.max(reading(s) - 0.6);
+            *t = t.max(reading(s.get()) - 0.6);
         }
     }
     /// Трюк или выполненная цель.
@@ -257,7 +275,7 @@ impl Hud {
                 (self.hint, self.leaving, self.since_hint) = (None, 0.0, 0.0);
             }
         }
-        let tick = |slot: &mut Option<(&'static str, f32)>, life: f32| {
+        let tick = |slot: &mut Option<(Words, f32)>, life: f32| {
             if let Some((_, t)) = slot {
                 *t += dt;
                 if *t > life {
@@ -267,7 +285,7 @@ impl Hud {
         };
         tick(&mut self.place, 5.4);
         tick(&mut self.toast, 3.0);
-        let life = self.told.map_or(0.0, |t| reading(t.0));
+        let life = self.told.map_or(0.0, |t| reading(t.0.get()));
         tick(&mut self.told, life);
         if self.told.is_none() && self.hint.is_none() && self.toast.is_none() {
             self.told = self.tell_next.take().map(|t| (t, 0.0));
@@ -293,14 +311,14 @@ impl Hud {
     pub fn hint(&self) -> Option<(Hint, f32)> {
         self.hint.map(|(h, t)| (h, window(t, FADE, if self.leaving > 0.0 { self.leaving - FADE } else { 1e9 }, FADE).clamp(0.0, 1.0)))
     }
-    pub fn place(&self) -> Option<(&'static str, f32)> {
+    pub fn place(&self) -> Option<(Words, f32)> {
         self.place.map(|(n, t)| (n, window(t, 1.1, 2.9, 1.4)))
     }
-    pub fn toast(&self) -> Option<(&'static str, f32)> {
+    pub fn toast(&self) -> Option<(Words, f32)> {
         self.toast.map(|(n, t)| (n, window(t, 0.2, 2.2, 0.6)))
     }
-    pub fn told(&self) -> Option<(&'static str, f32)> {
-        self.told.map(|(n, t)| (n, window(t, 0.3, reading(n) - 0.8, 0.5)))
+    pub fn told(&self) -> Option<(Words, f32)> {
+        self.told.map(|(n, t)| (n, window(t, 0.3, reading(n.get()) - 0.8, 0.5)))
     }
     pub fn latest(&self) -> Option<(&News, f32)> {
         self.news.first().map(|n| (n, window(self.news_age, 0.16, self.news_life() - 0.66, 0.5)))
@@ -348,11 +366,11 @@ mod tests {
 
     #[test]
     fn place_is_named_once() {
-        let l = [Landmark { pos: Vec3::ZERO, radius: 30.0, name: "Тихая просека" }];
+        let l = [Landmark { pos: Vec3::ZERO, radius: 30.0, name: t("Тихая просека", "The Quiet Glade") }];
         let (mut h, mut seen) = (Hud::default(), u16::MAX);
         let here = RideInfo::default();
         run(&mut h, 2.0, here, &l, &mut seen);
-        assert!(h.place().is_some_and(|p| p.0 == "Тихая просека" && p.1 > 0.9));
+        assert!(h.place().is_some_and(|p| p.0.ru == "Тихая просека" && p.1 > 0.9));
         run(&mut h, 20.0, here, &l, &mut seen);
         assert!(h.place().is_none());
     }
@@ -385,9 +403,9 @@ mod tests {
         let ride = RideInfo { speed: 10.0, lessons: true, ..Default::default() };
         run(&mut h, 2.0, ride, &[], &mut seen);
         assert!(h.hint().is_some());
-        h.tell("Медведь!");
+        h.tell(t("Медведь!", "A bear!"));
         run(&mut h, 1.0, ride, &[], &mut seen);
-        assert!(h.hint().is_none() && h.told().is_some_and(|t| t.0 == "Медведь!" && t.1 > 0.9));
+        assert!(h.hint().is_none() && h.told().is_some_and(|t| t.0.ru == "Медведь!" && t.1 > 0.9));
         run(&mut h, 3.0, ride, &[], &mut seen);
         assert!(h.told().is_none());
     }

@@ -27,7 +27,7 @@ mod stats;
 mod system;
 
 use args::{Args, Mode};
-use core3d::level::LevelId;
+use core3d::{lang::Lang, ride::Ride};
 use game::{Game, Progress};
 use std::sync::{Arc, mpsc};
 
@@ -36,15 +36,16 @@ static ALLOC: system::Counting = system::Counting;
 
 fn main() {
     system::console();
+    core3d::lang::set(language());
     let args = match Args::parse(std::env::args().skip(1)) {
         Ok(a) => a,
         Err(e) => {
-            eprintln!("{e}\n\n{}", args::HELP);
+            eprintln!("{e}\n\n{}", args::HELP.get());
             std::process::exit(2);
         }
     };
     match &args.mode {
-        Mode::Help => print!("{}", args::HELP),
+        Mode::Help => print!("{}", args::HELP.get()),
         Mode::Icon { out } => std::fs::write(out, icon::file(out)).expect("не записать иконку"),
         Mode::Play => play(&args),
         Mode::Shot { out, at, ui } => headless::shot(&gpu::Gpu::new(), &args, out, *at, *ui),
@@ -53,13 +54,23 @@ fn main() {
     }
 }
 
+/// Язык нужен ещё до разбора ключей: на нём пойдут и ошибки, и справка.
+fn language() -> Lang {
+    let keys: Vec<String> = std::env::args().skip(1).collect();
+    let asked = keys.iter().position(|k| k == "--lang").and_then(|i| Lang::from_tag(keys.get(i + 1)?));
+    // Кадры и замеры не должны зависеть от того, чей это компьютер.
+    let bare = keys.iter().any(|k| matches!(k.as_str(), "--shot" | "--film" | "--bench" | "--icon"));
+    asked.unwrap_or_else(|| if bare { Lang::default() } else { paths::Paths::find().load_settings().lang })
+}
+
 fn play(args: &Args) {
     // Без окна консоли упавшая игра исчезла бы молча.
     #[cfg(not(metal))]
-    std::panic::set_hook(Box::new(|i| gpu::fail(&format!("Игра остановилась из-за ошибки:\n{i}"))));
+    std::panic::set_hook(Box::new(|i| gpu::fail(&core3d::both!(format!, "Игра остановилась из-за ошибки:\n{i}", "The game stopped because of an error:\n{i}"))));
     let gpu = gpu::Gpu::new();
     let paths = paths::Paths::find();
     let mut settings = paths.load_settings();
+    settings.lang = core3d::lang::now();
     if let Some(q) = args.quality {
         settings.quality = q;
     } else if !paths.settled() && gpu.weak() {
@@ -72,18 +83,20 @@ fn play(args: &Args) {
     let (g, cache, p, mute) = (gpu.clone(), paths.cache(), progress.clone(), args.mute);
     // Старт сразу там, куда ведёт «Продолжить».
     let story = quest::Progress::load(&paths.progress());
+    settings.mode = args.way.unwrap_or(settings.mode);
     let who = args.rider.unwrap_or(story.character);
-    let id = args.level.unwrap_or(if settings.free { LevelId::Free } else { story.current() });
+    let id = args.level.or(settings.aside.filter(|l| story.is_open(*l))).unwrap_or_else(|| story.current());
+    let ride = Ride { mode: settings.mode, conditions: args.conditions, ..Ride::new(id, who) };
     std::thread::Builder::new()
         .name("загрузка".into())
         .stack_size(16 << 20)
         .spawn(move || {
-            let _ = tx.send(Game::load(&g, &cache, &settings, id, who, (1920, 1200), mute, &p));
+            let _ = tx.send(Game::load(&g, &cache, &settings, ride, (1920, 1200), mute, &p));
             Game::fill_cache(cache);
         })
         .expect("поток загрузки");
     let mut session = session::Session::new(&gpu, paths, settings, (rx, progress));
-    session.auto = args.auto;
+    (session.auto, session.conditions) = (args.auto, args.conditions);
     session.ui.menu.story.character = who;
     session.ui.menu.asked = args.level;
     host::run(gpu, session, args);

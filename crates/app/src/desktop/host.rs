@@ -7,7 +7,11 @@ use crate::{
     stats::{self, Cost, Costs, GpuClock, Part, Series},
     system,
 };
-use core3d::glam::{Vec2, vec2};
+use core3d::{
+    both,
+    glam::{Vec2, vec2},
+    lang::{GAME, tr},
+};
 use gpu::{FRAMES_IN_FLIGHT, Gpu, Screen};
 use std::{
     sync::{Arc, atomic::Ordering::*},
@@ -22,8 +26,6 @@ use winit::{
     keyboard::{KeyCode, PhysicalKey},
     window::{CursorGrabMode, Fullscreen, Icon, Window, WindowId},
 };
-
-pub const NAME: &str = "Последний луч";
 
 /// Клавиша по месту на клавиатуре, а не по букве: WASD работает и в русской раскладке.
 fn code(k: PhysicalKey) -> Option<u16> {
@@ -88,7 +90,7 @@ struct Host {
 impl Host {
     fn open(&mut self, l: &ActiveEventLoop) {
         let full = self.windowed.is_none() && self.session.ui.menu.settings.fullscreen;
-        let mut a = Window::default_attributes().with_title(NAME).with_min_inner_size(LogicalSize::new(640.0, 480.0));
+        let mut a = Window::default_attributes().with_title(GAME.get()).with_min_inner_size(LogicalSize::new(640.0, 480.0));
         a = match (self.windowed, l.primary_monitor()) {
             (Some((w, h)), _) => a.with_inner_size(PhysicalSize::new(w as u32, h as u32)),
             (None, Some(m)) => {
@@ -111,7 +113,7 @@ impl Host {
             a = WindowAttributesExtWayland::with_name(a, "posledniy-luch", "luch");
             a = WindowAttributesExtX11::with_name(a, "posledniy-luch", "luch");
         }
-        let window = Arc::new(l.create_window(a).unwrap_or_else(|e| gpu::fail(&format!("Не получилось открыть окно: {e}"))));
+        let window = Arc::new(l.create_window(a).unwrap_or_else(|e| gpu::fail(&both!(format!, "Не получилось открыть окно: {e}", "Could not open a window: {e}"))));
         let s = window.inner_size();
         let screen = Screen::new(&self.gpu, window.clone(), s.width as usize, s.height as usize);
         self.shown = Some(Shown { window, screen });
@@ -192,6 +194,11 @@ impl Host {
                 Command::Quit => l.exit(),
                 Command::Fullscreen(on) => self.fullscreen(on),
                 Command::Rate => {}
+                Command::Language => {
+                    if let Some(s) = &self.shown {
+                        s.window.set_title(GAME.get());
+                    }
+                }
             }
         }
         if let Some(t) = &mut self.exit_after {
@@ -280,18 +287,26 @@ impl Host {
         }
         crate::photo::wait_all(&self.gpu);
         if self.print {
-            println!("видеокарта: {}", self.gpu.describe());
+            both!(println!, "видеокарта: {}", "graphics card: {}", self.gpu.describe());
             println!("{}", stats::HEADER);
-            for (n, s) in ["CPU, главный поток", "GPU", "между кадрами"].iter().zip(&self.times) {
-                println!("{}", stats::row(n, &s.summary()));
+            for (n, s) in stats::TIMES.iter().zip(&self.times) {
+                println!("{}", stats::row(n.get(), &s.summary()));
             }
-            println!("главный поток по частям:");
+            println!("{}", tr("главный поток по частям:", "main thread by part:"));
             self.costs.print();
             if let Some(t) = self.ready {
-                println!("мир готов через {t:.2} с");
+                both!(println!, "мир готов через {t:.2} с", "world ready in {t:.2} s");
             }
-            println!("экран: {:?}, {:.0} Гц, кадров нарисовано: {}, GPU работал {:.1} с", self.session.ui.menu.screen(), self.refresh, self.clock.done.load(Relaxed), self.clock.total_ms() * 1e-3);
-            println!("память: пик {:.0} МБ", system::memory_mb().0);
+            both!(
+                println!,
+                "экран: {:?}, {:.0} Гц, кадров нарисовано: {}, GPU работал {:.1} с",
+                "screen: {:?}, {:.0} Hz, frames drawn: {}, GPU busy for {:.1} s",
+                self.session.ui.menu.screen(),
+                self.refresh,
+                self.clock.done.load(Relaxed),
+                self.clock.total_ms() * 1e-3
+            );
+            both!(println!, "память: пик {:.0} МБ", "memory: peak {:.0} MB", system::memory_mb().0);
         }
     }
 }
@@ -405,7 +420,7 @@ impl ApplicationHandler for Host {
 }
 
 pub fn run(gpu: Gpu, session: Session, args: &Args) {
-    let l = EventLoop::new().unwrap_or_else(|e| gpu::fail(&format!("Нет доступа к экрану: {e}")));
+    let l = EventLoop::new().unwrap_or_else(|e| gpu::fail(&both!(format!, "Нет доступа к экрану: {e}", "No access to the display: {e}")));
     let mut host = Host {
         gpu,
         session,
@@ -434,6 +449,6 @@ pub fn run(gpu: Gpu, session: Session, args: &Args) {
         played: 0.0,
     };
     if let Err(e) = l.run_app(&mut host) {
-        gpu::fail(&format!("Окно закрылось с ошибкой: {e}"));
+        gpu::fail(&both!(format!, "Окно закрылось с ошибкой: {e}", "The window closed with an error: {e}"));
     }
 }

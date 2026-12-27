@@ -12,6 +12,7 @@ pub mod settings;
 pub mod story;
 pub mod text;
 
+use core3d::lang::{self, Lang, Text};
 use glam::Vec2;
 use gpu::{Gpu, RenderEncoder};
 pub use hud::{Hint, Hud, RideInfo, Threat};
@@ -24,7 +25,7 @@ pub struct Ui {
     /// Затемнение кадра 0..1 (возвращение на маршрут).
     pub veil: f32,
     /// Имя уровня и доля готовности, пока он грузится в темноте.
-    pub wait: Option<(&'static str, f32)>,
+    pub wait: Option<(Text, f32)>,
     waited: f32,
     /// Вспышка затвора 0..1.
     pub flash: f32,
@@ -36,11 +37,16 @@ pub struct Ui {
     scale: f32,
     time: f32,
     /// Названия мест, которые прозвучат в пути, и сколько надписей уже подготовлено.
-    places: Vec<&'static str>,
+    places: Vec<Text>,
     warmed: usize,
+    /// На каком языке они подготовлены.
+    lang: Lang,
 }
 
-const LETTERS: [&str; 12] = ["абвгде", "ёжзийк", "лмнопр", "стуфхц", "чшщъыь", "эюяАБВ", "ГДЕЖЗИ", "КЛМНОП", "РСТУФХ", "ЦЧШЩЭЮ", "Я01234567", "89+.,:!?«»"];
+/// Буквы обоих алфавитов: язык меняют и посреди спуска, с паузы.
+const LETTERS: [&str; 21] = [
+    "абвгде", "ёжзийк", "лмнопр", "стуфхц", "чшщъыь", "эюяАБВ", "ГДЕЖЗИ", "КЛМНОП", "РСТУФХ", "ЦЧШЩЭЮ", "Я01234567", "89+.,:!?«»’", "abcdef", "ghijkl", "mnopqr", "stuvwx", "yzABCD", "EFGHIJ", "KLMNOP", "QRSTUV", "WXYZ",
+];
 
 impl Ui {
     pub fn new(gpu: &Gpu, settings: Settings) -> Self {
@@ -60,6 +66,7 @@ impl Ui {
             time: 0.0,
             places: Vec::new(),
             warmed: 0,
+            lang: lang::now(),
         }
     }
 
@@ -73,7 +80,7 @@ impl Ui {
         !matches!(self.menu.screen(), Screen::Pause | Screen::Settings | Screen::Controls)
     }
 
-    pub fn set_places(&mut self, names: impl Iterator<Item = &'static str>) {
+    pub fn set_places(&mut self, names: impl Iterator<Item = Text>) {
         self.places = names.collect();
         self.warmed = 0;
     }
@@ -85,7 +92,7 @@ impl Ui {
         let i = self.warmed;
         self.warmed += 1;
         if let Some(name) = self.places.get(i) {
-            text.warm(name, st.place());
+            text.warm(name.get(), st.place());
             return true;
         }
         let i = i - self.places.len();
@@ -102,8 +109,8 @@ impl Ui {
         };
         for s in [false, true].into_iter().flat_map(|pad| h.segments(pad)) {
             match s {
-                hud::Seg::Key(k) => text.warm(k, st.key()),
-                hud::Seg::Text(t) => text.warm(t, st.note()),
+                hud::Seg::Key(k) => text.warm(k.get(), st.key()),
+                hud::Seg::Text(t) => text.warm(t.get(), st.note()),
             }
         }
         true
@@ -119,6 +126,9 @@ impl Ui {
             (self.size, self.scale) = (size, scale);
             self.paint.text.reset();
             self.warmed = 0;
+        }
+        if self.lang != lang::now() {
+            (self.lang, self.warmed) = (lang::now(), 0);
         }
         self.time += dt;
         if self.menu.screen() != Screen::Loading {
@@ -183,7 +193,7 @@ impl Ui {
         draw::veil(paint, size, draw::VEIL, self.veil);
         // Быстрая загрузка проходит в темноте молча: надпись мелькнула бы зря.
         if let Some((name, k)) = self.wait {
-            draw::wait(paint, size, scale, name, k, core3d::atmosphere::smooth((self.waited - 0.45) / 0.4));
+            draw::wait(paint, size, scale, name.get(), k, core3d::atmosphere::smooth((self.waited - 0.45) / 0.4));
         }
         draw::veil(paint, size, paint::Color::rgb(255, 246, 232), self.flash * self.flash * 0.7);
     }

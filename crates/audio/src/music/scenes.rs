@@ -70,7 +70,7 @@ impl Music {
 
     /// Доска легла на перила: на лесопилке музыка мягко отвечает в ближайшую восьмую, каждый раз ступенью выше.
     pub fn touch(&mut self, on: bool) {
-        if self.stage != 4 || self.scene != Scene::Calm || self.riff.1 < 0.30 {
+        if self.stage.info().theme != Theme::Mill || self.scene != Scene::Calm || self.riff.1 < 0.30 {
             return;
         }
         self.riff = (if self.riff.1 < 4.0 { self.riff.0 + 1 } else { 0 }, 0.0);
@@ -190,7 +190,7 @@ impl Music {
 
     /// Каденция: три аккорда, над ними конец мотива приходит домой. В деревне перед ней мотив раскрывается целиком.
     fn coda(&mut self, k: u8) {
-        let grand = self.stage == 5;
+        let grand = self.stage.info().theme == Theme::Lanterns;
         if grand && k < 8 {
             if k == 0 {
                 self.theme = FINALE;

@@ -1,6 +1,6 @@
 //! Лес, камни, мелочи и свойства снега на горе истории. Случайность привязана к месту, а не к порядку,
 //! поэтому на стыке уровней оба окна показывают одно и то же.
-use super::plan::{END, LEN, PISTE, Plan, STREET, start};
+use super::plan::{LAST, END, LEN, PISTE, Plan, STREET, start};
 use super::relief::{Slope, weights};
 use crate::curve::{bell, mix, smooth};
 use crate::dims::*;
@@ -56,12 +56,12 @@ impl Woods for Slope {
         // Дальше края сетки деревьев нет, поэтому к нему лес сходит на нет сам.
         let forest = forest * mix(1.0, 0.16, smooth(300.0, 440.0, p.x.abs()) * (1.0 - smooth(start(2), start(3), z)));
         let village = 0.42 * smooth(t, t + 0.17, grove);
-        mix(mix(lone, forest, wood), village, smooth(start(4) + 200.0, start(4) + 460.0, z))
+        mix(mix(lone, forest, wood), village, smooth(start(LAST) + 200.0, start(LAST) + 460.0, z))
     }
     fn height(&self, near: &Grid<f32>, p: Vec2, c: f32, r: &mut Rng) -> Option<f32> {
         let (plan, l) = (&self.plan, &self.plan.l);
-        let house = if p.y > start(4) { l.houses.iter().map(|h| h.distance(p)).fold(f32::MAX, f32::min) } else { f32::MAX };
-        if house < 3.2 || p.y > start(4) && (l.lift_distance(p) < 6.5 || (p - l.finish()).length() < 31.0) || near.bspline(p).1.length() > 0.95 {
+        let house = if p.y > start(LAST) { l.houses.iter().map(|h| h.distance(p)).fold(f32::MAX, f32::min) } else { f32::MAX };
+        if house < 3.2 || p.y > start(LAST) && (l.lift_distance(p) < 6.5 || (p - l.finish()).length() < 31.0) || near.bspline(p).1.length() > 0.95 {
             return None;
         }
         let taken = |z: f32, off: f32, r: f32| (p.y - z).abs() < r + 12.0 && (plan.point(z, off) - p).length() < r;
@@ -71,7 +71,7 @@ impl Woods for Slope {
         if plan.items.iter().any(|i| taken(i.z, i.off, footprint(i.kind) + 1.6)) {
             return None;
         }
-        let village = smooth(start(4) + 200.0, start(4) + 460.0, p.y);
+        let village = smooth(start(LAST) + 200.0, start(LAST) + 460.0, p.y);
         let age = 0.45 * vn(p, 26.0, 231) + 0.55 * r.f();
         let wall = (1.0 - smooth(10.0, 40.0, c)) * (1.0 - village);
         let edge = smooth(0.0, 24.0, c.min(house * 1.5));
@@ -84,7 +84,7 @@ impl Woods for Slope {
         Some(tall.clamp(1.6, 15.9))
     }
     fn snow(&self, z: f32) -> f32 {
-        mix(0.95, 0.66, smooth(start(1), start(4), z))
+        mix(0.95, 0.66, smooth(start(1), start(LAST), z))
     }
 }
 
@@ -115,7 +115,7 @@ fn cells(near: &Grid<f32>, step: f32, salt: u32) -> impl Iterator<Item = (Vec2, 
 pub fn scatter(s: &Slope, near: &Grid<f32>) -> Scatter {
     let (plan, l) = (&s.plan, &s.plan.l);
     let mut b = Build { l, near, out: Scatter::default(), r: Rng(0x5eed) };
-    let village = near.origin.y > start(4) - LEN * 0.5;
+    let village = near.origin.y > start(LAST) - LEN * 0.5;
     if village {
         b.street();
         b.houses();
@@ -200,7 +200,7 @@ fn rocks(b: &mut Build, s: &Slope) {
         let rim = smooth(215.0, 290.0, a) + smooth(0.6, 0.9, g);
         let weight = w[0] * (0.012 + 0.22 * rim) + (w[1] + w[3]) * 0.16 * smooth(0.60, 0.76, vn(p, 60.0, 201)) + w[2] * (0.34 * bell((c - 6.0) / 7.0) + 0.05);
         let size = 0.5 + 2.7 * r.f().powi(3) * mix(0.4, 1.0, w[0] + w[2]);
-        if pick > weight || c < size + 1.5 || g > 1.5 || (z > start(4) && l.lift_distance(p) < 5.0) || !b.free(p, size) || near_stage(&s.plan, p, size) {
+        if pick > weight || c < size + 1.5 || g > 1.5 || (z > start(LAST) && l.lift_distance(p) < 5.0) || !b.free(p, size) || near_stage(&s.plan, p, size) {
             continue;
         }
         b.r = r;
@@ -258,7 +258,7 @@ pub fn surface(s: &Slope, near: &Grid<f32>, sky: &Grid<f32>) -> Grid<Surface> {
             let street = smooth(STREET.lamps.0 - 70.0, STREET.lamps.0 - 10.0, p.y) * (1.0 - smooth(END - 20.0, END + 5.0, p.y));
             let groomed = (street * (1.0 - smooth(PISTE - 0.2, PISTE + 0.7, a))).max(1.0 - smooth(24.0, 27.0, (p - fin - vec2(0.0, 4.0)).length()));
             let mut packed = 0.45 * s.rest(p);
-            if p.y > start(4) {
+            if p.y > start(LAST) {
                 for h in &l.houses {
                     let q = h.local(p);
                     if q.x.abs() < 3.0 && q.y < -h.half.y && q.y > -h.half.y - 14.0 {

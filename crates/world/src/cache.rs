@@ -18,14 +18,16 @@ const SOURCES: &[&str] = &[
     include_str!("../../core/src/noise.rs"), include_str!("../../core/src/scene.rs"), include_str!("../../core/src/grid.rs"),
 ];
 
-fn stamp() -> u64 {
-    let mut h = 0xcbf2_9ce4_8422_2325 ^ VERSION;
-    for s in SOURCES {
-        for b in s.bytes() {
-            h = (h ^ b as u64).wrapping_mul(0x100_0000_01b3);
-        }
-    }
-    h
+fn hash(from: u64, sources: &[&str]) -> u64 {
+    sources.iter().flat_map(|s| s.bytes()).fold(from, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
+}
+/// Отпечаток общего генератора.
+pub fn stamp() -> u64 {
+    hash(0xcbf2_9ce4_8422_2325 ^ VERSION, SOURCES)
+}
+/// Отпечаток уровня, у которого есть и свои исходники.
+pub fn with(sources: &[&str]) -> u64 {
+    hash(crate::compat::oldest(stamp()), sources)
 }
 
 fn bad(what: &'static str) -> io::Error {
@@ -111,24 +113,24 @@ const PROPS: [PropKind; 21] = {
 pub type Glow = [f32; 4];
 
 pub fn save(w: &World, path: &Path) -> io::Result<()> {
-    write(path, |o| world(o, w))
+    write(path, stamp(), |o| world(o, w))
 }
 /// Мир уровня. Дальние горы у истории общие и лежат в своём файле.
-pub fn save_level(w: &World, glow: &[Glow], path: &Path) -> io::Result<()> {
-    write(path, |o| {
+pub fn save_level(w: &World, glow: &[Glow], path: &Path, stamp: u64) -> io::Result<()> {
+    write(path, stamp, |o| {
         world(o, w)?;
         o.u(glow.len() as u64)?;
         o.f(bytemuck::cast_slice(glow))
     })
 }
-pub fn save_far(far: &Grid<f32>, sun: &Grid<f32>, path: &Path) -> io::Result<()> {
-    write(path, |o| {
+pub fn save_far(far: &Grid<f32>, sun: &Grid<f32>, path: &Path, stamp: u64) -> io::Result<()> {
+    write(path, stamp, |o| {
         o.grid(far, bytemuck::cast_slice(&far.data))?;
         o.grid(sun, bytemuck::cast_slice(&sun.data))
     })
 }
 
-fn write(path: &Path, body: impl FnOnce(&mut Out<BufWriter<File>>) -> io::Result<()>) -> io::Result<()> {
+fn write(path: &Path, stamp: u64, body: impl FnOnce(&mut Out<BufWriter<File>>) -> io::Result<()>) -> io::Result<()> {
     if let Some(d) = path.parent() {
         std::fs::create_dir_all(d)?;
     }
@@ -137,16 +139,16 @@ fn write(path: &Path, body: impl FnOnce(&mut Out<BufWriter<File>>) -> io::Result
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let tmp = path.with_extension(format!("tmp{}-{}", std::process::id(), NEXT.fetch_add(1, Relaxed)));
     sweep(path);
-    let done = fill(&tmp, body).and_then(|()| std::fs::rename(&tmp, path));
+    let done = fill(&tmp, stamp, body).and_then(|()| std::fs::rename(&tmp, path));
     if done.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
     done
 }
-fn fill(tmp: &Path, body: impl FnOnce(&mut Out<BufWriter<File>>) -> io::Result<()>) -> io::Result<()> {
+fn fill(tmp: &Path, stamp: u64, body: impl FnOnce(&mut Out<BufWriter<File>>) -> io::Result<()>) -> io::Result<()> {
     let mut o = Out(BufWriter::with_capacity(1 << 20, File::create(tmp)?));
     o.u(MAGIC)?;
-    o.u(stamp())?;
+    o.u(stamp)?;
     body(&mut o)?;
     o.u(MAGIC)?;
     o.0.flush()
@@ -222,8 +224,8 @@ fn world<W: Write>(o: &mut Out<W>, w: &World) -> io::Result<()> {
     Ok(())
 }
 
-fn read<T>(path: &Path, body: impl FnOnce(&mut In<BufReader<File>>) -> io::Result<T>) -> io::Result<T> {
-    let mut i = read_head(path)?;
+fn read<T>(path: &Path, stamp: u64, body: impl FnOnce(&mut In<BufReader<File>>) -> io::Result<T>) -> io::Result<T> {
+    let mut i = read_head(path, stamp)?;
     let v = body(&mut i)?;
     if i.u()? != MAGIC {
         return Err(bad("файл мира повреждён"));
@@ -232,25 +234,25 @@ fn read<T>(path: &Path, body: impl FnOnce(&mut In<BufReader<File>>) -> io::Resul
 }
 
 /// Подходит ли файл этой версии. Читается только заголовок: повреждённую середину найдёт сама загрузка.
-pub fn current(path: &Path) -> bool {
-    read_head(path).is_ok()
+pub fn current(path: &Path, stamp: u64) -> bool {
+    read_head(path, stamp).is_ok()
 }
-fn read_head(path: &Path) -> io::Result<In<BufReader<File>>> {
+fn read_head(path: &Path, stamp: u64) -> io::Result<In<BufReader<File>>> {
     let mut i = In(BufReader::with_capacity(1 << 18, File::open(path)?));
-    if i.u()? != MAGIC || i.u()? != stamp() {
+    if i.u()? != MAGIC || !crate::compat::same(stamp, i.u()?) {
         return Err(bad("другая версия мира"));
     }
     Ok(i)
 }
 
 pub fn load(path: &Path) -> io::Result<World> {
-    read(path, parse)
+    read(path, stamp(), parse)
 }
-pub fn load_level(path: &Path) -> io::Result<(World, Vec<Glow>)> {
-    read(path, |i| Ok((parse(i)?, i.list(|i| i.fs::<4>())?)))
+pub fn load_level(path: &Path, stamp: u64) -> io::Result<(World, Vec<Glow>)> {
+    read(path, stamp, |i| Ok((parse(i)?, i.list(|i| i.fs::<4>())?)))
 }
-pub fn load_far(path: &Path) -> io::Result<(Grid<f32>, Grid<f32>)> {
-    read(path, |i| Ok((i.grid()?, i.grid()?)))
+pub fn load_far(path: &Path, stamp: u64) -> io::Result<(Grid<f32>, Grid<f32>)> {
+    read(path, stamp, |i| Ok((i.grid()?, i.grid()?)))
 }
 
 fn parse<R: Read>(i: &mut In<R>) -> io::Result<World> {
@@ -288,7 +290,7 @@ fn parse<R: Read>(i: &mut In<R>) -> io::Result<World> {
     })?;
     let landmarks = i.list(|i| {
         let (pos, radius) = (i.v3()?, i.f()?);
-        Ok(Landmark { pos, radius, name: crate::NAMES.get(i.u()? as usize).ok_or(bad("неизвестное место"))? })
+        Ok(Landmark { pos, radius, name: *crate::NAMES.get(i.u()? as usize).ok_or(bad("неизвестное место"))? })
     })?;
     let (spawn, spawn_yaw, finish) = (i.v3()?, i.f()?, i.v3()?);
     Ok(World {
@@ -300,27 +302,52 @@ fn parse<R: Read>(i: &mut In<R>) -> io::Result<World> {
 mod tests {
     use super::*;
 
+    /// Число для `compat::TWINS`.
+    #[test]
+    fn stamp_is_shown() {
+        println!("отпечаток {:#018x}", stamp());
+    }
+
+    /// Построить всё заново и сверить с готовым кешем: так проверяют пару для `compat::TWINS`.
+    #[test]
+    #[ignore = "строит все миры, минуты"]
+    fn twins() {
+        let old = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../cache");
+        let new = std::env::temp_dir().join("luch-test-twins");
+        let _ = std::fs::remove_dir_all(&new);
+        for l in core3d::level::LEVELS {
+            drop(crate::load_level(&new, l.id));
+        }
+        for f in std::fs::read_dir(&new).unwrap().flatten() {
+            let (a, b) = (std::fs::read(f.path()).unwrap(), std::fs::read(old.join(f.file_name())).unwrap());
+            // Отличаться может только сам отпечаток: восемь байт после метки.
+            assert!(a[..8] == b[..8] && a[16..] == b[16..], "{:?} построился другим", f.file_name());
+            println!("{:?}: тот же мир, прежний отпечаток {:#018x}", f.file_name(), u64::from_le_bytes(b[8..16].try_into().unwrap()));
+        }
+        let _ = std::fs::remove_dir_all(&new);
+    }
+
     #[test]
     fn parallel_writers_leave_a_whole_file() {
         let dir = std::env::temp_dir().join("luch-test-cache");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("story-far.bin");
-        assert!(!current(&path));
+        assert!(!current(&path, stamp()));
         let stale = dir.join("story-far.tmp1");
         std::fs::write(&stale, b"half").unwrap();
         File::options().write(true).open(&stale).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(3600)).unwrap();
         let g = Grid::filled(Vec2::ZERO, 1.0, 700, 700, 3.5f32);
         std::thread::scope(|s| {
             for _ in 0..4 {
-                s.spawn(|| (0..5).for_each(|_| save_far(&g, &g, &path).unwrap()));
+                s.spawn(|| (0..5).for_each(|_| save_far(&g, &g, &path, stamp()).unwrap()));
             }
         });
-        assert!(current(&path));
-        assert!(load_far(&path).unwrap().1.data == g.data);
+        assert!(current(&path, stamp()));
+        assert!(load_far(&path, stamp()).unwrap().1.data == g.data);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "ни старых, ни своих остатков");
         std::fs::write(&path, b"other version of the world").unwrap();
-        assert!(!current(&path));
+        assert!(!current(&path, stamp()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

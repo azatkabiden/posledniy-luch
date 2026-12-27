@@ -170,7 +170,7 @@ impl Machines {
             }
         });
         // Кулуар: ветер поёт в ледяных рёбрах. Два узких голоса ползут независимо, под ними низкий стон.
-        let gully = if c.level == 3 { (1.0 - 0.8 * c.forest) * (0.35 + 0.65 * (c.air / 18.0).min(1.3)) } else { 0.0 };
+        let gully = if c.level.info().gully { (1.0 - 0.8 * c.forest) * (0.35 + 0.65 * (c.air / 18.0).min(1.3)) } else { 0.0 };
         let g = self.ice_g.to(gully);
         if !g.silent() {
             let d: [f32; 4] = std::array::from_fn(|i| self.ice_d[i].next());

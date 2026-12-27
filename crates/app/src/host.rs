@@ -10,7 +10,11 @@ use crate::{
     system,
 };
 use block2::RcBlock;
-use core3d::glam::{Vec2, vec2};
+use core3d::{
+    both,
+    glam::{Vec2, vec2},
+    lang::{GAME, Text, t, tr},
+};
 use gpu::{FRAMES_IN_FLIGHT, Gpu, mtl::*};
 use objc2::{
     AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
@@ -31,8 +35,6 @@ use std::{
     time::Instant,
 };
 use ui::Pointer;
-
-pub const NAME: &str = "Последний луч";
 
 #[derive(Clone, Copy, Debug)]
 enum Event {
@@ -289,7 +291,7 @@ struct Spent {
     gpu: f64,
     frames: u32,
 }
-const PHASES: [&str; 4] = ["спуск и фото", "живое меню", "пауза", "окно не видно"];
+const PHASES: [Text; 4] = [t("спуск и фото", "ride and photo"), t("живое меню", "live menu"), t("пауза", "pause"), t("окно не видно", "window hidden")];
 
 struct Host {
     gpu: Gpu,
@@ -541,6 +543,11 @@ impl Host {
                     }
                 }
                 Command::Rate => self.applied = (0.0, 0.0),
+                Command::Language => {
+                    let mtm = MainThreadMarker::new().expect("главный поток");
+                    self.window.setTitle(&NSString::from_str(GAME.get()));
+                    menu(mtm, &NSApplication::sharedApplication(mtm));
+                }
             }
         }
         self.session.commands.clear();
@@ -605,21 +612,22 @@ impl Host {
         crate::photo::wait_all(&self.gpu);
         if self.print {
             println!("{}", stats::HEADER);
-            for (n, s) in ["CPU, главный поток", "GPU", "между кадрами"].iter().zip(&self.times) {
-                println!("{}", stats::row(n, &s.summary()));
+            for (n, s) in stats::TIMES.iter().zip(&self.times) {
+                println!("{}", stats::row(n.get(), &s.summary()));
             }
-            println!("главный поток по частям:");
+            println!("{}", tr("главный поток по частям:", "main thread by part:"));
             self.costs.print();
             self.print_shown();
             self.account(0);
             for (n, s) in PHASES.iter().zip(&self.spent).filter(|p| p.1.wall > 0.5) {
-                println!("{n}: {:.1} с, {:.1} к/с, CPU {:.1}%, GPU {:.1}%", s.wall, s.frames as f64 / s.wall, s.cpu / s.wall * 100.0, s.gpu / s.wall * 100.0);
+                both!(println!, "{n}: {:.1} с, {:.1} к/с, CPU {:.1}%, GPU {:.1}%", "{n}: {:.1} s, {:.1} fps, CPU {:.1}%, GPU {:.1}%", s.wall, s.frames as f64 / s.wall, s.cpu / s.wall * 100.0, s.gpu / s.wall * 100.0);
             }
             if let Some(t) = self.ready {
-                println!("мир готов через {t:.2} с");
+                both!(println!, "мир готов через {t:.2} с", "world ready in {t:.2} s");
             }
-            println!("экран: {:?}, кадров нарисовано: {}{}", self.session.ui.menu.screen(), self.clock.done.load(Relaxed), if self.self_driven { ", окно не было видно" } else { "" });
-            println!("память: пик {:.0} МБ", system::memory_mb().0);
+            let hidden = if self.self_driven { tr(", окно не было видно", ", the window was not visible") } else { "" };
+            both!(println!, "экран: {:?}, кадров нарисовано: {}{hidden}", "screen: {:?}, frames drawn: {}{hidden}", self.session.ui.menu.screen(), self.clock.done.load(Relaxed));
+            both!(println!, "память: пик {:.0} МБ", "memory: peak {:.0} MB", system::memory_mb().0);
         }
     }
 }
@@ -634,8 +642,8 @@ impl Host {
         let m = s.summary();
         if m.count > 0 {
             let late = s.values().iter().filter(|d| **d > m.median * 1.5).count();
-            println!("{}", stats::row("показ на экране", &m));
-            println!("частота показа {:.1} Гц, опозданий {late} из {}", 1000.0 / m.median, m.count);
+            println!("{}", stats::row(tr("показ на экране", "on screen"), &m));
+            both!(println!, "частота показа {:.1} Гц, опозданий {late} из {}", "display rate {:.1} Hz, late {late} of {}", 1000.0 / m.median, m.count);
         }
     }
 }
@@ -659,19 +667,20 @@ fn menu(mtm: MainThreadMarker, app: &NSApplication) {
         m
     };
     let (cmd, none) = (NSEventModifierFlags::Command, NSEventModifierFlags::empty());
-    add(NAME, &[
-        ("О программе", Some(sel!(orderFrontStandardAboutPanel:)), "", none),
+    let game = GAME.get();
+    add(game, &[
+        (tr("О программе", "About"), Some(sel!(orderFrontStandardAboutPanel:)), "", none),
         ("", None, "", none),
-        ("Скрыть «Последний луч»", Some(sel!(hide:)), "h", cmd),
-        ("Скрыть остальные", Some(sel!(hideOtherApplications:)), "h", cmd | NSEventModifierFlags::Option),
+        (&both!(format!, "Скрыть «{game}»", "Hide {game}"), Some(sel!(hide:)), "h", cmd),
+        (tr("Скрыть остальные", "Hide Others"), Some(sel!(hideOtherApplications:)), "h", cmd | NSEventModifierFlags::Option),
         ("", None, "", none),
-        ("Завершить «Последний луч»", Some(sel!(terminate:)), "q", cmd),
+        (&both!(format!, "Завершить «{game}»", "Quit {game}"), Some(sel!(terminate:)), "q", cmd),
     ]);
-    let w = add("Окно", &[
-        ("Свернуть", Some(sel!(performMiniaturize:)), "m", cmd),
-        ("Закрыть", Some(sel!(performClose:)), "w", cmd),
+    let w = add(tr("Окно", "Window"), &[
+        (tr("Свернуть", "Minimize"), Some(sel!(performMiniaturize:)), "m", cmd),
+        (tr("Закрыть", "Close"), Some(sel!(performClose:)), "w", cmd),
         ("", None, "", none),
-        ("Полный экран", Some(sel!(toggleFullScreen:)), "f", cmd | NSEventModifierFlags::Control),
+        (tr("Полный экран", "Enter Full Screen"), Some(sel!(toggleFullScreen:)), "f", cmd | NSEventModifierFlags::Control),
     ]);
     app.setMainMenu(Some(&bar));
     app.setWindowsMenu(Some(&w));
@@ -717,7 +726,7 @@ pub fn run(gpu: Gpu, session: Session, args: &Args) {
     let style = NSWindowStyleMask::Titled | NSWindowStyleMask::Closable | NSWindowStyleMask::Miniaturizable | NSWindowStyleMask::Resizable;
     let window = unsafe { NSWindow::initWithContentRect_styleMask_backing_defer(NSWindow::alloc(mtm), frame, style, NSBackingStoreType::Buffered, false) };
     unsafe { window.setReleasedWhenClosed(false) };
-    window.setTitle(&NSString::from_str(NAME));
+    window.setTitle(&NSString::from_str(GAME.get()));
     window.setContentMinSize(NSSize::new(640.0, 480.0));
     window.setCollectionBehavior(NSWindowCollectionBehavior::FullScreenPrimary);
     window.setTabbingMode(NSWindowTabbingMode::Disallowed);

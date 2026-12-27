@@ -397,3 +397,34 @@ fn garbage_input_never_breaks_anything() {
         }
     }
 }
+
+#[test]
+fn zen_has_no_chase_no_goals_and_no_words() {
+    use core3d::ride::{Mode, Ride};
+    let zen = |l: &Level| Quest::with(l, &Ride { mode: Mode::Zen, ..Ride::new(l.data.id, Character::Snowboarder) });
+    let calm = |q: &Quest| {
+        let a = q.actors();
+        assert!(a.bear.is_none() && a.avalanche.is_none() && a.trees.iter().all(|t| t.transform.y_axis.truncate().normalize().y > 0.99));
+        assert!(a.moving.iter().all(|m| m.prop != StageProp::RollingLog));
+    };
+    let l = forest();
+    let (mut q, mut d, mut groomer, mut picked) = (zen(&l), Doll::new(&l, 0.0), false, 0);
+    let o = run(&l, &mut q, &mut d, 80.0, 60.0, |_| 13.0, |q, _| {
+        calm(q);
+        groomer |= !q.actors().moving.is_empty();
+        picked += q.actors().light_picked.is_some() as u32;
+    });
+    // Ратрак и огоньки остаются: они никого не торопят.
+    assert!(groomer && picked > 10, "{groomer} {picked}");
+    let [(_, Order::Finished(r))] = o[..] else { panic!("{o:?}") };
+    assert!(r.mode == Mode::Zen && r.goals.is_empty());
+
+    // Возврат на трассу не приводит погоню за собой.
+    let l = gully();
+    let (mut q, mut d) = (zen(&l), Doll::new(&l, 300.0));
+    run(&l, &mut q, &mut d, 10.0, 60.0, |_| 13.0, |q, _| calm(q));
+    q.give_up(&l);
+    let Some(Order::ReturnTo(c, Caught::Off)) = q.take_order() else { panic!() };
+    d.jump_to(&l, c.progress);
+    assert!(run(&l, &mut q, &mut d, 5.0, 60.0, |_| 5.0, |q, _| calm(q)).is_empty());
+}

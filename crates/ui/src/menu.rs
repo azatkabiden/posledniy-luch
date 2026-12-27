@@ -4,7 +4,9 @@ use crate::{
     layout::Layout,
     settings::{Quality, Rate, Settings},
 };
-use core3d::level::{Character, LevelId};
+use core3d::lang::{Lang, Text, same, t};
+use core3d::level::{Character, LEVELS, LevelId, STORY};
+use core3d::ride::{MODES, Mode};
 use glam::Vec2;
 use quest::{Progress, Report};
 
@@ -14,8 +16,10 @@ pub enum Screen {
     Title,
     /// «Кто едет?»: герой стоит на снегу, камера облетает его.
     Hero,
-    /// Карта горы: уровни истории и свободный спуск.
+    /// Карта горы: уровни истории на склоне, остальные под ним.
     Levels,
+    /// «Как едем?»: список режимов.
+    Modes,
     Ride,
     Pause,
     Settings,
@@ -36,6 +40,8 @@ pub enum Item {
     Who,
     Go,
     Level(LevelId),
+    Modes,
+    Mode(Mode),
     Settings,
     Quit,
     Resume,
@@ -54,6 +60,7 @@ pub enum Item {
     Blur,
     Shake,
     Invert,
+    Language,
     Controls,
     Back,
 }
@@ -61,49 +68,55 @@ pub enum Item {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
     Button,
-    Choice(&'static [&'static str]),
+    Choice(&'static [Text]),
     /// Громкость 0..=10, рисуется гирляндой.
     Level,
 }
 
 impl Item {
     pub fn label(self) -> &'static str {
-        match self {
-            Item::Begin => "Начать спуск",
-            Item::Continue => "Продолжить",
-            Item::Levels => "Карта горы",
-            Item::Hero => "Кто едет",
-            Item::Who => "",
-            Item::Go => "Дальше",
+        let label = match self {
+            Item::Who => same(""),
             Item::Level(id) => id.title(),
-            Item::Settings => "Настройки",
-            Item::Quit => "Выйти",
-            Item::Resume => "Продолжить",
-            Item::Photo => "Режим фото",
-            Item::Restart => "Начать сначала",
-            Item::Home => "Главное меню",
-            Item::Next => "Дальше вниз",
-            Item::Again => "Ещё раз",
-            Item::Rest => "Посидеть у костра",
-            Item::Quality => "Качество",
-            Item::Rate => "Частота кадров",
-            Item::Fullscreen => "Полный экран",
-            Item::Master => "Общая громкость",
-            Item::Music => "Музыка",
-            Item::Effects => "Снег и ветер",
-            Item::Blur => "Размытие на скорости",
-            Item::Shake => "Тряска камеры",
-            Item::Invert => "Инверсия обзора",
-            Item::Controls => "Управление",
-            Item::Back => "Назад",
-        }
+            Item::Mode(m) => m.info().title,
+            Item::Modes => t("Как едем", "How we ride"),
+            Item::Begin => t("Начать спуск", "Start the run"),
+            Item::Continue => t("Продолжить", "Continue"),
+            Item::Levels => t("Карта горы", "Mountain map"),
+            Item::Hero => t("Кто едет", "Who’s riding"),
+            Item::Go => t("Дальше", "Next"),
+            Item::Settings => t("Настройки", "Settings"),
+            Item::Quit => t("Выйти", "Quit"),
+            Item::Resume => t("Продолжить", "Keep riding"),
+            Item::Photo => t("Режим фото", "Photo mode"),
+            Item::Restart => t("Начать сначала", "Start over"),
+            Item::Home => t("Главное меню", "Main menu"),
+            Item::Next => t("Дальше вниз", "Further down"),
+            Item::Again => t("Ещё раз", "Once more"),
+            Item::Rest => t("Посидеть у костра", "Sit by the fire"),
+            Item::Quality => t("Качество", "Quality"),
+            Item::Rate => t("Частота кадров", "Frame rate"),
+            Item::Fullscreen => t("Полный экран", "Full screen"),
+            Item::Master => t("Общая громкость", "Volume"),
+            Item::Music => t("Музыка", "Music"),
+            Item::Effects => t("Снег и ветер", "Snow and wind"),
+            Item::Blur => t("Размытие на скорости", "Speed blur"),
+            Item::Shake => t("Тряска камеры", "Camera shake"),
+            Item::Invert => t("Инверсия обзора", "Invert look"),
+            Item::Language => t("Язык", "Language"),
+            Item::Controls => t("Управление", "Controls"),
+            Item::Back => t("Назад", "Back"),
+        };
+        label.get()
     }
     pub fn kind(self) -> Kind {
         match self {
-            Item::Quality => Kind::Choice(&["Тихо", "Баланс", "Красиво"]),
-            Item::Rate => Kind::Choice(&["Авто", "60", "120"]),
-            Item::Who => Kind::Choice(&["Сноубордист", "Лыжник"]),
-            Item::Fullscreen | Item::Invert | Item::Shake => Kind::Choice(&["Нет", "Да"]),
+            Item::Quality => Kind::Choice(const { &[t("Тихо", "Quiet"), t("Баланс", "Balanced"), t("Красиво", "Beautiful")] }),
+            Item::Rate => Kind::Choice(const { &[t("Авто", "Auto"), same("60"), same("120")] }),
+            Item::Who => Kind::Choice(const { &[t("Сноубордист", "Snowboarder"), t("Лыжник", "Skier")] }),
+            Item::Fullscreen | Item::Invert | Item::Shake => Kind::Choice(const { &[t("Нет", "Off"), t("Да", "On")] }),
+            // Язык называет себя сам: так его найдёт и тот, кто не читает на текущем.
+            Item::Language => Kind::Choice(const { &[same("Русский"), same("English")] }),
             Item::Master | Item::Music | Item::Effects | Item::Blur => Kind::Level,
             _ => Kind::Button,
         }
@@ -118,12 +131,10 @@ impl Screen {
             Screen::Title if begun => &[Continue, Levels, Hero, Settings, Quit],
             Screen::Title => &[Begin, Settings, Quit],
             Screen::Hero => &[Who, Go, Back],
-            Screen::Levels => {
-                use LevelId::*;
-                &[Level(Summit), Level(BearForest), Level(Avalanche), Level(Sawmill), Level(Village), Level(Free), Back]
-            }
+            Screen::Levels => &MAP,
+            Screen::Modes => &WAYS,
             Screen::Pause => &[Resume, Photo, Settings, Restart, Home, Quit],
-            Screen::Settings => &[Quality, Rate, Fullscreen, Master, Music, Effects, Blur, Shake, Invert, Controls, Back],
+            Screen::Settings => &[Quality, Rate, Fullscreen, Master, Music, Effects, Blur, Shake, Invert, Language, Controls, Back],
             Screen::Controls => &[Back],
             Screen::Finish if next => &[Next, Again, Home, Settings],
             // Внизу, в деревне, есть костёр.
@@ -133,7 +144,7 @@ impl Screen {
     }
     /// Мир живёт под этим экраном (иначе он замер и кадры почти не рисуются).
     pub fn is_live(self) -> bool {
-        matches!(self, Screen::Title | Screen::Hero | Screen::Levels | Screen::Ride | Screen::Finish | Screen::Rest)
+        matches!(self, Screen::Title | Screen::Hero | Screen::Levels | Screen::Modes | Screen::Ride | Screen::Finish | Screen::Rest)
     }
 }
 
@@ -177,7 +188,37 @@ pub enum Action {
     Opened,
 }
 
-pub const MAX_ROWS: usize = 11;
+/// Самый длинный список: карта горы с двенадцатью уровнями, выбором режима и выходом.
+pub const MAX_ROWS: usize = 14;
+
+/// Пункты карты. Уровни истории идут первыми: на склоне стоит фонарь каждого из них.
+const MAP: [Item; LEVELS.len() + 2] = {
+    let mut out = [Item::Back; LEVELS.len() + 2];
+    let (mut n, mut i) = (0, 0);
+    while n < STORY.len() {
+        out[n] = Item::Level(STORY[n]);
+        n += 1;
+    }
+    while i < LEVELS.len() {
+        if !LEVELS[i].story {
+            out[n] = Item::Level(LEVELS[i].id);
+            n += 1;
+        }
+        i += 1;
+    }
+    out[n] = Item::Modes;
+    out
+};
+const WAYS: [Item; MODES.len() + 1] = {
+    let mut out = [Item::Back; MODES.len() + 1];
+    let mut i = 0;
+    while i < MODES.len() {
+        out[i] = Item::Mode(MODES[i].mode);
+        i += 1;
+    }
+    out
+};
+const _: () = assert!(MAP.len() <= MAX_ROWS && WAYS.len() <= MAX_ROWS, "меню длиннее, чем умеет экран");
 
 pub struct Menu {
     pub settings: Settings,
@@ -194,6 +235,9 @@ pub struct Menu {
     pub playing: LevelId,
     /// Итог последнего спуска и новый ли это рекорд.
     pub report: Option<(Report, bool)>,
+    /// Пункты карты горы; проверки подставляют карту длиннее.
+    #[doc(hidden)]
+    pub map: &'static [Item],
     screen: Screen,
     prev: Screen,
     /// Сколько секунд показан текущий экран.
@@ -220,6 +264,7 @@ impl Menu {
             asked: None,
             playing: LevelId::Summit,
             report: None,
+            map: &MAP,
             screen: Screen::Loading,
             prev: Screen::Loading,
             age: 10.0,
@@ -247,6 +292,9 @@ impl Menu {
         self.items_of(self.screen)
     }
     pub fn items_of(&self, s: Screen) -> &'static [Item] {
+        if s == Screen::Levels {
+            return self.map;
+        }
         s.items(self.begun, self.playing.next().is_some())
     }
     pub fn focused(&self) -> Option<Item> {
@@ -263,13 +311,13 @@ impl Menu {
     }
     /// Куда ведёт «Продолжить».
     pub fn target(&self) -> LevelId {
-        self.asked.unwrap_or(if self.settings.free { LevelId::Free } else { self.story.current() })
+        self.asked.or(self.settings.aside.filter(|id| self.story.is_open(*id))).unwrap_or_else(|| self.story.current())
     }
     /// Уровень, который вот-вот понадобится: его можно готовить заранее.
     pub fn wanted(&self) -> Option<LevelId> {
         match (self.screen, self.focused()) {
             (Screen::Levels, Some(Item::Level(id))) => Some(id).filter(|id| self.story.is_open(*id)),
-            (Screen::Title | Screen::Hero | Screen::Levels, _) => Some(self.target()),
+            (Screen::Title | Screen::Hero | Screen::Levels | Screen::Modes, _) => Some(self.target()),
             (Screen::Finish, _) => self.playing.next(),
             _ => None,
         }
@@ -310,6 +358,8 @@ impl Menu {
             Screen::Settings => Item::Settings,
             Screen::Hero if to == Screen::Title => Item::Hero,
             Screen::Levels if to == Screen::Title => Item::Levels,
+            Screen::Modes => Item::Modes,
+            _ if to == Screen::Modes => Item::Mode(self.settings.mode),
             _ if to == Screen::Levels => Item::Level(self.target()),
             Screen::Controls => Item::Controls,
             Screen::Photo => Item::Photo,
@@ -358,7 +408,7 @@ impl Menu {
                     self.open(Screen::Ride);
                     Some(Action::Resume)
                 }
-                Screen::Settings | Screen::Controls | Screen::Hero | Screen::Levels => self.accept(Item::Back),
+                Screen::Settings | Screen::Controls | Screen::Hero | Screen::Levels | Screen::Modes => self.accept(Item::Back),
                 // На старте и у костра назад идти некуда: случайный Esc не должен закрывать игру.
                 _ => None,
             },
@@ -384,6 +434,11 @@ impl Menu {
                 (if self.first { Screen::Levels } else { Screen::Title }, Action::Chosen)
             }
             Item::Levels => (Screen::Levels, Action::Opened),
+            Item::Modes => (Screen::Modes, Action::Opened),
+            Item::Mode(m) => {
+                self.settings.mode = m;
+                (Screen::Levels, Action::Changed(item))
+            }
             // Закрытый уровень молчит: что его откроет, написано рядом.
             Item::Level(id) if !self.story.is_open(id) => return None,
             Item::Level(id) => (Screen::Ride, Action::Play(id)),
@@ -398,6 +453,7 @@ impl Menu {
             Item::Rest => (Screen::Rest, Action::Opened),
             Item::Quit => return Some(Action::Quit),
             Item::Back if self.screen == Screen::Controls => (Screen::Settings, Action::Opened),
+            Item::Back if self.screen == Screen::Modes => (Screen::Levels, Action::Opened),
             Item::Back if matches!(self.screen, Screen::Hero | Screen::Levels) => (Screen::Title, Action::Opened),
             Item::Back => (self.origin, Action::Opened),
             // Ввод на переключателе листает варианты по кругу, на громкости ничего не делает.
@@ -439,6 +495,7 @@ impl Menu {
             Item::Blur => s.blur(self.reduce_motion) as usize,
             Item::Shake => s.shake(self.reduce_motion) as usize,
             Item::Invert => s.invert as usize,
+            Item::Language => s.lang as usize,
             Item::Who => self.story.character as usize,
             _ => 0,
         }
@@ -455,7 +512,11 @@ impl Menu {
             Item::Blur => s.blur = Some(v as u8),
             Item::Shake => s.shake = Some(v == 1),
             Item::Invert => s.invert = v == 1,
-            Item::Who => self.story.character = [Character::Snowboarder, Character::Skier][v],
+            Item::Language => {
+                s.lang = Lang::ALL[v];
+                core3d::lang::set(s.lang);
+            }
+            Item::Who => self.story.character = Character::ALL[v],
             _ => {}
         }
     }
@@ -561,8 +622,25 @@ mod tests {
         assert_eq!((m.focused(), m.wanted()), (Some(Item::Continue), Some(LevelId::BearForest)));
         assert_eq!(m.nav(Accept), Some(Action::Play(LevelId::BearForest)));
         let mut m = at(Screen::Title);
-        m.settings.free = true;
+        m.settings.aside = Some(LevelId::Free);
         assert_eq!(m.nav(Accept), Some(Action::Play(LevelId::Free)));
+    }
+
+    #[test]
+    fn mode_is_picked_from_the_map() {
+        let mut m = at(Screen::Levels);
+        m.nav(Up);
+        m.nav(Up);
+        assert_eq!((m.focused(), m.nav(Accept)), (Some(Item::Modes), Some(Action::Opened)));
+        // Список открывается на том, что выбрано сейчас.
+        assert_eq!((m.screen(), m.focused()), (Screen::Modes, Some(Item::Mode(Mode::Usual))));
+        m.nav(Down);
+        assert_eq!((m.settings.mode, m.nav(Accept)), (Mode::Usual, Some(Action::Changed(Item::Mode(Mode::Zen)))));
+        assert_eq!((m.settings.mode, m.screen(), m.focused()), (Mode::Zen, Screen::Levels, Some(Item::Modes)));
+        m.nav(Accept);
+        assert_eq!(m.focused(), Some(Item::Mode(Mode::Zen)));
+        m.nav(Back);
+        assert_eq!((m.settings.mode, m.screen(), m.focused()), (Mode::Zen, Screen::Levels, Some(Item::Modes)));
     }
 
     #[test]
@@ -705,7 +783,7 @@ mod tests {
 
     #[test]
     fn every_row_is_reachable() {
-        for s in [Screen::Title, Screen::Hero, Screen::Levels, Screen::Pause, Screen::Settings, Screen::Controls, Screen::Finish] {
+        for s in [Screen::Title, Screen::Hero, Screen::Levels, Screen::Modes, Screen::Pause, Screen::Settings, Screen::Controls, Screen::Finish] {
             let mut m = at(s);
             m.focus = 0;
             let mut seen = vec![m.focused().unwrap()];

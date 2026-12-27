@@ -368,7 +368,7 @@ fn events_come_in_order() {
         assert!(d.events.iter().any(|e| matches!(e.kind, EventKind::Hint(_))));
         for e in &d.events {
             match e.kind {
-                EventKind::Hint(s) => assert!(s.chars().count() < 70, "{s}"),
+                EventKind::Hint(s) => assert!([s.ru, s.en].iter().all(|s| s.chars().count() < 70), "{s}"),
                 EventKind::TreeFall { tree, dir } => {
                     // Верхушка не достаёт до другого края: остаётся проезд.
                     let t = &d.loose_trees[tree as usize];
@@ -390,6 +390,7 @@ fn events_come_in_order() {
         }
         let find = |f: &dyn Fn(&EventKind) -> bool| d.events.iter().find(|e| f(&e.kind)).map(|e| e.at);
         match d.id {
+            LevelId::Summit => assert!(d.events.iter().all(|e| matches!(e.kind, EventKind::Hint(_))), "на вершине тихо"),
             LevelId::BearForest => {
                 let (a, b) = (find(&|k| matches!(k, EventKind::BearStart { .. })).unwrap(), find(&|k| matches!(k, EventKind::BearStop)).unwrap());
                 assert!((0.12..0.18).contains(&a) && (0.80..0.90).contains(&b), "{a} {b}");

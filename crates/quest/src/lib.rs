@@ -16,7 +16,7 @@ mod pines;
 mod progress;
 mod view;
 
-pub use progress::{Best, Progress};
+pub use progress::{Best, Progress, Record};
 pub use view::Boom;
 
 use avalanche::{Slab, Slide};
@@ -25,7 +25,9 @@ use chase::Prey;
 use core3d::actors::{Actors, List, MAX_FALLING};
 use core3d::frame::FrameState;
 use core3d::glam::Vec3;
+use core3d::lang::Text;
 use core3d::level::{Character, Checkpoint, EventKind, Goal, Level, LevelId};
+use core3d::ride::{Mode, ModeInfo, Ride};
 use core3d::rig::Bone;
 use ground::{Field, Route};
 use lane::Lanes;
@@ -79,7 +81,7 @@ pub enum Order {
     /// Затемнить и вернуть райдера сюда. Когда `sim` его переставит (`camera.cut`), погоня начнётся заново с форой.
     ReturnTo(Checkpoint, Caught),
     Finished(Report),
-    Hint(&'static str),
+    Hint(Text),
     CheckpointReached(u8),
     GoalDone(Goal),
 }
@@ -89,6 +91,7 @@ pub const MAX_GOALS: usize = 8;
 pub struct Report {
     pub level: LevelId,
     pub character: Character,
+    pub mode: Mode,
     pub time: f32,
     pub lights: u8,
     pub lights_total: u8,
@@ -116,7 +119,7 @@ pub struct Tally {
 
 /// Положение райдера в начале и в конце кадра: шаги внутри кадра идут по отрезку между ними.
 #[derive(Clone, Copy, Debug, Default)]
-struct Ride {
+struct Spot {
     pos: Vec3,
     body: Vec3,
     vel: Vec3,
@@ -152,13 +155,15 @@ type Flash = [(bool, f32, Vec3); MAX_FALLING];
 
 pub struct Quest {
     character: Character,
+    /// Что в этом режиме есть: погоня, цели, надписи.
+    rules: &'static ModeInfo,
     route: Route,
     field: Field,
     lanes: Lanes,
     actors: Actors,
     orders: Orders,
 
-    was: Ride,
+    was: Spot,
     prey: Prey,
     /// Остаток времени до следующего шага.
     rest: f32,
@@ -205,6 +210,11 @@ pub struct Quest {
 
 impl Quest {
     pub fn new(level: &Level, character: Character) -> Self {
+        Self::with(level, &Ride::new(level.data.id, character))
+    }
+    /// Спуск с выбранным героем и режимом.
+    pub fn with(level: &Level, ride: &Ride) -> Self {
+        let rules = ride.mode.info();
         let w = &level.world;
         let route = Route::new(w);
         let mut lights = [Vec3::ZERO; 64];
@@ -212,20 +222,21 @@ impl Quest {
         let pines = Pines::new(level, &route);
         let lanes = Lanes::new(level, &route, &field, &pines.crossings());
         let slab = level.data.events.iter().enumerate().find_map(|(i, e)| match e.kind {
-            EventKind::AvalancheStart { gap } => Slab::find(w, &route, route.meters(e.at)).map(|p| (i, gap, p)),
+            EventKind::AvalancheStart { gap } if rules.chase => Slab::find(w, &route, route.meters(e.at)).map(|p| (i, gap, p)),
             _ => None,
         });
         let n = level.data.lights.len().min(64);
         lights[..n].copy_from_slice(&level.data.lights[..n]);
         let mut out = Self {
-            character,
+            character: ride.hero,
+            rules,
             field,
             lanes,
             pines,
             route,
             actors: Actors::default(),
             orders: Orders { items: [None; 16], head: 0, len: 0 },
-            was: Ride { pos: w.spawn, body: w.spawn, ..Default::default() },
+            was: Spot { pos: w.spawn, body: w.spawn, ..Default::default() },
             prey: Prey { pos: w.spawn, axis: heading(w.spawn_yaw), ..Default::default() },
             rest: 0.0,
             steps: 0,
@@ -309,7 +320,7 @@ impl Quest {
 
     pub fn update(&mut self, level: &Level, f: &FrameState, facts: &RideFacts, dt: f32) -> &Actors {
         let dt = if dt.is_finite() { dt.clamp(0.0, MAX_FRAME) } else { 0.0 };
-        let mut now = Ride { pos: f.pose.pos(Bone::Board), body: f.pose.pos(Bone::Pelvis), vel: f.velocity, progress: facts.progress };
+        let mut now = Spot { pos: f.pose.pos(Bone::Board), body: f.pose.pos(Bone::Pelvis), vel: f.velocity, progress: facts.progress };
         // Нечисла и точки за пределами любого мира не должны попадать ни в погоню, ни в рельеф.
         let sane = |p: Vec3| p.is_finite() && p.abs().max_element() < 1e5;
         if !(sane(now.pos) && sane(now.body) && now.vel.is_finite() && now.progress.is_finite()) {
@@ -331,7 +342,7 @@ impl Quest {
         while self.rest >= STEP {
             self.rest -= STEP;
             let t = if dt > 0.0 { (1.0 - self.rest / dt).clamp(0.0, 1.0) } else { 1.0 };
-            let r = Ride { pos: was.pos.lerp(now.pos, t), body: was.body.lerp(now.body, t), vel: was.vel.lerp(now.vel, t), progress: lerp(was.progress, now.progress, t) };
+            let r = Spot { pos: was.pos.lerp(now.pos, t), body: was.body.lerp(now.body, t), vel: was.vel.lerp(now.vel, t), progress: lerp(was.progress, now.progress, t) };
             self.step(level, &r, facts, f.camera.eye, f.camera.dir);
         }
         self.was = now;
@@ -340,7 +351,7 @@ impl Quest {
     }
 
     /// Райдера переставили: по нашей просьбе или его вернула сама физика.
-    fn moved(&mut self, level: &Level, now: &Ride) {
+    fn moved(&mut self, level: &Level, now: &Spot) {
         self.fresh = false;
         self.was = *now;
         self.prey.pos = now.pos;
@@ -363,7 +374,7 @@ impl Quest {
         self.things.clear();
         (self.bear, self.slide) = (None, None);
         let (mut bear, mut slide) = (None, None);
-        for e in &level.data.events[..self.cursor] {
+        for e in level.data.events[..self.cursor].iter().filter(|_| self.rules.chase) {
             match e.kind {
                 EventKind::BearStart { gap, .. } => bear = Some(gap),
                 EventKind::BearStop => bear = None,
@@ -410,7 +421,7 @@ impl Quest {
         self.was_down = facts.down;
     }
 
-    fn step(&mut self, level: &Level, r: &Ride, facts: &RideFacts, eye: Vec3, look: Vec3) {
+    fn step(&mut self, level: &Level, r: &Spot, facts: &RideFacts, eye: Vec3, look: Vec3) {
         let dt = STEP;
         let w = &level.world;
         self.steps += 1;
@@ -431,7 +442,9 @@ impl Quest {
         let prey = *p;
 
         if self.returning.is_none() && !self.finished {
-            self.wake(level);
+            if self.rules.chase {
+                self.wake(level);
+            }
             self.fire(level, r.progress);
             self.checkpoints(level, r.progress);
         }
@@ -525,7 +538,9 @@ impl Quest {
             let first = self.cursor >= self.seen;
             self.cursor += 1;
             self.seen = self.seen.max(self.cursor);
+            let (chase, words) = (self.rules.chase, self.rules.words);
             match e.kind {
+                EventKind::BearStart { .. } | EventKind::TreeFall { .. } | EventKind::AvalancheStart { .. } | EventKind::LogRoll { .. } if !chase => {}
                 EventKind::BearStart { .. } => {
                     if self.bear.is_none()
                         && let Some(l) = &self.lanes.lair
@@ -555,7 +570,7 @@ impl Quest {
                 EventKind::Crossing { prop, from, to, speed } => self.things.cross(prop, from, to, speed),
                 EventKind::Fireworks { at } => self.show = Some((at, 0.0)),
                 EventKind::Hint(text) => {
-                    if first {
+                    if first && words {
                         self.orders.push(Order::Hint(text));
                     }
                 }
@@ -568,7 +583,9 @@ impl Quest {
         for (i, c) in level.data.checkpoints.iter().enumerate().skip(next) {
             if c.progress <= progress {
                 self.reached = Some(i as u8);
-                self.orders.push(Order::CheckpointReached(i as u8));
+                if self.rules.words {
+                    self.orders.push(Order::CheckpointReached(i as u8));
+                }
             }
         }
     }
@@ -635,6 +652,9 @@ impl Quest {
     }
     /// Накопительные цели засчитываем сразу, остальные только на финише.
     fn goals(&mut self, level: &Level, end: bool) {
+        if !self.rules.goals {
+            return;
+        }
         for (i, g) in level.data.goals.iter().take(MAX_GOALS).enumerate() {
             let late = matches!(g, Goal::Clean | Goal::Time(_) | Goal::Lead(_));
             if self.done >> i & 1 == 0 && (end || !late) && self.state(*g) {
@@ -644,7 +664,7 @@ impl Quest {
         }
     }
     fn at_finish(&self, level: &Level, prey: &Prey) -> bool {
-        level.data.id != LevelId::Free && self.moving && (prey.s > self.route.length() - 10.0 || xz(prey.pos - level.world.finish).length() < 14.0)
+        level.data.id.info().course && self.moving && (prey.s > self.route.length() - 10.0 || xz(prey.pos - level.world.finish).length() < 14.0)
     }
     fn finish(&mut self, level: &Level) {
         self.finished = true;
@@ -652,16 +672,18 @@ impl Quest {
         if let Some(b) = &mut self.bear {
             b.quit();
         }
-        if level.data.id == LevelId::Village && self.show.is_none() {
+        if level.data.id.info().fireworks && self.show.is_none() {
             self.show = Some((level.world.finish, 0.0));
         }
         let mut goals = List::default();
-        for (i, g) in level.data.goals.iter().take(MAX_GOALS).enumerate() {
+        let asked = if self.rules.goals { &level.data.goals[..] } else { &[] };
+        for (i, g) in asked.iter().take(MAX_GOALS).enumerate() {
             goals.push((*g, self.done >> i & 1 == 1));
         }
         self.orders.push(Order::Finished(Report {
             level: level.data.id,
             character: self.character,
+            mode: self.rules.mode,
             time: self.time,
             lights: self.tally.lights,
             lights_total: self.lights_total,

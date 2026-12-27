@@ -1,5 +1,5 @@
 //! Описание мира: его строит `world`, читают `sim`, `gfx`, `fx`, `audio`.
-use crate::grid::Grid;
+use crate::{grid::Grid, lang::Text};
 use glam::{Vec2, Vec3};
 
 /// Высота фонарного стекла над снегом и прочие размеры, общие для моделей и расстановки.
@@ -97,8 +97,7 @@ pub struct Surface {
 pub struct Landmark {
     pub pos: Vec3,
     pub radius: f32,
-    /// Название по-русски, например «Тихая просека».
-    pub name: &'static str,
+    pub name: Text,
 }
 
 /// Весь мир. Поля-сетки в координатах (x, z).

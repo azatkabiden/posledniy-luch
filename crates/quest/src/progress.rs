@@ -1,9 +1,13 @@
 //! Прогресс истории: простой текст, чтобы его можно было прочитать и поправить руками.
+//!
+//! Строка начинается с ключа, дальше слова и пары `имя=значение`. Всё, чего эта сборка не знает (уровень из новой
+//! версии, новое поле, новая строка), переживает чтение и запись нетронутым.
 use crate::Report;
-use core3d::level::{Character, LevelId, STORY};
+use core3d::level::{Character, LEVELS, LevelId, STORY};
 use std::fmt::Write as _;
 use std::path::Path;
 
+/// Лучшее на уровне за всё время, кто бы ни ехал.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Best {
     pub done: bool,
@@ -14,42 +18,105 @@ pub struct Best {
     /// Бит i: i-я цель уровня хоть раз выполнена.
     pub goals: u8,
 }
+/// Рекорд одного героя на одном уровне.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Record {
+    pub time: Option<f32>,
+    pub lights: u8,
+}
 
+const HEROES: usize = Character::ALL.len();
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Progress {
     pub character: Character,
-    /// По порядку `STORY`.
-    best: [Best; STORY.len()],
+    /// По строкам `LEVELS`; в файле по именам, поэтому порядок в таблице можно менять.
+    best: [Best; LEVELS.len()],
+    records: [[Record; HEROES]; LEVELS.len()],
+    /// Журнал находок: имена найденного по порядку.
+    found: Vec<String>,
+    /// Выбранный наряд каждого героя.
+    outfits: [Option<String>; HEROES],
+    /// Незнакомые пары в строках уровней и рекордов: хвост пишется обратно как был.
+    tails: [String; LEVELS.len()],
+    record_tails: [[String; HEROES]; LEVELS.len()],
+    /// Незнакомые строки целиком.
+    rest: Vec<String>,
+    /// Версия файла, если он новее этой сборки.
+    newer: Option<u32>,
 }
 
-const HEAD: &str = "luch-progress 1";
-const KEYS: [&str; STORY.len()] = ["summit", "bear-forest", "avalanche", "sawmill", "village"];
+const MAGIC: &str = "luch-progress";
+const VERSION: u32 = 2;
+/// Файл, в котором строк больше, писали не мы.
+const MAX_LINES: usize = 4096;
 
-fn slot(id: LevelId) -> Option<usize> {
-    STORY.iter().position(|l| *l == id)
+fn hero(c: Character) -> usize {
+    Character::ALL.iter().position(|h| *h == c).unwrap_or(0)
+}
+/// Имена в файле: строчная латиница, цифры и дефис.
+fn is_key(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+fn seconds(v: &str) -> Option<f32> {
+    v.parse().ok().filter(|t: &f32| t.is_finite() && *t > 0.0)
 }
 
 impl Progress {
     pub fn best(&self, id: LevelId) -> Best {
-        slot(id).map(|i| self.best[i]).unwrap_or_default()
+        self.best[id.row()]
     }
-    /// Первый уровень и свободный спуск открыты всегда, остальные после прохождения предыдущего.
-    pub fn is_open(&self, id: LevelId) -> bool {
-        match slot(id) {
-            Some(i) if i > 0 => self.best[i - 1].done,
-            _ => true,
+    pub fn record_of(&self, id: LevelId, who: Character) -> Record {
+        self.records[id.row()][hero(who)]
+    }
+    /// Записать находку в журнал. `key` из строчной латиницы, цифр и дефисов; true, если её ещё не было.
+    pub fn find(&mut self, key: &str) -> bool {
+        debug_assert!(is_key(key), "имя находки: {key}");
+        let new = is_key(key) && !self.has_found(key);
+        if new {
+            self.found.push(key.into());
         }
+        new
     }
-    /// Самый дальний открытый уровень: с него предлагаем продолжить.
+    pub fn has_found(&self, key: &str) -> bool {
+        self.found.iter().any(|k| k == key)
+    }
+    pub fn found(&self) -> impl Iterator<Item = &str> {
+        self.found.iter().map(String::as_str)
+    }
+    /// Имя выбранного наряда; пусто, пока герой в своём обычном.
+    pub fn outfit(&self, who: Character) -> Option<&str> {
+        self.outfits[hero(who)].as_deref()
+    }
+    pub fn wear(&mut self, who: Character, key: Option<&str>) {
+        debug_assert!(key.is_none_or(is_key), "имя наряда: {key:?}");
+        self.outfits[hero(who)] = key.filter(|k| is_key(k)).map(String::from);
+    }
+
+    /// Уровень открыт, если его никто не открывает или открывающий пройден. Раз пройден он сам или дальний уровень
+    /// истории, он открыт тоже: ни испорченная строка, ни новый уровень посреди истории не запирают уже пройденное.
+    pub fn is_open(&self, id: LevelId) -> bool {
+        let done = |l: LevelId| self.best(l).done;
+        let later = STORY.iter().skip_while(|l| **l != id).any(|l| done(*l));
+        id.opener().is_none_or(done) || done(id) || later
+    }
+    /// Самый дальний открытый уровень истории: с него предлагаем продолжить.
     pub fn current(&self) -> LevelId {
         STORY.iter().rev().copied().find(|l| self.is_open(*l)).unwrap_or_default()
     }
     /// Записать прохождение. Заполняет `report.best_time`, возвращает true при новом рекорде времени.
+    /// Спуск без счёта (дзен) только открывает дорогу дальше.
     pub fn record(&mut self, report: &mut Report) -> bool {
-        let Some(i) = slot(report.level) else { return false };
-        let b = &mut self.best[i];
-        let record = report.time.is_finite() && b.time.is_none_or(|t| report.time < t);
+        if !report.level.info().course {
+            return false;
+        }
+        let row = report.level.row();
+        let b = &mut self.best[row];
         b.done = true;
+        if !report.mode.info().goals {
+            return false;
+        }
+        let better = |old: Option<f32>| report.time.is_finite() && old.is_none_or(|t| report.time < t);
+        let record = better(b.time);
         if record {
             b.time = Some(report.time);
         }
@@ -57,45 +124,93 @@ impl Progress {
         for (k, (_, ok)) in report.goals.iter().enumerate() {
             b.goals |= (*ok as u8) << k;
         }
+        let own = &mut self.records[row][hero(report.character)];
+        if better(own.time) {
+            own.time = Some(report.time);
+        }
+        own.lights = own.lights.max(report.lights);
         report.best_time = b.time;
         record
     }
 
     fn text(&self) -> String {
-        let mut s = format!("{HEAD}\ncharacter {}\n", if self.character == Character::Skier { "skier" } else { "snowboarder" });
-        for (k, b) in KEYS.iter().zip(&self.best).filter(|(_, b)| b.done) {
-            let _ = writeln!(s, "{k} time={:.3} lights={} goals={}", b.time.unwrap_or(0.0), b.lights, b.goals);
+        let mut s = format!("{MAGIC} {}\ncharacter {}\n", self.newer.unwrap_or(VERSION), self.character.key());
+        for ((l, b), tail) in LEVELS.iter().zip(&self.best).zip(&self.tails).filter(|((_, b), _)| b.done) {
+            let _ = writeln!(s, "{} time={:.3} lights={} goals={}{tail}", l.key, b.time.unwrap_or(0.0), b.lights, b.goals);
+        }
+        for ((l, own), tails) in LEVELS.iter().zip(&self.records).zip(&self.record_tails) {
+            for ((who, r), tail) in Character::ALL.iter().zip(own).zip(tails).filter(|((_, r), tail)| **r != Record::default() || !tail.is_empty()) {
+                let _ = writeln!(s, "record {} {} time={:.3} lights={}{tail}", l.key, who.key(), r.time.unwrap_or(0.0), r.lights);
+            }
+        }
+        for k in &self.found {
+            let _ = writeln!(s, "find {k}");
+        }
+        for (who, k) in Character::ALL.iter().zip(&self.outfits) {
+            if let Some(k) = k {
+                let _ = writeln!(s, "outfit {} {k}", who.key());
+            }
+        }
+        for l in &self.rest {
+            let _ = writeln!(s, "{l}");
         }
         s
     }
-    /// Непонятные строки пропускаются: одна испорченная не стирает остальной прогресс.
+    /// Испорченная строка не стирает остальной прогресс. Файл первой версии отличается только тем, что в нём меньше строк.
     fn parse(text: &str) -> Self {
         let mut out = Self::default();
-        for line in text.lines().take(64) {
-            let mut words = line.split_whitespace();
-            let Some(key) = words.next() else { continue };
-            if key == "character" {
-                if words.next() == Some("skier") {
-                    out.character = Character::Skier;
+        for line in text.lines().take(MAX_LINES) {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            let Some(&key) = words.first() else { continue };
+            if !is_key(key) {
+                continue;
+            }
+            if !out.known(key, &words[1..]) {
+                out.rest.push(line.trim_end().into());
+            }
+        }
+        out
+    }
+    /// Разобрать строку; false, если эта сборка её не понимает.
+    fn known(&mut self, key: &str, words: &[&str]) -> bool {
+        let who = |w: &str| Character::from_key(w).map(hero);
+        match (key, words) {
+            (MAGIC, _) => self.newer = words.first().and_then(|v| v.parse().ok()).filter(|v| *v > VERSION),
+            ("character", [w, ..]) => self.character = Character::from_key(w).unwrap_or_default(),
+            ("find", [k]) if is_key(k) => {
+                self.find(k);
+            }
+            ("outfit", [w, k]) if is_key(k) && who(w).is_some() => self.outfits[who(w).unwrap_or(0)] = Some((*k).into()),
+            ("record", [l, w, pairs @ ..]) => {
+                let (Some(l), Some(w)) = (LevelId::from_key(l), who(w)) else { return false };
+                let (mut r, tail) = (Record::default(), &mut self.record_tails[l.row()][w]);
+                tail.clear();
+                for p in pairs {
+                    match p.split_once('=') {
+                        Some(("time", v)) => r.time = seconds(v),
+                        Some(("lights", v)) => r.lights = v.parse().unwrap_or(0),
+                        _ => _ = write!(tail, " {p}"),
+                    }
                 }
-            } else if let Some(i) = KEYS.iter().position(|k| *k == key) {
-                let mut b = Best { done: true, ..Best::default() };
-                for (k, v) in words.filter_map(|w| w.split_once('=')) {
-                    match k {
-                        "time" => b.time = v.parse().ok().filter(|t: &f32| t.is_finite() && *t > 0.0),
-                        "lights" => b.lights = v.parse().unwrap_or(0),
-                        "goals" => b.goals = v.parse().unwrap_or(0),
+                self.records[l.row()][w] = r;
+            }
+            _ => {
+                let Some(l) = LevelId::from_key(key) else { return false };
+                let (mut b, tail) = (Best { done: true, ..Best::default() }, &mut self.tails[l.row()]);
+                tail.clear();
+                for p in words {
+                    match p.split_once('=') {
+                        Some(("time", v)) => b.time = seconds(v),
+                        Some(("lights", v)) => b.lights = v.parse().unwrap_or(0),
+                        Some(("goals", v)) => b.goals = v.parse().unwrap_or(0),
+                        Some((k, _)) if is_key(k) => _ = write!(tail, " {p}"),
                         _ => {}
                     }
                 }
-                out.best[i] = b;
+                self.best[l.row()] = b;
             }
         }
-        // Испорчена середина: раз пройден дальний уровень, пройдены и все до него.
-        if let Some(last) = out.best.iter().rposition(|b| b.done) {
-            out.best[..last].iter_mut().for_each(|b| b.done = true);
-        }
-        out
+        true
     }
     /// Нет файла или он испорчен: начинаем с чистого листа, игра не падает.
     pub fn load(path: &Path) -> Self {

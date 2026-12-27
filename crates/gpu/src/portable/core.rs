@@ -1,6 +1,7 @@
 //! Устройство, буферы, текстуры.
 use super::{CommandBuffer, ComputePso, DepthState, Function, Library, RenderPso, Retained, bind, blit::Blitter, desc::*, format::*, pipeline::Shaders};
 use crate::COMMON_METAL;
+use core3d::{both, lang::tr};
 use std::{
     collections::HashMap,
     ffi::c_void,
@@ -84,10 +85,10 @@ fn adapter(instance: &wgpu::Instance) -> wgpu::Adapter {
         (!named, !supported(a), kind, i.backend != wgpu::Backend::Vulkan)
     };
     let Some(best) = all.iter().min_by_key(|a| rank(a)) else {
-        fail("Не нашлось видеокарты с Vulkan или DirectX 12. Обновите драйвер видеокарты и попробуйте ещё раз.")
+        fail(tr("Не нашлось видеокарты с Vulkan или DirectX 12. Обновите драйвер видеокарты и попробуйте ещё раз.", "No graphics card with Vulkan or DirectX 12 was found. Update your graphics driver and try again."))
     };
     if !supported(best) {
-        fail(&format!("Видеокарта «{}» слишком старая для этой игры, либо у неё устаревший драйвер.", best.get_info().name));
+        fail(&both!(format!, "Видеокарта «{}» слишком старая для этой игры, либо у неё устаревший драйвер.", "Your graphics card, {}, is too old for this game, or its driver is out of date.", best.get_info().name));
     }
     best.clone()
 }
@@ -109,7 +110,7 @@ pub fn fail(text: &str) -> ! {
         }
         let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
         // SAFETY: строки живут до конца вызова и заканчиваются нулём.
-        unsafe { MessageBoxW(std::ptr::null_mut(), wide(text).as_ptr(), wide("Последний луч").as_ptr(), 0x10) };
+        unsafe { MessageBoxW(std::ptr::null_mut(), wide(text).as_ptr(), wide(core3d::lang::GAME.get()).as_ptr(), 0x10) };
     }
     std::process::exit(1)
 }
@@ -135,11 +136,11 @@ impl Gpu {
             memory_hints: wgpu::MemoryHints::Performance,
             ..Default::default()
         }))
-        .unwrap_or_else(|e| fail(&format!("Видеокарта не ответила: {e}")));
+        .unwrap_or_else(|e| fail(&both!(format!, "Видеокарта не ответила: {e}", "The graphics card did not respond: {e}")));
         device.set_device_lost_callback(|why, text| {
             // Закрытие игры тоже приходит сюда, оно не ошибка.
             if why != wgpu::DeviceLostReason::Destroyed {
-                fail(&format!("Видеокарта перестала отвечать. Обновите её драйвер и запустите игру снова.\n{text}"));
+                fail(&both!(format!, "Видеокарта перестала отвечать. Обновите её драйвер и запустите игру снова.\n{text}", "The graphics card stopped responding. Update its driver and start the game again.\n{text}"));
             }
         });
         let _ = PACKED.set(features.contains(Ft::RG11B10UFLOAT_RENDERABLE));

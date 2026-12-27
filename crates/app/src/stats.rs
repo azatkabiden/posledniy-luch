@@ -1,4 +1,5 @@
 //! Замеры времени кадра: кольцо фиксированного размера, в кадре память не выделяется.
+use core3d::lang::{Text, same, t};
 use std::sync::{
     Arc,
     atomic::{AtomicU32, AtomicUsize, Ordering::*},
@@ -68,7 +69,13 @@ pub enum Part {
     Rest,
 }
 pub const PARTS: usize = 11;
-pub const PART_NAMES: [&str; PARTS] = ["физика и камера", "события уровня", "звук", "сборка интерфейса", "рендер", "эффекты", "вывод интерфейса", "ожидание кадра слоя", "отправка в GPU", "(автопилот)", "остальное"];
+pub const PART_NAMES: [Text; PARTS] = [
+    t("физика и камера", "physics and camera"), t("события уровня", "level events"), t("звук", "sound"), t("сборка интерфейса", "interface build"), t("рендер", "render"), t("эффекты", "effects"), t("вывод интерфейса", "interface draw"),
+    t("ожидание кадра слоя", "waiting for layer"), t("отправка в GPU", "GPU submit"), t("(автопилот)", "(autopilot)"), t("остальное", "the rest"),
+];
+/// Ряды проверочного запуска в окне.
+pub const TIMES: [Text; 3] = [MAIN, same("GPU"), t("между кадрами", "between frames")];
+pub const MAIN: Text = t("CPU, главный поток", "CPU, main thread");
 /// Миллисекунды по частям за один кадр.
 #[derive(Clone, Copy, Default)]
 pub struct Cost(pub [f32; PARTS]);
@@ -142,7 +149,10 @@ pub fn row(name: &str, s: &Summary) -> String {
 pub fn row3(name: &str, s: &Summary) -> String {
     format!("{name:<22}{:>8}{:>10.3}{:>10.3}{:>10.3}{:>10.3}", s.count, s.median, s.p95, s.p99, s.max)
 }
-pub const HEADER: &str = "мс                      кадров   медиана       p95       p99  максимум";
+pub const HEADER: Text = t(
+    "мс                      кадров   медиана       p95       p99  максимум",
+    "ms                      frames    median       p95       p99       max",
+);
 
 #[cfg(test)]
 mod tests {

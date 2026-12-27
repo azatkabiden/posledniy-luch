@@ -1,4 +1,6 @@
 //! Статистика кадра. На Metal время меряется по проходам, на остальных движках только весь кадр.
+use core3d::lang::{Text, t};
+
 #[cfg(metal)]
 #[path = "marks.rs"]
 mod imp;
@@ -46,7 +48,10 @@ pub enum Pass {
     Output,
 }
 pub const PASSES: usize = 8;
-pub const PASS_NAMES: [&str; PASSES] = ["тени: каскад 0", "тени: каскад 1", "тени: каскад 2", "объём", "основной", "апскейл", "блум", "вывод"];
+pub const PASS_NAMES: [Text; PASSES] = [
+    t("тени: каскад 0", "shadows: cascade 0"), t("тени: каскад 1", "shadows: cascade 1"), t("тени: каскад 2", "shadows: cascade 2"), t("объём", "volumetrics"), t("основной", "main"), t("апскейл", "upscale"), t("блум", "bloom"),
+    t("вывод", "output"),
+];
 /// Статистика последнего завершённого кадра.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Stats {

@@ -35,6 +35,7 @@ pub use link::{Cue, UiSound};
 use core3d::actors::Actors;
 use core3d::frame::FrameState;
 use core3d::level::{Character, LevelData};
+use core3d::ride::Ride;
 use core3d::scene::World;
 use link::{Event, Shared};
 use std::sync::Arc;
@@ -75,6 +76,12 @@ impl Audio {
     /// Раз в кадр, из игрового потока. Без уровня подходит `Actors::default()`.
     pub fn update(&mut self, fs: &FrameState, actors: &Actors, world: &World) {
         feed(&self.shared, &mut self.tracker, fs, actors, world, |_| ());
+    }
+
+    /// Герой и условия спуска. Звать при каждой их перемене; уровень со своим миром приходит через `set_level`.
+    pub fn set_ride(&mut self, ride: &Ride) {
+        self.tracker.ride = *ride;
+        self.set_character(ride.hero);
     }
 
     /// Доска или лыжи.
@@ -121,9 +128,9 @@ impl Drop for Audio {
 }
 
 fn stage(tracker: &mut Tracker, world: &World, data: &LevelData) {
-    let skier = tracker.cast.skier;
+    let (skier, ride) = (tracker.cast.skier, tracker.ride);
     *tracker = Tracker::new(world, Some(data));
-    tracker.cast.skier = skier;
+    (tracker.cast.skier, tracker.ride) = (skier, ride);
 }
 fn feed(shared: &Shared, tracker: &mut Tracker, fs: &FrameState, actors: &Actors, world: &World, mut seen: impl FnMut(&Event)) {
     // SAFETY: трекер есть только у владельца `Audio`/`Offline`, поэтому писатель один.

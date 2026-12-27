@@ -31,7 +31,7 @@ pub fn save_when_ready(gpu: &Gpu, cb: &CommandBuffer, photo: Photo) {
             let saved = core3d::image::save_rgba8(&p.path, p.texture.width() as u32, p.texture.height() as u32, &px);
             RESULT.store(if saved.is_ok() { 1 } else { 2 }, Release);
             if let Err(e) = saved {
-                eprintln!("снимок {} не записан: {e}", p.path.display());
+                core3d::both!(eprintln!, "снимок {} не записан: {e}", "photo {} was not saved: {e}", p.path.display());
             }
             PENDING.fetch_sub(1, AcqRel);
         });

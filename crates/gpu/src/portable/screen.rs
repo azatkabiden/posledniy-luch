@@ -1,4 +1,6 @@
 //! Кадры окна.
+use core3d::both;
+
 use super::{CommandBuffer, Gpu, Texture, core::fail, format::*};
 
 pub struct Screen {
@@ -19,12 +21,17 @@ impl Screen {
     pub fn new(gpu: &Gpu, window: impl Into<wgpu::SurfaceTarget<'static>>, w: usize, h: usize) -> Self {
         use wgpu::TextureUsages as U;
         let core = gpu.core();
-        let surface = core.instance.create_surface(window).unwrap_or_else(|e| fail(&format!("Видеокарта не может рисовать в это окно: {e}")));
+        let surface = core.instance.create_surface(window).unwrap_or_else(|e| fail(&both!(format!, "Видеокарта не может рисовать в это окно: {e}", "The graphics card cannot draw into this window: {e}")));
         let caps = surface.get_capabilities(&core.adapter);
         let want = wgpu::TextureFormat::Bgra8Unorm;
         let plain = |f: &&wgpu::TextureFormat| f.remove_srgb_suffix() == **f;
         let Some(format) = caps.formats.iter().find(|f| **f == want).or_else(|| caps.formats.iter().find(plain)).or(caps.formats.first()).copied() else {
-            fail(&format!("Видеокарта «{}» не подключена к этому экрану. Другую можно выбрать переменной LUCH_GPU, например LUCH_GPU=intel.", core.adapter.get_info().name))
+            fail(&both!(
+                format!,
+                "Видеокарта «{}» не подключена к этому экрану. Другую можно выбрать переменной LUCH_GPU, например LUCH_GPU=intel.",
+                "The graphics card {} is not connected to this display. You can pick another one with the LUCH_GPU variable, for example LUCH_GPU=intel.",
+                core.adapter.get_info().name
+            ))
         };
         let direct = format == want && caps.usages.contains(U::COPY_SRC);
         let config = wgpu::SurfaceConfiguration {

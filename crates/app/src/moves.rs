@@ -1,10 +1,14 @@
 //! Что райдер сделал за кадр: из физики в факты для уровня и в название трюка для экрана.
-use core3d::glam::Vec3;
+use core3d::{
+    both,
+    glam::Vec3,
+    lang::{Text, t, tr},
+};
 use quest::RideFacts;
 use sim::Sim;
 use std::f32::consts::{PI, TAU};
 use std::fmt::Write;
-use ui::story::Line;
+use ui::{line, story::Line};
 
 /// Скольжение по перилам в этом кадре. Из него собираются искры, звук и метры для цели.
 #[derive(Clone, Copy, Debug)]
@@ -58,8 +62,12 @@ fn halves(angle: f32) -> u32 {
     (angle.abs() / PI).round() as u32
 }
 
+const FRONT: [Text; 3] = [t("сальто вперёд", "frontflip"), t("двойное сальто вперёд", "double frontflip"), t("тройное сальто вперёд", "triple frontflip")];
+const BACK: [Text; 3] = [t("сальто назад", "backflip"), t("двойное сальто назад", "double backflip"), t("тройное сальто назад", "triple backflip")];
+const ROLL: [Text; 3] = [t("бочка", "barrel roll"), t("двойная бочка", "double barrel roll"), t("тройная бочка", "triple barrel roll")];
+
 /// «Двойное сальто назад + бочка + 360 + грэб»; пусто, если это был просто прыжок.
-fn name(t: Turns, air: f32, grab: f32) -> Option<Line> {
+fn name(turns: Turns, air: f32, grab: f32) -> Option<Line> {
     let mut s = Line::default();
     if air < AIR {
         return None;
@@ -67,23 +75,20 @@ fn name(t: Turns, air: f32, grab: f32) -> Option<Line> {
     let mut add = |part: std::fmt::Arguments| {
         let _ = if s.is_empty() { s.write_fmt(part) } else { s.write_str(" + ").and_then(|()| s.write_fmt(part)) };
     };
-    let many = |n: u8, one: &'static str, double: &'static str, triple: &'static str| match n {
-        1 => one,
-        2 => double,
-        _ => triple,
-    };
-    let (flips, rolls, spin) = (whole(t.flip), whole(t.roll), halves(t.spin));
+    let many = |n: u8, names: [Text; 3]| names[(n.clamp(1, 3) - 1) as usize];
+    let (flips, rolls, spin) = (whole(turns.flip), whole(turns.roll), halves(turns.spin));
     if flips > 0 {
-        add(format_args!("{} {}", many(flips, "сальто", "двойное сальто", "тройное сальто"), if t.flip > 0.0 { "вперёд" } else { "назад" }));
+        // По-английски сторона входит в само слово.
+        add(format_args!("{}", if turns.flip > 0.0 { many(flips, FRONT) } else { many(flips, BACK) }));
     }
     if rolls > 0 {
-        add(format_args!("{}", many(rolls, "бочка", "двойная бочка", "тройная бочка")));
+        add(format_args!("{}", many(rolls, ROLL)));
     }
     if spin > 0 {
         add(format_args!("{}", spin * 180));
     }
     if grab > GRAB {
-        add(format_args!("грэб"));
+        add(format_args!("{}", tr("грэб", "grab")));
     }
     if s.is_empty() { None } else { Some(capital(&s)) }
 }
@@ -123,7 +128,7 @@ impl Moves {
             Some(m) => self.rail += m,
             None if self.rail > 0.0 => {
                 if self.rail > RAIL && !down {
-                    text = Some(ui::line!("По перилам {:.0} м", self.rail));
+                    text = Some(both!(line!, "По перилам {:.0} м", "{:.0} m on a rail", self.rail));
                 }
                 self.rail = 0.0;
             }

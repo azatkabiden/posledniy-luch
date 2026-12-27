@@ -1,0 +1,131 @@
+//! Что за спуск сейчас: уровень, герой, режим и условия. Собирает приложение, читают `sim`, `fx`, `gfx`, `audio` и `quest`.
+//! Значения по умолчанию это игра без всяких добавок: ни картинка, ни физика от них не меняются.
+use crate::{
+    lang::{Text, t},
+    level::{Character, LevelId},
+};
+
+/// Как едем. Что в режиме есть, а чего нет, говорит его строка в `MODES`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum Mode {
+    #[default]
+    Usual,
+    Zen,
+}
+#[derive(Debug)]
+pub struct ModeInfo {
+    pub mode: Mode,
+    /// Имя в настройках и в `--mode`. После выпуска не меняется.
+    pub key: &'static str,
+    pub title: Text,
+    pub about: Text,
+    /// Цели, рекорды и счёт.
+    pub goals: bool,
+    /// Медведь, лавина, падающие сосны и брёвна.
+    pub chase: bool,
+    /// Надписи во время езды.
+    pub words: bool,
+}
+/// Все режимы, в том порядке, в каком их показывает меню.
+pub const MODES: &[ModeInfo] = &[
+    ModeInfo { mode: Mode::Usual, key: "usual", title: t("Как обычно", "As usual"), about: t("Погоня, цели и подсказки", "The chase, goals and hints"), goals: true, chase: true, words: true },
+    ModeInfo { mode: Mode::Zen, key: "zen", title: t("Дзен", "Zen"), about: t("Ни погони, ни целей, ни слов", "No chase, no goals, no words"), goals: false, chase: false, words: false },
+];
+impl Mode {
+    pub fn info(self) -> &'static ModeInfo {
+        MODES.iter().find(|m| m.mode == self).unwrap_or(&MODES[0])
+    }
+    pub fn from_key(key: &str) -> Option<Self> {
+        MODES.iter().find(|m| m.key == key).map(|m| m.mode)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum Weather {
+    #[default]
+    Clear,
+    Snow,
+    Fog,
+    Storm,
+}
+impl Weather {
+    pub const ALL: [Self; 4] = [Self::Clear, Self::Snow, Self::Fog, Self::Storm];
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Clear => "clear",
+            Self::Snow => "snow",
+            Self::Fog => "fog",
+            Self::Storm => "storm",
+        }
+    }
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|w| w.key() == key)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct Conditions {
+    /// Время суток, застывшее на весь спуск; пусто, если его ведёт уровень.
+    pub tod: Option<f32>,
+    pub weather: Weather,
+    /// Сила погоды 0..1. У ясной ничего не значит.
+    pub power: f32,
+    /// Полярное сияние 0..1.
+    pub aurora: f32,
+}
+impl Conditions {
+    /// Сила именно этой погоды: ноль, если сейчас другая.
+    pub fn amount(&self, w: Weather) -> f32 {
+        if self.weather == w { self.power.clamp(0.0, 1.0) } else { 0.0 }
+    }
+    /// Во сколько раз снегопад гуще обычного.
+    pub fn snowfall(&self) -> f32 {
+        1.0 + 2.0 * self.amount(Weather::Snow) + 3.0 * self.amount(Weather::Storm)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct Ride {
+    pub level: LevelId,
+    pub hero: Character,
+    pub mode: Mode,
+    pub conditions: Conditions,
+}
+impl Ride {
+    pub fn new(level: LevelId, hero: Character) -> Self {
+        Self { level, hero, ..Self::default() }
+    }
+    /// Время суток кадра. `own` считает физика по пройденному пути; уровень растягивает на путь свой кусок вечера.
+    pub fn tod(&self, own: f32, progress: f32) -> f32 {
+        let info = self.level.info();
+        let (a, b) = info.tod;
+        self.conditions.tod.unwrap_or(if info.course { a + (b - a) * progress } else { own })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_ride_adds_nothing() {
+        let r = Ride::default();
+        assert_eq!((r.conditions.snowfall(), r.conditions.aurora, r.tod(0.37, 0.9)), (1.0, 0.0, 0.37));
+        assert!(r.mode.info().goals && r.mode.info().chase && r.mode.info().words);
+        let r = Ride::new(LevelId::BearForest, Character::Skier);
+        assert!((r.tod(0.9, 0.5) - 0.32).abs() < 1e-6);
+        let c = Conditions { tod: Some(0.7), weather: Weather::Snow, power: 0.5, aurora: 0.0 };
+        assert_eq!((Ride { conditions: c, ..r }.tod(0.1, 0.1), c.snowfall(), c.amount(Weather::Fog)), (0.7, 2.0, 0.0));
+    }
+
+    #[test]
+    fn names_are_stable_and_unique() {
+        for (i, m) in MODES.iter().enumerate() {
+            assert_eq!(MODES.iter().position(|o| o.mode == m.mode), Some(i));
+            assert_eq!(Mode::from_key(m.key), Some(m.mode));
+        }
+        assert!(Weather::ALL.iter().all(|w| Weather::from_key(w.key()) == Some(*w)));
+    }
+}

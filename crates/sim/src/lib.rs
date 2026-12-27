@@ -26,6 +26,7 @@ use core3d::actors::{Actors, MAX_DYNAMIC};
 use core3d::frame::{BoardContact, FrameState};
 use core3d::glam::{Quat, Vec2, Vec3};
 use core3d::level::{Character, LevelData, RailKind, StageProp};
+use core3d::ride::Conditions;
 use core3d::rig::{BONES, Bone, SKIS};
 use core3d::scene::{Collider, World};
 use grind::Rails;
@@ -194,6 +195,7 @@ pub struct Sim {
     steps: u64,
     time: f32,
     tod: f32,
+    conditions: Conditions,
     at: f32,
     route_dir: Vec3,
     stuck: f32,
@@ -239,6 +241,7 @@ impl Sim {
             steps: 0,
             time: 0.0,
             tod: route::tod(world, place.at),
+            conditions: Conditions::default(),
             at: place.at,
             route_dir: place.dir,
             stuck: 0.0,
@@ -265,6 +268,16 @@ impl Sim {
         self.ride.ski = ski;
         self.place(world, self.ride.pos, self.ride.heading, speed);
         (self.at, self.tod, self.finish_left) = (at, tod, left);
+    }
+    /// Герой и условия спуска. Место, ход и маршрут остаются.
+    pub fn set_ride(&mut self, world: &World, ride: &core3d::ride::Ride) {
+        self.set_character(world, ride.hero);
+        self.conditions = ride.conditions;
+        self.tod = self.hour(world, self.at);
+    }
+    /// Время суток в точке пути: у каждого места своё, если условия его не остановили.
+    fn hour(&self, world: &World, at: f32) -> f32 {
+        self.conditions.tod.unwrap_or_else(|| route::tod(world, at))
     }
     pub fn character(&self) -> Character {
         if self.ride.ski { Character::Skier } else { Character::Snowboarder }
@@ -319,7 +332,7 @@ impl Sim {
         let dir = Quat::from_rotation_y(world.spawn_yaw) * Vec3::Z;
         self.place(world, world.spawn, dir, 0.0);
         self.at = route::locate(&world.route, world.spawn, None).at;
-        self.tod = route::tod(world, self.at);
+        self.tod = self.hour(world, self.at);
         self.finish_left = false;
     }
 
@@ -330,7 +343,7 @@ impl Sim {
         let dir = route::locate(&world.route, p, Some(at)).dir;
         self.place(world, p, dir, speed);
         self.at = at;
-        self.tod = route::tod(world, at);
+        self.tod = self.hour(world, at);
         self.finish_left = false;
     }
 
@@ -338,7 +351,7 @@ impl Sim {
     pub fn place_at(&mut self, world: &World, p: Vec3, dir: Vec3, speed: f32) {
         self.place(world, p, norm_or(dir, Vec3::Z), speed);
         let place = route::locate(&world.route, p, None);
-        (self.at, self.tod) = (place.at, route::tod(world, place.at));
+        (self.at, self.tod) = (place.at, self.hour(world, place.at));
     }
 
     fn place(&mut self, world: &World, p: Vec3, dir: Vec3, speed: f32) {
@@ -485,7 +498,7 @@ impl Sim {
         let place = route::locate(&world.route, self.ride.pos, Some(self.at));
         self.at = place.at;
         self.route_dir = norm_or(self.route_dir + (place.dir - self.route_dir) * ease(1.5, STEP), place.dir);
-        let ahead = (route::tod(world, self.at) - self.tod).max(0.0);
+        let ahead = (self.hour(world, self.at) - self.tod).max(0.0);
         self.tod = (self.tod + (ahead * ease(1.2, STEP)).min(0.03 * STEP)).min(1.0);
 
         let calm = if self.ride.parked && !tumbling { 1.0 + self.rider.sit().clamp(0.0, 1.0) } else { 0.0 };

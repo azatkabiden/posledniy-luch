@@ -1,5 +1,10 @@
 //! Разбор командной строки.
-use core3d::level::{Character, LevelId, STORY};
+use core3d::{
+    both,
+    lang::{Lang, Text, t},
+    level::{Character, LEVELS, LevelId, STORY},
+    ride::{self, Conditions, MODES, Weather},
+};
 use std::path::PathBuf;
 
 /// Точка спуска: доля маршрута или секунда, на которой там оказывается автопилот.
@@ -27,7 +32,10 @@ pub struct Args {
     pub size: (usize, usize),
     /// Плотность экрана для интерфейса на снимках.
     pub scale: f32,
-    pub tod: Option<f32>,
+    /// Погода, сияние и время суток спуска.
+    pub conditions: Conditions,
+    /// Режим спуска: обычный или дзен.
+    pub way: Option<ride::Mode>,
     pub level: Option<LevelId>,
     pub rider: Option<Character>,
     pub quality: Option<ui::Quality>,
@@ -41,12 +49,14 @@ pub struct Args {
     pub script: Vec<(f32, u16, bool)>,
 }
 
-pub const HELP: &str = "\
+pub const HELP: Text = t(
+    "\
 Последний луч
 
   ./play                                играть
   ./play --windowed 1440x900            играть в окне этого размера
   ./play --mute                         без звука
+  ./play --lang ru|en                   язык; его же можно сменить в настройках
   ./play --auto                         едет автопилот, можно просто смотреть
 
 Проверка без окна (райдера ведёт автопилот):
@@ -56,21 +66,56 @@ pub const HELP: &str = "\
   --bench 30                            замер по всей трассе, 30 секунд рендера
   --bench all                           таблица по всем уровням
 
-Уровень и герой (и для игры, и для проверки): --level 1..5|free, --rider board|ski.
+Спуск (и для игры, и для проверки):
+  --level 3, --level sawmill            номер в истории или имя; вся гора зовётся free
+  --rider board|ski                     сноубордист или лыжник
+  --mode usual|zen                      как обычно или без погони, целей и надписей
+  --weather clear|snow|fog|storm        погода; сила после двоеточия: snow:0.5
+  --aurora 0..1                         полярное сияние
+  --tod 0..1                            застывшее время суток: 0 закат, 1 вечер
 Для всех трёх: --size 1920x1080, --quality quiet|balanced|beautiful.
-Для --shot ещё: --tod 0..1 (время суток), --scale 2,
-  --ui title|hero|levels|ride|pause|settings|controls|photo|finish.
+Для --shot ещё: --scale 2,
+  --ui title|hero|levels|modes|ride|pause|settings|controls|photo|finish.
 --film с --ui ride снимает игру целиком: с надписями, погоней и взглядом камеры.
-";
+",
+    "\
+Last Light
+
+  ./play                                play
+  ./play --windowed 1440x900            play in a window of this size
+  ./play --mute                         no sound
+  ./play --lang ru|en                   language; you can also change it in the settings
+  ./play --auto                         the autopilot rides, just sit back and watch
+
+Checks without a window (the autopilot rides):
+  --shot frame.png --at 0.5             a frame halfway down (0..1 of the route)
+  --shot frame.png --at 42s             a frame 42 seconds into the run
+  --film folder --from 0.2 --to 0.25 --fps 30   a sequence of frames
+  --bench 30                            measure the whole route, 30 seconds of rendering
+  --bench all                           a table of all levels
+
+The run (for playing and for checks):
+  --level 3, --level sawmill            number in the story or a name; the whole mountain is free
+  --rider board|ski                     snowboarder or skier
+  --mode usual|zen                      as usual, or no chase, goals or words
+  --weather clear|snow|fog|storm        weather, with its strength after a colon: snow:0.5
+  --aurora 0..1                         northern lights
+  --tod 0..1                            time of day held still: 0 sunset, 1 evening
+For all three: --size 1920x1080, --quality quiet|balanced|beautiful.
+For --shot also: --scale 2,
+  --ui title|hero|levels|modes|ride|pause|settings|controls|photo|finish.
+--film with --ui ride records the whole game: words, chase and camera glances.
+",
+);
 
 fn size(s: &str) -> Result<(usize, usize), String> {
-    let bad = || format!("размер «{s}» нужен в виде 1920x1080");
+    let bad = || both!(format!, "размер «{s}» нужен в виде 1920x1080", "size {s:?} should look like 1920x1080");
     let (w, h) = s.split_once(['x', 'х', '×']).ok_or_else(bad)?;
     let (w, h) = (w.parse().map_err(|_| bad())?, h.parse().map_err(|_| bad())?);
     if !(64..=8192).contains(&w) || !(64..=8192).contains(&h) { Err(bad()) } else { Ok((w, h)) }
 }
 fn number(s: &str) -> Result<f32, String> {
-    s.parse().ok().filter(|v: &f32| v.is_finite()).ok_or_else(|| format!("«{s}» не число"))
+    s.parse().ok().filter(|v: &f32| v.is_finite()).ok_or_else(|| both!(format!, "«{s}» не число", "{s:?} is not a number"))
 }
 fn at(s: &str) -> Result<At, String> {
     if let Some(t) = s.strip_suffix(['s', 'с']) {
@@ -78,7 +123,7 @@ fn at(s: &str) -> Result<At, String> {
     }
     let v = number(s)?;
     if v < 0.0 {
-        return Err(format!("«{s}»: точка не может быть отрицательной"));
+        return Err(both!(format!, "«{s}»: точка не может быть отрицательной", "{s:?}: a point on the run can’t be negative"));
     }
     Ok(if v <= 1.0 { At::Progress(v) } else { At::Seconds(v) })
 }
@@ -89,22 +134,32 @@ fn screen(s: &str) -> Result<ui::Screen, String> {
         "title" => Title,
         "hero" => Hero,
         "levels" => Levels,
+        "modes" => Modes,
         "ride" => Ride,
         "pause" => Pause,
         "settings" => Settings,
         "controls" => Controls,
         "photo" => Photo,
         "finish" => Finish,
-        _ => return Err(format!("нет экрана «{s}»")),
+        _ => return Err(both!(format!, "нет экрана «{s}»", "there is no screen {s:?}")),
     })
 }
 
 fn level(s: &str) -> Result<LevelId, String> {
-    if s == "free" {
-        return Ok(LevelId::Free);
-    }
     let i = s.parse::<usize>().ok().and_then(|n| n.checked_sub(1));
-    i.and_then(|i| STORY.get(i).copied()).ok_or_else(|| format!("нет уровня «{s}»: 1..5 или free"))
+    i.and_then(|i| STORY.get(i).copied()).or_else(|| LevelId::from_key(s)).ok_or_else(|| {
+        let (n, names) = (STORY.len(), LEVELS.iter().map(|l| l.key).collect::<Vec<_>>().join(", "));
+        both!(format!, "нет уровня «{s}»: 1..{n} или {names}", "there is no level {s:?}: 1..{n} or {names}")
+    })
+}
+/// «snow» или «snow:0.5»: без числа погода в полную силу.
+fn weather(s: &str) -> Result<(Weather, f32), String> {
+    let (name, power) = s.split_once(':').unwrap_or((s, "1"));
+    let w = Weather::from_key(name).ok_or_else(|| {
+        let names = Weather::ALL.map(Weather::key).join(", ");
+        both!(format!, "нет погоды «{name}»: {names}", "there is no weather {name:?}: {names}")
+    })?;
+    Ok((w, number(power)?.clamp(0.0, 1.0)))
 }
 
 /// «2:space 3:+right 4.5:-right»: без знака клавиша нажимается и отпускается.
@@ -112,10 +167,10 @@ fn script(s: &str) -> Result<Vec<(f32, u16, bool)>, String> {
     use crate::input::key::*;
     let mut out = vec![];
     for t in s.split_whitespace() {
-        let (when, k) = t.split_once(':').ok_or_else(|| format!("«{t}» нужно в виде 2:space"))?;
+        let (when, k) = t.split_once(':').ok_or_else(|| both!(format!, "«{t}» нужно в виде 2:space", "{t:?} should look like 2:space"))?;
         let (when, name) = (number(when)?, k.trim_start_matches(['+', '-']));
         let names = [("space", SPACE), ("enter", ENTER), ("esc", ESC), ("left", LEFT), ("right", RIGHT), ("up", UP), ("down", DOWN), ("w", W), ("a", A), ("s", S), ("d", D), ("r", R), ("f", F), ("q", Q), ("e", E)];
-        let code = names.iter().find(|n| n.0 == name).ok_or_else(|| format!("нет клавиши «{name}»"))?.1;
+        let code = names.iter().find(|n| n.0 == name).ok_or_else(|| both!(format!, "нет клавиши «{name}»", "there is no key {name:?}"))?.1;
         if !k.starts_with('-') {
             out.push((when, code, true));
         }
@@ -129,11 +184,11 @@ fn script(s: &str) -> Result<Vec<(f32, u16, bool)>, String> {
 
 impl Args {
     pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Self, String> {
-        let mut a = Self { mode: Mode::Play, size: (1920, 1080), scale: 1.0, tod: None, level: None, rider: None, quality: None, windowed: None, mute: false, auto: false, exit_after: None, script: vec![] };
+        let mut a = Self { mode: Mode::Play, size: (1920, 1080), scale: 1.0, conditions: Conditions::default(), way: None, level: None, rider: None, quality: None, windowed: None, mute: false, auto: false, exit_after: None, script: vec![] };
         let (mut from, mut to, mut point, mut fps, mut over) = (At::Progress(0.0), At::Progress(1.0), None, 30.0, None);
         let mut it = args.into_iter();
         while let Some(k) = it.next() {
-            let mut v = || it.next().ok_or_else(|| format!("после {k} нужно значение"));
+            let mut v = || it.next().ok_or_else(|| both!(format!, "после {k} нужно значение", "{k} needs a value"));
             match k.as_str() {
                 "--shot" => a.mode = Mode::Shot { out: v()?.into(), at: At::Progress(0.0), ui: None },
                 "--film" => a.mode = Mode::Film { dir: v()?.into(), from, to, fps, ui: false },
@@ -148,8 +203,13 @@ impl Args {
                     a.rider = Some(match v()?.as_str() {
                         "board" => Character::Snowboarder,
                         "ski" => Character::Skier,
-                        r => return Err(format!("нет героя «{r}»: board или ski")),
+                        r => return Err(both!(format!, "нет героя «{r}»: board или ski", "there is no rider {r:?}: board or ski")),
                     })
+                }
+                // Сам язык уже выставлен при запуске, здесь только проверка.
+                "--lang" => {
+                    let l = v()?;
+                    Lang::from_tag(&l).ok_or_else(|| both!(format!, "нет языка «{l}»: ru или en", "there is no language {l:?}: ru or en"))?;
                 }
                 "--icon" => a.mode = Mode::Icon { out: v()?.into() },
                 "--at" => point = Some(at(&v()?)?),
@@ -159,7 +219,16 @@ impl Args {
                 "--ui" => over = Some(screen(&v()?)?),
                 "--size" => a.size = size(&v()?)?,
                 "--scale" => a.scale = number(&v()?)?.clamp(0.5, 4.0),
-                "--tod" => a.tod = Some(number(&v()?)?.clamp(0.0, 1.0)),
+                "--weather" => (a.conditions.weather, a.conditions.power) = weather(&v()?)?,
+                "--aurora" => a.conditions.aurora = number(&v()?)?.clamp(0.0, 1.0),
+                "--mode" => {
+                    let m = v()?;
+                    a.way = Some(ride::Mode::from_key(&m).ok_or_else(|| {
+                        let names = MODES.iter().map(|m| m.key).collect::<Vec<_>>().join(", ");
+                        both!(format!, "нет режима «{m}»: {names}", "there is no mode {m:?}: {names}")
+                    })?);
+                }
+                "--tod" => a.conditions.tod = Some(number(&v()?)?.clamp(0.0, 1.0)),
                 "--windowed" => a.windowed = Some(size(&v()?)?),
                 "--mute" => a.mute = true,
                 "--auto" => a.auto = true,
@@ -170,13 +239,13 @@ impl Args {
                         "quiet" => ui::Quality::Quiet,
                         "balanced" => ui::Quality::Balanced,
                         "beautiful" => ui::Quality::Beautiful,
-                        q => return Err(format!("нет качества «{q}»")),
+                        q => return Err(both!(format!, "нет качества «{q}»", "there is no quality {q:?}")),
                     })
                 }
                 "-h" | "--help" => a.mode = Mode::Help,
                 // Finder до сих пор иногда передаёт приложению служебный номер процесса.
                 _ if k.starts_with("-psn") => {}
-                _ => return Err(format!("незнакомый ключ {k}")),
+                _ => return Err(both!(format!, "незнакомый ключ {k}", "unknown option {k}")),
             }
         }
         match &mut a.mode {
@@ -200,7 +269,7 @@ mod tests {
         assert_eq!(p("").unwrap().mode, Mode::Play);
         let a = p("--shot a.png --at 0.5 --size 1280x720 --tod 0.7").unwrap();
         assert_eq!(a.mode, Mode::Shot { out: "a.png".into(), at: At::Progress(0.5), ui: None });
-        assert_eq!((a.size, a.tod), ((1280, 720), Some(0.7)));
+        assert_eq!((a.size, a.conditions.tod), ((1280, 720), Some(0.7)));
         // Порядок ключей не важен.
         assert_eq!(p("--at 42 --shot a.png").unwrap().mode, Mode::Shot { out: "a.png".into(), at: At::Seconds(42.0), ui: None });
         assert_eq!(p("--shot a.png --at 0.8s").unwrap().mode, Mode::Shot { out: "a.png".into(), at: At::Seconds(0.8), ui: None });
@@ -210,13 +279,18 @@ mod tests {
         let a = p("--shot a.png --level 3 --rider ski").unwrap();
         assert_eq!((a.level, a.rider), (Some(LevelId::Avalanche), Some(Character::Skier)));
         assert_eq!(p("--level free").unwrap().level, Some(LevelId::Free));
+        assert_eq!(p("--level bear-forest").unwrap().level, Some(LevelId::BearForest));
+        let a = p("--weather snow:0.5 --aurora 0.8 --mode zen").unwrap();
+        assert_eq!((a.conditions, a.way), (Conditions { tod: None, weather: Weather::Snow, power: 0.5, aurora: 0.8 }, Some(ride::Mode::Zen)));
+        assert_eq!(p("--weather storm").unwrap().conditions.power, 1.0);
         assert_eq!(Args::parse(["--script".into(), "1:+left 2:-left 3:esc".into()]).unwrap().script.len(), 4);
+        assert!(p("--lang en").is_ok());
         assert_eq!(p("--windowed 1440x900").unwrap().windowed, Some((1440, 900)));
     }
 
     #[test]
     fn mistakes_are_explained() {
-        for bad in ["--shot", "--size 10", "--size axb", "--size 0x0", "--at -1", "--wat", "--at x", "--ui x", "--tod nan", "--level 0", "--level 6", "--rider cat", "--bench x"] {
+        for bad in ["--shot", "--size 10", "--size axb", "--size 0x0", "--at -1", "--wat", "--at x", "--ui x", "--tod nan", "--level 0", "--level 6", "--rider cat", "--weather rain", "--weather snow:x", "--aurora", "--mode race", "--bench x", "--lang de"] {
             assert!(p(bad).is_err(), "{bad}");
         }
         assert!(p("-psn_0_12345").is_ok());
