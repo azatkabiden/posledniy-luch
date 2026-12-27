@@ -4,7 +4,7 @@ use crate::{
     geo::{Paint, hash1},
     groomer::{hose, nut, place_vertex, ring, spot},
     kit::*,
-    props::{bark_paint, text},
+    props::{CARE, bark_paint, drawing},
     sdf::*,
 };
 use core3d::{mesh::*, noise::noise3};
@@ -415,7 +415,9 @@ pub fn mill(k: &mut Kit, hx: f32, hz: f32, roof: impl Fn(f32) -> f32) {
         for s in [-1.0f32, 1.0] {
             k.slat(v(0.0, s * 0.165, -0.020), v(0.78, 0.008, 0.008), IRON);
         }
-        text(k, "ОПАСНО", v(0.0, 0.0, -0.034), 0.20, IRON);
+        for x in [-0.42, 0.0, 0.42] {
+            drawing(k, CARE, v(x, 0.0, -0.034), 0.26, IRON);
+        }
     });
     mount(k, turn(v(4.12, FLOOR, -7.55), FRAC_PI_2), |k| stove(k, roof(4.2) - FLOOR + 0.45));
     mount(k, turn(v(4.52, FLOOR, -6.55), FRAC_PI_2), firewood);

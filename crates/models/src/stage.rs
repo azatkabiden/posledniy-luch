@@ -5,7 +5,7 @@ use crate::{
     house::{Roof, Wall, walls},
     kit::*,
     mesher::{polygonize, simplify},
-    props::{Crag, bark_paint, pebble, text},
+    props::{Crag, SAW, TIMBER, bark_paint, drawing, pebble, text},
     sdf::*,
 };
 use core3d::{
@@ -861,7 +861,9 @@ fn hall(mut k: Kit) -> MeshData {
             for y in [-0.25, 0.25] {
                 k.slat(v(0.0, 4.88 + y, -0.28), v(1.75, 0.020, 0.012), RED.seed(y));
             }
-            text(k, "ЛЕСОПИЛКА", v(0.0, 4.88, -0.283), 0.29, CREAM);
+            for (what, x) in [(TIMBER, 0.92), (SAW, 0.0), (TIMBER, -0.92)] {
+                drawing(k, what, v(x, 4.88, -0.283), 0.40, CREAM);
+            }
             k.pillow(v(0.0, 5.145, -0.24), 1.76, 0.06, 0.08, 8, 1);
             // Намёт у воротных столбов, проезд свободен.
             for s in [-1.0f32, 1.0] {

@@ -796,7 +796,7 @@ pub fn station(lod: u8) -> MeshData {
         for y in [-0.24, 0.24] {
             k.slat(v(0.0, 5.42 + y, -5.275), v(1.25, 0.018, 0.012), TRIM);
         }
-        crate::props::text(&mut k, "КАНАТКА", v(0.0, 5.42, -5.28), 0.26, Material::new(0.80, 0.74, 0.62, 0.6));
+        crate::props::drawing(&mut k, crate::props::GONDOLA, v(0.0, 5.41, -5.28), 0.36, Material::new(0.80, 0.74, 0.62, 0.6));
         k.pillow(v(0.0, 5.675, -5.24), 1.27, 0.06, 0.08, 8, 1);
     }
     let edge = |k: &mut Kit, a: Vec3, b: Vec3| {

@@ -86,7 +86,7 @@ sudo pacman -S vulkan-icd-loader vulkan-radeon alsa-lib    # Arch
 | | Клавиатура и мышь | Геймпад |
 | --- | --- | --- |
 | Поворот | <kbd>A</kbd> <kbd>D</kbd> или <kbd>←</kbd> <kbd>→</kbd> | левый стик |
-| Быстрее, тише | <kbd>W</kbd> <kbd>S</kbd> или <kbd>↑</kbd> <kbd>↓</kbd> | триггеры |
+| Быстрее, медленнее | <kbd>W</kbd> <kbd>S</kbd> или <kbd>↑</kbd> <kbd>↓</kbd> | триггеры |
 | Прыжок, соскок с перил | <kbd>Пробел</kbd>: удержать и отпустить | A |
 | Сальто в полёте | <kbd>W</kbd> <kbd>S</kbd> или <kbd>↑</kbd> <kbd>↓</kbd> | левый стик |
 | Вращение в полёте, баланс на перилах | <kbd>A</kbd> <kbd>D</kbd> или <kbd>←</kbd> <kbd>→</kbd> | левый стик |

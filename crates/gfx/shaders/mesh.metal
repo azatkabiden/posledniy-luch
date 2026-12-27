@@ -395,7 +395,7 @@ vertex LV bulb_vs(uint vid [[vertex_id]], uint iid [[instance_id]], const device
 fragment GOut bulb_fs(LV in [[stage_in]], constant Frame &f [[buffer(1)]]) { GOut o; o.color = float4(in.c, 1); o.motion = motion_px(f, in.cur, in.prev); o.depth = 1. / in.pos.w; return o; }
 
 // ---- призрак: лучший спуск рядом. Светится мягкий контур, сквозь середину видно гору ----
-struct GhostU { float4x4 cur[BONES], prev[BONES]; float4 dye[32]; float4 tone, foot; }; // tone: цвет света, w насколько видно; foot: место доски
+struct GhostU { float4x4 cur[BONES], prev[BONES]; float4 dye[32]; float4 tone, foot; }; // tone: цвет света, w насколько видно; foot: место доски, w солнечно ли вокруг
 struct GV { float4 pos [[position]]; float4 cur, prev; float3 w; float3 n; float3 tint; };
 vertex GV ghost_vs(uint vid [[vertex_id]], const device VertexIn *vb [[buffer(0)]], constant Frame &f [[buffer(1)]], constant GhostU &k [[buffer(3)]], const device uchar4 *skin [[buffer(4)]]) {
     VertexIn v = vb[vid]; float4 l = float4(float3(v.pos), 1); uchar4 j = skin[vid * 2]; float4 wt = float4(skin[vid * 2 + 1]) / 255.; float3 w = 0., p = 0., n = 0., ln = vn(v);
@@ -408,7 +408,7 @@ fragment GhostOut ghost_fs(GV in [[stage_in]], constant Frame &f [[buffer(1)]], 
     float3 ev = in.w - f.eye.xyz; float t = length(ev), rim = 1. - abs(dot(normalize(in.n), ev / t));
     // Наряд лишь оттеняет свет: видно, что это свой спуск, но цвет остаётся фонарным.
     float edge = smoothstep(.0, .75, rim); float3 c = k.tone.rgb * (.75 + .5 * sqrt(in.tint)) * (.6 + .55 * edge);
-    GhostOut o; o.color = float4(c, (.24 + .68 * edge) * k.tone.w * (1. - fog_amount(f, ev / t, t))); o.motion = motion_px(f, in.cur, in.prev); return o;
+    GhostOut o; o.color = float4(c, (mix(.24, .50, k.foot.w) + mix(.68, .46, k.foot.w) * edge) * k.tone.w * (1. - fog_amount(f, ev / t, t))); o.motion = motion_px(f, in.cur, in.prev); return o;
 }
 // Отсвет под призраком: свет ложится на то, что уже нарисовано вокруг доски.
 struct GlowV { float4 pos [[position]]; float3 ray; };

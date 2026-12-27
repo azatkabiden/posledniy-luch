@@ -5,7 +5,7 @@ use crate::{
     kit::*,
     mesher::{gradient, polygonize, simplify},
     piece::{Normal, Piece, sheet},
-    props::text,
+    props::{PAW, drawing, text},
     sdf::*,
 };
 use core3d::{mesh::*, noise::noise3};
@@ -699,7 +699,7 @@ fn body(l: bool) -> MeshData {
         // Надпись на капоте и полоса.
         seam(&mut k.g, &hood, &[v(s * 0.90, 1.160, -2.30), v(s * 0.90, 1.160, -0.78)], 0.022, CREAM);
         seam(&mut k.g, &cab, &[v(s * 1.05, 1.160, -0.56), v(s * 1.05, 1.160, 0.26)], 0.022, CREAM);
-        spot(&mut k, facing(press(&hood, v(s * 0.95, 1.585, -1.10), 0.004), gradient(&hood, press(&hood, v(s * 0.95, 1.585, -1.10), 0.0), 0.01)), |k| text(k, "БАРС", Vec3::ZERO, 0.075, CREAM));
+        spot(&mut k, facing(press(&hood, v(s * 0.95, 1.585, -1.10), 0.004), gradient(&hood, press(&hood, v(s * 0.95, 1.585, -1.10), 0.0), 0.01)), |k| drawing(k, PAW, Vec3::ZERO, 0.115, CREAM));
     }
     // Поперечные стыки, задняя решётка, номерной знак.
     if !l {
@@ -715,7 +715,7 @@ fn body(l: bool) -> MeshData {
             k.stick(v(-0.33, y, 2.135), v(0.33, y, 2.135), Vec2::new(0.016, 0.004), v(0.0, 1.0, 0.5), GREY);
         }
         k.slat(v(-0.45, 1.02, -2.405), v(0.13, 0.050, 0.006), CREAM);
-        spot(&mut k, turn(v(-0.45, 1.02, -2.4125), 0.0), |k| text(k, "К707", Vec3::ZERO, 0.055, BLACK));
+        spot(&mut k, turn(v(-0.45, 1.02, -2.4125), 0.0), |k| text(k, "707", Vec3::ZERO, 0.055, BLACK));
         // Задний фонарь и поворотники.
         for s in [-1.0f32, 1.0] {
             k.board(v(s * 0.74, 1.09, -2.395), v(0.065, 0.045, 0.030), BLACK);

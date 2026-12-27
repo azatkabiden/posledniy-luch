@@ -131,6 +131,8 @@ pub const HOUR_STEP: f32 = 44.0;
 /// Журнал: шаг записей, отступ до «Назад», высота вкладок и сколько записей видно самое большее.
 const ENTRY_STEP: f32 = 38.0;
 const ENTRY_TAIL: f32 = 54.0;
+/// Отступ перед «Назад» в настройках: он крупнее строк со значениями.
+const BACK_GAP: f32 = 8.0;
 pub const TAB: f32 = 40.0;
 const ENTRIES_SHOWN: usize = 11;
 /// Ниже этого окна список находок на финише не помещается.
@@ -174,7 +176,7 @@ impl Layout {
         };
         if wide || !told.is_empty() {
             // Длинный список садится плотнее, но строку всё ещё легко нажать.
-            step = if wide && items.len() > 12 { 38.0 } else { step }.min((h - 44.0 - cap - gap) / (items.len() - 1) as f32);
+            step = if wide && items.len() > 12 { 38.0 } else { step }.min((h - 44.0 - cap - gap - if wide { BACK_GAP } else { 0.0 }) / (items.len() - 1) as f32);
         }
         // На карте уровни вне истории и остальные пункты стоят плотнее, отдельно от склона. Длинная карта сжимается вся.
         let (mut join, mut tail) = (JOIN.0, TAIL.0);
@@ -206,6 +208,7 @@ impl Layout {
             // Последним всегда «Назад», между ним и записями строка о ненайденном.
             Screen::Journal if i == entries => step * shown.saturating_sub(1) as f32 + if shown > 0 { line } else { line.min(0.0) } + if entries + unseen > 0 { ENTRY_TAIL } else { 0.0 },
             Screen::Journal => step * (i - first) as f32,
+            _ if wide && i + 1 == items.len() => step * i as f32 + BACK_GAP,
             _ => step * i as f32,
         };
         let height = cap + gap + down(items.len().max(1) - 1);
@@ -228,6 +231,8 @@ impl Layout {
             let style = match (item, wide) {
                 (Item::Begin | Item::Continue, _) => st.prompt(),
                 (Item::Who, _) => st.place(),
+                // «Назад» на всех экранах одного размера.
+                (Item::Back, _) => st.item(),
                 (_, true) | (Item::Hour | Item::Sky | Item::Ghost, _) => st.row(),
                 _ => st.item(),
             };
@@ -367,7 +372,7 @@ const STICK: Text = t("левый стик", "left stick");
 /// Строки экрана «Управление»: действие, клавиши, геймпад.
 pub const CONTROLS: [(Text, &[Cap], Text); 13] = [
     (t("Поворот", "Turn"), &[key("A"), key("D"), OR, key("←"), key("→")], STICK),
-    (t("Быстрее, тише", "Faster, slower"), &[key("W"), key("S"), OR, key("↑"), key("↓")], t("триггеры", "triggers")),
+    (t("Быстрее, медленнее", "Faster, slower"), &[key("W"), key("S"), OR, key("↑"), key("↓")], t("триггеры", "triggers")),
     (t("Прыжок, соскок", "Jump, hop off"), &[Cap::Key(SPACE), Cap::Word(t("удержать", "hold"))], same("A")),
     (t("Сальто в полёте", "Flip in the air"), &[key("W"), key("S")], STICK),
     (t("Вращение, баланс", "Spin, balance"), &[key("A"), key("D")], STICK),

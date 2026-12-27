@@ -146,7 +146,8 @@ fn shot_ui(gpu: &Gpu, args: &Args, out: &Path, at: At, screen: Screen, mut game:
             (0..600).for_each(|_| game.wait(DT));
         }
     }
-    let report = game.report();
+    // Без финиша итога нет: иначе на карте появился бы рекорд 0:00.
+    let report = game.report().filter(|_| screen == Screen::Finish);
     let mut s = session(gpu, args, settings, if screen == Screen::Loading { None } else { Some(game) });
     // Журналу и финишу для снимка нужны находки: каждая третья запись ещё впереди.
     for (i, e) in quest::journal::ENTRIES.iter().enumerate().filter(|(i, _)| i % 3 != 2) {
