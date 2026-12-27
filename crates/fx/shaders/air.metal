@@ -3,7 +3,7 @@
 inline float4 rnd4(uint i, uint salt) { uint a = hu(i * 1597334673u + salt * 3812015801u + 77u), b = hu(a + 11u), c = hu(b + 11u), d = hu(c + 11u); return float4(a, b, c, d) * 2.3283064e-10; }
 inline float2 corner(uint vid) { return float2(vid & 1u, (vid >> 1) & 1u) * 2. - 1.; }
 
-struct AirU { float box; float amount; float sway; uint salt; uint count; uint kind; float2 _; }; // kind 0 снегопад, 1 позёмка у земли
+struct AirU { float box; float amount; float sway; uint salt; uint count; uint kind; float streak; float _; }; // kind 0 снегопад, 1 позёмка у земли; streak: насколько метель вытягивает хлопья
 
 vertex GrainV flake_vs(uint vid [[vertex_id]], constant Frame &f [[buffer(1)]], constant AirU &a [[buffer(2)]], constant FxU &u [[buffer(3)]],
                        texture2d<float> hz [[texture(0)]], texture2d<float> hm [[texture(1)]]) {
@@ -24,7 +24,7 @@ vertex GrainV flake_vs(uint vid [[vertex_id]], constant Frame &f [[buffer(1)]], 
     // Нерезкость вне плоскости райдера, как у объектива референса.
     float fd = length(f.rider.xyz - f.eye.xyz); float coc = .0085 * ppm * abs(1. / d - 1. / max(fd, 2.));
     float rp = rad / d * ppm, R = max(sqrt(rp * rp + coc * coc), .75);
-    half2 m = motion_px(f, cn, pp); float2 st = float2(m) * min(.0035 / max(dt, 1e-4), 1.); float sl = length(st); sl = min(sl, (a.kind ? 1.3 : .55) * R); float hl = R + sl * .5;
+    half2 m = motion_px(f, cn, pp); float2 st = float2(m) * min(.0035 / max(dt, 1e-4), 1.); float sl = length(st); sl = min(sl * (1. + a.streak * .5), ((a.kind ? 1.3 : .55) + a.streak) * R); float hl = R + sl * .5;
     float spread = rp / R; al *= max(spread * spread, .07 * spread) * (.35 * R / hl + .65 * sqrt(R / hl));
     al *= .82 * (1. - smoothstep(.36, .5, max(abs(q.x), max(abs(q.y), abs(q.z))))) * smoothstep(.8, 2.6, d) * a.amount * (a.kind ? 1. : mix(1.15, .55, smoothstep(6., 34., d) * r.y)); // дальние тусклее и разной яркости
     if (al < .012) return o;
@@ -35,6 +35,8 @@ vertex GrainV flake_vs(uint vid [[vertex_id]], constant Frame &f [[buffer(1)]], 
     float tw = pow(.5 + .5 * sin(time * (3. + 9. * r2.x) + ph.y), 10.);
     float s8 = pow(s, 8.); float dusk = smoothstep(.55, .95, f.misc.x);
     float3 col = f.sun_color.rgb * vis * (.12 + .5 * s8 + tw * (.10 + .9 * s8)) + cloud_ambient(f) * mix(1.25, 2.6, dusk) + lamps_volume(f, p) * (.18 + .20 * tw);
+    if (f.beam[0].w > 0.) { float4 b = beam_at(f, p); col += BEAM_COLOR * b.w * .30; }
+    if (f.air.y > 0.) col *= 1. + .9 * f.air.y; // в метель хлопья светлее мглы, иначе их не видно
     o.c = half4(half3(mix(col, fog_color(f, rd), fog_amount(f, rd, dist))), half(al)); return o;
 }
 

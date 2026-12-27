@@ -3,7 +3,7 @@
 use core3d::{
     lang::{Lang, tr},
     level::LevelId,
-    ride::{MODES, Mode},
+    ride::{MODES, Mode, Weather},
 };
 use std::fmt::Write;
 
@@ -38,6 +38,9 @@ pub struct Settings {
     pub shake: Option<bool>,
     /// Как едем: выбирают на карте горы.
     pub mode: Mode,
+    /// Ночной спуск и погода: выбирают там же. Ночь действует, только когда она открыта.
+    pub night: bool,
+    pub weather: Weather,
     /// В прошлый раз катались на уровне вне истории: «Продолжить» ведёт туда.
     pub aside: Option<LevelId>,
     /// Уже показанные подсказки, по биту на каждую (`hud::Hint`).
@@ -45,7 +48,7 @@ pub struct Settings {
 }
 impl Default for Settings {
     fn default() -> Self {
-        Self { lang: Lang::Ru, quality: Quality::Balanced, rate: Rate::Auto, fullscreen: true, master: 8, music: 7, effects: 8, invert: false, blur: None, shake: None, mode: Mode::Usual, aside: None, seen: 0 }
+        Self { lang: Lang::Ru, quality: Quality::Balanced, rate: Rate::Auto, fullscreen: true, master: 8, music: 7, effects: 8, invert: false, blur: None, shake: None, mode: Mode::Usual, night: false, weather: Weather::Clear, aside: None, seen: 0 }
     }
 }
 
@@ -92,6 +95,8 @@ impl Settings {
             "speed_blur" => s.blur = v.parse().ok().map(|n: u8| n.min(10)).or(s.blur),
             "camera_shake" => s.shake = Some(flag(s.shake.unwrap_or(true))),
             "mode" => s.mode = Mode::from_key(v).unwrap_or(s.mode),
+            "night" => s.night = flag(s.night),
+            "weather" => s.weather = Weather::from_key(v).unwrap_or(s.weather),
             "last_ride" => s.aside = LevelId::from_key(v).filter(|l| !l.info().story),
             // Так это писалось, пока уровень вне истории был один.
             "free_ride" => s.aside = flag(false).then_some(LevelId::Free),
@@ -121,6 +126,8 @@ impl Settings {
             let _ = writeln!(t, "camera_shake = {}", yes(b));
         }
         let _ = writeln!(t, "mode = {}   # {}", self.mode.info().key, MODES.iter().map(|m| m.key).collect::<Vec<_>>().join(", "));
+        let _ = writeln!(t, "night = {}", yes(self.night));
+        let _ = writeln!(t, "weather = {}   # {}", self.weather.key(), Weather::ALL.map(Weather::key).join(", "));
         if let Some(l) = self.aside {
             let _ = writeln!(t, "last_ride = {}", l.info().key);
         }
@@ -140,7 +147,7 @@ mod tests {
     use super::*;
     #[test]
     fn roundtrip_and_tolerance() {
-        let s = Settings { lang: Lang::En, quality: Quality::Beautiful, rate: Rate::Fps60, fullscreen: false, master: 3, music: 0, effects: 10, invert: true, blur: Some(4), shake: Some(false), mode: Mode::Zen, aside: Some(LevelId::Free), seen: 517 };
+        let s = Settings { lang: Lang::En, quality: Quality::Beautiful, rate: Rate::Fps60, fullscreen: false, master: 3, music: 0, effects: 10, invert: true, blur: Some(4), shake: Some(false), mode: Mode::Zen, night: true, weather: Weather::Fog, aside: Some(LevelId::Free), seen: 517 };
         assert_eq!(Settings::parse(&s.to_text()), s);
         assert_eq!(Settings::parse(""), Settings::default());
         // Нетронутое зависит от системы, выбранное игроком уже нет.

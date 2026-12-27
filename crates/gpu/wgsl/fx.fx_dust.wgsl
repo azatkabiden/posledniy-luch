@@ -104,6 +104,8 @@ struct Frame_std140_0
     @align(16) shadow_0 : _Array_std140_matrixx3Cfloatx2C4x2C4x3E3_0,
     @align(16) splits_0 : vec4<f32>,
     @align(16) near_lamps_0 : _Array_std140_GpuLamp12_0,
+    @align(16) air_0 : vec4<f32>,
+    @align(16) beam_0 : array<vec4<f32>, i32(2)>,
 };
 
 @binding(1) @group(0) var<uniform> f_0 : Frame_std140_0;
@@ -384,8 +386,8 @@ fn fx_dust(@builtin(global_invocation_id) thread_id_0 : vec3<u32>)
     var _S44 : f32 = height_fast_0(hm_0, _S41.xz);
     var e_0 : f32 = exp(- _S43 * 1.6000000238418579f);
     var sp_0 : f32 = length(_S42);
-    var air_0 : vec3<f32> = u_0.wind_0.xyz * vec3<f32>(mix(0.25f, 1.0f, saturate((_S41.y - _S44) * 0.5f))) + (_Texture_sample_0(curl_0, s_rep_mip_0, _S41 * vec3<f32>(0.23000000417232513f) + vec3<f32>(0.0f, u_0.wind_0.w * 0.10000000149011612f, 0.0f)).xyz * vec3<f32>((0.44999998807907104f + 0.80000001192092896f * e_0)) + _Texture_sample_0(curl_0, s_rep_mip_0, _S41 * vec3<f32>(0.85000002384185791f) + vec3<f32>(vec3<u32>((((p_3.seed_0) & (u32(3)))))) * vec3<f32>(0.25f) + vec3<f32>((u_0.wind_0.w * 0.070000000298023224f))).xyz * vec3<f32>((0.30000001192092896f + 1.2000000476837158f * e_0))) * vec3<f32>((0.5f + 0.090000003576278687f * min(sp_0, 8.0f)));
-    air_0[i32(1)] = air_0[i32(1)] * 0.44999998807907104f;
+    var air_1 : vec3<f32> = u_0.wind_0.xyz * vec3<f32>(mix(0.25f, 1.0f, saturate((_S41.y - _S44) * 0.5f))) + (_Texture_sample_0(curl_0, s_rep_mip_0, _S41 * vec3<f32>(0.23000000417232513f) + vec3<f32>(0.0f, u_0.wind_0.w * 0.10000000149011612f, 0.0f)).xyz * vec3<f32>((0.44999998807907104f + 0.80000001192092896f * e_0)) + _Texture_sample_0(curl_0, s_rep_mip_0, _S41 * vec3<f32>(0.85000002384185791f) + vec3<f32>(vec3<u32>((((p_3.seed_0) & (u32(3)))))) * vec3<f32>(0.25f) + vec3<f32>((u_0.wind_0.w * 0.070000000298023224f))).xyz * vec3<f32>((0.30000001192092896f + 1.2000000476837158f * e_0))) * vec3<f32>((0.5f + 0.090000003576278687f * min(sp_0, 8.0f)));
+    air_1[i32(1)] = air_1[i32(1)] * 0.44999998807907104f;
     var k_4 : f32;
     if((p_3.kind_0) == u32(2))
     {
@@ -395,7 +397,7 @@ fn fx_dust(@builtin(global_invocation_id) thread_id_0 : vec3<u32>)
     {
         k_4 = mix(1.5f, 4.0f, 1.0f - e_0);
     }
-    v_1 = air_0 + (v_1 - air_0) * vec3<f32>(exp(- k_4 * dt_3));
+    v_1 = air_1 + (v_1 - air_1) * vec3<f32>(exp(- k_4 * dt_3));
     var _S45 : f32;
     if((p_3.kind_0) == u32(1))
     {

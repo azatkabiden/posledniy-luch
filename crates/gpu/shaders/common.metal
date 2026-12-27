@@ -26,6 +26,8 @@ struct Frame {
     float4x4 shadow[3];
     float4 splits;
     GpuLamp near_lamps[NEAR_LAMPS];
+    float4 air;      // x добавка к плотности дымки, y метель, z порыв, w сила сияния
+    float4 beam[2];  // луч фонаря: откуда и сила (0 = не горит); куда (единичный) и косинус края
 };
 
 // Раскладка = core3d::mesh::Vertex (32 байта).
@@ -101,6 +103,14 @@ inline float3 lamps_diffuse(constant Frame &f, float3 p, float3 n, float sss) {
     }
     return c;
 }
+
+// Луч фонаря на груди райдера: направление на него и освещённость. Яркая середина и мягкий широкий край.
+inline float4 beam_at(constant Frame &f, float3 p) {
+    float3 d = f.beam[0].xyz - p; float r2 = dot(d, d) + .01, ir = rsqrt(r2); d *= ir;
+    float c = dot(-d, f.beam[1].xyz), k = .20 * smoothstep(.72, .97, c) + .80 * smoothstep(f.beam[1].w, .994, c);
+    return float4(d, f.beam[0].w * k / (1. + r2 / 484.) * (1. - smoothstep(4200., 9800., r2)));
+}
+constant float3 BEAM_COLOR = float3(1., .70, .40);
 
 // ---- тонмаппинг: тот же, что в референсах ----
 inline float3 aces(float3 v) {

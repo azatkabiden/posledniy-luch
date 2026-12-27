@@ -47,15 +47,27 @@ pub enum Weather {
     #[default]
     Clear,
     Snow,
+    /// Море облаков: слой лежит поперёк спуска, в него въезжают и из него выныривают.
+    Clouds,
     Fog,
     Storm,
 }
 impl Weather {
-    pub const ALL: [Self; 4] = [Self::Clear, Self::Snow, Self::Fog, Self::Storm];
+    pub const ALL: [Self; 5] = [Self::Clear, Self::Snow, Self::Clouds, Self::Fog, Self::Storm];
+    /// Сила, с которой погоду включает меню.
+    pub fn usual(self) -> f32 {
+        match self {
+            Self::Clear => 0.0,
+            Self::Snow | Self::Clouds => 1.0,
+            Self::Fog => 0.8,
+            Self::Storm => 0.85,
+        }
+    }
     pub fn key(self) -> &'static str {
         match self {
             Self::Clear => "clear",
             Self::Snow => "snow",
+            Self::Clouds => "clouds",
             Self::Fog => "fog",
             Self::Storm => "storm",
         }
@@ -64,6 +76,9 @@ impl Weather {
         Self::ALL.into_iter().find(|w| w.key() == key)
     }
 }
+
+/// Время суток глубокой ночи. Вечер заканчивается на 1, за ним солнца и зари уже нет, светит луна.
+pub const NIGHT: f32 = 1.5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Conditions {
@@ -83,6 +98,9 @@ impl Conditions {
     /// Во сколько раз снегопад гуще обычного.
     pub fn snowfall(&self) -> f32 {
         1.0 + 2.0 * self.amount(Weather::Snow) + 3.0 * self.amount(Weather::Storm)
+    }
+    pub fn is_night(&self) -> bool {
+        self.tod.is_some_and(|t| t > 1.2)
     }
 }
 
@@ -127,5 +145,6 @@ mod tests {
             assert_eq!(Mode::from_key(m.key), Some(m.mode));
         }
         assert!(Weather::ALL.iter().all(|w| Weather::from_key(w.key()) == Some(*w)));
+        assert!(Weather::ALL.iter().all(|w| (*w == Weather::Clear) == (w.usual() == 0.0)));
     }
 }

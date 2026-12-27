@@ -2,6 +2,7 @@
 constant bool FAR [[function_constant(0)]];
 constant bool LAMPS [[function_constant(1)]];
 constant bool SUN [[function_constant(2)]];
+constant bool BEAM [[function_constant(3)]];
 constant float MOUNT_T = 1100., MOUNT_A = 95.; // период и размах мелкого рельефа дальних гор, м
 
 struct TV {
@@ -267,6 +268,13 @@ fragment GOut terrain_fs(TV in [[stage_in]], constant Frame &f [[buffer(1)]], co
         for (int i = max(int(f.wind.w) - int(s.extra.w), 1); i < int(f.wind.w); i++) {
             float3 d = f.near_lamps[i].pos.xyz - p; float d2 = dot(d, d) + .02; if (d2 > 900.) continue;
             float nl = max((dot(n, d) * rsqrt(d2) + .12) / 1.12, 0.); rad += u.albedo * f.near_lamps[i].color.rgb * f.near_lamps[i].pos.w * nl / d2 * (1. - smoothstep(300., 900., d2)) / 3.14159265 * tao;
+        }
+        if (BEAM) {
+            float4 b = beam_at(f, p);
+            if (b.w > .002) {
+                float3 E = BEAM_COLOR * b.w; rad += u.albedo * E * (beam_nl(n, b.xyz) / 3.14159265) * mix(1., cav, .8) * tao;
+                if (t < 45.) rad += E * u.snow * glints(p.xz, v, b.xyz, t) * .35 * (1. - smoothstep(25., 45., t));
+            }
         }
         // Фонарик на рюкзаке.
         {

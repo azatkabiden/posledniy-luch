@@ -30,6 +30,7 @@ pub struct Wind {
     forest: Glide,
     lift: Glide,
     g_cloth: Glide,
+    storm: Glide,
 }
 impl Wind {
     pub fn new() -> Self {
@@ -61,6 +62,7 @@ impl Wind {
             forest: Glide::new(0.0, 0.7, 0.7),
             lift: Glide::new(0.0, 0.16, 0.10),
             g_cloth: Glide::new(0.0, 0.025, 0.08),
+            storm: Glide::new(0.0, 0.9, 1.2),
         }
     }
     pub fn run(&mut self, c: &Controls, out: [&mut Buf; 2], send: [&mut Buf; 2]) {
@@ -78,6 +80,8 @@ impl Wind {
         let open = 1.0 - 0.55 * forest;
         let flutter = self.flap.next();
         let cloth = self.g_cloth.to((c.body * 0.75 + 0.10 * step(7.0, 20.0, air) * (0.5 + 0.5 * flutter) + 0.5 * c.tumble * (0.6 + 0.4 * flutter)) * 0.085);
+        // Метель: тот же низкий голос ветра, только гуще, и лес от неё не закрывает.
+        let storm = self.storm.to(c.storm.min(1.0)).end();
         let mut ramps = [[Ramp::line(0.0, 0.0); 4]; 2];
         for (n, e) in self.ear.iter_mut().enumerate() {
             let s = if n == 0 { -side } else { side };
@@ -93,7 +97,7 @@ impl Wind {
             e.pass.set(480.0 + 16.0 * c.speed, 0.75);
             e.cut.set((1500.0 + 2300.0 * a) * lerp(1.0, 0.55, forest), 0.6);
             ramps[n] = [
-                e.g_air.to(rush * gust.sqrt() * open * push * ahead * 0.100),
+                e.g_air.to(rush * gust.sqrt() * open * push * ahead * 0.100 + storm * (0.85 + 0.15 * own) * (1.0 + 0.2 * s) * 0.085),
                 e.g_tone.to((0.012 + 0.030 * a.min(1.0)) * gust * (1.0 - forest)),
                 e.g_need.to(forest * (1.0 - c.village) * gust * (0.6 + 0.4 * own) * (0.020 + 0.018 * a.min(1.2))),
                 e.g_pass.to((near * (c.speed / 13.0).min(1.6).powf(1.3) * 0.15).min(0.2)),

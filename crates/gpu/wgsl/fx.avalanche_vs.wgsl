@@ -81,6 +81,8 @@ struct Frame_std140_0
     @align(16) shadow_0 : _Array_std140_matrixx3Cfloatx2C4x2C4x3E3_0,
     @align(16) splits_0 : vec4<f32>,
     @align(16) near_lamps_0 : _Array_std140_GpuLamp12_0,
+    @align(16) air_0 : vec4<f32>,
+    @align(16) beam_0 : array<vec4<f32>, i32(2)>,
 };
 
 @binding(1) @group(0) var<uniform> f_0 : Frame_std140_0;

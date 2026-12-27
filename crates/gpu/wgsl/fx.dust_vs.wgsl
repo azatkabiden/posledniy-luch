@@ -83,6 +83,8 @@ struct Frame_std140_0
     @align(16) shadow_0 : _Array_std140_matrixx3Cfloatx2C4x2C4x3E3_0,
     @align(16) splits_0 : vec4<f32>,
     @align(16) near_lamps_0 : _Array_std140_GpuLamp12_0,
+    @align(16) air_0 : vec4<f32>,
+    @align(16) beam_0 : array<vec4<f32>, i32(2)>,
 };
 
 @binding(1) @group(0) var<uniform> f_0 : Frame_std140_0;
@@ -378,13 +380,26 @@ fn dust_vs(@builtin(vertex_index) vid_0 : u32) -> DustV_0
     o_0.sun_1 = f_0.sun_color_0.xyz * vec3<f32>(sun_phase_0(rd_0)) * vec3<f32>(sun_visible_0(hz_0, _S25)) * vec3<f32>(_S22.sun_0) * vec3<f32>(3.5f);
     var am_0 : vec3<f32> = cloud_ambient_0() * vec3<f32>(1.2000000476837158f);
     var lam_0 : vec3<f32> = min(lamps_volume_0(_S25), vec3<f32>(9.0f)) * vec3<f32>(0.41999998688697815f);
+    var lam_1 : vec3<f32>;
+    var am_1 : vec3<f32>;
+    if(((f_0.beam_0[i32(0)].w) > 0.0f))
+    {
+        var am_2 : vec3<f32> = am_0 * vec3<f32>(1.3999999761581421f);
+        lam_1 = vec3<f32>(dot(lam_0, vec3<f32>(0.40000000596046448f, 0.44999998807907104f, 0.15000000596046448f))) * vec3<f32>(1.0f, 0.80000001192092896f, 0.62000000476837158f);
+        am_1 = am_2;
+    }
+    else
+    {
+        lam_1 = lam_0;
+        am_1 = am_0;
+    }
     var _S39 : vec3<f32> = vec3<f32>(_S22.sky_0);
-    o_0.amb_0 = vec4<f32>(am_0 * _S39 + lam_0, a_3);
-    o_0.ambdn_0 = (f_0.amb_down_0.xyz * vec3<f32>(0.89999997615814209f) + am_0 * vec3<f32>(0.25f)) * _S39 + lam_0 * vec3<f32>(0.80000001192092896f);
+    o_0.amb_0 = vec4<f32>(am_1 * _S39 + lam_1, a_3);
+    o_0.ambdn_0 = (f_0.amb_down_0.xyz * vec3<f32>(0.89999997615814209f) + am_1 * vec3<f32>(0.25f)) * _S39 + lam_1 * vec3<f32>(0.80000001192092896f);
     o_0.fog_1 = fog_amount_0(rd_0, _S28);
     o_0.haze_0 = fog_color_0(rd_0);
     o_0.motion_0 = motion_px_0(x2A_0(mat4x4<f32>(f_0.view_proj_nj_0.data_0[i32(0)][i32(0)], f_0.view_proj_nj_0.data_0[i32(0)][i32(1)], f_0.view_proj_nj_0.data_0[i32(0)][i32(2)], f_0.view_proj_nj_0.data_0[i32(0)][i32(3)], f_0.view_proj_nj_0.data_0[i32(1)][i32(0)], f_0.view_proj_nj_0.data_0[i32(1)][i32(1)], f_0.view_proj_nj_0.data_0[i32(1)][i32(2)], f_0.view_proj_nj_0.data_0[i32(1)][i32(3)], f_0.view_proj_nj_0.data_0[i32(2)][i32(0)], f_0.view_proj_nj_0.data_0[i32(2)][i32(1)], f_0.view_proj_nj_0.data_0[i32(2)][i32(2)], f_0.view_proj_nj_0.data_0[i32(2)][i32(3)], f_0.view_proj_nj_0.data_0[i32(3)][i32(0)], f_0.view_proj_nj_0.data_0[i32(3)][i32(1)], f_0.view_proj_nj_0.data_0[i32(3)][i32(2)], f_0.view_proj_nj_0.data_0[i32(3)][i32(3)]), _S35), w_0 - _S26 * vec3<f32>(u_0.drift_prev_0.w));
-    o_0.low_0 = f_0.amb_up_0.xyz * vec3<f32>(0.62000000476837158f) + lam_0 * vec3<f32>(0.5f);
+    o_0.low_0 = f_0.amb_up_0.xyz * vec3<f32>(0.62000000476837158f) + lam_1 * vec3<f32>(0.5f);
     if(_S30 == u32(1))
     {
         o_0.soft_0 = 8.0f;

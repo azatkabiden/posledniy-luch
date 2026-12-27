@@ -26,7 +26,7 @@ pub use timing::{PASS_NAMES, PASSES, Pass, Stats};
 
 use actors::{ActorInst, BearSkin, Cast};
 use assets::{BankBuilder, MeshRef, Skinned, Span};
-use core3d::{atmosphere::Atmosphere, frame::FrameState, level::*, ride::Ride, rig::{BONES, Bone}, scene::World};
+use core3d::{atmosphere::{Atmosphere, MOON}, frame::FrameState, level::*, ride::{Ride, Weather}, rig::{BONES, Bone}, scene::World};
 use cull::Frustum;
 use glam::{Mat4, Vec2, Vec3, Vec4, vec2, vec4};
 use gpu::{mtl::*, *};
@@ -69,10 +69,22 @@ struct Targets {
     upscaler: Upscaler,
 }
 
+/// Что погода сделала с небом в этом кадре.
+struct Sky {
+    atm: Atmosphere,
+    air: core3d::atmosphere::Air,
+    /// Насколько виден слой облаков под ногами.
+    bank: f32,
+    moon: f32,
+    aurora: f32,
+}
+
 pub struct Renderer {
     gpu: Gpu,
     /// Что за спуск: погода и сияние для неба, тумана и света. Время суток уже лежит в `FrameState`.
     pub ride: Ride,
+    /// Игрок просил меньше движения: порывы и клочья тумана не ходят.
+    pub calm: bool,
     pub config: RenderConfig,
     p: Pipelines,
     tiles: bake::Tiles,
@@ -116,6 +128,8 @@ pub struct Renderer {
     /// Точка схода и сила размытия скорости, сглаженные по времени.
     rush: Vec3,
     flash: Vec3,
+    /// Куда светит фонарь, сглажено по времени.
+    aim: Vec3,
     frame: Frame,
     view_now: Mat4,
     // переиспользуемые списки: в кадре память не выделяется
@@ -181,6 +195,8 @@ impl Renderer {
             boxes: gpu.buffer(&impostors.boxes),
             riders: [hero(&a.rider, &a.rider_shadow), hero(&story.skier, &story.skier_shadow)],
             ride: Ride::default(),
+            calm: false,
+            aim: Vec3::ZERO,
             who: Character::Snowboarder,
             bear: hero(&story.bear, &story.bear_shadow),
             no_trail: level::blank(gpu),
@@ -403,8 +419,11 @@ impl Renderer {
         // --- данные кадра ---
         let phases = (8.0 / (self.scale * self.scale)).ceil() as u32;
         let jitter = vec2(halton(self.index % phases + 1, 2) - 0.5, halton(self.index % phases + 1, 3) - 0.5);
-        let mut f = Frame::new(state, vec2(rs.0 as f32, rs.1 as f32), jitter, self.index, if cut { None } else { self.prev_vp }, &lv.lamps);
-        let atm = Atmosphere::at(state.tod);
+        let sky = self.weather(&lv, state);
+        let (atm, air) = (sky.atm, sky.air);
+        let mut f = Frame::lit(state, &atm, vec2(rs.0 as f32, rs.1 as f32), jitter, self.index, if cut { None } else { self.prev_vp }, &lv.lamps);
+        f.air = vec4(air.fog, air.storm, air.gust, sky.aurora);
+        self.torch(&mut f, &lv, state, &sky, cut);
         let sun = atm.sun_dir();
         let (eye, dir) = (state.camera.eye, state.camera.dir);
         let rider = state.pose.pos(Bone::Pelvis);
@@ -430,6 +449,19 @@ impl Renderer {
 
         let mut s = lv.base;
         s.sh = sky_sh(&atm, state.tod);
+        if sky.moon > 0.0 {
+            add_light(&mut s.sh, (sun + Vec3::Y * 0.42).normalize(), MOON * sky.moon);
+        }
+        let veil = air.veil();
+        if veil > 0.0 {
+            // Туман сам светится и подсвечивает снег: иначе склон выходит темнее воздуха над ним.
+            add_light(&mut s.sh, Vec3::Y, atm.fog * veil * 0.42);
+        }
+        if sky.aurora > 0.0 {
+            // Сияние дышит: отсвет на снегу медленно ходит между зелёным и лиловым.
+            let k = if self.calm { 0.5 } else { 0.5 + 0.5 * (state.time * 0.21).sin() };
+            add_light(&mut s.sh, Vec3::new(0.12, 0.93, 0.35).normalize(), Vec3::new(0.012, 0.050, 0.030).lerp(Vec3::new(0.044, 0.026, 0.062), 0.55 * k) * sky.aurora);
+        }
         // Разрывы высоко и со всех сторон, поэтому салют светит как ещё одно небо сверху: без новых ламп и теней.
         let glow = self.flash / (1.0 + self.flash.max_element() * 0.35);
         s.sh[0] += (glow * 0.075).extend(0.0);
@@ -471,13 +503,19 @@ impl Renderer {
         }
         // К лесу облака в долине рассеиваются.
         s.clouds.y *= 1.0 - core3d::atmosphere::smooth((state.tod - 0.10) / 0.12);
+        if sky.bank > 0.0 {
+            s.clouds = vec4(lv.bank.x, sky.bank, 15.0, 9.0);
+        }
+        // Под слоем облаков и за туманом ничего не видно, и рисовать там нечего.
+        let sight = air.sight();
+        let low = if sky.bank > 0.5 { lv.bank.x - 10.0 } else { f32::MIN };
 
         // --- отсечение ---
         let vp = f.view_proj_nj;
         self.view_now = vp;
         self.ids.clear();
         self.batches.clear();
-        lv.scatter.view(&kit.groups, &fr, eye, rider, cfg.lod * zoom, &mut self.ids, &mut self.batches);
+        lv.scatter.view(&kit.groups, &fr, eye, rider, cfg.lod * zoom, sight, &mut self.ids, &mut self.batches);
         for i in 0..CASCADES {
             self.shadow_batches[i].clear();
             if redraw[i] {
@@ -487,18 +525,19 @@ impl Renderer {
                 lv.scatter.shadow(&kit.groups, c.m, c.size, c.depth, reach, eye, cfg.lod * near, min_lod, &mut self.ids, &mut self.shadow_batches[i]);
             }
         }
+        let festive = sky.aurora > 0.05;
         let mut points = |all: &[GpuPoint], r: f32, range: f32| {
             let a = self.ids.len();
             if has_lamps {
-                scatter::visible_points(all, &fr, eye, r, range, state.tod, &mut self.ids);
+                scatter::visible_points(all, &fr, eye, r, range.min(sight), state.tod, low, &mut self.ids);
             }
             (a, self.ids.len() - a)
         };
         let bulbs = {
-            let a = points(&lv.bulbs.1, 0.2, 320.0);
+            let a = points(&lv.bulbs.1[..if festive { lv.bulbs.1.len() } else { lv.plain[0] }], 0.2, 320.0);
             (a.0, a.1)
         };
-        let halos = points(&lv.halos.1, 9.0, 420.0);
+        let halos = points(&lv.halos.1[..if festive { lv.halos.1.len() } else { lv.plain[1] }], 9.0, 420.0);
         let cables = {
             let a = self.ids.len();
             for (i, c) in lv.cables.1.iter().enumerate() {
@@ -510,9 +549,9 @@ impl Renderer {
             (a, self.ids.len() - a)
         };
         self.ids.truncate(IDS_CAP);
-        lv.terrain.select(&fr, eye, rider, eye_h, nr, fr_);
+        lv.terrain.select(&fr, eye, rider, eye_h, nr, fr_, sight);
         lv.terrain.nodes.truncate(8192);
-        lv.terrain.forest.visible(&mut self.far_runs, &fr, eye, FOREST_RANGE);
+        lv.terrain.forest.visible(&mut self.far_runs, &fr, eye, FOREST_RANGE.min(sight));
 
         // --- кольцевые буферы ---
         let scene_at = std::mem::size_of::<Frame>().next_multiple_of(256);
@@ -578,7 +617,7 @@ impl Renderer {
         let light = match (has_sun, has_lamps) {
             (true, false) => 0,
             (true, true) => 1,
-            _ => 2,
+            _ => 2 + (f.beam[0].w > 0.0) as usize,
         };
         let rp = MTLRenderPassDescriptor::new();
         for (i, t) in [&self.t.color, &self.t.motion, &self.t.linear].into_iter().enumerate() {
@@ -608,7 +647,7 @@ impl Renderer {
         // Небо только там, где ничего нет; дымка только там, где что-то есть.
         let vol = volume as usize;
         e.setDepthStencilState(Some(&self.p.ds_sky));
-        e.setRenderPipelineState(&self.p.sky[vol]);
+        e.setRenderPipelineState(&self.p.sky[if sky.moon > 0.0 || sky.aurora > 0.0 { 2 } else { vol }]);
         set_vertex_bytes(e, &0.0f32, 0);
         unsafe { e.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3) };
         e.setDepthStencilState(Some(&self.p.ds_fog));
@@ -629,10 +668,10 @@ impl Renderer {
             }
         };
         strips(&self.p.cable, &lv.cables.0, cables, 50);
-        if state.tod > 0.58 && lv.terrain.spark_count > 0 {
+        if state.tod > 0.58 && lv.terrain.spark_count > 0 && sight > 900.0 && low == f32::MIN {
             strips(&self.p.spark, &lv.terrain.sparks, (0, lv.terrain.spark_count), 4);
         }
-        strips(&self.p.halo, &lv.halos.0, halos, 4);
+        strips(&self.p.halo[(air.fog > 0.0 || festive) as usize], &lv.halos.0, halos, 4);
         strips(&self.p.orb, &self.orb_ring.buffers[slot], (0, self.cast.orbs.len()), 4);
         self.draw_glass(e, &lv, slot, &ids, &mut info);
         if let Some(fx) = effects {
@@ -691,6 +730,46 @@ impl Renderer {
         self.index = self.index.wrapping_add(1);
         info.cpu_ms = clock.elapsed().as_secs_f32() * 1000.0;
         self.timing.finish(cb, n, used, info, rider.z);
+    }
+
+    /// Небо и воздух этого кадра с учётом погоды. В ясный вечер это ровно `Atmosphere::at`.
+    fn weather(&self, lv: &LevelScene, state: &FrameState) -> Sky {
+        use core3d::atmosphere::{Air, moon, smooth};
+        let c = &self.ride.conditions;
+        let clouds = if lv.bank.y > 0.0 { c.amount(Weather::Clouds) } else { 0.0 };
+        let (y, deep) = (state.camera.eye.y - lv.bank.x, lv.bank.y);
+        let edge = deep * 0.34;
+        // Сверху слой нарисован как поверхность, внутри него туман, снизу ровный купол.
+        let (inside, above, under) = if clouds > 0.0 { (smooth((edge + 1.0 - y) / edge) * smooth((y + deep) / edge), smooth((y - 3.0) / edge.min(8.0)), smooth((3.0 - y) / edge.min(8.0))) } else { (0.0, 0.0, 0.0) };
+        let air = Air::new(c, clouds * inside, state.time, self.calm);
+        let open = 1.0 - air.veil();
+        let dark = smooth((state.tod - 0.60) / 0.22);
+        Sky {
+            atm: Atmosphere::at(state.tod).under(under * clouds).through(&air, state.tod),
+            air,
+            bank: clouds * above,
+            moon: moon(state.tod) * open * (1.0 - under * clouds * 0.75),
+            aurora: c.aurora.clamp(0.0, 1.0) * dark * open * (1.0 - under * clouds),
+        }
+    }
+
+    /// Луч фонаря: ночью и в тёмную непогоду. Светит туда, куда райдер едет, на снег в тридцати метрах впереди.
+    fn torch(&mut self, f: &mut Frame, lv: &LevelScene, state: &FrameState, sky: &Sky, cut: bool) {
+        use core3d::atmosphere::{moon, smooth};
+        let power = moon(state.tod).max(smooth((state.tod - 0.62) / 0.2) * sky.air.veil() * 0.8);
+        let from = state.pose.pos(Bone::Neck) + Vec3::Y * 0.18;
+        let board = state.pose.pos(Bone::BoardNose) - state.pose.pos(Bone::BoardTail);
+        let way = state.velocity.length();
+        // На месте скорости нет: светит вдоль доски.
+        let go = (board.normalize_or_zero() * (1.5 - way).max(0.0) + state.velocity).with_y(0.0).normalize_or(Vec3::Z);
+        let at = from + go * (22.0 + 0.45 * way.min(26.0));
+        let ground = if lv.near.contains(vec2(at.x, at.z)) { lv.near.bilinear(vec2(at.x, at.z)) } else { from.y - 7.0 };
+        let want = (at.with_y(ground + 0.5) - from).normalize();
+        let k = if cut || self.aim == Vec3::ZERO { 1.0 } else { 1.0 - (-state.dt * 7.0).exp() };
+        self.aim = self.aim.lerp(want, k).normalize_or(want);
+        if power > 0.01 {
+            f.beam = [(from + self.aim * 0.35).extend(6.5 * power), self.aim.extend(0.945)];
+        }
     }
 
     /// Уровня нет: чёрный кадр с интерфейсом поверх.
@@ -816,7 +895,7 @@ impl Renderer {
                 let t = &lv.terrain;
                 set_fragment_bytes(e, &body, 4);
                 unsafe { e.setVertexBuffer_offset_atIndex(Some(nodes), 0, 3) };
-                let parts = [(&p.near[light], 0, t.near_count), (&p.far[(light == 2) as usize], t.near_count, t.nodes.len() - t.near_count)];
+                let parts = [(&p.near[light], 0, t.near_count), (&p.far[(light >= 2) as usize], t.near_count, t.nodes.len() - t.near_count)];
                 for (pso, first, count) in parts {
                     if count == 0 {
                         continue;
@@ -847,7 +926,7 @@ impl Renderer {
             }
         }
         if !self.far_runs.is_empty() && !self.impostors.boxes.is_empty() {
-            e.setRenderPipelineState(&p.fartree[(light == 2) as usize]);
+            e.setRenderPipelineState(&p.fartree[(light >= 2) as usize]);
             unsafe { e.setVertexBuffer_offset_atIndex(Some(&lv.terrain.forest.buffer), 0, 3) };
             for (first, count) in &self.far_runs {
                 unsafe { e.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(MTLPrimitiveType::TriangleStrip, 0, 4, *count as usize, *first as usize) };

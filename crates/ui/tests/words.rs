@@ -206,6 +206,27 @@ fn menu(id: LevelId) -> Menu {
     m
 }
 
+/// Все пояснения ко времени и погоде: ночь закрыта и открыта.
+fn about(m: &ui::Menu) -> Vec<&'static str> {
+    let mut out = vec![];
+    for done in [false, true] {
+        let mut n = menu(m.playing);
+        n.story = Default::default();
+        if done {
+            n.story.record(&mut quest::Report { level: LevelId::Village, ..m.report.unwrap().0 });
+        }
+        for night in [false, true] {
+            n.settings.night = night;
+            out.push(ui::draw::about_ride(&n, ui::Item::Hour).get());
+        }
+        for w in core3d::ride::Weather::ALL {
+            n.settings.weather = w;
+            out.push(ui::draw::about_ride(&n, ui::Item::Sky).get());
+        }
+    }
+    out
+}
+
 // Язык общий на процесс, поэтому все проверки с его переключением идут подряд в одном тесте.
 #[test]
 fn both_languages_fit_every_screen() {
@@ -239,7 +260,15 @@ fn both_languages_fit_every_screen() {
                         Screen::Finish => {
                             id.info().goals.iter().for_each(|g| detail(&story::goal(*g), lay.details.w - 22.0 * lay.u));
                         }
-                        Screen::Modes => MODES.iter().for_each(|m| detail(m.about.get(), w - lay.heading.x)),
+                        Screen::Modes => {
+                            MODES.iter().for_each(|m| detail(m.about.get(), w - lay.heading.x));
+                            about(&m).iter().for_each(|t| detail(t, w - lay.heading.x));
+                            for r in &lay.rows {
+                                if let ui::menu::Kind::Choice(o) = r.item.kind() {
+                                    o.iter().zip(&r.options).for_each(|(o, q)| assert!(q.w > 0.0 && q.right() <= w, "{at}: {o}"));
+                                }
+                            }
+                        }
                         Screen::Controls => {
                             // Три колонки те же, что в `draw::controls`.
                             let (x, right) = (lay.heading.x, lay.column.right());
@@ -258,6 +287,7 @@ fn both_languages_fit_every_screen() {
                     }
                 }
                 seen.extend(MODES.iter().map(|m| m.about.get().to_string()));
+                seen.extend(about(&m).iter().map(|t| t.to_string()));
                 seen.extend(m.items_of(s).iter().map(|i| i.label().to_string()));
             }
         }

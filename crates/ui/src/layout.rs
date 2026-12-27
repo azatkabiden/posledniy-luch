@@ -42,7 +42,7 @@ pub struct Row {
     pub label: Vec2,
     /// Гирлянда громкости или весь ряд вариантов.
     pub control: Rect,
-    pub options: [Rect; 3],
+    pub options: [Rect; 5],
     pub count: usize,
 }
 impl Row {
@@ -155,19 +155,19 @@ impl Layout {
             let style = match (item, wide) {
                 (Item::Begin | Item::Continue, _) => st.prompt(),
                 (Item::Who, _) => st.place(),
-                (_, true) => st.row(),
+                (_, true) | (Item::Hour | Item::Sky, _) => st.row(),
                 _ => st.item(),
             };
             let label_w = measure(item.label(), style);
             // Центр строчных букв чуть выше базовой линии: по нему стоят лампочки и гирлянды.
-            let mid = y - style.px / u * 0.26;
+            let mid = y - if screen == Screen::Modes { st.item() } else { style }.px / u * 0.26;
             let mut row = Row {
                 item,
                 hit: Rect::new((x - INDENT - 6.0) * u, (mid - step * 0.5) * u, label_w + (INDENT + 24.0) * u, step * u),
                 bulb: vec2(x - INDENT + 6.0, mid) * u,
                 label: vec2(x, y) * u,
                 control: Rect::default(),
-                options: [Rect::default(); 3],
+                options: [Rect::default(); 5],
                 count: 0,
             };
             if i < lamps {

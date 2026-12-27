@@ -10,7 +10,7 @@ use crate::{
 use core3d::{
     actors::List,
     both,
-    lang::{GAME, tr},
+    lang::{GAME, Text, t, tr},
     level::{Character, Goal},
 };
 use glam::{Vec2, vec2};
@@ -109,6 +109,7 @@ pub fn menu(p: &mut Paint, l: &Layout, m: &Menu, current: bool) {
         bulb(p, r.bulb, (3.2 + 1.6 * lit) * u, lit);
         let style = match r.item {
             Item::Begin | Item::Continue => st.prompt(),
+            Item::Hour | Item::Sky => st.row(),
             _ if l.screen == Screen::Settings => st.row(),
             _ => st.item(),
         };
@@ -135,7 +136,8 @@ pub fn menu(p: &mut Paint, l: &Layout, m: &Menu, current: bool) {
                         p.border(pill, 15.0 * u, 1.5 * u, AMBER.alpha(0.55 + 0.45 * lit));
                         p.text(o.get(), at, style, CREAM.mix(AMBER, lit));
                     } else {
-                        p.text(o.get(), at, style, MUTED);
+                        let shut = r.item == Item::Hour && !m.night_open();
+                        p.text(o.get(), at, style, MUTED.alpha(if shut { 0.5 } else { 1.0 }));
                     }
                 }
             }
@@ -201,18 +203,33 @@ fn chosen(p: &mut Paint, at: Vec2, w: f32, u: f32) {
     }
 }
 
-/// «Как едем?»: под заголовком пара слов о режиме в фокусе, под нынешним висит гирлянда.
+/// «Как едем?»: под заголовком пара слов о строке в фокусе, под нынешним режимом висит гирлянда.
 fn modes(p: &mut Paint, l: &Layout, m: &Menu, st: Styles) {
     let u = st.u;
     let now = m.settings.mode;
-    let looked = match m.focused() {
-        Some(Item::Mode(mode)) if m.screen() == Screen::Modes => mode,
-        _ => now,
+    let about = match m.focused().filter(|_| m.screen() == Screen::Modes) {
+        Some(Item::Mode(mode)) => mode.info().about,
+        Some(item @ (Item::Hour | Item::Sky)) => about_ride(m, item),
+        _ => now.info().about,
     };
-    p.text(looked.info().about.get(), vec2(l.heading.x, l.heading.y + 38.0 * u), st.note(), MUTED);
+    p.text(about.get(), vec2(l.heading.x, l.heading.y + 38.0 * u), st.note(), MUTED);
     if let Some(r) = l.rows.iter().find(|r| r.item == Item::Mode(now)) {
         let w = p.text.width(r.item.label(), st.item());
         chosen(p, r.label, w, u);
+    }
+}
+
+/// Что значит выбранное время или погода.
+pub fn about_ride(m: &Menu, item: Item) -> Text {
+    match (item, m.value(item)) {
+        (Item::Hour, _) if !m.night_open() => t("Ночь откроется, когда доедешь до деревни", "Night opens once you reach the village"),
+        (Item::Hour, 0) => t("От заката до огней", "From sunset to the lights"),
+        (Item::Hour, _) => t("Луна, фонарь на груди, иногда сияние", "The moon, a lamp on your chest, sometimes the aurora"),
+        (_, 0) => t("Видно всю гору", "You can see the whole mountain"),
+        (_, 1) => t("Крупный мягкий снег", "Big soft flakes"),
+        (_, 2) => t("Нырнуть в облако и выйти под ним", "Dive into a cloud and come out below"),
+        (_, 3) => t("Огни сквозь молоко", "Lights through the milk"),
+        _ => t("Ветер, позёмка, порывы", "Wind, drifting snow, gusts"),
     }
 }
 

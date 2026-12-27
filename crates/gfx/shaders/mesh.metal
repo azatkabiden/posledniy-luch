@@ -5,6 +5,7 @@ constant bool LAMPS [[function_constant(2)]];
 constant bool SUN [[function_constant(3)]];
 constant bool SKINNED [[function_constant(4)]];
 constant bool ACTOR [[function_constant(5)]];   // подвижное: своя матрица, свет от всех ближних ламп
+constant bool BEAM [[function_constant(6)]];    // луч фонаря райдера
 constant bool FUR = SKINNED && ACTOR;
 
 // Раскладка = gfx::scatter::GpuInst.
@@ -171,6 +172,8 @@ inline float3 light_all(constant Frame &f, constant Scene &s, depth2d_array<floa
     }
     if (FUR) { float e = 1. - abs(dot(n, v)); rad += sky_irr(s, normalize(n - v * .4)) * e * e * e * .42 * sqrt(u.albedo); }
     if (lamps && lamp.w > .001) rad += lamp_light(u, n, normalize(lamp.xyz + float3(0, 1e-3, 0)), s.lamp_color.rgb * lamp.w) * (.4 + .6 * u.ao);
+    // Хвоя рыхлая: свет входит внутрь ветки, поэтому дерево в луче не плоское, а светится по краям лап.
+    if (BEAM) { float4 b = beam_at(f, p); if (b.w > .002) rad += BEAM_COLOR * b.w * (u.albedo * mix(max(dot(n, b.xyz), 0.), .55, needle * .6) / 3.14159265 + u.sheen * .02) * (.4 + .6 * u.ao); }
     // Динамические лампы: фонарик всегда, остальные только для движущихся объектов.
     int cnt = dyn ? int(f.wind.w) : 1;
     for (int i = 0; i < cnt; i++) {
@@ -352,6 +355,7 @@ fragment GOut impostor_fs(IV in [[stage_in]], constant Frame &f [[buffer(1)]], c
         float b = max(dot(-v, f.sun_dir.xyz), 0.); b *= b; rad += f.sun_color.rgb * vis * u.albedo * (1. - snow) * (.06 + .35 * b * b);
     }
     if (LAMPS && in.lamp.w > .001h) rad += lamp_light(u, n, normalize(float3(in.lamp.xyz) + float3(0, 1e-3, 0)), s.lamp_color.rgb * float(in.lamp.w));
+    if (BEAM && in.kind == 0) { float4 b = beam_at(f, in.w); if (b.w > .002) rad += BEAM_COLOR * b.w * u.albedo * mix(max(dot(n, b.xyz), 0.), .5, .4) / 3.14159265 * u.ao; }
     GOut o; o.color = float4(rad, 1); o.motion = motion_px(f, in.cur, in.prev); o.depth = 1. / in.pos.w; return o;
 }
 
@@ -362,7 +366,7 @@ vertex LV bulb_vs(uint vid [[vertex_id]], uint iid [[instance_id]], const device
     Bulb b = bulbs[list[iid]]; float3 c = float3(b.pos); float3 l = float3(vb[vid].pos); float dist = distance(c, f.eye.xyz);
     // Лампочка не бывает меньше полутора пикселей: вместо мерцания она тускнеет.
     float px = dist * 2. * f.up.w * f.viewport.w, k = max(1., .85 * px / .040);
-    float3 w = c + l * k; LV o; float on = lamp_wave(f, b.on_at); VertexIn v = vb[vid]; float em = float(v.params[1]) / 255.;
+    float3 w = c + l * k; LV o; float on = b.on_at < -9. ? aurora_wave(f, b.on_at, dist) : lamp_wave(f, b.on_at); VertexIn v = vb[vid]; float em = float(v.params[1]) / 255.;
     float3 al = float3(uchar3(v.albedo[0], v.albedo[1], v.albedo[2])) / 255.; al *= al;
     float tw = 1. + .05 * sin(f.eye.w * 2.3 + b.phase * 40.);
     o.c = em > .01 ? mix(float3(.05, .035, .025), float3(b.color) * 9. * tw / min(k * k, 9.), on) : al * .2;
