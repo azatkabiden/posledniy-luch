@@ -29,7 +29,7 @@ pub fn buried(tree: &Mat4, p: Vec3, spare: f32) -> f32 {
     (q.y + (r * r - away * away).sqrt() - p.y).max(0.0)
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Boom {
     up: Spring,
     eye: Option<Vec3>,

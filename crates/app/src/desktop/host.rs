@@ -413,6 +413,7 @@ impl ApplicationHandler for Host {
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
+        self.session.close();
         self.finish();
         // Звук закрывается в `Drop`, а окно должно пережить всё, что в него рисует.
         self.session.game = None;

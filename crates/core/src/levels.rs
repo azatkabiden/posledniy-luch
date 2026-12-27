@@ -95,7 +95,7 @@ pub const LEVELS: &[LevelInfo] = &[
         intro: t("Облака внизу, первые прыжки", "Clouds below, first jumps"),
         finish: t("Вершина позади", "The summit is behind"),
         tod: (0.0, 0.20),
-        goals: &[Goal::Lights(12), Goal::Flips(1), Goal::Air(9.0)],
+        goals: &[Goal::Lights(12), Goal::Flips(1), Goal::Air(9.0), Goal::Spins(1)],
         opens: &[LevelId::BearForest],
         lessons: true,
         rolling: false,

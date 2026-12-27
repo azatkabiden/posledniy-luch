@@ -53,7 +53,7 @@ fn main() {
                         sim.teleport(w, c.progress, 6.0);
                         Some(Cue::Caught)
                     }
-                    Order::Hint(_) => cue,
+                    _ => cue,
                 };
                 if matches!(o, Order::Finished(_)) {
                     after = dt;

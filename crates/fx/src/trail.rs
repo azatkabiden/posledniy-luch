@@ -278,6 +278,19 @@ impl Trail {
             }
         }
     }
+    /// Стереть след в круге: перемотка снимает с него то, чего ещё не было.
+    pub fn wipe(&mut self, p: &Pipes, e: &gpu::ComputeEncoder, at: Vec3, r: f32) {
+        for (map, w) in self.maps.iter().zip(&self.windows) {
+            let all = w.rect();
+            let a = ((xz(at) - r) / w.texel).floor().as_ivec2().max(all.org);
+            let b = ((xz(at) + r) / w.texel).ceil().as_ivec2().min(all.org + all.size);
+            if w.center.is_some() && (b - a).min_element() > 0 {
+                unsafe { e.setTexture_atIndex(Some(map), 0) };
+                e.setComputePipelineState(&p.clear);
+                Self::fill(e, w, &Rect { org: a, size: b - a });
+            }
+        }
+    }
     fn fill(e: &gpu::ComputeEncoder, w: &Window, r: &Rect) {
         crate::bytes(e, 2, &WindowU { org: r.org, mask: w.n - 1, texel: w.texel });
         e.dispatchThreads_threadsPerThreadgroup(gpu::size(r.size.x as usize, r.size.y as usize, 1), gpu::size(8, 8, 1));

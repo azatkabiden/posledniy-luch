@@ -17,8 +17,10 @@ mod route;
 mod shapes;
 mod skel;
 mod skier;
+mod tape;
 
-pub use autopilot::Autopilot;
+pub use autopilot::{Autopilot, Pilot};
+pub use tape::Moment;
 
 use camera::{Chase, Subject, View};
 use cloth::Cloth;
@@ -94,6 +96,16 @@ impl Past {
     }
 }
 
+/// Виды грэбов. Первые два чередуются у сноубордиста, `Safety` есть только у лыжника.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Grab {
+    Indy,
+    Melon,
+    Nose,
+    Tail,
+    Safety,
+}
+
 /// Кого анимируем. Размеры у них близкие, а лишнего указателя в кадре не нужно.
 #[derive(Clone)]
 #[allow(clippy::large_enum_variant)]
@@ -122,6 +134,12 @@ impl Hero {
         match self {
             Hero::Board(r) => r.sit.x,
             Hero::Ski(_) => 0.0,
+        }
+    }
+    fn grab_kind(&self) -> Grab {
+        match self {
+            Hero::Board(r) => r.grab_kind(),
+            Hero::Ski(r) => r.grab_kind(),
         }
     }
     fn wake(&mut self) {
@@ -727,6 +745,10 @@ impl Sim {
     /// Держит ли рука доску, 0..1.
     pub fn grab(&self) -> f32 {
         self.rider.grab_weight()
+    }
+    /// За что держится. Имеет смысл, пока `grab()` больше нуля.
+    pub fn grab_kind(&self) -> Grab {
+        self.rider.grab_kind()
     }
 }
 

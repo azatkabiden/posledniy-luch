@@ -84,8 +84,8 @@ fn main() {
         ui.menu.begun = true;
         for id in [LevelId::Summit, LevelId::BearForest] {
             let mut goals = core3d::actors::List::default();
-            id.info().goals.iter().enumerate().for_each(|(i, g)| goals.push((*g, i != 1)));
-            let mut r = quest::Report { level: id, character: Character::Skier, mode: Default::default(), time: 112.0, lights: 14, lights_total: 23, goals, falls: 1, returns: 0, best_time: None };
+            id.info().goals.iter().enumerate().for_each(|(i, g)| goals.push(quest::Aim { goal: *g, have: 6.0, of: 9.0, done: i != 1 }));
+            let mut r = quest::Report { level: id, character: Character::Skier, mode: Default::default(), time: 112.0, lights: 14, lights_total: 23, goals, falls: 1, returns: 0, air: 1.4, rail: 0.0, combo: 2, best_time: None, pace: None, fresh: Default::default() };
             let record = ui.menu.story.record(&mut r);
             (ui.menu.playing, ui.menu.report) = (id, Some((r, record)));
         }
@@ -141,7 +141,6 @@ fn main() {
         (ui.veil, ui.wait) = (1.0, Some((LevelId::Avalanche.title(), 0.4)));
         shot("wait", 1, &mut ui);
         (ui.veil, ui.wait) = (0.0, None);
-        ui.menu.tally = Some((7, 23));
         ui.menu.open(Screen::Pause);
         shot("pause", 1, &mut ui);
         ui.menu.open(Screen::Settings);

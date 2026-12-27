@@ -405,7 +405,7 @@ fn events_come_in_order() {
             LevelId::Village => assert!(find(&|k| matches!(k, EventKind::Crossing { .. })).is_some() && find(&|k| matches!(k, EventKind::Fireworks { .. })).is_some()),
             _ => {}
         }
-        assert_eq!(d.goals.len(), 3);
+        assert!((3..=4).contains(&d.goals.len()));
         println!("{:?}: {} событий, {} огоньков", d.id, d.events.len(), d.lights.len());
         assert!((12..=24).contains(&d.lights.len()));
         for p in &d.lights {

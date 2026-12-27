@@ -1,6 +1,7 @@
 //! Файл прогресса: запись, чтение, порча.
 use core3d::level::{Character, LevelId, STORY};
 use core3d::ride::Mode;
+use quest::journal::ENTRIES;
 use quest::{Progress, Record, Report};
 use std::path::PathBuf;
 
@@ -37,7 +38,7 @@ fn survives_round_trip_and_garbage() {
 }
 
 fn report(level: LevelId, character: Character, mode: Mode, time: f32, lights: u8) -> Report {
-    Report { level, character, mode, time, lights, lights_total: 12, goals: Default::default(), falls: 0, returns: 0, best_time: None }
+    Report { level, character, mode, time, lights, lights_total: 12, goals: Default::default(), falls: 0, returns: 0, air: 0.0, rail: 0.0, combo: 0, best_time: None, pace: None, fresh: Default::default() }
 }
 
 #[test]
@@ -60,7 +61,7 @@ fn unknown_keys_survive() {
                 glacier time=50.000 lights=1 goals=0\nrecord glacier skier time=50.000 lights=1\noutfit sledger blue\nghost summit 1,2,3\n";
     std::fs::write(&p, text).unwrap();
     let mut a = Progress::load(&p);
-    assert_eq!(a.record_of(LevelId::Summit, Character::Skier), Record { time: Some(80.0), lights: 4 });
+    assert_eq!(a.record_of(LevelId::Summit, Character::Skier), Record { time: Some(80.0), lights: 4, ..Default::default() });
     assert_eq!(a.record_of(LevelId::Summit, Character::Snowboarder), Record::default());
     assert_eq!(a.found().collect::<Vec<_>>(), ["thermos", "red-kite"]);
     assert_eq!((a.outfit(Character::Skier), a.outfit(Character::Snowboarder)), (Some("yellow-parka"), None));
@@ -82,12 +83,64 @@ fn records_are_per_hero_and_zen_only_opens_the_way() {
     assert!(!a.record(&mut report(LevelId::Summit, board, Mode::Zen, 10.0, 12)));
     assert!(a.is_open(LevelId::BearForest) && a.best(LevelId::Summit).time.is_none() && a.best(LevelId::Summit).lights == 0);
     assert!(a.record(&mut report(LevelId::Summit, board, Mode::Usual, 90.0, 5)));
+    // Лыжник здесь впервые: сравнивать не с чем, кроме общего лучшего. Дальше у него свой счёт.
     let mut slow = report(LevelId::Summit, ski, Mode::Usual, 95.0, 7);
-    assert!(!a.record(&mut slow) && slow.best_time == Some(90.0));
-    assert_eq!(a.record_of(LevelId::Summit, board), Record { time: Some(90.0), lights: 5 });
-    assert_eq!(a.record_of(LevelId::Summit, ski), Record { time: Some(95.0), lights: 7 });
+    assert!(!a.record(&mut slow) && slow.best_time == Some(90.0) && slow.pace == Some(5.0));
+    assert_eq!(a.record_of(LevelId::Summit, board), Record { time: Some(90.0), lights: 5, ..Default::default() });
+    assert_eq!(a.record_of(LevelId::Summit, ski), Record { time: Some(95.0), lights: 7, ..Default::default() });
+    let mut own = report(LevelId::Summit, ski, Mode::Usual, 93.0, 1);
+    assert!(a.record(&mut own) && own.best_time == Some(93.0) && own.pace == Some(-2.0) && a.best(LevelId::Summit).time == Some(90.0));
     // Пройден дальний уровень: всё до него открыто, даже если строки о нём пропали.
     let mut b = Progress::default();
     b.record(&mut report(LevelId::Avalanche, board, Mode::Usual, 90.0, 5));
     assert!(b.is_open(LevelId::BearForest) && b.current() == LevelId::Sawmill && !b.is_open(LevelId::Village));
+}
+
+/// Файл первой версии, какой лежит у игроков: общий рекорд цел, а «Продолжить» ведёт туда, где до целей ближе всего.
+#[test]
+fn finished_story_leads_to_what_is_left() {
+    let p = path("left");
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    let text = "luch-progress 1\ncharacter skier\nsummit time=137.330 lights=4 goals=6\nbear-forest time=117.843 lights=8 goals=0\navalanche time=97.690 lights=6 goals=2\n\
+                sawmill time=130.365 lights=14 goals=3\nvillage time=114.319 lights=8 goals=4\n";
+    std::fs::write(&p, text).unwrap();
+    let mut a = Progress::load(&p);
+    assert_eq!(a.current(), LevelId::Sawmill, "осталась одна цель");
+    assert_eq!(a.rival(LevelId::Village, Character::Snowboarder), Some(114.319));
+    a.save(&p).unwrap();
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), text.replace("progress 1", "progress 2"));
+
+    let all = |level: LevelId| {
+        let mut r = report(level, Character::Skier, Mode::Usual, 200.0, 1);
+        level.info().goals.iter().for_each(|g| r.goals.push(quest::Aim { goal: *g, have: 1.0, of: 1.0, done: true }));
+        r
+    };
+    STORY.iter().for_each(|l| assert!(!a.record(&mut all(*l)), "старый общий рекорд лучше"));
+    assert_eq!(a.current(), LevelId::Summit, "цели сделаны, журнал ещё пуст");
+    ENTRIES.iter().filter(|e| e.level() == Some(LevelId::Summit)).for_each(|e| assert!(a.find(e.key)));
+    assert_eq!(a.current(), LevelId::BearForest);
+    ENTRIES.iter().for_each(|e| _ = a.find(e.key));
+    assert_eq!(a.current(), LevelId::Free);
+    assert!(quest::Page::ALL.iter().all(|p| a.unseen(*p) == 0 && a.page(*p).count() >= 8));
+    a.save(&p).unwrap();
+    assert_eq!(Progress::load(&p), a);
+    std::fs::remove_dir_all(p.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn free_ride_keeps_its_own_records() {
+    let p = path("free");
+    let ride = |time, air, rail, combo| Report { air, rail, combo, ..report(LevelId::Free, Character::Skier, Mode::Usual, time, 0) };
+    let mut a = Progress::default();
+    let mut r = ride(300.0, 2.0, 0.0, 3);
+    assert!(a.record(&mut r) && r.pace.is_none() && !a.best(LevelId::Free).done);
+    let mut r = ride(320.0, 1.5, 24.0, 4);
+    assert!(!a.record(&mut r) && r.pace == Some(20.0) && !r.fresh.air && r.fresh.rail && r.fresh.combo);
+    a.save(&p).unwrap();
+    assert!(std::fs::read_to_string(&p).unwrap().contains("record free skier time=300.000 lights=0 air=2.00 rail=24.00 combo=4\n"));
+    let b = Progress::load(&p);
+    assert!(b == a && b.record_of(LevelId::Free, Character::Snowboarder) == Record::default());
+    // Дзен рекордов не пишет.
+    assert!(!a.record(&mut Report { mode: Mode::Zen, ..ride(10.0, 9.0, 9.0, 9) }) && a == b);
+    std::fs::remove_dir_all(p.parent().unwrap()).unwrap();
 }

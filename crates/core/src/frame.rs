@@ -58,3 +58,26 @@ pub struct FrameState {
     pub tumbling: bool,
     pub wind: Vec3,
 }
+
+/// Снимок изменчивой части структуры для перемотки: `save` и `load` копируют поля в уже выделенную память.
+/// Разбор структуры полный, поэтому новое поле не забыть: пока оно не попало ни в один список, код не собирается.
+#[macro_export]
+macro_rules! moment {
+    ($(#[$m:meta])* $name:ident of $own:ident { $($f:ident: $t:ty,)* } but { $($rest:ident,)* }) => {
+        $(#[$m])*
+        #[derive(Clone)]
+        pub struct $name { $($f: $t,)* }
+        impl $own {
+            fn copy_of(&self) -> $name {
+                let Self { $($f,)* $($rest: _,)* } = self;
+                $name { $($f: $f.clone(),)* }
+            }
+            fn copy_to(&self, m: &mut $name) {
+                $(m.$f.clone_from(&self.$f);)*
+            }
+            fn copy_from(&mut self, m: &$name) {
+                $(self.$f.clone_from(&m.$f);)*
+            }
+        }
+    };
+}

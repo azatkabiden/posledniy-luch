@@ -1,11 +1,13 @@
 //! Раскладка меню: из размера окна в пиксельные прямоугольники. Без рисования, поэтому проверяется тестами.
 use crate::{
+    ending,
     menu::{Item, Kind, Menu, Screen},
     paint::Rect,
     text::{Face, Style},
 };
 use core3d::lang::{GAME, Text, same, t};
 use glam::{Vec2, vec2};
+use quest::Page;
 
 /// Все размеры интерфейса заданы для окна 1280×800 и растут вместе с ним.
 /// `unit` это сколько пикселей экрана в одной такой единице.
@@ -57,6 +59,8 @@ impl Styles {
 #[derive(Clone, Copy, Debug)]
 pub struct Row {
     pub item: Item,
+    /// Номер в списке экрана: длинный список виден не весь.
+    pub index: usize,
     /// Куда можно нажать.
     pub hit: Rect,
     /// Лампочка фокуса.
@@ -87,12 +91,20 @@ pub struct Layout {
     pub column: Rect,
     /// Сколько первых строк стоят фонарями на склоне карты.
     pub lamps: usize,
-    /// Подробности: справа от карты горы или между заголовком и пунктами финиша.
+    /// Подробности: справа от карты горы и от журнала, между заголовком и пунктами на финише и на паузе.
     pub details: Rect,
+    /// Окно не низкое: на финише есть место для находок.
+    pub roomy: bool,
+    /// Вкладки журнала, от заголовка вниз.
+    pub tabs: [Rect; 3],
+    /// Верхняя видимая запись журнала, сколько их всего и базовая линия строки о ненайденном.
+    pub first: usize,
+    pub total: usize,
+    pub more: Vec2,
 }
 impl Default for Layout {
     fn default() -> Self {
-        Self { screen: Screen::Loading, size: Vec2::ZERO, u: 1.0, heading: Vec2::ZERO, rows: Vec::with_capacity(crate::menu::MAX_ROWS), column: Rect::default(), lamps: 0, details: Rect::default() }
+        Self { screen: Screen::Loading, size: Vec2::ZERO, u: 1.0, heading: Vec2::ZERO, rows: Vec::with_capacity(crate::menu::MAX_ROWS), column: Rect::default(), lamps: 0, details: Rect::default(), roomy: true, tabs: Default::default(), first: 0, total: 0, more: Vec2::ZERO }
     }
 }
 
@@ -109,6 +121,13 @@ const JOIN: (f32, f32) = (66.0, 44.0);
 const TAIL: (f32, f32) = (44.0, 34.0);
 /// При шаге меньше этого второй строке у фонаря нет места.
 pub const HOUR_STEP: f32 = 44.0;
+/// Журнал: шаг записей, отступ до «Назад», высота вкладок и сколько записей видно самое большее.
+const ENTRY_STEP: f32 = 38.0;
+const ENTRY_TAIL: f32 = 54.0;
+pub const TAB: f32 = 40.0;
+const ENTRIES_SHOWN: usize = 11;
+/// Ниже этого окна список находок на финише не помещается.
+const ROOMY: f32 = 700.0;
 /// Строка подробностей.
 pub const DETAIL_STEP: f32 = 32.0;
 
@@ -122,7 +141,10 @@ impl Layout {
         let (w, h) = (size.x / u, size.y / u);
         let left = (w * 0.085).clamp(36.0, 150.0);
         let items = menu.items_of(screen);
-        let report = menu.report.filter(|(r, _)| screen == Screen::Finish && r.mode.info().goals);
+        let (garland, told) = told(menu, screen, h >= ROOMY);
+        self.roomy = h >= ROOMY;
+        let told_height = if told.is_empty() { 0.0 } else { ending::height(&told) + if garland { ending::GARLAND_ROOM } else { 0.0 } };
+        let below = if told.is_empty() { 62.0 } else { 46.0 + told_height + 30.0 };
         self.lamps = if screen == Screen::Levels { items.iter().take_while(|i| matches!(i, Item::Level(id) if id.info().story)).count() } else { 0 };
         let lamps = self.lamps;
 
@@ -134,15 +156,15 @@ impl Layout {
             Screen::Hero => (34.0, 104.0, 46.0),
             Screen::Modes => (34.0, 104.0, 54.0),
             Screen::Levels => (34.0, 66.0, HILL_STEP),
-            Screen::Finish => (34.0, 62.0 + report.map_or(0.0, |r| (r.0.goals.len() + 2) as f32 * DETAIL_STEP + 34.0), 48.0),
+            Screen::Finish => (34.0, below, 48.0),
+            Screen::Pause => (34.0, below, 50.0),
+            Screen::Journal => (34.0, TAB + 70.0, ENTRY_STEP),
             Screen::Controls => (34.0, 44.0 + CONTROLS_HEIGHT, 46.0),
-            // Под «Передышкой» строка с огоньками.
-            Screen::Pause if menu.tally.is_some() => (34.0, 92.0, 50.0),
             _ => (34.0, 62.0, 50.0),
         };
-        if wide {
+        if wide || !told.is_empty() {
             // Длинный список садится плотнее, но строку всё ещё легко нажать.
-            step = if items.len() > 12 { 38.0 } else { step }.min((h - 44.0 - cap - gap) / (items.len() - 1) as f32);
+            step = if wide && items.len() > 12 { 38.0 } else { step }.min((h - 44.0 - cap - gap) / (items.len() - 1) as f32);
         }
         // На карте уровни вне истории и остальные пункты стоят плотнее, отдельно от склона. Длинная карта сжимается вся.
         let (mut join, mut tail) = (JOIN.0, TAIL.0);
@@ -153,11 +175,24 @@ impl Layout {
             (join, tail) = ((join * k).max(JOIN.1), (tail * k).max(TAIL.1));
             step = step.min((room - join - tail * rest) / gaps.max(1.0));
         }
+        // Из длинного журнала видна часть: фокус и по соседу с каждой стороны.
+        let entries = if screen == Screen::Journal { items.len() - 1 } else { 0 };
+        let unseen = if screen == Screen::Journal { menu.story.unseen(menu.page()) } else { 0 };
+        let line = if unseen > 0 { ENTRY_STEP } else { 0.0 };
+        let shown = entries.min((((h - 44.0 - cap - gap - line - ENTRY_TAIL) / step) as usize + 1).min(ENTRIES_SHOWN));
+        // Уходящий экран остаётся, каким был: фокус уже у следующего.
+        let focus = if menu.screen() == screen { menu.focus() } else { menu.top + 1 };
+        let (f, last) = (focus.min(entries), entries - shown);
+        (self.first, self.total) = (menu.top.clamp((f + 2).saturating_sub(shown).min(last), f.saturating_sub(1).min(last)), entries);
+        let first = self.first;
         let slope = step * lamps.saturating_sub(1) as f32;
         let down = |i: usize| match screen {
             Screen::Levels if i >= lamps => slope + join + tail * (i - lamps) as f32,
             // Под именем героя висит гирлянда.
             Screen::Hero if i > 0 => 26.0 + step * i as f32,
+            // Последним всегда «Назад», между ним и записями строка о ненайденном.
+            Screen::Journal if i == entries => step * shown.saturating_sub(1) as f32 + if shown > 0 { line } else { line.min(0.0) } + if entries + unseen > 0 { ENTRY_TAIL } else { 0.0 },
+            Screen::Journal => step * (i - first) as f32,
             _ => step * i as f32,
         };
         let height = cap + gap + down(items.len().max(1) - 1);
@@ -174,7 +209,7 @@ impl Layout {
         let x = if screen == Screen::Levels { (left + HILL + 26.0).round() } else { x };
 
         let row_right = (x + 560.0).min(w - 36.0);
-        for (i, &item) in items.iter().enumerate() {
+        for (i, &item) in items.iter().enumerate().filter(|(i, _)| screen != Screen::Journal || *i == entries || (first..first + shown).contains(i)) {
             let y = top + cap + gap + down(i);
             let step = if screen == Screen::Levels && i >= lamps { tail } else { step };
             let style = match (item, wide) {
@@ -188,6 +223,7 @@ impl Layout {
             let mid = y - style.px / u * 0.26;
             let mut row = Row {
                 item,
+                index: i,
                 hit: Rect::new((x - INDENT - 6.0) * u, (mid - step * 0.5) * u, label_w + (INDENT + 24.0) * u, step * u),
                 bulb: vec2(x - INDENT + 6.0, mid) * u,
                 label: vec2(x, y) * u,
@@ -231,11 +267,42 @@ impl Layout {
             self.details.w = self.details.w.min(300.0 * u);
             right = self.details.right();
         }
-        if let Some((r, _)) = report {
-            self.details = Rect::new(x * u, (top + cap + 46.0) * u, row_right.min(x + 360.0) * u - x * u, (r.goals.len() + 2) as f32 * DETAIL_STEP * u);
+        if !told.is_empty() {
+            self.details = Rect::new(x * u, (top + cap + 30.0) * u, row_right.min(x + 440.0) * u - x * u, told_height * u);
+            right = right.max(self.details.right());
+        }
+        self.tabs = Default::default();
+        if screen == Screen::Journal {
+            let (mut at, y) = (x * u, (top + cap + TAB) * u);
+            for (tab, p) in self.tabs.iter_mut().zip(Page::ALL) {
+                let tab_w = measure(p.title().get(), st.item());
+                *tab = Rect::new(at - 12.0 * u, y - 26.0 * u, tab_w + 24.0 * u, 44.0 * u);
+                at += tab_w + 34.0 * u;
+            }
+            self.more = vec2(x, top + cap + gap + step * shown as f32) * u;
+            let more_w = measure(&ending::unseen(unseen.max(1), menu.page()), st.note()) + DOTS * unseen.min(MORE_DOTS) as f32 * u;
+            let at = self.rows.iter().map(|r| r.hit.right()).fold(self.more.x + more_w, f32::max).max((x + 250.0) * u) + 30.0 * u;
+            self.details = Rect::new(at, (top + cap + gap) * u, ((w - 20.0) * u - at).min(400.0 * u), 100.0 * u);
             right = right.max(self.details.right());
         }
         self.column = Rect::new((left - 12.0) * u, top * u, right - (left - 12.0) * u, (height + 14.0) * u);
+    }
+}
+
+/// Лампочки ненайденного: шаг и сколько их самое большее.
+pub const DOTS: f32 = 14.0;
+pub const MORE_DOTS: usize = 6;
+
+/// Что рассказать о спуске под заголовком: нужна ли гирлянда огоньков и строки. Дзен молчит.
+pub fn told(m: &Menu, s: Screen, roomy: bool) -> (bool, ending::Rows) {
+    let quiet = |r: &quest::Report| !r.mode.info().goals;
+    match s {
+        Screen::Finish => match m.report.as_ref().filter(|(r, _)| !quiet(r)) {
+            Some((r, record)) => (r.lights_total > 0, ending::rows(r, *record, &m.finds, roomy)),
+            None => Default::default(),
+        },
+        Screen::Pause => (false, m.ride.as_ref().filter(|r| !quiet(r)).map(ending::now).unwrap_or_default()),
+        _ => Default::default(),
     }
 }
 
@@ -243,6 +310,7 @@ pub fn heading(m: &Menu, s: Screen) -> &'static str {
     let heading = match s {
         Screen::Hero => t("Кто едет?", "Who’s riding?"),
         Screen::Levels => t("Карта горы", "Mountain map"),
+        Screen::Journal => t("Журнал", "Journal"),
         Screen::Modes => t("Как едем?", "How do we ride?"),
         Screen::Title | Screen::Loading => GAME,
         Screen::Pause => t("Передышка", "Taking a breather"),
@@ -266,7 +334,7 @@ const OR: Cap = Cap::Word(t("или", "or"));
 const STICK: Text = t("левый стик", "left stick");
 
 /// Строки экрана «Управление»: действие, клавиши, геймпад.
-pub const CONTROLS: [(Text, &[Cap], Text); 12] = [
+pub const CONTROLS: [(Text, &[Cap], Text); 13] = [
     (t("Поворот", "Turn"), &[key("A"), key("D"), OR, key("←"), key("→")], STICK),
     (t("Быстрее, тише", "Faster, slower"), &[key("W"), key("S"), OR, key("↑"), key("↓")], t("триггеры", "triggers")),
     (t("Прыжок, соскок", "Jump, hop off"), &[Cap::Key(SPACE), Cap::Word(t("удержать", "hold"))], same("A")),
@@ -275,6 +343,7 @@ pub const CONTROLS: [(Text, &[Cap], Text); 12] = [
     (t("Бочка", "Barrel roll"), &[key("Q"), key("E")], same("LB, RB")),
     (t("Грэб", "Grab"), &[key("Shift")], same("X")),
     (t("Обзор", "Look around"), &[Cap::Key(MOUSE)], t("правый стик", "right stick")),
+    (t("Отмотать назад", "Rewind"), &[key("Tab"), Cap::Word(t("удержать", "hold"))], same("B")),
     (t("Вернуться на трассу", "Back to the trail"), &[key("R")], same("Y")),
     (t("Режим фото", "Photo mode"), &[key("F")], t("крестовина вверх", "D-pad up")),
     (t("Пауза", "Pause"), &[key("Esc")], same("Menu")),
@@ -282,16 +351,17 @@ pub const CONTROLS: [(Text, &[Cap], Text); 12] = [
 ];
 pub const SPACE: Text = t("Пробел", "Space");
 pub const MOUSE: Text = t("Мышь", "Mouse");
-pub const CONTROL_STEP: f32 = 33.0;
+pub const CONTROL_STEP: f32 = 30.5;
 const CONTROLS_HEIGHT: f32 = CONTROL_STEP * (CONTROLS.len() + 1) as f32 + 12.0;
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::story;
+    use quest::journal::ENTRIES;
     const SIZES: [(f32, f32, f32); 6] = [(1280.0, 800.0, 1.0), (3024.0, 1964.0, 2.0), (1920.0, 1080.0, 1.0), (640.0, 480.0, 1.0), (700.0, 1200.0, 1.0), (5120.0, 1440.0, 1.0)];
 
-    const ALL: [Screen; 8] = [Screen::Title, Screen::Hero, Screen::Levels, Screen::Modes, Screen::Pause, Screen::Settings, Screen::Controls, Screen::Finish];
+    const ALL: [Screen; 9] = [Screen::Title, Screen::Hero, Screen::Levels, Screen::Modes, Screen::Journal, Screen::Pause, Screen::Settings, Screen::Controls, Screen::Finish];
     fn width(t: &str, st: Style) -> f32 {
         t.chars().count() as f32 * st.px * 0.53
     }
@@ -299,6 +369,10 @@ mod tests {
         let (mut l, mut m) = (Layout::default(), Menu::new(crate::Settings::default()));
         m.begun = true;
         m.report = Some((story::tests::report(), true));
+        m.ride = Some(story::tests::report());
+        ENTRIES.iter().step_by(2).for_each(|e| m.finds.push(e));
+        ENTRIES.iter().step_by(2).for_each(|e| _ = m.story.find(e.key));
+        m.open(s);
         l.build(&m, s, vec2(w, h), k, &mut width);
         l
     }
@@ -330,12 +404,12 @@ mod tests {
     #[test]
     fn details_have_room() {
         for size in SIZES {
-            for s in [Screen::Levels, Screen::Finish] {
+            for s in [Screen::Levels, Screen::Finish, Screen::Pause] {
                 let l = build(s, size);
                 let widest = core3d::level::STORY.iter().flat_map(|id| id.info().goals).map(|g| width(&story::goal(*g), Styles { u: l.u }.note())).fold(0.0, f32::max);
                 assert!(l.details.w >= widest + 24.0 * l.u, "{s:?} {size:?}: целям тесно, {} < {widest}", l.details.w);
                 assert!(l.details.right() <= size.0 && l.details.bottom() < size.1, "{s:?} {size:?} {:?}", l.details);
-                if s == Screen::Finish {
+                if s != Screen::Levels {
                     assert!(l.details.bottom() < l.rows[0].hit.y + 1.0, "итоги над пунктами");
                 }
             }

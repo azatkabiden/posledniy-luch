@@ -73,7 +73,7 @@ impl Hint {
 }
 /// Упал: чем отмотать назад.
 pub fn fall_segments(pad: bool) -> &'static [Seg] {
-    if pad { const { &[key("Y"), REWIND] } } else { const { &[key("R"), REWIND] } }
+    if pad { const { &[key("B"), REWIND] } } else { const { &[key("Tab"), REWIND] } }
 }
 
 /// Всё, о чём игра может сказать во время езды.
@@ -357,10 +357,12 @@ impl Hud {
                 // Одно событие, одна строка.
                 self.drop(|q| match g {
                     Goal::Lights(_) => matches!(q, Notice::Half { .. }),
-                    Goal::Flips(_) => matches!(q, Notice::Trick { .. }),
+                    Goal::Flips(_) | Goal::Spins(_) => matches!(q, Notice::Trick { .. }),
                     _ => false,
                 });
             }
+            // Каждое звено связки приходит заново: говорит последнее.
+            Notice::Trick { .. } => self.drop(|q| matches!(q, Notice::Trick { .. })),
             Notice::Fall => {
                 self.falls = self.falls.saturating_add(1);
                 self.drop(|q| matches!(q, Notice::Fall));

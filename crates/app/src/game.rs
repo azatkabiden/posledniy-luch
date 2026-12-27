@@ -2,7 +2,8 @@
 use crate::{
     ahead::Ahead,
     input::Drive,
-    moves::{self, Moves},
+    moves::{self, Moves, Trick},
+    rewind::{Parts, Rewind, Turn},
     stats::{Cost, Part},
     system,
 };
@@ -18,7 +19,7 @@ use core3d::{
 use fx::Fx;
 use gfx::{Assets, LevelBuilder, LevelScene, RenderConfig, Renderer, RendererAssets, StoryAssets};
 use gpu::{CommandBuffer, Gpu, SceneEffects, Texture};
-use quest::{Boom, Order, Quest};
+use quest::{Boom, Order, Quest, Report};
 use sim::{Autopilot, Input, Sim};
 use std::{
     path::{Path, PathBuf},
@@ -28,7 +29,7 @@ use std::{
     },
     time::Instant,
 };
-use ui::{Action, Item, Quality, Settings, Ui, story::Line};
+use ui::{Action, Item, Quality, Settings, Ui};
 
 /// Ход загрузки. Крейты о своём ходе не сообщают, поэтому внутри этапа полоса ползёт по времени, замедляясь.
 pub struct Progress(Mutex<(f32, f32, Instant)>);
@@ -80,6 +81,9 @@ impl Stage {
         self.sim.set_ride(&self.level.world, ride);
         self.fx.set_ride(ride);
     }
+    fn parts<'a>(&'a mut self, push: &'a mut f32, state: &'a mut FrameState) -> Parts<'a> {
+        Parts { sim: &mut self.sim, quest: &mut self.quest, auto: &mut self.auto, moves: &mut self.moves, boom: &mut self.boom, push, state }
+    }
     /// Дальние горы и запечённый свет уже в видеопамяти, физике и звуку они не нужны.
     fn release(&mut self) {
         let w = &mut self.level.world;
@@ -116,8 +120,13 @@ pub struct Game {
     push: f32,
     paused: bool,
     frozen: bool,
-    /// Название трюка, если он только что закончился.
-    trick: Option<Line>,
+    tape: Rewind,
+    /// Кнопку перемотки держат.
+    held: bool,
+    /// Первый кадр после перемотки: звук не должен принять перестановку за рывок.
+    resumed: bool,
+    /// Трюк, который только что закончился.
+    trick: Option<Trick>,
     /// Время кадра по частям; забирает и обнуляет тот, кто рисует.
     pub cost: Cost,
 }
@@ -212,7 +221,8 @@ impl Game {
         let (fx, sim, auto, quest) = stage;
         let mut stage = Stage { ahead: Ahead::new(&level), level, sim, auto, quest, fx, moves: Moves::default(), boom: Boom::default(), fresh: true };
         stage.set_ride(&ride);
-        let state = stage.sim.update(&stage.level.world, &Input::default(), 1.0 / 60.0);
+        let mut state = stage.sim.update(&stage.level.world, &Input::default(), 1.0 / 60.0);
+        let tape = Rewind::new(&stage.parts(&mut 0.0, &mut state));
         stage.release();
         let mut g = Self {
             gpu: gpu.clone(),
@@ -232,6 +242,9 @@ impl Game {
             push: 0.0,
             paused: false,
             frozen: false,
+            tape,
+            held: false,
+            resumed: false,
             trick: None,
             cost: Cost::default(),
         };
@@ -260,6 +273,7 @@ impl Game {
     /// Отпустить старый уровень и собирать новый. Экран в это время тёмный: `render` рисует только интерфейс.
     pub fn leave_for(&mut self, id: LevelId) {
         self.stage = None;
+        self.tape.clear();
         self.renderer.clear_level();
         if let Some(a) = &mut self.audio {
             a.leave();
@@ -326,19 +340,11 @@ impl Game {
         &self.state
     }
     pub fn actors(&self) -> &Actors {
-        self.stage.as_ref().map_or(&self.calm, |s| s.quest.actors())
+        self.stage.as_ref().map_or(&self.calm, |s| if self.tape.active() { &self.tape.actors } else { s.quest.actors() })
     }
     /// Вал лавины только что накатил: момент оглянуться.
     pub fn looming(&self) -> bool {
         self.stage.as_ref().is_some_and(|s| s.quest.glance().is_some())
-    }
-    /// Огоньков собрано и всего на уровне.
-    pub fn lights(&self) -> (u8, u8) {
-        self.stage.as_ref().map_or((0, 0), |s| (s.quest.tally().lights, s.level.data.lights.len().min(64) as u8))
-    }
-    /// Сальто и бочек за этот спуск.
-    pub fn flips(&self) -> u16 {
-        self.stage.as_ref().map_or(0, |s| s.quest.tally().flips)
     }
     /// Скоро ли прыжок, перила или препятствие и сколько секунд до финиша.
     pub fn outlook(&self) -> (bool, f32) {
@@ -350,6 +356,10 @@ impl Game {
     }
     pub fn data(&self) -> Option<&core3d::level::LevelData> {
         self.stage.as_ref().map(|s| &s.level.data)
+    }
+    /// Огоньки, цели и время спуска на эту минуту.
+    pub fn report(&self) -> Option<Report> {
+        self.stage.as_ref().map(|s| s.quest.report(&s.level))
     }
     pub fn progress(&self) -> f32 {
         self.stage.as_ref().map_or(0.0, |s| s.sim.progress(&s.level.world))
@@ -363,7 +373,7 @@ impl Game {
     }
     /// Сколько дрожи отдать камере, 0..1: земля под ногами и сама доска на скорости.
     pub fn rumble(&self) -> f32 {
-        self.stage.as_ref().map_or(0.0, |s| s.quest.actors().rumble.max(s.sim.rattle()))
+        self.stage.as_ref().filter(|_| !self.tape.active()).map_or(0.0, |s| s.quest.actors().rumble.max(s.sim.rattle()))
     }
     pub fn grinding(&self) -> bool {
         self.stage.as_ref().is_some_and(|s| moves::grind(&s.sim).is_some())
@@ -372,7 +382,7 @@ impl Game {
     pub fn take_order(&mut self) -> Option<Order> {
         self.stage.as_mut()?.quest.take_order()
     }
-    pub fn take_trick(&mut self) -> Option<Line> {
+    pub fn take_trick(&mut self) -> Option<Trick> {
         self.trick.take()
     }
 
@@ -464,6 +474,8 @@ impl Game {
             if (was.hero, was.mode) != (ride.hero, ride.mode) {
                 s.quest = Quest::with(&s.level, &ride);
             }
+            // Прошлое было с другим героем или при другом небе.
+            self.tape.clear();
             s.set_ride(&ride);
         }
     }
@@ -490,9 +502,67 @@ impl Game {
         st.fx.ski(st.sim.ski_contact(&s));
         if let Some(a) = &mut self.audio {
             a.set_grind(grind.map(|g| audio::Grind { kind: g.kind, speed: g.speed, length: g.length, at: g.at, side: g.side }));
-            self.cost.time(Part::Audio, || a.update(&s, actors, world));
+            let mut heard = s;
+            heard.camera.cut |= std::mem::take(&mut self.resumed);
+            self.cost.time(Part::Audio, || a.update(&heard, actors, world));
         }
         self.state = s;
+        let second = st.sim.ski_contact(&s);
+        self.tape.record(&st.parts(&mut self.push, &mut self.state), second, dt);
+    }
+
+    // ---- перемотка ----
+
+    /// Держат ли кнопку перемотки. Действует со следующего кадра езды.
+    pub fn hold_back(&mut self, held: bool) {
+        self.held = held;
+    }
+    /// Лента сейчас идёт назад.
+    pub fn rewinding(&self) -> bool {
+        self.tape.active()
+    }
+    /// Сколько прошлого можно отмотать, 0..1.
+    pub fn stock(&self) -> f32 {
+        self.tape.stock()
+    }
+    /// Темнота вокруг старой перестановки, пока лента идёт через неё.
+    pub fn dark(&self) -> f32 {
+        self.tape.dark()
+    }
+    /// Финиш уровня уже пересечён.
+    pub fn over(&self) -> bool {
+        self.stage.as_ref().is_some_and(|s| s.quest.finished())
+    }
+    /// Кадр перемотки. `None`: лента показала своё, ехать не надо. Иначе время, на которое ехать.
+    fn turn(&mut self, dt: f32) -> Option<f32> {
+        let Some(st) = &mut self.stage else { return Some(dt) };
+        let was = self.tape.active();
+        let second = st.sim.ski_contact(&self.state);
+        let Stage { sim, quest, auto, moves, boom, fx, level, .. } = st;
+        let mut parts = Parts { sim, quest, auto, moves, boom, push: &mut self.push, state: &mut self.state };
+        let turn = self.tape.turn(self.held, &mut parts, second, dt, &mut |s, second, first| fx.retrace(s, second, first, &level.world.near));
+        match turn {
+            Turn::Ride(dt) => {
+                if was {
+                    st.fx.rewind(None);
+                    self.resumed = true;
+                }
+                Some(dt)
+            }
+            Turn::Show(v) => {
+                if !was && let Some(a) = &mut self.audio {
+                    a.leave();
+                }
+                self.trick = None;
+                self.state = v.state;
+                st.fx.rewind(Some(v.pace));
+                st.fx.grind(None);
+                st.fx.ski(v.second);
+                self.renderer.set_flash(st.fx.flash());
+                self.renderer.set_actors(&self.tape.actors);
+                None
+            }
+        }
     }
     /// Тронуться со старта. `rolling`: спуск продолжает прошлый уровень, поэтому из темноты выезжают уже на ходу.
     pub fn launch(&mut self, rolling: bool) {
@@ -509,6 +579,7 @@ impl Game {
         self.stage.as_ref().is_some_and(|s| s.fresh && s.level.data.id == id)
     }
     pub fn ride(&mut self, d: &Drive, dt: f32) {
+        let Some(dt) = self.turn(dt) else { return };
         let parked = self.stage.as_ref().is_some_and(|s| s.sim.parked());
         self.push = if parked { self.push - dt } else { 0.0 };
         let pitch = if self.push > 0.0 { d.pitch.max(smooth((PUSH - self.push) * 3.0)) } else { d.pitch };
@@ -516,6 +587,8 @@ impl Game {
     }
     /// Райдер стоит, а мир вокруг живёт.
     pub fn wait(&mut self, dt: f32) {
+        self.held = false;
+        let Some(dt) = self.turn(dt) else { return };
         self.step(&Input::default(), dt);
     }
     fn put(&mut self, progress: f32, speed: f32) {
@@ -529,6 +602,9 @@ impl Game {
     /// рядом с местом остановки. true, если переставлять надо самим.
     pub fn give_up(&mut self) -> bool {
         let Some(s) = &mut self.stage else { return false };
+        if self.tape.active() {
+            return false;
+        }
         if !s.level.data.id.info().course {
             return true;
         }
@@ -548,14 +624,18 @@ impl Game {
         let Some(s) = &mut self.stage else { return };
         s.sim.respawn(&s.level.world);
         s.auto = Autopilot::new(&s.level.world);
-        s.quest = Quest::with(&s.level, &ride);
+        // Уровень тот же, поэтому подсказки, которые уже звучали, молчат.
+        s.quest = s.quest.again(&s.level, &ride);
         s.fx.reset();
         s.moves.reset();
+        s.boom = Boom::default();
+        self.tape.clear();
         s.fresh = true;
         (self.trick, self.push) = (None, 0.0);
     }
     /// Кадр автопилота.
     pub fn autopilot(&mut self, dt: f32) {
+        let Some(dt) = self.turn(dt) else { return };
         let Some(s) = &mut self.stage else { return };
         s.auto.watch(&s.level.world, s.quest.actors());
         // Сразу после рестарта состояние ещё от прошлого спуска: по нему ехать нельзя, иначе спуск не повторится.
