@@ -100,8 +100,9 @@ const NEEDED: Ft = Ft::FLOAT32_FILTERABLE;
 /// Объяснить, почему игра не запустится, и закрыться.
 pub fn fail(text: &str) -> ! {
     eprintln!("{text}");
+    // На сервере закрыть окно с сообщением некому.
     #[cfg(windows)]
-    {
+    if std::env::var_os("CI").is_none() {
         #[link(name = "user32")]
         unsafe extern "system" {
             fn MessageBoxW(owner: *mut c_void, text: *const u16, title: *const u16, kind: u32) -> i32;
@@ -135,6 +136,12 @@ impl Gpu {
             ..Default::default()
         }))
         .unwrap_or_else(|e| fail(&format!("Видеокарта не ответила: {e}")));
+        device.set_device_lost_callback(|why, text| {
+            // Закрытие игры тоже приходит сюда, оно не ошибка.
+            if why != wgpu::DeviceLostReason::Destroyed {
+                fail(&format!("Видеокарта перестала отвечать. Обновите её драйвер и запустите игру снова.\n{text}"));
+            }
+        });
         let _ = PACKED.set(features.contains(Ft::RG11B10UFLOAT_RENDERABLE));
         let core = Arc::new(Core {
             samplers: bind::samplers(&device),

@@ -13,7 +13,7 @@ use std::{
     ffi::c_void,
     ops::Range,
     ptr::NonNull,
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::Instant,
 };
 
@@ -117,11 +117,9 @@ impl CommandBuffer {
         debug_assert!(ends);
         if let Some(t) = timer {
             let (c, period) = (core.clone(), core.queue.get_timestamp_period());
-            let slot = Arc::new(Mutex::new(Some(t)));
-            let keep = slot.clone();
-            let g = slot.lock().unwrap();
-            g.as_ref().unwrap().read.slice(..).map_async(wgpu::MapMode::Read, move |r| {
-                let t = keep.lock().unwrap().take().unwrap();
+            // При отказе видеокарты ответ приходит прямо отсюда, поэтому никаких замков.
+            let read = t.read.clone();
+            read.slice(..).map_async(wgpu::MapMode::Read, move |r| {
                 let mut ms = 0.0;
                 if r.is_ok() {
                     if let Ok(v) = t.read.slice(..).get_mapped_range() {
