@@ -34,3 +34,28 @@ CARGO_TARGET_DIR=target-wgpu ./x run --release -p app --features portable
 ## Архивы для раздачи
 
 `tools/pack.sh windows|macos|linux` кладёт архив в `dist/`. Метка `v*` в git запускает сборку под все системы и публикует выпуск.
+
+## Windows и Linux на Mac
+
+Быстрый просмотр перед отправкой на GitHub, последнее слово за ним.
+
+```sh
+brew install colima docker     # один раз, нужна и Rosetta
+tools/check.sh linux           # сборка, три кадра, короткие тесты
+tools/check.sh linux all       # и долгие тесты, минут пятнадцать
+tools/check.sh windows         # сборка игры и тестов, короткие тесты и три кадра в Wine
+tools/check.sh clean           # удалить машину и всё скачанное
+```
+
+Кадры ложатся в `shots/check-linux` и `shots/check-windows`. `PROFILE=release` собирает точно так, как для раздачи, но дольше.
+
+Работает виртуальная машина colima с именем `luch`: 4 ядра и 5 ГБ памяти, после проверки она выключается. Она, её образ и настройки лежат в `cache/cross` главной рабочей копии, в домашнюю папку ничего не попадает. Собирается x86_64, как для игроков, исполняет его Rosetta.
+
+Чего эта проверка не доказывает:
+
+- DirectX 12: Wine рисует через Vulkan на процессоре, драйверов Windows здесь нет;
+- настоящие видеокарты, скорость, окно, звук и геймпад: игра запускается без окна;
+- запуск на старых Linux: система в образе новее, чем на GitHub;
+- долгие тесты под Windows только собираются, короткие идут в Wine.
+
+Для Windows скачиваются библиотеки Microsoft через [cargo-xwin](https://github.com/rust-cross/cargo-xwin): пользуясь им, вы соглашаетесь с [их лицензией](https://go.microsoft.com/fwlink/?LinkId=2086102).
