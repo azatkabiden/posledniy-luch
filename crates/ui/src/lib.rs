@@ -115,6 +115,13 @@ impl Ui {
         }
         self.warmed = 0;
     }
+    /// Цель спуска дня: узнаётся на старте, а не вместе с уровнем.
+    pub fn set_goal(&mut self, g: Goal) {
+        if !self.words.iter().any(|w| matches!(w, Word::Goal(o) if *o == g)) {
+            self.words.push(Word::Goal(g));
+            self.warmed = 0;
+        }
+    }
     /// Первая встреча со шрифтом стоит миллисекунды и памяти, поэтому всё, что может прозвучать в пути, готовится
     /// заранее, по одной строке за кадр. Возвращает false, когда готово.
     pub fn warm(&mut self) -> bool {

@@ -76,6 +76,16 @@ pub fn interactive() {
     unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0) };
 }
 
+/// Сегодняшняя дата по местному времени: год, месяц, день.
+pub fn today() -> (i32, u32, u32) {
+    // SAFETY: обе структуры на стеке, отказ оставляет нули.
+    let t = unsafe {
+        let mut t: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&libc::time(std::ptr::null_mut()), &mut t);
+        t
+    };
+    (t.tm_year + 1900, t.tm_mon as u32 + 1, t.tm_mday as u32)
+}
 /// Работа впрок: система отдаёт такому потоку медленные ядра и только свободное время.
 pub fn background() {
     unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_BACKGROUND, 0) };

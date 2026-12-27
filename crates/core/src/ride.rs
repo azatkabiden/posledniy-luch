@@ -2,7 +2,7 @@
 //! Значения по умолчанию это игра без всяких добавок: ни картинка, ни физика от них не меняются.
 use crate::{
     lang::{Text, t},
-    level::{Character, LevelId},
+    level::{Character, Goal, LevelId},
 };
 
 /// Как едем. Что в режиме есть, а чего нет, говорит его строка в `MODES`.
@@ -110,6 +110,8 @@ pub struct Ride {
     pub hero: Character,
     pub mode: Mode,
     pub conditions: Conditions,
+    /// Маленькая цель спуска дня вместо целей уровня.
+    pub goal: Option<Goal>,
 }
 impl Ride {
     pub fn new(level: LevelId, hero: Character) -> Self {

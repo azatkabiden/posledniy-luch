@@ -1,4 +1,5 @@
 //! Файл прогресса: запись, чтение, порча.
+use core3d::daily::{Daily, Day};
 use core3d::level::{Character, LevelId, STORY};
 use core3d::outfits::{Need, OUTFITS};
 use core3d::ride::Mode;
@@ -39,7 +40,7 @@ fn survives_round_trip_and_garbage() {
 }
 
 fn report(level: LevelId, character: Character, mode: Mode, time: f32, lights: u8) -> Report {
-    Report { level, character, mode, time, lights, lights_total: 12, goals: Default::default(), falls: 0, returns: 0, air: 0.0, rail: 0.0, combo: 0, best_time: None, pace: None, fresh: Default::default() }
+    Report { level, character, mode, time, lights, lights_total: 12, goals: Default::default(), today: None, falls: 0, returns: 0, air: 0.0, rail: 0.0, combo: 0, best_time: None, pace: None, fresh: Default::default() }
 }
 
 #[test]
@@ -190,4 +191,38 @@ fn outfits_open_by_finds_and_goals() {
     assert_eq!((a.dressed(Character::Skier), a.dressed(Character::Snowboarder)), (5, 0));
     assert_eq!(a.outfit(Character::Snowboarder), Some("yellow-parka"), "незнакомый наряд остаётся в файле");
     std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
+}
+
+/// Проеханный день помнит свой уровень и небо, прежние файлы читаются, а строка из новой версии ждёт её.
+#[test]
+fn ridden_days() {
+    let p = path("days");
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    let day = |s: &str| Day::parse(s).unwrap();
+    std::fs::write(&p, "luch-progress 2\ncharacter board\nsummit time=80.000 lights=4 goals=1\n").unwrap();
+    let mut a = Progress::load(&p);
+    let d = a.daily(day("2026-12-24"));
+    assert!(!a.has_ridden(d.day) && a.is_open(d.level) && !d.conditions().is_night());
+    a.ridden(&d);
+    a.ridden(&d);
+    a.save(&p).unwrap();
+    // Открылась вся гора и ночь: другие дни могли поменяться, этот нет.
+    STORY.iter().for_each(|id| _ = a.record(&mut report(*id, Character::Skier, Mode::Zen, 90.0, 1)));
+    assert_eq!((a.daily(d.day), a.has_ridden(d.day)), (d, true));
+    let line = format!("day 2026-12-24 {} {}\n", d.level.info().key, d.sky.key);
+    let text = std::fs::read_to_string(&p).unwrap();
+    assert_eq!(text.matches(&line).count(), 1);
+    let odd = "day 2027-01-02 moon-base own\nday 2027-01-03 summit green-rain\nday 2027-02-30 summit own\nday\n";
+    std::fs::write(&p, format!("{text}{odd}")).unwrap();
+    let b = Progress::load(&p);
+    assert!(b.has_ridden(d.day) && !b.has_ridden(day("2027-01-02")) && !b.has_ridden(day("2027-01-03")));
+    b.save(&p).unwrap();
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), format!("{text}{odd}"));
+    // Десять лет без пропусков помещаются в файл.
+    let mut c = b.clone();
+    (0..3650).for_each(|i| c.ridden(&Daily::of(Day(i), LevelId::Summit, d.sky)));
+    c.save(&p).unwrap();
+    let c = Progress::load(&p);
+    assert!((0..3650).all(|i| c.has_ridden(Day(i))) && c.has_ridden(d.day));
+    std::fs::remove_dir_all(p.parent().unwrap()).unwrap();
 }

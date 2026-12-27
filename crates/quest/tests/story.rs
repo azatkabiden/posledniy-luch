@@ -433,3 +433,26 @@ fn zen_has_no_chase_no_goals_and_no_words() {
     d.jump_to(&l, c.progress);
     assert!(run(&l, &mut q, &mut d, 5.0, 60.0, |_| 5.0, |q, _| calm(q)).is_empty());
 }
+
+/// Спуск дня говорит об одной своей цели, а цели уровня тихо засчитываются как всегда.
+#[test]
+fn day_has_its_own_small_goal() {
+    use core3d::ride::{Mode, Ride};
+    let l = forest();
+    let ride = |mode| Ride { mode, goal: Some(Goal::Lights(3)), ..Ride::new(l.data.id, Character::Snowboarder) };
+    let go = |mode| {
+        let (mut q, mut d) = (Quest::with(&l, &ride(mode)), Doll::new(&l, 0.0));
+        let o = run(&l, &mut q, &mut d, 80.0, 60.0, |_| 13.0, |_, _| {});
+        let Some((_, Order::Finished(r))) = o.last().copied() else { panic!("{o:?}") };
+        (o.iter().filter_map(|(_, o)| if let Order::GoalDone(g) = o { Some(*g) } else { None }).collect::<Vec<_>>(), r)
+    };
+    let (told, r) = go(Mode::Usual);
+    assert_eq!(told, [Goal::Lights(3)]);
+    assert!(r.today.is_some_and(|a| a.done && a.of == 3.0));
+    assert_eq!(r.goals.len(), l.data.goals.len(), "цель дня в список уровня не попадает");
+    let plain = Quest::new(&l, Character::Snowboarder).report(&l);
+    assert!(plain.today.is_none() && r.goals.iter().zip(plain.goals.iter()).all(|(a, b)| a.goal == b.goal));
+    assert!(r.goals.iter().any(|a| a.done), "{:?}", r.goals);
+    let (told, r) = go(Mode::Zen);
+    assert!(told.is_empty() && r.today.is_none());
+}

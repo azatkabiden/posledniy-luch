@@ -393,3 +393,19 @@ vertex LV bulb_vs(uint vid [[vertex_id]], uint iid [[instance_id]], const device
     o.pos = f.view_proj * float4(w, 1); o.cur = f.view_proj_nj * float4(w, 1); o.prev = f.prev_view_proj_nj * float4(w, 1); return o;
 }
 fragment GOut bulb_fs(LV in [[stage_in]], constant Frame &f [[buffer(1)]]) { GOut o; o.color = float4(in.c, 1); o.motion = motion_px(f, in.cur, in.prev); o.depth = 1. / in.pos.w; return o; }
+
+// ---- призрак: лучший спуск рядом, тёплый отсвет без тела. Край плотнее, а сквозь середину видно гору ----
+struct GhostU { float4x4 cur[BONES]; float4 dye[32]; float4 tone; }; // tone: цвет света, w насколько видно
+struct GV { float4 pos [[position]]; float3 w; half3 n; half3 tint; };
+vertex GV ghost_vs(uint vid [[vertex_id]], const device VertexIn *vb [[buffer(0)]], constant Frame &f [[buffer(1)]], constant GhostU &k [[buffer(3)]], const device uchar4 *skin [[buffer(4)]]) {
+    VertexIn v = vb[vid]; float4 l = float4(float3(v.pos), 1); uchar4 j = skin[vid * 2]; float4 wt = float4(skin[vid * 2 + 1]) / 255.; float3 w = 0., n = 0., ln = vn(v);
+    for (int a = 0; a < 4; a++) { if (wt[a] == 0.) continue; float4x4 m = k.cur[j[a]]; w += wt[a] * (m * l).xyz; n += wt[a] * (m * float4(ln, 0)).xyz; }
+    float4 al = float4(uchar4(v.albedo)) / 255.; GV o; o.w = w; o.n = half3(normalize(n)); o.tint = half3(al.rgb * al.rgb * k.dye[v.wind[1] & 31].rgb); o.pos = f.view_proj * float4(w, 1); return o;
+}
+fragment float4 ghost_fs(GV in [[stage_in]], constant Frame &f [[buffer(1)]], constant GhostU &k [[buffer(3)]]) {
+    float3 ev = in.w - f.eye.xyz; float t = length(ev), rim = 1. - saturate(abs(dot(normalize(float3(in.n)), ev / t))), near = smoothstep(2., 5., t);
+    // Изнанку не рисуем: иначе слои складываются в плотное пятно.
+    if (dot(float3(in.n), ev) > 0.) discard_fragment();
+    float3 c = k.tone.rgb * (.7 + .8 * sqrt(float3(in.tint)));
+    return float4(c, (.2 + .55 * rim) * k.tone.w * near * (1. - fog_amount(f, ev / t, t)));
+}

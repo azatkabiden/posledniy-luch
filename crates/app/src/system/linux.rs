@@ -36,6 +36,16 @@ pub fn work() -> Work {
     Work::default()
 }
 pub fn interactive() {}
+/// Сегодняшняя дата по местному времени: год, месяц, день.
+pub fn today() -> (i32, u32, u32) {
+    // SAFETY: обе структуры на стеке, отказ оставляет нули.
+    let t = unsafe {
+        let mut t: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&libc::time(std::ptr::null_mut()), &mut t);
+        t
+    };
+    (t.tm_year + 1900, t.tm_mon as u32 + 1, t.tm_mday as u32)
+}
 /// Работа впрок: только в свободное время. В Linux ноль значит «этот поток».
 pub fn background() {
     // SAFETY: вызов без указателей, отказ не страшен.

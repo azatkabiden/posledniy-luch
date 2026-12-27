@@ -26,6 +26,7 @@ pub(super) const USED: &[(&str, State)] = &[
     ("full_vs final_fs", s(C::Always, false, P::Triangle, M::None, false, false, [0, 0, 0])),
     ("full_vs fog_fs", s(C::Less, false, P::Triangle, M::None, true, false, [0, 0, 0])),
     ("full_vs sky_fs", s(C::GreaterEqual, false, P::Triangle, M::None, true, false, [0, 0, 0])),
+    ("ghost_vs ghost_fs", s(C::GreaterEqual, false, P::Triangle, M::None, true, false, [0, 0, 0])),
     ("grain_vs grain_fs", s(C::Greater, false, P::Triangle, M::None, true, false, [0, 0, 0])),
     ("halo_vs halo_fs", s(C::GreaterEqual, false, P::TriangleStrip, M::None, true, false, [0, 0, 0])),
     ("impostor_vs impostor_fs", s(C::Greater, true, P::TriangleStrip, M::None, true, false, [0, 0, 0])),
