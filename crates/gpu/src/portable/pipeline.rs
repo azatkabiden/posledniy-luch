@@ -177,7 +177,10 @@ impl RenderPsoObj {
         while targets.last().is_some_and(Option::is_none) {
             targets.pop();
         }
-        let late = targets.len() == 3 && targets[2].as_ref().is_some_and(|t| t.write_mask.is_empty());
+        // Небо линейную глубину не читает и рисуется сразу после непрозрачного: ему отдельная часть прохода не нужна,
+        // а каждая часть это лишняя выгрузка и загрузка всех вложений.
+        let sky = fs.as_ref().is_some_and(|f| f.shader.name == "sky_fs");
+        let late = !sky && targets.len() == 3 && targets[2].as_ref().is_some_and(|t| t.write_mask.is_empty());
         if late {
             targets.pop();
         }

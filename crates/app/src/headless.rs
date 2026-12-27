@@ -534,12 +534,18 @@ fn measure(gpu: &Gpu, args: &Args, game: &mut Game, settings: Settings, seconds:
                 std::thread::sleep(Duration::from_micros(100));
             }
             next = (next + Duration::from_secs_f32(STEP)).max(Instant::now());
-            // Запасная графика сообщает о готовом кадре, только когда её спросят.
-            while cfg!(not(metal)) && Instant::now() + Duration::from_millis(1) < next {
-                gpu.poll();
-                std::thread::sleep(Duration::from_micros(300));
+            // Долгий сон система кончает с опозданием в миллисекунды, и кадр опаздывал бы из-за самого замера. Поэтому перед
+            // сроком дремлем коротко. Запасная графика ещё и сообщает о готовом кадре, только когда её спросят.
+            if cfg!(metal) {
+                std::thread::sleep((next - Duration::from_millis(3)).saturating_duration_since(Instant::now()));
             }
-            std::thread::sleep(next.saturating_duration_since(Instant::now()));
+            while Instant::now() + Duration::from_micros(400) < next {
+                gpu.poll();
+                std::thread::sleep(Duration::from_micros(200));
+            }
+            while Instant::now() < next {
+                std::hint::spin_loop();
+            }
             let woke = next.elapsed().as_secs_f32() * 1e3;
             // Две секунды едем, секунду отматываем назад.
             game.hold_back(args.rewind && i % 360 >= 240);

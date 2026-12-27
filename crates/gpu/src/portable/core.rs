@@ -159,7 +159,9 @@ impl Gpu {
             label: Some("Последний луч"),
             required_features: features,
             required_limits: adapter.limits(),
-            memory_hints: wgpu::MemoryHints::Performance,
+            // Память у драйвера берётся блоками. Крупные блоки по 128 и 256 МБ рассчитаны на игры, которые грузят уровни на
+            // ходу; здесь всё выделяется при загрузке, и в них пустовало бы больше, чем занято.
+            memory_hints: wgpu::MemoryHints::MemoryUsage,
             ..Default::default()
         }))
         .unwrap_or_else(|e| fail(&both!(format!, "Видеокарта не ответила: {e}", "The graphics card did not respond: {e}")));
