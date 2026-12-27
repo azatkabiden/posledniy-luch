@@ -162,6 +162,8 @@ struct Shade {
 }
 /// Свет призрака на экране: янтарь фонаря.
 const GHOST: Vec3 = Vec3::new(1.0, 0.36, 0.11);
+/// Он же на солнечном снегу: гуще, иначе янтарь поверх светлого снега выглядит бледно-розовым.
+const GHOST_DAY: Vec3 = Vec3::new(1.0, 0.225, 0.028);
 /// За столько секунд новый наряд проступает на две трети.
 const DRESS: f32 = 0.07;
 
@@ -829,7 +831,7 @@ impl Renderer {
         let open = 1.0 - air.veil();
         let dark = smooth((state.tod - 0.60) / 0.22);
         Sky {
-            atm: Atmosphere::at(state.tod).under(under * clouds).through(&air, state.tod),
+            atm: Atmosphere::at(state.tod).under(under * clouds).through(&air, state.tod).inside(clouds * inside, &Atmosphere::at(state.tod)),
             air,
             bank: clouds * above,
             moon: moon(state.tod) * open * (1.0 - under * clouds * 0.75),
@@ -893,12 +895,13 @@ impl Renderer {
     /// Один набор текстур на весь проход: между вызовами меняются только буферы.
     fn draw_ghost(&self, e: &RenderEncoder, g: &Shade, fb: &Buffer, slot: usize, exposure: f32, info: &mut Stats) {
         // Делим на выдержку: и ночью, и на солнце он одинаково тихий.
-        let tone = (GHOST / exposure.max(1e-3)).extend(g.seen);
+        let day = core3d::atmosphere::smooth((1.30 - exposure) / 0.35);
+        let tone = (GHOST.lerp(GHOST_DAY, day) / exposure.max(1e-3)).extend(g.seen);
         // Порядок как в GhostU.
         let b = self.ghosts.write(slot, &g.skin);
         write(b, BONES * 64, &g.prev);
         write(b, BONES * 128, &g.dyes);
-        write(b, BONES * 128 + DYES * 16, &[tone, g.foot.extend(0.0)]);
+        write(b, BONES * 128 + DYES * 16, &[tone, g.foot.extend(day)]);
         let m = &self.model(g.who)[0];
         unsafe {
             e.setVertexBuffer_offset_atIndex(Some(fb), 0, 1);

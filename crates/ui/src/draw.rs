@@ -120,6 +120,7 @@ pub fn menu(p: &mut Paint, l: &Layout, m: &Menu, current: bool) {
         let style = match r.item {
             Item::Begin | Item::Continue => st.prompt(),
             Item::Hour | Item::Sky | Item::Ghost => st.row(),
+            Item::Back => st.item(),
             _ if matches!(l.screen, Screen::Settings | Screen::Camera) => st.row(),
             _ => st.item(),
         };
@@ -162,7 +163,6 @@ pub fn menu(p: &mut Paint, l: &Layout, m: &Menu, current: bool) {
     }
 }
 
-/// Громкость: десять лампочек на провисающем проводе, горит столько, сколько выбрано.
 /// Спуск дня: какой он, рядом, а под ним стрелки и цель.
 fn days(p: &mut Paint, r: &Row, m: &Menu, st: Styles, w: f32, lit: f32) {
     let u = st.u;
@@ -180,6 +180,7 @@ fn days(p: &mut Paint, r: &Row, m: &Menu, st: Styles, w: f32, lit: f32) {
         p.text(&story::goal(d.goal), at, st.note(), MUTED.alpha(0.8));
     }
 }
+/// Громкость: десять лампочек на провисающем проводе, горит столько, сколько выбрано.
 fn level(p: &mut Paint, c: Rect, mid: f32, value: usize, lit: f32, u: f32) {
     let (a, b, sag) = (vec2(c.x, mid - 5.0 * u), vec2(c.right(), mid - 5.0 * u), 9.0 * u);
     p.cord(a, b, sag, 1.4 * u, WIRE.mix(AMBER, 0.25 * lit));
@@ -287,7 +288,7 @@ pub fn about_ride(m: &Menu, item: Item) -> Text {
         (Item::Hour, 0) => t("От заката до огней", "From sunset to the lights"),
         (Item::Hour, _) => t("Луна, фонарь на груди, иногда сияние", "The moon, a lamp on your chest, sometimes the aurora"),
         (Item::Ghost, 0) => t("Едешь один", "You ride alone"),
-        (Item::Ghost, _) if !m.settings.mode.info().goals => t("В дзене его не будет", "Not there in zen"),
+        (Item::Ghost, _) if !m.settings.mode.info().goals => t("В дзене его не будет", "No ghost in zen"),
         (Item::Ghost, _) => t("Рядом едет твой лучший спуск", "Your best run rides beside you"),
         (_, 0) => t("Видно всю гору", "You can see the whole mountain"),
         (_, 1) => t("Крупный мягкий снег", "Big soft flakes"),

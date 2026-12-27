@@ -108,7 +108,7 @@ pub const LEVELS: &[LevelInfo] = &[
         title: t("Вершина", "The Summit"),
         hour: t("последнее солнце", "the last of the sun"),
         intro: t("Облака внизу, первые прыжки", "Clouds below, first jumps"),
-        finish: t("Вершина позади", "The summit is behind"),
+        finish: t("Вершина позади", "The summit is behind you"),
         tod: (0.0, 0.20),
         goals: &[Goal::Lights(12), Goal::Flips(1), Goal::Air(9.0), Goal::Spins(1)],
         // Лес открыт вместе с ледником: кто прошёл вершину раньше, чем он появился, не потерял ничего.
@@ -193,7 +193,7 @@ pub const LEVELS: &[LevelInfo] = &[
         key: "village",
         title: t("Огни деревни", "Village Lights"),
         hour: t("вечер в огнях", "an evening of lights"),
-        intro: t("Вельвет, гирлянды и праздник", "Corduroy, garlands, a feast"),
+        intro: t("Вельвет, гирлянды и праздник", "Corduroy, fairy lights, a party"),
         finish: t("Вот и деревня", "Home in the village"),
         tod: (0.80, 1.0),
         goals: &[Goal::Lights(10), Goal::Grind(90.0), Goal::Time(150.0)],
@@ -234,7 +234,7 @@ pub const LEVELS: &[LevelInfo] = &[
     LevelInfo {
         id: LevelId::Free,
         key: "free",
-        title: t("Свободный спуск", "Free ride"),
+        title: t("Свободный спуск", "Free Ride"),
         hour: t("от заката до вечера", "from sunset to evening"),
         intro: t("Вся гора одним спуском", "The whole mountain in one run"),
         finish: t("Вот и деревня", "Home in the village"),
