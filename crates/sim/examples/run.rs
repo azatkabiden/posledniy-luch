@@ -1,5 +1,5 @@
-//! Автопилот по настоящему склону: время, скорость, падения, прыжки и цена шага.
-//! `run [cruise] [подробно]`
+//! The autopilot on the real slope: time, speed, falls, jumps and the cost of a step. `run [cruise]
+//! [verbose]`
 use core3d::rig::Bone;
 use sim::{Autopilot, Input, Sim};
 use std::time::Instant;
@@ -13,7 +13,7 @@ fn main() {
         p.cruise = c;
     }
     let loud = a.len() > 1;
-    println!("коллайдеров {}, маршрут {} точек, финиш {:?}", w.colliders.len(), w.route.len(), w.finish);
+    println!("{} colliders, route of {} points, finish {:?}", w.colliders.len(), w.route.len(), w.finish);
     let dt = 1.0 / 60.0;
     let mut f = s.update(&w, &Input::default(), dt);
     let (mut t, mut falls, mut cuts, mut airs, mut top) = (0.0f32, 0, 0, 0, 0.0f32);
@@ -35,11 +35,11 @@ fn main() {
         let q = f.pose.pos(Bone::Board);
         if f.tumbling && !was_down {
             falls += 1;
-            println!("  падение t{t:.1} z{:.0} x{:.0} v{:.1}", q.z, q.x, f.contact.speed);
+            println!("  fall t{t:.1} z{:.0} x{:.0} v{:.1}", q.z, q.x, f.contact.speed);
         }
         if f.camera.cut && t > 1.0 {
             cuts += 1;
-            println!("  возврат t{t:.1} z{:.0} x{:.0}", q.z, q.x);
+            println!("  return t{t:.1} z{:.0} x{:.0}", q.z, q.x);
         }
         was_down = f.tumbling;
         let air = s.air_time();
@@ -47,17 +47,17 @@ fn main() {
             airs += 1;
             longest = longest.max(was_air);
             if loud {
-                println!("  полёт {was_air:.2} с, t{t:.1} z{:.0} v{:.1} удар {:.1}", q.z, f.contact.speed, f.contact.impact);
+                println!("  flight {was_air:.2} s, t{t:.1} z{:.0} v{:.1} impact {:.1}", q.z, f.contact.speed, f.contact.impact);
             }
         }
         was_air = air;
         if loud && n % 60 == 0 {
-            println!("t{t:5.0} z{:6.0} x{:6.1} v{:5.1} кант{:5.0} руль{:5.2} газ{:5.2} tod{:.2} прогресс{:.3}", q.z, q.x, f.contact.speed, f.contact.edge.to_degrees(), i.steer, i.pitch, f.tod, s.progress(&w));
+            println!("t{t:5.0} z{:6.0} x{:6.1} v{:5.1} edge{:5.0} steer{:5.2} pitch{:5.2} tod{:.2} progress{:.3}", q.z, q.x, f.contact.speed, f.contact.edge.to_degrees(), i.steer, i.pitch, f.tod, s.progress(&w));
         }
     }
     println!(
-        "доехал {} за {t:.0} с, средняя {:.1} м/с, максимум {top:.1}, падений {falls}, возвратов {cuts}, полётов {airs} (до {longest:.2} с), tod {:.2}",
+        "arrived {} in {t:.0} s, average {:.1} m/s, maximum {top:.1}, falls {falls}, returns {cuts}, flights {airs} (up to {longest:.2} s), tod {:.2}",
         s.finished(), path / t, f.tod
     );
-    println!("update {:.1} мкс в среднем, {:.0} мкс худший; автопилот {:.1} мкс", cost / n as f64 * 1e6, worst * 1e6, brain / n as f64 * 1e6);
+    println!("update {:.1} µs on average, {:.0} µs at worst; autopilot {:.1} µs", cost / n as f64 * 1e6, worst * 1e6, brain / n as f64 * 1e6);
 }

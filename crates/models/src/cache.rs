@@ -1,4 +1,4 @@
-//! Набор всех моделей и его двоичный кеш.
+//! The set of all models and its binary cache.
 use crate::{Atlas, PROP_KINDS, bear, bear_lod1, bulb, light_orb, needle_atlas, prop, rider, rider_lod1, skier, skier_lod1, stage_prop, tree};
 use bytemuck::{Pod, cast_slice};
 use core3d::{
@@ -12,25 +12,25 @@ use std::{fs, path::Path};
 pub const TREE_LODS: usize = 3;
 pub const PROP_LODS: usize = 2;
 
-/// Всё, что рисует рендер.
+/// Everything the renderer draws.
 pub struct Models {
     pub rider: SkinnedMesh,
-    /// Упрощённый райдер для карт теней.
+    /// A simplified rider for shadow maps.
     pub rider_shadow: SkinnedMesh,
     pub skier: SkinnedMesh,
     pub skier_shadow: SkinnedMesh,
-    /// [вариант][уровень]
+    /// [variant][level]
     pub trees: Vec<Vec<MeshData>>,
     pub needles: Atlas,
-    /// [вид][уровень], порядок как в `PROP_KINDS`.
+    /// [kind][level], in the order of `PROP_KINDS`.
     pub props: Vec<(PropKind, Vec<MeshData>)>,
     pub bulb: MeshData,
-    /// Кости `BearBone`; карточки шерсти с альфой берут тот же атлас, что и хвоя.
+    /// `BearBone` bones; the alpha cards of the fur use the same atlas as the needles.
     pub bear: SkinnedMesh,
     pub bear_shadow: SkinnedMesh,
-    /// [предмет][уровень], порядок как в `STAGE_PROPS`.
+    /// [prop][level], in the order of `STAGE_PROPS`.
     pub stage: Vec<(StageProp, Vec<MeshData>)>,
-    /// Огонёк для сбора: светится всегда, независимо от фонарей.
+    /// A light to gather: it always glows, whatever the lamps do.
     pub light_orb: MeshData,
 }
 
@@ -40,7 +40,7 @@ enum Part {
     Atlas(Atlas),
 }
 
-/// Строит все модели на всех ядрах.
+/// Builds all models on all cores.
 pub fn generate() -> Models {
     let (nt, np, ns) = (TREE_VARIANTS * TREE_LODS, PROP_KINDS.len() * PROP_LODS, STAGE_PROPS.len() * PROP_LODS);
     let mut parts = (0..9 + nt + np + ns)
@@ -82,19 +82,21 @@ pub fn generate() -> Models {
     }
 }
 
-/// Читает модели из `cache_dir`; если кеша нет или он от другой версии кода, строит заново и сохраняет.
+/// Reads the models from `cache_dir`; if there is no cache or it comes from another version of the
+/// code, builds them again and saves.
 pub fn load(cache_dir: impl AsRef<Path>) -> Models {
     let path = cache_dir.as_ref().join("models.bin");
     if let Some(m) = fs::read(&path).ok().and_then(|b| decode(&b)) {
         return m;
     }
     let m = generate();
-    // Через временный файл: прерванная запись не оставит половину кеша. Без кеша игра просто строит модели сама.
+    // Through a temporary file: an interrupted write leaves no half-written cache. Without a cache the game
+    // simply builds the models itself.
     let tmp = cache_dir.as_ref().join(format!("models.{}.tmp", std::process::id()));
     let saved = fs::create_dir_all(&cache_dir).and_then(|_| fs::write(&tmp, encode(&m))).and_then(|_| fs::rename(&tmp, &path));
     if let Err(e) = saved {
         let _ = fs::remove_file(&tmp);
-        eprintln!("кеш моделей не сохранён в {}: {e}", path.display());
+        eprintln!("model cache not saved to {}: {e}", path.display());
     }
     m
 }
@@ -108,7 +110,8 @@ const fn fnv(mut h: u64, s: &str) -> u64 {
     }
     h
 }
-/// Ключ кеша: любая правка генераторов или общих размеров и формата делает старый файл негодным.
+/// The cache key: any edit to the generators or to the shared sizes and format invalidates the old
+/// file.
 fn key() -> u64 {
     [
         include_str!("bear.rs"),
@@ -137,7 +140,7 @@ fn key() -> u64 {
     .iter()
     .fold(0xcbf29ce484222325, |h, s| fnv(h, s))
 }
-/// Контрольная сумма содержимого, по восемь байт за шаг.
+/// A checksum of the contents, eight bytes per step.
 fn sum(b: &[u8]) -> u64 {
     b.chunks(8).fold(b.len() as u64, |h, c| {
         let mut w = [0; 8];
@@ -224,7 +227,7 @@ fn decode(b: &[u8]) -> Option<Models> {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    /// Печатает, где у сетки видна изнанка, и возвращает её площадь.
+    /// Prints where a mesh shows its back faces and returns their area.
     pub fn backs(name: &str, x: &MeshData) -> f32 {
         let open = crate::geo::open_backs(x, name != "orb");
         let mut spots = std::collections::BTreeMap::new();
@@ -234,13 +237,14 @@ pub mod tests {
             *e = (e.0 + a, e.1 + a * f, e.2 + a * b, e.3 + 1);
         }
         let total: f32 = open.iter().map(|o| o.1 * o.3).sum();
-        println!("{name}: {} граней, {total:.4} м²", open.len());
+        println!("{name}: {} faces, {total:.4} m²", open.len());
         let mut s: Vec<_> = spots.into_iter().collect();
         s.sort_by(|a, b| b.1.2.total_cmp(&a.1.2));
-        s.iter().take(10).for_each(|(k, (a, f, b, n))| println!("    {k}: {n} шт, {a:.4} м², лицо {:.2}, изнанка {:.2}", f / a, b / a));
+        s.iter().take(10).for_each(|(k, (a, f, b, n))| println!("    {k}: {n} faces, {a:.4} m², front {:.2}, back {:.2}", f / a, b / a));
         total
     }
-    /// Изнанка непрозрачных граней снаружи не видна. Ткань и другие тонкие листы помечены как двусторонние.
+    /// The backs of opaque faces cannot be seen from outside. Fabric and other thin sheets are marked as
+    /// two-sided.
     #[test]
     fn no_open_backs() {
         let m = generate();
@@ -248,16 +252,16 @@ pub mod tests {
         let props = m.props.iter().flat_map(|(k, l)| l.iter().enumerate().map(move |(i, x)| (format!("{k:?}-{i}"), x)));
         let stage = m.stage.iter().flat_map(|(k, l)| l.iter().enumerate().map(move |(i, x)| (format!("{k:?}-{i}"), x)));
         let bad: Vec<(String, f32)> = props.chain(stage).chain([("orb".into(), &m.light_orb)]).filter(|(n, _)| n.contains(&only)).map(|(n, x)| { let b = backs(&n, x); (n, b) }).filter(|x| x.1 > 0.002).collect();
-        assert!(bad.is_empty(), "видна изнанка, м²: {bad:?}");
+        assert!(bad.is_empty(), "back faces visible, m²: {bad:?}");
     }
     #[test]
     fn cache_round_trip() {
         let m = generate();
         let b = encode(&m);
-        assert!(b == encode(&generate()), "повторная генерация должна совпадать побайтно");
-        let q = decode(&b).expect("свежий кеш читается");
+        assert!(b == encode(&generate()), "a repeated generation must match byte for byte");
+        let q = decode(&b).expect("a fresh cache can be read");
         assert!(encode(&q) == b);
-        // Обрезанный, испорченный и чужой кеш отвергаются.
+        // A truncated, damaged or foreign cache is rejected.
         assert!(decode(&b[..b.len() - 9]).is_none());
         for at in [3, b.len() / 2] {
             let mut bad = b.clone();

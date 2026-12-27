@@ -1,4 +1,5 @@
-//! Перевал: седловина между двумя гребнями в метель. Дорогу ведут фонари и вешки, на полпути хижина, внизу открывается вечер.
+//! The Pass: a saddle between two crests in a snowstorm. Lanterns and marker poles show the way, there is a hut
+//! halfway, and the evening opens up at the bottom.
 use super::course::{self, Course, Mountain, Sketch, kick};
 use crate::Jump;
 use crate::curve::{bell, mix, smax, smooth};
@@ -16,12 +17,14 @@ use glam::{Vec2, Vec3, vec2, vec3};
 use std::sync::OnceLock;
 
 const LEN: f32 = 2000.0;
-/// Там же, где у горы истории начинается лесопилка: те же пики вокруг и то же небо над ними.
+/// Where the sawmill begins on the story mountain: the same peaks around and the same sky above
+/// them.
 const Z0: f32 = -400.0;
 const FOOT: f32 = 901.0;
-/// Хижина: метры от старта и смещение.
+/// The hut: metres from the start and offset.
 const HUT: (f32, f32) = (985.0, 17.0);
-/// Фонари стоят через столько метров, то слева, то справа. Между ними пара вешек.
+/// Lanterns stand this many metres apart, now on the left, now on the right. Between them is a pair
+/// of marker poles.
 const STEP: f32 = 26.0;
 const LAMP_SIDE: f32 = 11.6;
 const POLE_SIDE: f32 = 9.2;
@@ -53,7 +56,8 @@ const HINTS: &[(f32, Phrase)] = &[
     (1575.0, say(t("Смотри, небо", "Look, the sky"))),
 ];
 
-/// Фонари по порядку: метры от старта и сторона. Где место занято перилами, фонарь стоит напротив.
+/// The lanterns in order: metres from the start and side. Where a rail takes the place, the lantern
+/// stands opposite.
 fn lanterns(c: &Course) -> impl Iterator<Item = (f32, f32)> + '_ {
     (0..).map(|i| (30.0 + STEP * i as f32, if i % 2 == 0 { 1.0 } else { -1.0 })).take_while(|l| l.0 < LEN - 25.0).map(|(d, side)| {
         let taken = c.rails.iter().any(|r| r.off * side > 0.0 && (r.z - c.z0 - 8.0..r.z - c.z0 + r.len + 14.0).contains(&d));
@@ -78,12 +82,14 @@ impl Pass {
                 z0: Z0,
                 len: LEN,
                 foot: FOOT,
-                // Дуги широкие и спокойные: в метель поворот должен быть виден целиком. Трамплины стоят на прямых.
+                // The arcs are wide and calm: in a snowstorm the whole turn has to be visible. The jumps are on
+                // the straights.
                 route: &[
                     (0.0, 0.0), (130.0, 11.0), (270.0, -13.0), (410.0, 11.0), (540.0, -2.0), (640.0, 0.0), (760.0, 13.0), (880.0, -5.0), (985.0, -2.0), (1090.0, 9.0), (1205.0, -3.0), (1330.0, -14.0),
                     (1460.0, 10.0), (1590.0, 1.0), (1720.0, 0.0), (1850.0, 9.0), (2000.0, 0.0), (2400.0, 0.0),
                 ],
-                // Старт на самой седловине: позади склон падает в другую долину. За финишем впереди открывается своя.
+                // The start is right on the saddle: behind it the slope falls into another valley. Past the finish
+                // our own opens up ahead.
                 slope: &[
                     (-6000.0, -0.10), (-1800.0, -0.24), (-700.0, -0.30), (-160.0, -0.10), (-40.0, 0.12), (30.0, 0.20), (110.0, 0.27), (300.0, 0.30), (500.0, 0.28), (548.0, 0.26), (610.0, 0.36), (720.0, 0.30),
                     (825.0, 0.26), (885.0, 0.35), (960.0, 0.24), (1030.0, 0.25), (1100.0, 0.30), (1168.0, 0.26), (1230.0, 0.36), (1400.0, 0.30), (1600.0, 0.27), (1645.0, 0.26), (1712.0, 0.42), (1800.0, 0.32),
@@ -111,7 +117,8 @@ impl Pass {
         self.c.l.route.project(p.x, p.y)
     }
 
-    /// Поперёк: пологое ложе и гребни по сторонам. К концу они расступаются, со стороны заката раньше и сильнее.
+    /// Across: a gentle bed with crests at the sides. They part towards the end, sooner and further on the
+    /// sunset side.
     fn cross(&self, u: f32, p: Vec2) -> f32 {
         let (a, d) = (u.abs(), p.y - Z0);
         let n = vn(vec2(p.y + 90.0 * (vn(p, 130.0, 13) - 0.5), u.signum() * 90.0), 190.0, 711);
@@ -142,7 +149,7 @@ impl Mountain for Pass {
         let warp = vec2(vn(p, 1500.0, 171), vn(p, 1500.0, 172)) - 0.5;
         let q = p + warp * vec2(900.0, 1500.0) * far + vec2(0.0, 0.45 * (p.x.abs() - hi.x).max(0.0) * far);
         let rib = 1.0 - (2.0 * vn(vec2(q.y + 0.6 * q.x.abs(), q.x.signum() * 700.0 + 0.25 * q.x), 1050.0, 173) - 1.0).abs();
-        // Гребни живут по бокам седловины, а впереди только долина.
+        // The crests live at the sides of the saddle, and ahead there is only the valley.
         let ahead = smooth(hi.y + 100.0, hi.y + 1500.0, p.y);
         let side = if p.x > 0.0 { 0.20 } else { 0.32 };
         self.shape(vec2(q.x.clamp(-900.0, 900.0), q.y)) + far * (380.0 * (rib - 0.60)) * (1.0 - 0.8 * ahead) - side * smax(p.x.abs() - 900.0, 0.0, 400.0)
@@ -154,11 +161,11 @@ impl Mountain for Pass {
         let flat = smooth(9.5, 30.0, a);
         let mut h = self.shape(p) - 0.7 * bell(m.0 / 13.0);
         h += flat * (3.4 * (vn(p, 42.0, 51) - 0.5) + 0.9 * (vn(p, 13.0, 52) - 0.5) + 0.25 * (vn(p, 5.6, 53) - 0.5));
-        // Надувы: ветер перевала вытянул снег поперёк трассы длинными косами.
+        // Drifts: the wind of the pass has drawn the snow across the course in long spits.
         let q = vec2(0.94 * p.x + 0.34 * p.y, -0.34 * p.x + 0.94 * p.y);
         let dune = 1.0 - smax((2.0 * vn(vec2(q.x / 130.0, q.y / 38.0), 1.0, 721) - 1.0).abs(), 0.0, 0.22);
         h += 2.4 * (dune - 0.55) * smooth(15.0, 60.0, a) * (1.0 - smooth(1500.0, 1900.0, d));
-        // Скальные рёбра на гребнях.
+        // Rocky ribs on the crests.
         let u = p.x - self.c.l.route.x.at(p.y);
         let wall = smooth(105.0, 230.0, a) * (1.0 - smooth(1250.0, 1700.0, d) * if u < 0.0 { 1.0 } else { 0.8 });
         if wall > 0.0 {
@@ -176,7 +183,7 @@ impl Mountain for Pass {
         let slope = near.bspline(p).1.length();
         let rock = smooth(0.84, 1.20, slope + 0.42 * (vn(p, 9.0, 301) - 0.5) + 0.30 * (vn(p, 3.1, 302) - 0.5)) * smooth(40.0, 80.0, a);
         let rest = (1.0 - smooth(11.0, 28.0, d.min((LEN - d).abs()).abs())) * (1.0 - smooth(7.0, 12.0, a));
-        // У хижины натоптано.
+        // The snow by the hut is trampled.
         let yard = 0.5 * (1.0 - smooth(4.0, 9.0, self.c.l.houses[0].distance(p)));
         let packed = (0.26 * (1.0 - smooth(2.0, 9.0, a))).max(0.45 * rest).max(yard);
         let bump = near.bilinear(p + vec2(6.0, 0.0)) + near.bilinear(p - vec2(6.0, 0.0)) + near.bilinear(p + vec2(0.0, 6.0)) + near.bilinear(p - vec2(0.0, 6.0)) - 4.0 * near.bilinear(p);
@@ -198,18 +205,19 @@ impl Mountain for Pass {
             glass + rotate(yaw, GARLAND_ANCHOR)
         };
         for (d, side) in lanterns(c) {
-            // Где садятся с трамплина, дорога шире: с дуги прыгают наискосок.
+            // The trail is wider where jumps land: riders leave an arc at an angle.
             let landing = c.bumps.iter().any(|b| b.off == 0.0 && (15.0..75.0).contains(&(d - (b.z - c.z0))));
             let pole = c.at(d, side * if landing { LAMP_SIDE + 3.0 } else { LAMP_SIDE });
             if c.l.houses.iter().all(|h| h.distance(pole) > 3.0) {
                 post(b, pole, c.at(d, 0.0));
             }
         }
-        // Двор хижины: два фонаря и гирлянда между ними, чтобы её было видно ещё с поворота.
+        // The hut's yard: two lamps and fairy lights between them, so that it can be seen from the
+        // turn.
         let yard = [(HUT.0 - 15.0, 20.5), (HUT.0 - 12.0, 12.5)].map(|(d, off)| post(b, c.at(d, off), c.at(d + 8.0, off)));
         b.out.garlands.push(Garland { a: yard[0], b: yard[1], sag: 0.8, bulbs: 11 });
 
-        // Камни под гребнями и редкие валуны у дороги, на самой дороге пусто.
+        // Rocks below the crests and a few boulders by the trail; the trail itself is empty.
         for k in 0..1500u32 {
             let mut r = Rng(hu(0x7a55 + k));
             let (d, off) = (r.range(-60.0, 1750.0), r.range(-300.0, 300.0));
@@ -226,7 +234,8 @@ impl Mountain for Pass {
     }
 }
 
-/// Лес: наверху редкие низкие ели, у хижины рощица от ветра, к долине деревья встают гуще.
+/// The forest: sparse low firs at the top, a grove sheltering the hut from the wind, denser trees
+/// towards the valley.
 impl Woods for Pass {
     fn corridor(&self, p: Vec2) -> f32 {
         self.trail(p).0.abs() - 12.5
@@ -258,7 +267,7 @@ mod tests {
     use core3d::atmosphere::Air;
     use core3d::ride::Ride;
 
-    /// Вдоль оси нет ни порогов, ни ям, кроме губ трамплинов.
+    /// There are no steps or pits along the axis apart from the lips of jumps.
     #[test]
     fn trail_is_smooth() {
         let g = pass();
@@ -271,13 +280,14 @@ mod tests {
             }
             let h = Mountain::height(g, g.c.at(d, 0.0));
             if let Some(was) = last {
-                assert!((0.05..0.55).contains(&(was - h)), "{d}: за метр {:.2} м", was - h);
+                assert!((0.05..0.55).contains(&(was - h)), "{d}: {:.2} m over a metre", was - h);
             }
             last = Some(h);
         }
     }
 
-    /// Где бы ни был райдер, в самый сильный порыв впереди виден фонарь и ближайшие вешки по обе стороны.
+    /// Wherever the rider is, a lantern ahead and the nearest marker poles on both sides are visible in
+    /// the strongest gust.
     #[test]
     fn the_next_light_is_always_in_sight() {
         let c = &pass().c;
@@ -290,9 +300,9 @@ mod tests {
             let fog = (0..200).map(|i| Air::new(&storm, 0.0, i as f32 * 0.1, false).fog).fold(0.0, f32::max);
             let lamp = lamps.iter().find(|l| **l > d + 6.0).copied().unwrap_or(LEN - 13.0);
             let seen = (-fog * (lamp - d)).exp();
-            assert!(seen > 0.50, "{d}: до фонаря {:.0} м, видно {seen:.2}", lamp - d);
-            // Полторы секунды пути на самом быстром ходу.
-            assert!((-fog * 40.0).exp() > 0.48, "{d}: препятствие видно на {:.2}", (-fog * 40.0).exp());
+            assert!(seen > 0.50, "{d}: {:.0} m to the lantern, visible {seen:.2}", lamp - d);
+            // A second and a half of riding at full speed.
+            assert!((-fog * 40.0).exp() > 0.48, "{d}: an obstacle is visible at {:.2}", (-fog * 40.0).exp());
         }
     }
 }

@@ -1,5 +1,5 @@
-//! Анимация райдера: физика езды -> поза. Цели складываются из стилей (дуга, присед, полёт,
-//! грэб, посадка), а через пружины проходят все параметры, поэтому переходы не щёлкают.
+//! Rider animation: ride physics -> pose. Targets are made of styles (arc, crouch, flight, grab,
+//! landing), and every parameter goes through a spring, so transitions do not snap.
 use crate::Input;
 use crate::math::*;
 use crate::ride::{G, LEG_RIDE, Ride, surface};
@@ -8,19 +8,20 @@ use core3d::glam::{Quat, Vec3};
 use core3d::rig::{BIND, BONES, Bone};
 use core3d::scene::World;
 
-/// Корпус и руки относительно оси тела. Углы в радианах, руки от плеча в системе доски.
+/// The torso and arms relative to the body axis. Angles in radians, arms from the shoulder in the
+/// board's frame.
 #[derive(Clone, Copy)]
 struct Style {
-    /// Сгиб вперёд, к носкам.
+    /// The bend forward, towards the toes.
     flex: f32,
-    /// Разворот таза и груди к носу доски.
+    /// The turn of the pelvis and chest towards the board's nose.
     hips: f32,
     chest: f32,
-    /// Наклон корпуса вдоль доски, + к носу.
+    /// The lean of the torso along the board, + towards the nose.
     side: f32,
-    /// Смещение таза к пяткам.
+    /// The shift of the pelvis towards the heels.
     back: f32,
-    /// Ведущая и задняя рука.
+    /// The leading and the trailing arm.
     lead: Vec3,
     trail: Vec3,
 }
@@ -40,22 +41,23 @@ impl Style {
 const fn st(a: [f32; 5], l: [f32; 3], t: [f32; 3]) -> Style {
     Style { flex: a[0], hips: a[1], chest: a[2], side: a[3], back: a[4], lead: Vec3::from_array(l), trail: Vec3::from_array(t) }
 }
-//                          сгиб  таз   грудь бок   назад   ведущая рука          задняя рука
+//                          flex  hips  chest side   back    leading arm           trailing arm
 const RIDE: Style = st([0.26, 0.38, 0.78, 0.00, 0.0], [-0.29, -0.06, 0.37], [0.07, -0.08, -0.43]);
 const TOE: Style = st([0.08, 0.22, 0.40, 0.05, 0.0], [-0.26, -0.06, 0.40], [0.03, 0.06, -0.47]);
 const HEEL: Style = st([0.62, 0.58, 1.12, 0.03, 0.0], [-0.18, -0.02, 0.45], [-0.27, 0.02, -0.38]);
-// Глубокая дуга на вельвете: внутренняя рука тянется к снегу, внешняя поднята.
+// A deep arc on corduroy: the inner hand reaches for the snow, the outer one is raised.
 const TOE_DEEP: Style = st([0.16, 0.18, 0.34, 0.10, 0.0], [-0.33, -0.28, 0.24], [0.08, 0.22, -0.43]);
 const HEEL_DEEP: Style = st([0.72, 0.62, 1.20, 0.05, 0.0], [-0.12, 0.05, 0.46], [-0.24, 0.18, -0.38]);
 const TUCK: Style = st([1.04, 0.42, 0.82, 0.07, 0.0], [-0.28, -0.24, 0.27], [0.15, -0.12, -0.38]);
 const LOAD: Style = st([0.72, 0.36, 0.66, 0.00, 0.0], [-0.04, -0.40, 0.22], [0.16, -0.36, -0.24]);
 const POP: Style = st([0.02, 0.36, 0.66, -0.05, 0.0], [-0.24, 0.16, 0.34], [-0.17, 0.12, -0.38]);
 const AIR: Style = st([0.42, 0.34, 0.66, 0.03, 0.0], [-0.17, 0.02, 0.42], [-0.12, 0.08, -0.42]);
-// Сальто и бочка: замах вверх, колени к груди и руки на голенях, раскрытие с руками в стороны.
+// Flip and roll: a swing up, knees to the chest with hands on the shins, opening with arms out to
+// the sides.
 const SWING: Style = st([0.10, 0.30, 0.50, 0.00, 0.0], [-0.20, 0.40, 0.24], [-0.14, 0.38, -0.26]);
 const BALL: Style = st([1.42, 0.16, 0.22, 0.00, 0.0], [-0.36, -0.34, 0.16], [-0.34, -0.36, -0.14]);
 const OPENED: Style = st([0.30, 0.30, 0.55, 0.00, 0.0], [-0.22, 0.10, 0.44], [-0.16, 0.12, -0.46]);
-// Перила: корпус ниже, руки разведены и держат равновесие.
+// Rails: the torso is lower, the arms are spread and keep the balance.
 const BEAM: Style = st([0.50, 0.30, 0.56, 0.00, 0.0], [-0.24, 0.10, 0.45], [0.06, 0.13, -0.47]);
 const LAND: Style = st([0.40, 0.34, 0.70, 0.00, 0.0], [-0.30, -0.10, 0.34], [-0.26, -0.06, -0.36]);
 const IDLE: Style = st([0.07, 0.12, 0.20, 0.00, 0.0], [-0.09, -0.45, 0.11], [-0.08, -0.45, -0.12]);
@@ -69,7 +71,7 @@ enum Grab {
     Tail,
 }
 impl Grab {
-    /// Поза и точка хвата на доске. Рука выбирается анатомически: 0 передняя, 1 задняя.
+    /// The pose and the grip point on the board. The arm is chosen by anatomy: 0 front, 1 back.
     fn style(self) -> (Style, usize, Vec3) {
         match self {
             Grab::Indy => (st([1.48, 0.25, 0.16, 0.06, 0.00], [-0.10, 0.20, 0.40], [0.0; 3]), 1, Vec3::new(-0.128, 0.0, -0.03)),
@@ -78,7 +80,7 @@ impl Grab {
             Grab::Tail => (st([1.36, -0.32, -0.40, -0.32, 0.04], [-0.14, 0.26, 0.38], [0.0; 3]), 1, Vec3::new(-0.05, 0.07, -0.62)),
         }
     }
-    /// Доска подтягивается к руке: наклон вдоль (нос вверх) и поперёк (пяточный кант вверх).
+    /// The board is pulled up to the hand: tilt lengthwise (nose up) and across (heel edge up).
     fn tweak(self) -> (f32, f32) {
         match self {
             Grab::Indy => (0.0, -0.16),
@@ -89,7 +91,7 @@ impl Grab {
     }
 }
 
-/// Пружина поворота с ограничением скорости.
+/// A rotation spring with limited speed.
 #[derive(Clone, Copy)]
 pub(crate) struct SQ {
     pub q: Quat,
@@ -105,7 +107,7 @@ impl SQ {
     }
 }
 
-/// Анимационные состояния.
+/// Animation states.
 #[derive(Clone)]
 pub struct Rider {
     time: f32,
@@ -116,15 +118,17 @@ pub struct Rider {
     back: S1,
     roll: S1,
     hands: [S3; 2],
-    /// Куда смотрит локоть, в системе груди: переносится во времени, чтобы рука не проворачивалась.
+    /// Where the elbow points, in the chest's frame: carried over in time so that the arm does not
+    /// twist round.
     elbow: [Vec3; 2],
-    /// Итоговое положение кисти от плеча: сглаживает переход от баланса к хвату.
+    /// The final position of the hand from the shoulder: smooths the transition from balance to the
+    /// grab.
     wrist: [S3; 2],
     leg: S1,
-    /// Насколько разведены колени, рад.
+    /// How far the knees are spread, rad.
     knee: [S1; 2],
     look: S3,
-    /// Где была голова: отсюда ищет место приземления.
+    /// Where the head was: from here it looks for the landing spot.
     eyes: Vec3,
     head: SQ,
     switch: S1,
@@ -134,11 +138,11 @@ pub struct Rider {
     pop: S1,
     idle: S1,
     grab: S1,
-    /// Группировка, раскрытие и перила: веса поз.
+    /// Tuck, opening and rails: weights of the poses.
     tuck: S1,
     open: S1,
     rail: S1,
-    /// Наклон на перилах вдоль и поперёк тела: от него машут руки.
+    /// The tilt on a rail along and across the body: the arms wave because of it.
     tilt: S1,
     grab_kind: Grab,
     grab_count: u32,
@@ -204,12 +208,12 @@ impl Rider {
         }
     }
 
-    /// Следующий грэб без наклона будет другим из пары indy / melon.
+    /// The next grab without pitch will be the other one of the indy / melon pair.
     pub fn next_grab(&mut self) {
         self.grab_count += 1;
     }
 
-    /// Пора вставать.
+    /// Time to get up.
     pub fn wake(&mut self) {
         self.idle_time = 0.0;
     }
@@ -222,15 +226,16 @@ impl Rider {
         let roll = ride.lean_roll();
         let dir = self.switch.step(ride.dir, 6.0, 1.0, dt);
 
-        // --- веса стилей ---
+        // --- style weights ---
         let rest = ride.parked || (speed < 0.8 && fl.is_none());
         self.idle_time = if rest { self.idle_time + dt } else { 0.0 };
         let idle = self.idle.step(if rest { 1.0 } else { 0.0 }, 4.5, 1.0, dt).clamp(0.0, 1.0);
         let faces_down = ride.toe().y < 0.02;
-        // На площади садится сразу, на склоне только если надолго загляделся на вид.
+        // In the square the rider sits down at once, on a slope only after gazing at the view for
+        // long.
         let sit_to = ride.parked && faces_down && self.idle_time > if relax { 1.4 } else { 40.0 };
         let sit = self.sit.step(if sit_to { 1.0 } else { 0.0 }, 3.4, 1.0, dt).clamp(0.0, 1.0);
-        // Короткие подскоки не превращаются в «полёт» с маханием руками.
+        // Short hops do not turn into a "flight" with waving arms.
         let (air_to, land_to) = match fl {
             Some(f) => (smooth((f.total - 0.18) / 0.4), smooth((0.42 - f.left) / 0.3) * smooth((f.total - 0.3) / 0.4)),
             None => (0.0, smooth((0.30 - ride.ground_time) / 0.3) * self.land.x.min(1.0)),
@@ -243,7 +248,7 @@ impl Rider {
         if grabbing && self.grab.x < 0.03 && self.grab.v <= 0.05 {
             self.grab_count += 1;
             self.grab_kind = if fl.is_some_and(|f| f.goal > 0.0) {
-                // В сальто хватает то, что ближе к рукам.
+                // In a flip the hand grabs whatever is closer.
                 if self.grab_count % 2 == 1 { Grab::Indy } else { Grab::Melon }
             } else if input.pitch > 0.5 {
                 Grab::Nose
@@ -264,8 +269,8 @@ impl Rider {
         let tilt = self.tilt.step(ride.slide.map_or(0.0, |s| s.tilt.x + 0.12 * s.tilt.v), 14.0, 0.8, dt);
         let across = ride.slide.map_or(0.0, |s| s.across());
 
-        // --- смесь стилей ---
-        // Плечи идут впереди доски: поза отвечает и на наклон, и на сам руль.
+        // --- blend of styles --- The shoulders go ahead of the board: the pose answers both the
+        // lean and the steering itself.
         let right = ride.heading.cross(ride.base);
         let will = ride.steer * right.dot(ride.toe()) * if fl.is_some() { 0.0 } else { smooth(speed / 4.0) };
         let turn = lerp(roll / 0.75, will, 0.35).clamp(-1.0, 1.0) * (1.0 - 0.7 * ride.brake) * (1.0 - rail);
@@ -273,7 +278,7 @@ impl Rider {
         let deep = smooth((roll.abs() - 0.5) / 0.35) * ride.snow.groomed * (1.0 - ride.brake);
         s = s.mix(if roll > 0.0 { TOE_DEEP } else { HEEL_DEEP }, deep);
         s = s.mix(TUCK, 0.85 * smooth(ride.tuck) * (1.0 - 0.5 * smooth(turn.abs())));
-        // Торможение поперёк: грудь остаётся смотреть вниз по склону, доска развёрнута.
+        // Braking sideways: the chest keeps facing downhill, the board is turned.
         let brake = smooth(ride.brake * 1.2) * smooth(speed / 3.0);
         let mut stop = if roll > 0.0 { TOE } else { HEEL };
         stop.hips = 0.10;
@@ -282,10 +287,11 @@ impl Rider {
         s = s.mix(AIR, air.clamp(0.0, 1.0));
         if rail > 0.001 {
             let mut b = BEAM;
-            // Поперёк перил корпус смотрит туда же, куда едет.
+            // Sideways on a rail the torso faces the way it travels.
             b.hips *= 1.0 - across;
             b.chest *= 1.0 - across;
-            // Наклон вбок ловят рука и бедро с другой стороны; у самого края руки машут.
+            // The arm and thigh of the other side catch a sideways tilt; right at the edge the arms
+            // wave.
             let sway = tilt.clamp(-0.6, 0.6) * lerp(right_of(ride), 1.0, across);
             let wave = smooth((tilt.abs() - 0.18) / 0.3) * (t * 15.0).sin() * 0.16;
             b.lead.y += (0.75 * sway + wave).clamp(-0.34, 0.42);
@@ -300,7 +306,7 @@ impl Rider {
         s = s.mix(LAND, land.clamp(0.0, 1.0));
         s = s.mix(IDLE, idle);
         if let Some(f) = flip {
-            // Замах руками и корпусом в сторону переворота, потом комок, потом раскрытие.
+            // A swing of the arms and torso towards the flip, then the ball, then opening.
             let local = frame(ride.up, ride.fwd).inverse() * f.whirl;
             let lead = (local / 7.0).clamp_length_max(1.0);
             let mut w = SWING;
@@ -313,7 +319,7 @@ impl Rider {
         s = s.mix(OPENED, open * (1.0 - ball));
         let (gs, gh, gp) = self.grab_kind.style();
         {
-            // Хватающую руку ведёт IK, свободная уходит вверх для баланса.
+            // IK leads the grabbing arm, the free one goes up for balance.
             let mut g = gs;
             if gh == 0 {
                 g.lead = s.lead;
@@ -324,49 +330,51 @@ impl Rider {
         }
         s = s.mix(SIT, sit);
 
-        // Замах на вращение: плечи закручиваются против, при толчке раскручивают тело.
+        // The wind-up for a spin: the shoulders twist against it and unwind the body at the pop.
         let wind = input.steer * load * (1.0 - air);
         s.chest += 0.55 * wind * dir;
         let spin = if fl.is_some() { (ride.yaw_rate * 0.10).clamp(-0.5, 0.5) } else { 0.0 };
-        // Сгруппировавшись, крутится одним комком: иначе грудь навернулась бы на колено.
+        // Once tucked it spins as one ball: otherwise the chest would run into the knee.
         let loose = 1.0 - 0.9 * grab.max(ball);
         s.chest -= spin * loose;
-        // Плечи опережают доску в повороте и гасят её рыскание.
+        // The shoulders lead the board in a turn and damp its yaw.
         s.chest += (ride.yaw_rate - ride.path_rate).clamp(-2.5, 2.5) * 0.09 * (1.0 - idle) * loose;
         s.chest -= 0.22 * will * right.dot(ride.toe()) * (1.0 - idle);
 
-        // Живость: дыхание, переминание, микробаланс на скорости.
+        // Liveliness: breathing, shifting the weight, micro-balance at speed.
         let breath = (t * 1.65).sin();
         s.flex += 0.014 * breath * (0.4 + idle);
         s.side += idle * (1.0 - sit) * 0.035 * wobble(t * 0.45, 2.0);
         let chatter = smooth(speed / 14.0) * if fl.is_some() { 0.0 } else { 1.0 };
         s.side += 0.030 * wobble(t * 2.1, 5.0) * chatter;
         s.flex += 0.022 * wobble(t * 1.7, 9.0) * chatter;
-        // На 20 м/с и быстрее доска дрожит на насте, и колени с руками дрожат вместе с ней.
+        // At 20 m/s and faster the board trembles on the crust, and the knees and arms tremble with
+        // it.
         let buzz = if fl.is_some() || ride.slide.is_some() { 0.0 } else { smooth((speed - 16.0) / 10.0) * lerp(0.6, 1.0, ride.snow.groomed) };
         let hum = (t * 71.0).sin() * (0.7 + 0.3 * wobble(t * 3.0, 2.0)) * buzz;
         s.lead.y += 0.012 * hum;
         s.trail.y -= 0.012 * hum;
 
-        // Скользящий удар выбивает из равновесия: тело качается и ловит баланс руками.
+        // A glancing hit throws the rider off balance: the body sways and the arms catch it.
         self.stagger.v += ride.bump.length().min(6.0) * 2.2 * dt * 6.0;
         let stagger = self.stagger.step(0.0, 7.0, 0.28, dt).clamp(-0.5, 0.5);
         s.side += stagger * 0.5;
         s.lead.y += stagger.abs() * 0.35;
         s.trail.y += stagger.abs() * 0.45;
 
-        // --- корпус ---
-        // Колени не разгибаются до щелчка и не складываются до упора; удар о снег входит за ~20 мс.
+        // --- torso --- The knees neither straighten until they snap nor fold to the stop; an
+        // impact on the snow comes in over ~20 ms.
         let leg = self.leg.step(0.007 * hum + soft_cap(soft_cap(ride.leg, 0.74, 0.84), lerp(lerp(0.52, 0.47, smooth(ride.tuck)), 0.42, grab.max(ball)), lerp(lerp(0.42, 0.38, smooth(ride.tuck)), 0.34, grab.max(ball))), 48.0, 1.0, dt);
         let squat = (LEG_RIDE - 0.03 - leg).max(0.0) * (1.0 - sit);
         let flex = self.flex.step(s.flex + 1.5 * squat * (1.0 - 0.8 * grab), 10.0, 0.85, dt);
         let hips = self.hips.step(s.hips, 8.0, 0.9, dt);
         let chest = self.chest.step(s.chest, 10.0, 0.78, dt);
         let side = self.side.step(s.side, 8.0, 0.8, dt);
-        // Ангуляция: ноги лежат в дуге, корпус ближе к вертикали.
+        // Angulation: the legs lie in the arc, the torso is closer to the vertical.
         let counter = self.roll.step(-roll * lerp(0.40, 0.0, air.clamp(0.0, 1.0)), 9.0, 0.9, dt);
         let body = frame(ride.up, ride.fwd);
-        // Таз уравновешивает корпус, чтобы вес оставался над доской; в приседе уходит назад.
+        // The pelvis counterbalances the torso so that the weight stays above the board; in a
+        // crouch it moves back.
         let tip = counter + flex * (chest * dir).cos().max(0.3);
         let back = self.back.step(0.20 * tip.sin() + 0.42 * squat + s.back, 11.0, 0.95, dt);
         let q_hips = body * Quat::from_rotation_z(counter * 0.3) * Quat::from_rotation_y(hips * dir) * Quat::from_rotation_z(flex * 0.42) * Quat::from_rotation_x(side * 0.35);
@@ -374,12 +382,13 @@ impl Rider {
 
         let (board_p, board_q) = self.board(world, ride, dt);
         let weave = body * Vec3::new(back, leg, 0.05 * dir * smooth(ride.tuck) + 0.02 * idle * (1.0 - sit) * wobble(t * 0.45, 2.0));
-        // Таз отсчитывается от точки опоры, поэтому закантовка не раскачивает тело.
+        // The pelvis is counted from the point of support, so edging does not rock the body.
         let mut pelvis = board_p + weave - ride.up * 0.02;
-        // Вдоль доски таз не уходит за крепления: голеностоп в ботинке не вывернуть.
+        // Along the board the pelvis does not go beyond the bindings: an ankle in a boot cannot be
+        // twisted out.
         let mut hip = board_q.inverse() * (pelvis - board_p);
         hip.z = soft_cap(soft_cap(hip.z, 0.06, 0.15), -0.06, -0.15);
-        // В приседе колени идут вперёд, значит таз обязан уйти назад.
+        // In a crouch the knees go forward, so the pelvis has to go back.
         let squat = 0.36 * smooth((0.80 - hip.y) / 0.40) * (1.0 - 0.45 * grab);
         hip.x = soft_cap(hip.x, squat + 0.01, squat - 0.07);
         pelvis = board_p + board_q * hip;
@@ -389,7 +398,7 @@ impl Rider {
             pelvis = pelvis.lerp(g + n * 0.085, smooth(sit)) + ride.up * (0.10 * (sit * std::f32::consts::PI).sin());
         }
 
-        // --- колени: вперёд к носкам и чуть наружу, в дугу ---
+        // --- knees: forward to the toes and slightly outwards, into the arc ---
         let q_knee = body * Quat::from_rotation_y(hips * dir * 0.25);
         let press = 0.10 * smooth(turn.abs());
         let mut rig = Rig {
@@ -402,10 +411,11 @@ impl Rider {
         };
         rig.local[Bone::Pelvis as usize] = q_hips;
         rig.bend_spine(q_chest);
-        // В группировке колени расходятся и обнимают грудь, а чего не хватило, добирает спина.
+        // In a tuck the knees part and embrace the chest, and the back makes up whatever is
+        // lacking.
         let straight = rig.knee;
         let mut apart = [0.0; 2];
-        // В комке и сидя колени расходятся широко, в стойке уступает корпус.
+        // In a ball and when sitting the knees spread wide, in the stance the torso gives way.
         let loose = grab.max(ball).max(sit);
         for _ in 0..6 {
             let up = rig.clear_knees(q_chest, &straight, &mut apart, loose, [1.0; 2]);
@@ -413,31 +423,32 @@ impl Rider {
             rig.bend_spine(q_chest);
         }
         for (i, now) in self.knee.iter_mut().enumerate() {
-            // Нога не перескакивает из одного положения в другое.
+            // A leg does not jump from one position to another.
             rig.knee[i] = rig.splay(i, straight[i], now.step(apart[i], 45.0, 1.0, dt)).0;
         }
 
-        // --- взгляд ---
+        // --- gaze ---
         let lead = ride.path_rate.clamp(-1.2, 1.2) * 0.55;
         let lead = (lead + 0.38 * ride.steer * if fl.is_some() { 0.0 } else { smooth(speed / 4.0) }).clamp(-0.95, 0.95);
         let mut gaze = Quat::from_axis_angle(ride.base, -lead) * ride.heading;
         gaze += Vec3::Y * 0.06;
         if let Some(f) = fl {
-            // В полёте ищет место приземления; во вращении голова ведёт за собой плечи.
+            // In flight it looks for the landing spot; in a spin the head leads the shoulders.
             gaze = norm_or(ride.vel, gaze) - Vec3::Y * 0.1;
             let chest_front = q_chest * -Vec3::X;
             let ahead = Quat::from_axis_angle(ride.up, -(ride.yaw_rate * 0.16).clamp(-0.9, 0.9)) * chest_front;
             let w = smooth((ride.yaw_rate.abs() - 1.5) / 2.0);
             gaze = gaze.lerp(ahead, w);
             if f.flipping() {
-                // Начинает переворот голова: взгляд через плечо туда, куда валится тело. Потом ищет снег.
+                // The head begins the flip: a look over the shoulder to where the body is falling. Then
+                // it looks for the snow.
                 let over = norm_or(f.whirl.cross(ride.up), chest_front) * 0.9 + chest_front * 0.6 - ride.up * 0.25 * ball;
                 let find = smooth((3.6 - f.rem) / 1.4);
                 gaze = norm_or(over, chest_front).lerp(norm_or(f.spot - self.eyes, ride.heading), find);
             }
         }
         if idle > 0.01 {
-            // Осматривается: взгляд задерживается на месте, потом плавно переходит дальше.
+            // Looking around: the gaze rests on a spot, then moves on smoothly.
             let slow = |seed: f32| {
                 let u = t * 0.21 + seed;
                 let k = u.floor();
@@ -452,7 +463,7 @@ impl Rider {
         let gaze = self.look.step(norm_or(gaze, ride.heading), 11.0, 1.0, dt);
         let head_up = norm_or(Vec3::Y * if flip.is_some() { 0.15 } else { 0.75 } + q_chest * Vec3::Y * 0.45, ride.up);
         let face = norm_or(gaze, q_chest * -Vec3::X);
-        // Почти вертикальный взгляд вырождает систему: подмешиваем верх груди.
+        // An almost vertical gaze degenerates the frame: the top of the chest is mixed in.
         let want = Quat::from_mat3(&basis(-face, head_up)).normalize();
         let rel = soft_limit_angle(q_chest.inverse() * want, 1.35);
         let rel = self.head.step(rel, 13.0, 7.0, dt);
@@ -460,20 +471,22 @@ impl Rider {
         rig.local[Bone::Neck as usize] = neck;
         rig.local[Bone::Head as usize] = neck.inverse() * rel;
 
-        // --- руки: масса на пружине, перегрузка и толчки тянут их сами ---
+        // --- arms: a mass on a spring, load and jolts pull them on their own ---
         let jolt = body.inverse() * (ride.push - ride.up * G);
         let jolt = if fl.is_some() { Vec3::Y * 2.0 } else { -jolt.clamp_length_max(30.0) };
         let w = (dir + 1.0) * 0.5;
         let flip = |v: Vec3| Vec3::new(v.x, v.y, -v.z);
         let offs = [flip(s.trail).lerp(s.lead, w), flip(s.lead).lerp(s.trail, w)];
-        // Кисти задаются от плеча, а плечо зависит от корпуса: считаем цепочку до плеч.
+        // The hands are set from the shoulder, and the shoulder depends on the torso: compute the
+        // chain up to the shoulders.
         let base = rig.torso();
         let legs = rig.legs();
         for (i, arm) in ARMS.iter().enumerate() {
             let sway = Vec3::new(wobble(t * 1.3, 11.0 + i as f32), wobble(t * 1.9, 21.0 + i as f32), 0.0) * 0.025 * (0.4 + chatter);
             let hand = &mut self.hands[i];
             hand.v += jolt * (0.42 * dt);
-            // Дрожь доски доходит до рук: чем быстрее и чем жёстче снег, тем заметнее.
+            // The board's tremble reaches the arms: the faster the ride and the harder the snow,
+            // the more noticeable it is.
             let k = t * (9.0 + 4.0 * i as f32);
             let rough = chatter * (0.35 + 0.65 * ride.snow.groomed + ride.snow.rock) * 5.5;
             hand.v += Vec3::new(0.4 * wobble(k, 31.0 + i as f32), wobble(k * 1.2, 41.0 + i as f32), 0.0) * (rough * dt);
@@ -483,13 +496,13 @@ impl Rider {
             let shrug = Quat::from_rotation_x(-sh * (0.30 * off.y + 0.06).clamp(-0.06, 0.2));
             let q_sh = q_chest * shrug;
             let root = base + q_chest * (BIND[arm.shoulder as usize] - BIND[Bone::Chest as usize]) + q_sh * bind_vec(arm.shoulder, arm.upper);
-            // Руки наполовину идут за грудью, наполовину держатся вдоль доски.
+            // The arms half follow the chest and half keep along the board.
             let follow = body * Quat::from_rotation_y((chest * dir - RIDE.chest * dir) * 0.5);
             let mut target = root + follow * off;
             let mut pole = q_chest * Vec3::new(0.8, -0.35, 0.0) + body * Vec3::new(0.15, -0.45, 0.0);
             if i == gh && grab > 0.001 {
                 let hold = board_p + board_q * gp;
-                // По дороге к доске рука идёт над коленом, а не сквозь него.
+                // On its way to the board the arm goes over the knee, not through it.
                 let over = (grab.min(1.0) * std::f32::consts::PI).sin();
                 target = target.lerp(hold, smooth(grab / 0.85)) + q_chest * Vec3::new(-0.10, 0.20, 0.0) * over;
                 pole = pole.lerp(q_chest * Vec3::new(0.3, 0.2, sh), grab);
@@ -497,17 +510,19 @@ impl Rider {
             let held = self.wrist[i].step(body.inverse() * (target - root), 28.0, 1.0, dt);
             self.wrist[i].v = self.wrist[i].v.clamp_length_max(3.4);
             let target = root + body * held;
-            // В глубокой дуге рука скользит над снегом, а не уходит в него.
+            // In a deep arc the hand slides above the snow instead of going into it.
             let ground = world.height(target.x, target.z);
             let target = Vec3::new(target.x, ground + soft_cap(target.y - ground, 0.16, 0.05), target.z);
-            // Локоть не выпрямляется до конца: у прямой руки он прыгает от малейшего сдвига кисти.
+            // The elbow does not straighten fully: on a straight arm it jumps at the slightest
+            // shift of the hand.
             let reach = bind_vec(arm.upper, arm.fore).length() + bind_vec(arm.fore, arm.hand).length();
             let axis = norm_or(target - root, -Vec3::Y);
             let far = (target - root).length();
             let target = root + axis * soft_cap(soft_cap(far, reach * 0.87, reach * 0.97), 0.32, 0.22);
             let now = ortho(q_chest * self.elbow[i], axis);
             let want = clear_arm(root, target, arm, ortho(pole, axis), &legs);
-            // Поворот вокруг оси руки к желаемому направлению локтя, не быстрее 7 рад/с.
+            // A turn around the arm axis towards the desired elbow direction, no faster than 7
+            // rad/s.
             let turn = axis.dot(now.cross(want)).atan2(now.dot(want));
             let pole = Quat::from_axis_angle(axis, (turn * ease(12.0, dt)).clamp(-7.0 * dt, 7.0 * dt)) * now;
             self.elbow[i] = q_chest.inverse() * pole;
@@ -522,18 +537,19 @@ impl Rider {
         rig
     }
 
-    /// Матрица доски: закантовка вокруг рабочего канта, наклон по рельефу, щелчок в олли, прогиб.
+    /// The board matrix: edging around the working edge, pitch by the terrain, the snap of an
+    /// ollie, the flex.
     fn board(&mut self, world: &World, ride: &Ride, dt: f32) -> (Vec3, Quat) {
         let (mut pitch, mut lift) = (0.0, 0.0);
         if ride.slide.is_some() {
-            // Перила прямые: доска лежит на них всей длиной.
+            // Rails are straight: the board lies on them with its whole length.
         } else if ride.flight.is_none() {
             let (a, _) = surface(world, ride.pos.x + ride.fwd.x * 0.6, ride.pos.z + ride.fwd.z * 0.6);
             let (b, _) = surface(world, ride.pos.x - ride.fwd.x * 0.6, ride.pos.z - ride.fwd.z * 0.6);
             pitch = ((a - b).dot(ride.base) / 1.2).clamp(-0.5, 0.5);
             lift = ((a + b) * 0.5 - ride.pos).dot(ride.base).clamp(0.0, 0.12);
         } else if ride.flight.as_ref().is_some_and(|f| f.popped && f.time < 0.22) {
-            // Олли: сначала отрывается ведущий конец доски.
+            // An ollie: the leading end of the board lifts off first.
             pitch = 0.30 * ride.dir;
         }
         let pitch = self.pitch.step(pitch, 22.0, 1.0, dt);
@@ -544,7 +560,8 @@ impl Rider {
         let (along, across) = self.grab_kind.tweak();
         let held = smooth(self.grab.x);
         let q = frame(ride.base, ride.fwd) * Quat::from_rotation_x(-pitch - along * held) * Quat::from_rotation_z(ride.edge.x + across * held);
-        // В целине доска видна поверх следа: полная глубина уходит в контакт, а не в картинку.
+        // In powder the board is seen above its track: the full depth goes into the contact, not
+        // into the picture.
         let sink = (ride.depth * 0.4).min(0.05);
         let p = ride.pos + ride.base * (0.128 * ride.edge.x.abs().sin() + 0.016 + lift + snap - sink);
         (p, q)
@@ -554,7 +571,8 @@ impl Rider {
     }
 }
 
-/// Отвести локоть, если рука проходит сквозь колено, бедро или голень: он уходит вокруг оси плечо-кисть.
+/// Moves the elbow away if the arm passes through a knee, thigh or shin: it goes around the
+/// shoulder-hand axis.
 pub(crate) fn clear_arm(root: Vec3, hand: Vec3, arm: &Arm, pole: Vec3, legs: &[[Vec3; 3]; 2]) -> Vec3 {
     let (up, fore) = (bind_vec(arm.upper, arm.fore).length(), bind_vec(arm.fore, arm.hand).length());
     let axis = norm_or(hand - root, -Vec3::Y);
@@ -577,19 +595,19 @@ pub(crate) fn clear_arm(root: Vec3, hand: Vec3, arm: &Arm, pole: Vec3, legs: &[[
     out
 }
 
-/// С какой стороны от доски правая рука по ходу: +1, если носки смотрят вправо.
+/// On which side of the board the right hand is along the way: +1 if the toes point right.
 fn right_of(ride: &Ride) -> f32 {
     ride.heading.cross(ride.base).dot(ride.toe())
 }
 
 impl Rig {
-    /// Развернуть грудь, поделив сгиб между двумя суставами позвоночника.
+    /// Turns the chest, sharing the bend between the two joints of the spine.
     pub(crate) fn bend_spine(&mut self, chest: Quat) {
         let half = Quat::IDENTITY.slerp(shortest(self.local[Bone::Pelvis as usize].inverse() * chest), 0.5);
         self.local[Bone::Spine as usize] = half;
         self.local[Bone::Chest as usize] = half;
     }
-    /// Направление колена ноги `i`, отведённого наружу на угол `turn`, и само колено.
+    /// The knee direction of leg `i` moved outwards by the angle `turn`, and the knee itself.
     pub(crate) fn splay(&self, i: usize, pole: Vec3, turn: f32) -> (Vec3, Vec3) {
         let (thigh, shin, foot) = LEGS[i];
         let hip = self.fitted() + self.local[Bone::Pelvis as usize] * bind_vec(Bone::Pelvis, thigh);
@@ -601,9 +619,10 @@ impl Rig {
         let pole = front * turn.cos() + side * turn.sin();
         (pole, two_bone(hip, end, bind_vec(thigh, shin).length(), bind_vec(shin, foot).length(), pole).0)
     }
-    /// Развести колени, упёршиеся в грудь; `part` какую долю предела можно каждому. Возвращает поворот груди, который уберёт остаток.
+    /// Spreads the knees pressed into the chest; `part` is the share of the limit each may use. Returns the chest
+    /// rotation that removes the rest.
     pub(crate) fn clear_knees(&self, chest: Quat, straight: &[Vec3; 2], apart: &mut [f32; 2], loose: f32, part: [f32; 2]) -> Quat {
-        // Дальше колено не пускает таз.
+        // The pelvis does not let the knee go any farther.
         let wide = part.map(|k| k * lerp(0.60, 1.08, loose));
         let hips = self.fitted();
         let at = self.torso();
@@ -612,15 +631,16 @@ impl Rig {
         for i in 0..2 {
             let knee = self.splay(i, straight[i], apart[i]).1;
             let side = chest * Vec3::Z * if i == 0 { 1.0 } else { -1.0 };
-            // Живот с грудью и плечи: колено прижимается к ним, но не проходит.
+            // The belly with the chest and the shoulders: a knee presses against them but does not
+            // go through.
             for (a, b, room) in [(on(1.02, 0.0), on(1.26, 0.0), 0.30), (on(1.30, 0.17), on(1.30, -0.17), 0.215)] {
                 let (_, q) = nearest(knee, knee, a, b);
                 let (e, arm) = (knee - q, q - hips);
                 let deep = room - e.length();
-                // Мягкое начало, чтобы касание не щёлкало.
+                // A soft start so that the contact does not snap.
                 let deep = 0.5 * (deep + (deep * deep + 0.0004).sqrt());
                 apart[i] += deep * 5.0;
-                // Спина гнётся от таза, значит и плечо силы считается от него.
+                // The back bends from the pelvis, so the lever arm is counted from there too.
                 let rest = lerp(0.5, 0.2, loose) * smooth(apart[i] / wide[i]);
                 out += arm.cross(norm_or(e, side) * -deep) / arm.length_squared().max(0.03) * rest;
             }
@@ -628,7 +648,7 @@ impl Rig {
         }
         Quat::from_scaled_axis(out)
     }
-    /// Бедро, колено и голеностоп каждой ноги.
+    /// The hip, knee and ankle of each leg.
     pub(crate) fn legs(&self) -> [[Vec3; 3]; 2] {
         let hips = self.fitted();
         std::array::from_fn(|i| {
@@ -638,7 +658,7 @@ impl Rig {
             [hip, knee, end]
         })
     }
-    /// Положение сустава груди: таз с учётом IK плюс позвоночник.
+    /// The position of the chest joint: the pelvis with IK taken into account plus the spine.
     pub(crate) fn torso(&self) -> Vec3 {
         let q0 = self.local[Bone::Pelvis as usize];
         let q1 = q0 * self.local[Bone::Spine as usize];

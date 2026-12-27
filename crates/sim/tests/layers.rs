@@ -1,4 +1,5 @@
-//! Одежда лежит слоями: вершины настоящей модели в позах настоящего спуска не проходят друг сквозь друга.
+//! The clothes lie in layers: in the poses of a real run the vertices of the real model do not pass
+//! through each other.
 mod common;
 use common::{SKI, TRICKS, Trick, cache, mine, rail, stunt};
 use core3d::frame::FrameState;
@@ -51,13 +52,14 @@ fn nearest_on(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
     a + ab * (vb * k) + ac * (vc * k)
 }
 
-/// Замкнутая деталь с деревом коробок по треугольникам; дерево одно, коробки обновляются с позой.
+/// A closed part with a tree of boxes over its triangles; there is one tree, and the boxes are
+/// updated with the pose.
 struct Body {
     mesh: SkinnedMesh,
     rigid: Option<Bone>,
     p: Vec<Vec3>,
     tri: Vec<[u32; 3]>,
-    /// (от, до, левый потомок или 0); правый сразу за левым поддеревом.
+    /// (from, to, left child or 0); the right one comes right after the left subtree.
     node: Vec<(u32, u32, u32)>,
     lo: Vec<Vec3>,
     hi: Vec<Vec3>,
@@ -109,7 +111,7 @@ impl Body {
             self.fit();
         }
     }
-    /// Глубина точки мира внутри детали, 0 снаружи.
+    /// The depth of a world point inside the part, 0 outside.
     fn depth(&self, skin: &[Mat4], p: Vec3) -> f32 {
         let p = self.rigid.map_or(p, |b| skin[b as usize].inverse().transform_point3(p));
         if (p.cmplt(self.lo[0]) | p.cmpgt(self.hi[0])).any() {
@@ -138,21 +140,21 @@ impl Body {
                 let q = p - nearest_on(p, a, b, c);
                 let d = q.length_squared();
                 let s = q.dot((b - a).cross(c - a).normalize_or_zero());
-                // На ребре решает та грань, к которой точка ближе по нормали.
+                // On an edge the face decides whose normal the point is closer to.
                 if d < best - 1e-9 || (d < best + 1e-9 && s.abs() > sign.abs()) {
                     (best, sign) = (d.min(best), s);
                 }
             }
         }
-        // Скрученные складками грани врут о стороне, поэтому подтверждаем лучами.
+        // Faces twisted by folds lie about the side, so it is confirmed with rays.
         let inside = sign < 0.0 && [Vec3::new(0.31, 0.90, 0.29), Vec3::new(-0.70, 0.14, 0.70), Vec3::new(0.55, -0.62, -0.56)].iter().filter(|d| self.wraps(p, **d)).count() >= 2;
         if inside { best.sqrt() } else { 0.0 }
     }
-    /// Луч из точки выходит из детали на один раз больше, чем входит.
+    /// A ray from the point leaves the part one more time than it enters.
     fn wraps(&self, p: Vec3, d: Vec3) -> bool {
         self.ray(p, d).0 > 0
     }
-    /// На пути луча есть хоть одна грань.
+    /// There is at least one face in the way of the ray.
     fn covers(&self, p: Vec3, d: Vec3) -> bool {
         self.ray(p, d).1
     }
@@ -197,10 +199,11 @@ fn place(skin: &[Mat4], p: Vec3, w: &core3d::mesh::SkinWeights) -> Vec3 {
     (0..4).filter(|&k| w.weights[k] > 0).map(|k| skin[w.joints[k] as usize].transform_point3(p) * (w.weights[k] as f32 / 255.0)).sum()
 }
 
-/// Пара «вершины одного слоя внутри другого».
+/// A pair "vertices of one layer inside another".
 struct Pair {
     name: &'static str,
-    /// Допустимая глубина, м, доля кадров, где она может быть больше, и предел даже для них.
+    /// The allowed depth, m, the share of frames where it may be greater, and the limit even for
+    /// those.
     limit: f32,
     rare: f32,
     most: f32,
@@ -223,7 +226,7 @@ impl Wardrobe {
         let mut pairs = vec![];
         let mut body = vec![];
         let mut layer = vec![];
-        // У шарфа первая деталь это петля на шее, остальное свисает.
+        // The first part of the scarf is the loop on the neck, the rest hangs down.
         let mut scarf = vec![];
         for (l, m) in &parts {
             if *l == Layer::Scarf {
@@ -235,39 +238,39 @@ impl Wardrobe {
         }
         let verts = |m: &SkinnedMesh| -> Vec<_> { m.mesh.vertices.iter().zip(&m.skin).map(|(v, w)| (Vec3::from(v.pos), *w)).collect() };
         let is_tail = |w: &core3d::mesh::SkinWeights| w.joints[0] >= Bone::Scarf0 as u8 && format!("{:?}", Bone::ALL[w.joints[0] as usize]).starts_with("S");
-        // Начало хвостов спрятано в узле и под петлёй.
+        // The start of the tails is hidden in the knot and under the loop.
         let knot = |p: Vec3| [Bone::Scarf0, Bone::ScarfB0].iter().any(|&b| p.distance(core3d::rig::BIND[b as usize]) < 0.08);
         let tail: Vec<_> = scarf.iter().flat_map(|m| verts(m)).filter(|v| is_tail(&v.1) && !knot(v.0)).collect();
         let of = |want: Layer, keep: &dyn Fn(Vec3) -> bool| -> Vec<_> { parts.iter().filter(|p| p.0 == want).flat_map(|p| verts(&p.1)).filter(|v| keep(v.0)).collect() };
         let into = |want: &[Layer]| -> Vec<usize> { (0..layer.len()).filter(|&i| want.contains(&layer[i])).collect() };
         let mut add = |name, (limit, rare, most): (f32, f32, f32), who, l: &[Layer]| pairs.push(Pair { name, limit, rare, most, who, into: into(l), bare: false, worst: 0.0, when: String::new(), bad: 0, deep: vec![] });
-        add("шарф в рюкзаке", (0.003, 0.002, 0.030), tail.clone(), &[Layer::Pack]);
-        add("шарф в куртке", (0.003, 0.002, 0.045), tail.clone(), &[Layer::Jacket]);
-        add("шарф в лямках", (0.003, 0.002, 0.030), tail.clone(), &[Layer::Straps]);
-        add("шарф в голове", (0.003, 0.002, 0.030), tail.clone(), &[Layer::Head]);
-        add("шарф в перчатках", (0.003, 0.002, 0.030), tail.clone(), &[Layer::Hands]);
-        add("рюкзак в куртке (без спинки)", (0.012, 0.004, 0.040), of(Layer::Pack, &|p| p.x > 0.205), &[Layer::Jacket]);
-        add("рюкзак в голове", (0.003, 0.001, 0.010), of(Layer::Pack, &|p| p.y > 1.3), &[Layer::Head]);
-        // Только лицевая сторона: изнанка подола и так внутри.
-        add("полы куртки в штанах спереди", (0.003, 0.004, 0.035), of(Layer::Jacket, &|p| p.y < 0.86 && p.x < -0.04 && p.z.abs() < 0.17 && Vec2::new(p.x - 0.045, (p.z.abs() - 0.075).max(0.0)).length() > 0.142), &[Layer::Pants]);
-        add("фонарик в штанах", (0.003, 0.001, 0.010), of(Layer::Lantern, &|_| true), &[Layer::Pants]);
-        add("фонарик в куртке", (0.003, 0.001, 0.010), of(Layer::Lantern, &|_| true), &[Layer::Jacket]);
-        add("фонарик в рюкзаке", (0.012, 0.001, 0.020), of(Layer::Lantern, &|p| p.y < 0.98), &[Layer::Pack]);
-        // В грэбе колени прижаты к груди и к руке, которая тянется мимо них.
-        add("колени в корпусе", (0.012, 0.015, 0.075), of(Layer::Pants, &|p| p.y < 0.54 && p.y > 0.3 && p.x < -0.06), &[Layer::Jacket]);
+        add("scarf in the backpack", (0.003, 0.002, 0.030), tail.clone(), &[Layer::Pack]);
+        add("scarf in the jacket", (0.003, 0.002, 0.045), tail.clone(), &[Layer::Jacket]);
+        add("scarf in the straps", (0.003, 0.002, 0.030), tail.clone(), &[Layer::Straps]);
+        add("scarf in the head", (0.003, 0.002, 0.030), tail.clone(), &[Layer::Head]);
+        add("scarf in the gloves", (0.003, 0.002, 0.030), tail.clone(), &[Layer::Hands]);
+        add("backpack in the jacket (no back)", (0.012, 0.004, 0.040), of(Layer::Pack, &|p| p.x > 0.205), &[Layer::Jacket]);
+        add("backpack in the head", (0.003, 0.001, 0.010), of(Layer::Pack, &|p| p.y > 1.3), &[Layer::Head]);
+        // Only the outer side: the inside of the hem is within anyway.
+        add("jacket skirts in the trousers, front", (0.003, 0.004, 0.035), of(Layer::Jacket, &|p| p.y < 0.86 && p.x < -0.04 && p.z.abs() < 0.17 && Vec2::new(p.x - 0.045, (p.z.abs() - 0.075).max(0.0)).length() > 0.142), &[Layer::Pants]);
+        add("lantern in the trousers", (0.003, 0.001, 0.010), of(Layer::Lantern, &|_| true), &[Layer::Pants]);
+        add("lantern in the jacket", (0.003, 0.001, 0.010), of(Layer::Lantern, &|_| true), &[Layer::Jacket]);
+        add("lantern in the backpack", (0.012, 0.001, 0.020), of(Layer::Lantern, &|p| p.y < 0.98), &[Layer::Pack]);
+        // In a grab the knees are pressed to the chest and to the arm that reaches past them.
+        add("knees in the torso", (0.012, 0.015, 0.075), of(Layer::Pants, &|p| p.y < 0.54 && p.y > 0.3 && p.x < -0.06), &[Layer::Jacket]);
         if SKI {
-            // Рукоятку держит кулак, ремешок лежит на манжете: смотрим ниже кисти.
+            // The fist holds the grip and the strap lies on the cuff: look below the hand.
             let pole = |p: Vec3| [Bone::PoleL, Bone::PoleR].iter().all(|&b| p.distance(core3d::rig::BIND[b as usize]) > 0.16);
-            add("палки в штанах", (0.015, 0.01, 0.040), of(Layer::Pole, &pole), &[Layer::Pants]);
-            add("палки в куртке", (0.006, 0.01, 0.040), of(Layer::Pole, &pole), &[Layer::Jacket]);
-            add("палки в рюкзаке", (0.006, 0.01, 0.040), of(Layer::Pole, &pole), &[Layer::Pack]);
-            add("палки в голове", (0.003, 0.002, 0.020), of(Layer::Pole, &pole), &[Layer::Head]);
-            add("лыжи в штанах", (0.003, 0.002, 0.020), of(Layer::Board, &|_| true), &[Layer::Pants]);
-            add("лыжи в куртке", (0.003, 0.002, 0.020), of(Layer::Board, &|_| true), &[Layer::Jacket]);
-            add("лыжи в рюкзаке", (0.003, 0.002, 0.020), of(Layer::Board, &|_| true), &[Layer::Pack]);
+            add("poles in the trousers", (0.015, 0.01, 0.040), of(Layer::Pole, &pole), &[Layer::Pants]);
+            add("poles in the jacket", (0.006, 0.01, 0.040), of(Layer::Pole, &pole), &[Layer::Jacket]);
+            add("poles in the backpack", (0.006, 0.01, 0.040), of(Layer::Pole, &pole), &[Layer::Pack]);
+            add("poles in the head", (0.003, 0.002, 0.020), of(Layer::Pole, &pole), &[Layer::Head]);
+            add("skis in the trousers", (0.003, 0.002, 0.020), of(Layer::Board, &|_| true), &[Layer::Pants]);
+            add("skis in the jacket", (0.003, 0.002, 0.020), of(Layer::Board, &|_| true), &[Layer::Jacket]);
+            add("skis in the backpack", (0.003, 0.002, 0.020), of(Layer::Board, &|_| true), &[Layer::Pack]);
         }
-        // Пояс штанов обязан быть закрыт курткой в любой позе.
-        add("пояс штанов из-под куртки", (0.003, 0.04, 0.011), of(Layer::Pants, &|p| p.y > 0.86 && Vec2::new(p.x - 0.045, (p.z.abs() - 0.075).max(0.0)).length() > 0.09), &[Layer::Jacket]);
+        // The waistband of the trousers must be covered by the jacket in any pose.
+        add("waistband from under the jacket", (0.003, 0.04, 0.011), of(Layer::Pants, &|p| p.y > 0.86 && Vec2::new(p.x - 0.045, (p.z.abs() - 0.075).max(0.0)).length() > 0.09), &[Layer::Jacket]);
         let jacket = body.iter().position(|b| b.mesh.mesh.triangles() > 6000 && b.rigid.is_none()).unwrap();
         let q = pairs.last_mut().unwrap();
         q.bare = true;
@@ -285,19 +288,19 @@ impl Wardrobe {
             for (p, w) in &q.who {
                 let x = place(&skin, *p, w);
                 for &i in &q.into {
-                    // Открытое место видно снаружи: наружу от него ткани нет.
+                    // A bare spot is seen from outside: there is no cloth outwards of it.
                     let d = if q.bare { 0.01 * !self.body[i].covers(x, skin[Bone::Pelvis as usize].transform_vector3(Vec3::new(p.x - 0.045, 0.0, p.z - p.z.clamp(-0.075, 0.075)).normalize())) as u8 as f32 } else { self.body[i].depth(&skin, x) };
                     if d > deep {
                         (deep, at) = (d, *p);
                         if deep > q.worst {
-                            // Место на той вещи, которую задели, в её bind-позе.
+                            // The place on the item that was touched, in its bind pose.
                             on = [Bone::Pack, Bone::Chest, Bone::Pelvis, Bone::UpperArmB, Bone::ForeArmB].map(|b| format!("{b:?} {:.2}", skin[b as usize].inverse().transform_point3(x))).join(" ");
                         }
                     }
                 }
             }
             if deep > q.worst {
-                q.when = format!("{} у {at:.2} на {on}", tag());
+                q.when = format!("{} at {at:.2} on {on}", tag());
             }
             q.worst = q.worst.max(deep);
             q.bad += (deep > q.limit) as u32;
@@ -316,14 +319,15 @@ impl Wardrobe {
         }
     }
     fn show(&mut self) -> bool {
-        println!("кадров {}", self.frames);
+        println!("frames {}", self.frames);
         let mut ok = true;
         for q in &mut self.pairs {
             q.deep.sort_by(f32::total_cmp);
-            // Одиночный кадр глубже потолка глаз не заметит, а случится ли он, решает округление процессора.
+            // The eye will not notice a single frame deeper than the ceiling, and whether it happens at all
+            // depends on the processor's rounding.
             let over = q.deep.iter().filter(|d| **d > q.most).count() as u32;
             let fine = q.bad as f32 <= q.rare * self.frames as f32 && over <= self.frames / 1500;
-            println!("{:30} худшее {:5.1} мм, 99% кадров {:5.1} мм, глубже {:.0} мм в {:.2}% кадров{}; {}", q.name, q.worst * 1e3, q.deep[q.deep.len() * 99 / 100] * 1e3, q.limit * 1e3, 100.0 * q.bad as f32 / self.frames as f32, if fine { "" } else { " ПЛОХО" }, q.when);
+            println!("{:30} worst {:5.1} mm, 99% of frames {:5.1} mm, deeper than {:.0} mm in {:.2}% of frames{}; {}", q.name, q.worst * 1e3, q.deep[q.deep.len() * 99 / 100] * 1e3, q.limit * 1e3, 100.0 * q.bad as f32 / self.frames as f32, if fine { "" } else { " BAD" }, q.when);
             ok &= fine;
         }
         ok
@@ -331,7 +335,7 @@ impl Wardrobe {
 }
 
 fn state(name: &str, s: &Sim, f: &FrameState) -> String {
-    format!("{name} t{:.2} {:.0} м/с воздух {:.2} упал {} стоит {} грэб {:.2} углы {:.1?}", f.time, f.contact.speed, s.air_time(), s.down(), s.parked(), s.grab(), s.turns())
+    format!("{name} t{:.2} {:.0} m/s air {:.2} fell {} stands {} grab {:.2} angles {:.1?}", f.time, f.contact.speed, s.air_time(), s.down(), s.parked(), s.grab(), s.turns())
 }
 fn descent(w: &World) -> Wardrobe {
     let mut o = Wardrobe::new();
@@ -343,14 +347,14 @@ fn descent(w: &World) -> Wardrobe {
         f = s.update(w, &i, 1.0 / 60.0);
         n += 1;
         if n % 9 == 0 {
-            o.look(&f.pose, || state("спуск", &s, &f));
+            o.look(&f.pose, || state("run", &s, &f));
         }
     }
-    // Стоит и садится на площади.
+    // Stands and sits down in the square.
     for i in 0..600 {
         f = s.update(w, &Input::default(), 1.0 / 60.0);
         if i % 20 == 0 {
-            o.look(&f.pose, || state("финиш", &s, &f));
+            o.look(&f.pose, || state("finish", &s, &f));
         }
     }
     o
@@ -369,7 +373,7 @@ fn keys(w: &World, seed: u64) -> Wardrobe {
         t += 1.0 / 60.0;
         n += 1;
         if n % 7 == 0 {
-            o.look(&f.pose, || state(&format!("клавиши {seed}"), &s, &f));
+            o.look(&f.pose, || state(&format!("keys {seed}"), &s, &f));
         }
         if s.progress(w) > 0.97 {
             s.respawn(w);
@@ -383,23 +387,23 @@ fn clothes_stay_in_layers() {
     let w = &world::load(&cache());
     let mut bind = Wardrobe::new();
     bind.look(&RiderPose::bind(Mat4::IDENTITY), || "bind".into());
-    println!("— bind-поза");
+    println!("- bind pose");
     bind.show();
     let mut all = std::thread::scope(|s| {
         let mut jobs = vec![s.spawn(move || descent(w))];
         jobs.extend((61..67).map(|seed| s.spawn(move || keys(w, seed))));
         let mut l = jobs.into_iter().map(|j| j.join().unwrap());
         let mut a = l.next().unwrap();
-        println!("— спуск автопилота");
-        assert!(a.show(), "слои пересеклись на спуске");
+        println!("- autopilot run");
+        assert!(a.show(), "the layers crossed on the run");
         l.for_each(|o| a.join(o));
         a
     });
-    println!("— вместе со случайной игрой");
-    assert!(all.show(), "слои пересеклись");
+    println!("- together with random play");
+    assert!(all.show(), "the layers crossed");
 }
 
-/// Сальто, бочки, грэбы внутри них и скольжение по перилам.
+/// Flips, rolls, grabs inside them and slides on rails.
 #[test]
 fn clothes_stay_in_layers_in_tricks_and_on_rails() {
     let mut all = Wardrobe::new();
@@ -416,7 +420,7 @@ fn clothes_stay_in_layers_in_tricks_and_on_rails() {
                             stunt(&l, j, t, |s, f| {
                                 n += 1;
                                 if n % 5 == 0 && !s.down() {
-                                    air.look(&f.pose, || state(&format!("{id:?} {} грэб {}", t.name, t.grab), s, f));
+                                    air.look(&f.pose, || state(&format!("{id:?} {} grab {}", t.name, t.grab), s, f));
                                 }
                             });
                         }
@@ -427,7 +431,7 @@ fn clothes_stay_in_layers_in_tricks_and_on_rails() {
                             rail(&l, r, (0.3, 13.0), balance, |s, f| {
                                 k += 1;
                                 if k % 7 == 0 && s.grind().is_some() {
-                                    on.look(&f.pose, || state(&format!("{id:?} перила {n} {:?}", r.kind), s, f));
+                                    on.look(&f.pose, || state(&format!("{id:?} rail {n} {:?}", r.kind), s, f));
                                 }
                             });
                         }
@@ -443,9 +447,9 @@ fn clothes_stay_in_layers_in_tricks_and_on_rails() {
         all.join(a);
         on.join(b);
     }
-    println!("— сальто и бочки");
+    println!("- flips and rolls");
     let a = all.show();
-    println!("— перила");
+    println!("- rails");
     let b = on.show();
-    assert!(a && b, "слои пересеклись");
+    assert!(a && b, "the layers crossed");
 }

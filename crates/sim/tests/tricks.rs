@@ -1,11 +1,12 @@
-//! Трюки и перила на настоящих уровнях.
+//! Tricks and rails on the real levels.
 mod common;
 use common::{DT, TRICKS, levels, mine, rail, stunt};
 use core3d::frame::FrameState;
 use core3d::glam::{Quat, Vec3};
 use core3d::rig::{BONES, Bone};
 
-/// Следит за тем, чтобы поза не рвалась: угловая скорость и ускорение суставов, скачки таза.
+/// Watches that the pose does not break: angular velocity and acceleration of the joints, jumps of
+/// the pelvis.
 struct Smooth {
     q: [Quat; BONES],
     w: [Vec3; BONES],
@@ -21,9 +22,9 @@ impl Smooth {
     }
     fn step(&mut self, f: &FrameState, dt: f32, what: &str) {
         let q = rot(f);
-        assert!(f.pose.bones.iter().all(|b| b.is_finite()) && f.camera.eye.is_finite() && f.camera.dir.is_finite(), "{what}: не число");
+        assert!(f.pose.bones.iter().all(|b| b.is_finite()) && f.camera.eye.is_finite() && f.camera.dir.is_finite(), "{what}: not a number");
         let p = f.pose.pos(Bone::Pelvis);
-        assert!((p - self.p).length() < (f.velocity.length() + 9.0) * dt + 0.02, "{what}: таз прыгнул на {:?} м за кадр, скорость {:?}, кадр {}, кувырок {}", p - self.p, f.velocity, self.seen, f.tumbling);
+        assert!((p - self.p).length() < (f.velocity.length() + 9.0) * dt + 0.02, "{what}: the pelvis jumped by {:?} m in a frame, speed {:?}, frame {}, tumble {}", p - self.p, f.velocity, self.seen, f.tumbling);
         self.p = p;
         for &b in Bone::ALL {
             let i = b as usize;
@@ -32,7 +33,7 @@ impl Smooth {
                 d = -d;
             }
             let w = d.to_scaled_axis() / dt;
-            // Ткань, шарф и лямки живут по своим пределам.
+            // The cloth, scarf and straps live by their own limits.
             let cloth = ["Scarf", "Hem", "Strop", "Lantern", "Pom", "HoodTip", "PackLid", "BackHem"].iter().any(|n| format!("{b:?}").starts_with(n));
             if !cloth && !f.tumbling && self.seen > 2 {
                 self.spin = self.spin.max(w.length());
@@ -71,7 +72,7 @@ fn flips_and_barrels_land_clean_on_every_kicker() {
                         turns = s.turns();
                     }
                     if s.down() {
-                        // Дерево на пути: в этом прыжке виновата не посадка.
+                        // A tree in the way: in this jump the landing is not to blame.
                         down = f.contact.crash < 2.0;
                     }
                 });
@@ -82,25 +83,25 @@ fn flips_and_barrels_land_clean_on_every_kicker() {
                 } else {
                     done += 1;
                 }
-                airs += &format!(" {}{:.0}/{:.0}/{:.0}{}", if t.name.contains("назад") && !t.hold { format!("({air:.2} с) ") } else { String::new() }, turns.0.to_degrees(), turns.1.to_degrees(), turns.2.to_degrees(), if down { "!" } else { "" });
+                airs += &format!(" {}{:.0}/{:.0}/{:.0}{}", if t.name.contains("back") && !t.hold { format!("({air:.2} s) ") } else { String::new() }, turns.0.to_degrees(), turns.1.to_degrees(), turns.2.to_degrees(), if down { "!" } else { "" });
                 if down {
                     fell += 1;
-                    bad.push(format!("{:?} {:.0} м, {}: {air:.2} с", l.data.id, j.height, t.name));
+                    bad.push(format!("{:?} {:.0} m, {}: {air:.2} s", l.data.id, j.height, t.name));
                 }
                 if smooth.as_ref().is_none_or(|s| s.jerk < check.jerk) {
                     smooth = Some(check);
                 }
             }
-            println!("{:?} высота {:.1}:{airs}", l.data.id, j.height);
+            println!("{:?} height {:.1}:{airs}", l.data.id, j.height);
         }
     }
     let s = smooth.unwrap();
-    println!("трюков {done}, без оборота {short}, падений {fell}; самый резкий сустав {:.0} рад/с² ({}), {:.1} рад/с", s.jerk, s.worst, s.spin);
-    bad.iter().for_each(|b| println!("  упал: {b}"));
+    println!("tricks {done}, without a rotation {short}, falls {fell}; the sharpest joint {:.0} rad/s² ({}), {:.1} rad/s", s.jerk, s.worst, s.spin);
+    bad.iter().for_each(|b| println!("  fell: {b}"));
     assert_eq!(fell, 0);
 }
 
-/// Заехать с горки и проехать до конца: сначала совсем без рук, потом с простым балансом.
+/// Enter from a ramp and ride to the end: first with no input at all, then with simple balancing.
 #[test]
 fn every_rail_is_ridden_from_start_to_end() {
     let mut stats = [(0, 0, 0); 2];
@@ -116,7 +117,8 @@ fn every_rail_is_ridden_from_start_to_end() {
                     let mut check: Option<Smooth> = None;
                     rail(&l, r, (side, speed), mode == 1, |s, f| {
                         check.get_or_insert_with(|| Smooth::new(f)).step(f, DT, &format!("{:?} {:?} #{n}", l.data.id, r.kind));
-                        // В парке с перил долетают сразу до следующих: считаем только свои.
+                        // In the park a rail leads straight to the next one by air: only its own is
+                        // counted.
                         let own = |g: &sim::Grind| line(r, g.pos).distance(g.pos) < 1.0;
                         if let Some(g) = s.grind().filter(own) {
                             ridden += g.speed * DT;
@@ -125,7 +127,7 @@ fn every_rail_is_ridden_from_start_to_end() {
                             if on > 0.2 && g.at > 0.02 && g.at < 0.98 {
                                 let d = touch(f, line(r, f.pose.pos(Bone::Board)), g.tangent);
                                 if d > gap {
-                                    (gap, wide) = (d, format!("{:?} {:?} #{n} у {:.2}", l.data.id, r.kind, g.at));
+                                    (gap, wide) = (d, format!("{:?} {:?} #{n} at {:.2}", l.data.id, r.kind, g.at));
                                 }
                             }
                         }
@@ -139,7 +141,7 @@ fn every_rail_is_ridden_from_start_to_end() {
                     st.1 += fine as i32;
                     st.2 += fell as i32;
                     if !fine {
-                        bad.push(format!("{} {:?} #{n} {:?} {len:.0} м, сдвиг {side}, {speed} м/с: проехал {ridden:.1} м, до {last:.2}, упал {}", ["без рук", "баланс"][mode], l.data.id, r.kind, fell));
+                        bad.push(format!("{} {:?} #{n} {:?} {len:.0} m, offset {side}, {speed} m/s: rode {ridden:.1} m, to {last:.2}, fell {}", ["hands off", "balance"][mode], l.data.id, r.kind, fell));
                     }
                     spin = spin.max(check.spin);
                     if check.jerk > jerk {
@@ -150,11 +152,11 @@ fn every_rail_is_ridden_from_start_to_end() {
         }
     }
     bad.iter().for_each(|b| println!("  {b}"));
-    println!("без рук {:?}, с балансом {:?} (заездов, до конца, падений); зазор под доской {:.1} мм ({wide}); суставы {spin:.1} рад/с, {jerk:.0} рад/с² ({worst})", stats[0], stats[1], gap * 1e3);
+    println!("hands off {:?}, with balance {:?} (entries, to the end, falls); gap under the board {:.1} mm ({wide}); joints {spin:.1} rad/s, {jerk:.0} rad/s² ({worst})", stats[0], stats[1], gap * 1e3);
     assert!(stats[1].1 == stats[1].0 && gap < 0.012);
 }
 
-/// Ближайшая точка ломаной.
+/// The nearest point of a polyline.
 fn line(r: &core3d::level::Rail, p: Vec3) -> Vec3 {
     r.points
         .windows(2)
@@ -163,7 +165,8 @@ fn line(r: &core3d::level::Rail, p: Vec3) -> Vec3 {
         .unwrap()
 }
 
-/// Зазор между скользящей поверхностью и линией перил: по нормали под серединой доски.
+/// The gap between the sliding surface and the line of the rail: along the normal under the middle
+/// of the board.
 fn touch(f: &FrameState, p: Vec3, t: Vec3) -> f32 {
     let b = f.pose.bones[Bone::Board as usize];
     let (o, up) = (b.w_axis.truncate(), b.y_axis.truncate());

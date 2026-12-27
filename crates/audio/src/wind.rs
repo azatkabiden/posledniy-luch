@@ -1,4 +1,4 @@
-//! Ветер в ушах, шум крон, пролетающие мимо деревья и трепет куртки.
+//! Wind in the ears, the rustle of crowns, trees rushing past and the flutter of the jacket.
 use crate::dsp::*;
 use crate::link::Controls;
 
@@ -69,18 +69,19 @@ impl Wind {
         let air = self.air.to(c.air).end();
         let side = self.side.to(c.air_side).end();
         let forest = self.forest.to(c.forest.max(c.village * 0.55)).end();
-        // В полёте снег молчит, и ветер выходит вперёд.
+        // In flight the snow is silent, and the wind comes forward.
         let lift = self.lift.to((1.0 - c.ground) * step(0.0, 1.2, c.height + 0.25)).end();
-        // На перилах тоже: сами они тихие, и главным остаётся воздух.
+        // On a rail too: rails are quiet themselves, and the air remains the main thing.
         let ahead = if c.grind { 3.0 } else { 1.0 + 0.75 * lift };
         let g = [self.gust[0].next(), self.gust[1].next(), self.gust[2].next()];
         let gust = (0.55 * g[0] + 0.35 * g[1]).exp();
-        let a = (air / 19.0).min(2.0); // встречный поток на спуске 15–21 м/с
+        let a = (air / 19.0).min(2.0); // the oncoming air on a run is 15–21 m/s
         let rush = a.powf(1.55);
         let open = 1.0 - 0.55 * forest;
         let flutter = self.flap.next();
         let cloth = self.g_cloth.to((c.body * 0.75 + 0.10 * step(7.0, 20.0, air) * (0.5 + 0.5 * flutter) + 0.5 * c.tumble * (0.6 + 0.4 * flutter)) * 0.085);
-        // Метель: тот же низкий голос ветра, только гуще, и лес от неё не закрывает.
+        // A snowstorm: the same low voice of the wind, only thicker, and the forest gives no
+        // shelter from it.
         let storm = self.storm.to(c.storm.min(1.0)).end();
         let mut ramps = [[Ramp::line(0.0, 0.0); 4]; 2];
         for (n, e) in self.ear.iter_mut().enumerate() {
@@ -91,7 +92,7 @@ impl Wind {
             let push = 1.0 + 0.38 * s + 0.18 * own + 0.10 * q * a.min(1.4);
             e.body.set(105.0 + 95.0 * a + 25.0 * own, 0.75);
             e.mid.set((290.0 + 230.0 * a + 45.0 * q) * (1.0 + 0.16 * s + 0.15 * lift), 1.0);
-            // Далёкий голос хребта: еле слышный, медленно ползёт по высоте.
+            // The distant voice of the ridge: barely audible, creeping slowly in pitch.
             e.tone.set(330.0 + 90.0 * g[0] + 60.0 * own + 60.0 * a, 4.5);
             e.needles.set(1250.0 + 350.0 * own + 250.0 * g[1], 0.6);
             e.pass.set(480.0 + 16.0 * c.speed, 0.75);

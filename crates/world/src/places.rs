@@ -1,5 +1,6 @@
-//! Названия мест по номеру. Сами слова живут в `core3d::places`, рядом с тем, что о местах пишет журнал.
-//! Этот файл не входит в отпечаток генератора: правка слов не пересобирает гору.
+//! Names of places by number. The words themselves live in `core3d::places`, next to what the journal
+//! writes about each place. This file is not part of the generator's fingerprint: editing words does not
+//! rebuild the mountain.
 use core3d::{lang::Text, places::PLACES};
 
 pub const NAMES: [Text; PLACES.len()] = {

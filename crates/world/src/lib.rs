@@ -1,4 +1,4 @@
-//! Гора «Последнего луча»: рельеф, расстановка и запечённый свет. Всё детерминировано.
+//! The mountain of Last Light: terrain, placement and baked light. Everything is deterministic.
 mod bake;
 mod cache;
 mod compat;
@@ -26,19 +26,22 @@ use rayon::prelude::*;
 use relief::{Relief, vn, zones};
 use std::path::{Path, PathBuf};
 
-/// Прямоугольник играбельной сетки. Кратен шагу дальней, чтобы границы совпадали узел в узел.
+/// The rectangle of the rideable grid. A multiple of the far grid's step, so that the borders match
+/// node for node.
 const LO: Vec2 = vec2(-448.0, -160.0);
 const HI: Vec2 = vec2(448.0, 3984.0);
 
-/// Тыл дальней сетки нужен только эрозии и горизонту солнца: гора за стартом закрывает всё, что дальше.
-/// Отрезано ровно 4096 м: плитки рельефа в рендере считаются от начала сетки, и при некратном сдвиге
-/// грубые уровни брали бы другие узлы, а силуэт пика менялся бы.
+/// Only erosion and the sun horizon need the rear of the far grid: the mountain behind the start hides
+/// everything beyond it. Exactly 4096 m are cut off: the renderer counts terrain tiles from the grid's
+/// origin, and with any other offset the coarse levels would pick different nodes and change the
+/// silhouette of the peak.
 const FAR_BACK: f32 = -3904.0;
 
 pub(crate) fn file(cache_dir: &Path) -> PathBuf {
     cache_dir.join("world.bin")
 }
-/// Мир из кеша, а если его нет или он устарел, генерация с записью кеша.
+/// The world from the cache, or, if there is none or it is out of date, generated and written to
+/// the cache.
 pub fn load(cache_dir: &Path) -> World {
     let path = file(cache_dir);
     if let Ok(w) = cache::load(&path) {
@@ -46,19 +49,19 @@ pub fn load(cache_dir: &Path) -> World {
     }
     let w = generate();
     if let Err(e) = cache::save(&w, &path) {
-        eprintln!("world: кеш не записан ({}): {e}", path.display());
+        eprintln!("world: cache not written ({}): {e}", path.display());
     }
     w
 }
 
-/// Отмеченные трамплины: точка кромки, направление полёта, высота и половина ширины.
+/// Marked jumps: a point on the lip, flight direction, height and half width.
 #[derive(Clone, Copy, Debug)]
 pub struct Jump {
     pub lip: Vec3,
     pub dir: Vec2,
     pub height: f32,
     pub half_width: f32,
-    /// Лежит ли кромка на осевой основного маршрута.
+    /// Whether the lip lies on the axis of the main route.
     pub on_route: bool,
 }
 pub fn jumps(w: &World) -> Vec<Jump> {
@@ -78,7 +81,7 @@ fn lips(l: &Layout, kickers: &[Kicker], w: &World) -> Vec<Jump> {
         .collect()
 }
 
-/// Осевые боковых троп и ручья (x, z) с шагом 8 м: для автопилота и карты.
+/// Axes of the side trails and the stream (x, z) with an 8 m step: for the autopilot and the map.
 pub fn side_trails() -> Vec<Vec<Vec2>> {
     let l = Layout::new();
     l.trails.iter().chain([&l.stream]).map(|t| (0..).map(|k| t.x.z0 + k as f32 * 8.0).take_while(|z| *z <= t.x.z1()).map(|z| vec2(t.x.at(z), z)).collect()).collect()
@@ -88,28 +91,28 @@ pub fn generate() -> World {
     let clock = std::time::Instant::now();
     let lap = |what: &str| {
         if std::env::var_os("WORLD_TIMING").is_some() {
-            eprintln!("{what}: {:.2} с", clock.elapsed().as_secs_f32());
+            eprintln!("{what}: {:.2} s", clock.elapsed().as_secs_f32());
         }
     };
     let relief = Relief::new(Layout::new());
     let mut far = far::generate(&far::Home { origin: vec2(-16000.0, -8000.0), lo: LO, hi: HI, shape: &|p| relief.macro_height(p), body: None });
-    lap("дальние горы");
+    lap("distant mountains");
 
     let near = near_grid(LO, HI, &far, |p| relief.padded(p));
-    lap("ближний рельеф");
+    lap("near terrain");
 
     let mut things = scatter::build(&relief.l, &near);
-    lap("расстановка");
+    lap("placement");
     sink(&mut far, &near);
 
     let (sun_horizon, far_sun) = (bake::sun_near(&near, &far, &things.trees), bake::sun_far(&far));
-    lap("горизонт солнца");
+    lap("sun horizon");
     let (far, far_sun_horizon) = (crop(&far), crop(&far_sun));
     let sky = bake::sky(&near, &things.trees, &relief.l.houses);
-    lap("открытость неба");
+    lap("sky openness");
     let lamp_map = bake::lamps(&near, &relief.l.houses, &mut things);
     things.lamps.sort_by(|a, b| a.pos.z.total_cmp(&b.pos.z));
-    lap("лампы");
+    lap("lamps");
     let surface = surface(&relief.l, &near, &sky);
 
     let on = |p: Vec2| vec3(p.x, near.bspline(p).0, p.y);
@@ -124,7 +127,7 @@ pub fn generate() -> World {
         (on(vec2(l.stream.x.at(1580.0), 1580.0)), 45.0), (on(vec2(l.stream.x.at(l.bridge_z), l.bridge_z)), 28.0), (at(LAMPS_Z.0 + 20.0, 0.0), 45.0), (on(chapel), 24.0), (finish, 34.0),
     ];
     let landmarks = places.iter().zip(NAMES).map(|(&(pos, radius), name)| Landmark { pos, radius, name }).collect();
-    lap("готово");
+    lap("done");
 
     let scatter::Scatter { trees, props, lamps, garlands, cables, smoke, colliders } = things;
     World {
@@ -134,7 +137,8 @@ pub fn generate() -> World {
     }
 }
 
-/// Играбельная сетка с шагом метр. У края она переходит в дальнюю поверхность: одинаковая форма с обеих сторон стыка.
+/// The rideable grid with a one-metre step. At its edge it turns into the far surface: the same shape on both sides
+/// of the seam.
 fn near_grid(lo: Vec2, hi: Vec2, far: &Grid<f32>, height: impl Fn(Vec2) -> f32 + Sync) -> Grid<f32> {
     let (w, h) = ((hi.x - lo.x) as usize + 1, (hi.y - lo.y) as usize + 1);
     let data: Vec<f32> = (0..w * h)
@@ -157,7 +161,8 @@ fn crop(g: &Grid<f32>) -> Grid<f32> {
     Grid { origin: g.node(0, j), cell: g.cell, w: g.w, h: g.h - j, data: g.data[j * g.w..].to_vec() }
 }
 
-/// Осевая с равным шагом по длине, а не по Z: прогресс и автопилот идут ровно.
+/// The axis with an equal step along its length rather than along Z: progress and the autopilot run
+/// evenly.
 fn route(l: &Layout, near: &Grid<f32>, from: f32, f: Vec2) -> Vec<Vec3> {
     let mut v = vec![];
     let (mut z, mut left) = (from, 0.0f32);
@@ -174,8 +179,8 @@ fn route(l: &Layout, near: &Grid<f32>, from: f32, f: Vec2) -> Vec<Vec3> {
     v
 }
 
-/// Под играбельной сеткой дальняя поверхность опускается; два крайних ряда узлов не трогаем,
-/// от них зависит совпадение на самой границе.
+/// The far surface is lowered under the rideable grid; the two outermost rows of nodes are left
+/// alone, since the match at the very border depends on them.
 fn sink(far: &mut Grid<f32>, near: &Grid<f32>) {
     let (w, origin, cell) = (far.w, far.origin, far.cell);
     let (lo, hi) = (near.origin, near.origin + near.size());
@@ -210,7 +215,7 @@ fn surface(l: &Layout, near: &Grid<f32>, sky: &Grid<f32>) -> Grid<Surface> {
             let street = smooth(LAMPS_Z.0 - 60.0, LAMPS_Z.0 - 20.0, p.y) * (1.0 - smooth(FINISH_Z - 20.0, FINISH_Z + 5.0, p.y));
             let mut groomed = street * (1.0 - smooth(PISTE_HALF - 0.2, PISTE_HALF + 0.7, d.abs()));
             groomed = groomed.max(1.0 - smooth(24.0, 27.0, (p - fin - vec2(0.0, 4.0)).length()));
-            // Утоптанные дорожки от крыльца к улице и плотный наст на боковых тропах.
+            // Trodden paths from porch to street and firm crust on the side trails.
             let mut packed = 0.0f32;
             if p.y > 2500.0 {
                 for h in &l.houses {
@@ -227,9 +232,9 @@ fn surface(l: &Layout, near: &Grid<f32>, sky: &Grid<f32>) -> Grid<Surface> {
             }
             packed = packed.max(0.22 * (1.0 - zn.village) * (1.0 - smooth(2.0, 9.0, d.abs())) * smooth(-10.0, 200.0, p.y));
             let rock = smooth(0.92, 1.30, slope + 0.42 * (vn(p, 9.0, 301) - 0.5) + 0.30 * (vn(p, 3.1, 302) - 0.5)) * smooth(30.0, 60.0, d.abs()) * (1.0 - zn.village);
-            // Стенки жёлоба крутые, но снежные.
+            // The walls of the gully are steep but snowy.
             let rock = if l.stream.covers(p.y) { rock * smooth(14.0, 24.0, l.stream.project(p.x, p.y).0.abs()) } else { rock };
-            // Гребни сдувает, в низинах наметает: кривизна рельефа на 6 м.
+            // Crests are blown bare and hollows fill up: terrain curvature over 6 m.
             let bump = near.bilinear(p + vec2(6.0, 0.0)) + near.bilinear(p - vec2(6.0, 0.0)) + near.bilinear(p + vec2(0.0, 6.0)) + near.bilinear(p - vec2(0.0, 6.0)) - 4.0 * near.data[k];
             let deep = (0.62 + 0.10 * bump.clamp(-3.0, 3.0) + 0.35 * (vn(p, 27.0, 303) - 0.5)).clamp(0.12, 1.0);
             let powder = deep * (1.0 - 0.95 * groomed) * (1.0 - 0.75 * packed) * (1.0 - rock);

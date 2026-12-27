@@ -1,8 +1,9 @@
-//! Текст: набор строк (кернинг, кириллица, разрядка) и атлас глифов. На Mac буквы даёт система,
-//! на остальных компьютерах свои шрифты, чтобы игра выглядела одинаково везде.
+//! Text: line setting (kerning, Cyrillic, tracking) and the glyph atlas. On a Mac the system
+//! provides the letters, other computers use bundled fonts so that the game looks the same
+//! everywhere.
 //!
-//! Глиф рисуется в атлас ровно в том размере и с тем субпиксельным сдвигом, с каким попадёт на экран,
-//! поэтому текст резкий без MSDF и без пересчёта размеров.
+//! A glyph is drawn into the atlas at exactly the size and subpixel shift it will have on the screen,
+//! so the text is sharp without MSDF and without rescaling.
 use gpu::{Gpu, Texture, mtl::*};
 use std::{collections::HashMap, ptr::NonNull};
 
@@ -14,7 +15,8 @@ mod engine;
 mod engine;
 use engine::Engine;
 
-/// Начертания интерфейса. Антиква для названий, гротеск для всего, что нажимают и читают мельком.
+/// The faces of the interface. A serif for names, a sans for everything that is clicked or read at
+/// a glance.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Face {
     Title,
@@ -26,9 +28,9 @@ pub enum Face {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Style {
     pub face: Face,
-    /// Кегль в пикселях экрана.
+    /// The font size in screen pixels.
     pub px: f32,
-    /// Разрядка в долях кегля.
+    /// Tracking in shares of the font size.
     pub tracking: f32,
 }
 
@@ -36,7 +38,7 @@ pub struct Style {
 pub struct Placed {
     font: u16,
     glyph: u16,
-    /// От начала строки, пиксели, Y вниз от базовой линии.
+    /// From the start of the line, pixels, Y down from the baseline.
     pub x: f32,
     pub y: f32,
 }
@@ -45,7 +47,8 @@ pub struct Shaped {
     pub width: f32,
 }
 
-/// Место глифа в атласе и сдвиг его левого верхнего угла от точки на базовой линии.
+/// The glyph's place in the atlas and the shift of its top left corner from the point on the
+/// baseline.
 #[derive(Clone, Copy, Debug)]
 pub struct Slot {
     pub uv: [u16; 4],
@@ -54,7 +57,7 @@ pub struct Slot {
 }
 
 pub const ATLAS: usize = 2048;
-/// Крупным буквам доли пикселя не видны, а место в атласе они съедают.
+/// Fractions of a pixel are not visible on large letters, but they eat room in the atlas.
 const SUBPIXEL_LIMIT: f32 = 60.0;
 
 pub struct Text {
@@ -65,7 +68,7 @@ pub struct Text {
     lines: HashMap<u64, Shaped>,
     slots: HashMap<(u16, u16, u8), Option<Slot>>,
     scratch: Vec<u8>,
-    /// Растёт, когда атлас начат заново: собранные до этого глифы указывают в старый.
+    /// Grows when the atlas is started again: glyphs gathered before that point into the old one.
     pub generation: u32,
 }
 
@@ -108,8 +111,9 @@ impl Text {
         }
     }
 
-    /// Забыть всё нарисованное: размер окна сменился, старые кегли больше не нужны.
-    /// Атлас создаётся заново, потому что прежний ещё могут читать кадры в полёте.
+    /// Forgets everything drawn: the window size has changed and the old font sizes are no longer
+    /// needed. The atlas is created anew because frames in flight may still be reading the previous
+    /// one.
     pub fn reset(&mut self) {
         self.atlas = atlas(&self.device);
         self.shelf = Shelf::default();
@@ -118,11 +122,11 @@ impl Text {
         self.slots.clear();
     }
 
-    /// Набрать строку (из кеша, если она уже встречалась).
+    /// Sets a line (from the cache if it has come up before).
     pub fn shape(&mut self, text: &str, style: Style) -> &Shaped {
         let key = key(text, style);
         if !self.lines.contains_key(&key) {
-            // Строки с меняющимся содержимым редки, но бесконечно копить их нельзя.
+            // Lines with changing content are rare, but they must not pile up forever.
             if self.lines.len() > 1000 {
                 self.lines.clear();
             }
@@ -135,7 +139,7 @@ impl Text {
         self.shape(text, style).width
     }
 
-    /// Нарисовать все глифы строки заранее, во всех субпиксельных положениях.
+    /// Draws all glyphs of a line in advance, in all subpixel positions.
     pub fn warm(&mut self, text: &str, style: Style) {
         for i in 0..self.shape(text, style).glyphs.len() {
             let g = self.shape(text, style).glyphs[i];
@@ -145,7 +149,8 @@ impl Text {
         }
     }
 
-    /// Место глифа в атласе; `None` у пробелов. Второе значение: целый пиксель, к которому прижат глиф.
+    /// The glyph's place in the atlas; `None` for spaces. The second value is the whole pixel the glyph
+    /// is snapped to.
     pub fn slot(&mut self, g: Placed, x: f32) -> (Option<Slot>, f32) {
         let size = self.engine.size(g.font);
         let steps = if size > SUBPIXEL_LIMIT { 1.0 } else { 4.0 };
@@ -162,7 +167,8 @@ impl Text {
     fn rasterize(&mut self, g: Placed, sub: u8) -> Option<Slot> {
         let ([dx, dy], [w, h]) = self.engine.draw(g, sub, &mut self.scratch)?;
         let Some((ax, ay)) = self.shelf.place(w + 1, h + 1) else {
-            // Атлас переполнен (много разных кеглей): начать заново, строки перерисуются повторным проходом.
+            // The atlas is full (many different font sizes): start again, the lines will be redrawn by a
+            // second pass.
             self.atlas = atlas(&self.device);
             self.shelf = Shelf::default();
             self.slots.clear();
@@ -177,7 +183,7 @@ impl Text {
     }
 }
 
-/// FNV-1a: ключ кеша без выделений памяти.
+/// FNV-1a: a cache key without allocating memory.
 fn key(text: &str, s: Style) -> u64 {
     let mut h = 0xcbf2_9ce4_8422_2325u64;
     let mut eat = |b: u8| h = (h ^ b as u64).wrapping_mul(0x100_0000_01b3);

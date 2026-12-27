@@ -1,4 +1,4 @@
-//! Все проверки физики, позы, одежды и камеры ещё раз, но с лыжником.
+//! All the checks of physics, pose, clothes and camera once more, but with the skier.
 #[path = "alloc.rs"]
 mod alloc;
 #[path = "anim.rs"]

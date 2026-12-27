@@ -1,5 +1,5 @@
-//! Инструменты: войлочное пианино, калимба, шкатулка, бас (сумма затухающих мод), щипок (Карплус-Стронг),
-//! электропиано (ЧМ), пэд и пыльные барабаны: глухая бочка, приглушённый малый, хэты, обод, деревяшки, томы, бубенцы.
+//! Instruments: felt piano, kalimba, music box, bass (a sum of decaying modes), pluck (Karplus-Strong), electric
+//! piano (FM), pad and dusty drums: a dull kick, a muffled snare, hats, rim, wood blocks, toms, sleigh bells.
 use crate::dsp::*;
 
 const LANES: usize = 8;
@@ -13,24 +13,24 @@ pub enum Inst {
     Bass,
     Pluck,
     Keys,
-    /// Глухая бочка.
+    /// A dull kick.
     Kick,
-    /// Приглушённый малый; тихий удар это призрачная нота.
+    /// A muffled snare; a quiet hit is a ghost note.
     Snare,
     Hat,
-    /// Открытый хэт.
+    /// An open hat.
     Open,
-    /// Том, настроенный на ноту.
+    /// A tom tuned to a note.
     Tom,
-    /// Щелчок по ободу.
+    /// A click on the rim.
     Rim,
-    /// Деревянная коробочка: ноты 0, 1 и 2 разной высоты.
+    /// A wood block: notes 0, 1 and 2 of different pitch.
     Block,
-    /// Горсть бубенцов.
+    /// A handful of sleigh bells.
     Jingle,
 }
 impl Inst {
-    /// Играет ноту, а не ритм.
+    /// Plays a note rather than a rhythm.
     pub fn pitched(self) -> bool {
         !self.drum()
     }
@@ -39,7 +39,7 @@ impl Inst {
     }
 }
 
-/// Голос из затухающих синусов. Каждая мода это вращение вектора: точная высота даже в басу.
+/// A voice made of decaying sines. Each mode is a rotating vector: exact pitch even in the bass.
 struct Struck {
     c: [f32; MAX],
     s: [f32; MAX],
@@ -77,7 +77,8 @@ impl Struck {
         (self.who, self.left, self.on) = ((who, midi), dur, true);
         match who {
             Inst::Bass => {
-                // Круглый: основной тон и две гармоники, выше почти ничего. Третья и четвёртая нужны маленьким динамикам.
+                // Round: the fundamental and two harmonics, almost nothing above. Small speakers need the third and the
+                // fourth.
                 let a = 0.190 * vel;
                 for (i, (g, t)) in [(1.0, 2.6), (0.72, 1.9), (0.36, 1.2), (0.17, 0.7), (0.07, 0.4), (0.03, 0.25)].into_iter().enumerate() {
                     let n = (i + 1) as f32;
@@ -103,7 +104,7 @@ impl Struck {
                 (self.pan, self.send) = (pan(((m - 74.0) / 22.0).clamp(-0.45, 0.45) + 0.12), 0.34);
             }
             Inst::Rim | Inst::Block => {
-                // Сухое дерево: мягкая подушечка и быстрый спад, звона нет.
+                // Dry wood: a soft pad and a fast decay, no ring.
                 let (rim, j) = (who == Inst::Rim, 1.0 + 0.025 * rng.white());
                 let (a, base) = if rim { (0.115 * vel, 1.0) } else { (0.120 * vel, [1.0, 1.19, 0.79][midi as usize % 3]) };
                 let set: [(f32, f32, f32); 5] = if rim { [(405.0, 1.0, 0.055), (742.0, 0.6, 0.040), (1190.0, 0.25, 0.026), (1730.0, 0.07, 0.015), (212.0, 0.6, 0.05)] } else { [(560.0, 1.0, 0.070), (905.0, 0.55, 0.045), (1420.0, 0.16, 0.022), (283.0, 0.5, 0.05), (1130.0, 0.12, 0.03)] };
@@ -114,7 +115,8 @@ impl Struck {
                 (self.pan, self.send) = (pan(if rim { 0.18 } else { [-0.34, 0.36, -0.10][midi as usize % 3] }), 0.24);
             }
             Inst::Jingle => {
-                // Горсть бубенцов в варежке: каждый раз звякает другая, верх съеден.
+                // A handful of bells in a mitten: a different one jingles each time, the top is
+                // eaten away.
                 let a = 0.011 * vel;
                 for k in 0..11 {
                     let f = 2050.0 * (1.0 + 0.150 * k as f32) * (1.0 + 0.040 * rng.white());
@@ -124,7 +126,7 @@ impl Struck {
                 (self.pan, self.send) = (pan(-0.28 + 0.12 * rng.white()), 0.42);
             }
             _ => {
-                // Войлок съедает верх: чем тише удар, тем круче спад обертонов.
+                // Felt eats the top: the quieter the hit, the steeper the overtones fall off.
                 let edge = 520.0 + 1700.0 * vel * vel + f0 * 0.85;
                 let b = 0.00022 * 2f32.powf((m - 60.0) / 9.0).clamp(0.4, 12.0);
                 let t1 = (8.5 * 2f32.powf(-(m - 45.0) / 15.0)).clamp(1.1, 10.0);
@@ -133,7 +135,8 @@ impl Struck {
                 for i in 0..15 {
                     let n = (i + 1) as f32;
                     let f = n * f0 * (1.0 + b * n * n).sqrt() / near;
-                    // Молоточек бьёт примерно в 1/8 струны и сам гасит кратные обертоны.
+                    // The hammer strikes at about 1/8 of the string and damps the multiples of that
+                    // overtone itself.
                     let g = n.powf(-0.55) * (-(f - f0) / edge).exp() * (0.25 + 0.75 * (std::f32::consts::PI * n * 0.123).sin().abs() / 0.45).min(1.3);
                     if f > 6500.0 || g < 0.002 {
                         break;
@@ -142,7 +145,8 @@ impl Struck {
                     let t = t1 / (1.0 + 0.32 * (n - 1.0) + (f / 3000.0).powi(2));
                     self.add(f, g, t * 0.72);
                     if i < 5 {
-                        // Вторая струна хора: отсюда биения и двухступенчатое затухание.
+                        // The second string of the chorus: this gives the beating and the two-stage
+                        // decay.
                         self.add(f * (1.0 + 0.00035 * (1.0 + 0.5 * rng.white())), g * 0.45, t * 1.7);
                     }
                 }
@@ -179,7 +183,7 @@ impl Struck {
                     y[l] = s[l] * x[l] + c[l] * y[l];
                 }
                 x = t;
-                // Сложение деревом: так компилятор держит всё в векторных регистрах.
+                // Tree-wise addition: this way the compiler keeps everything in vector registers.
                 let h: [f32; 4] = std::array::from_fn(|i| y[i] + y[i + 4]);
                 *o += (h[0] + h[1]) + (h[2] + h[3]);
             }
@@ -204,7 +208,7 @@ impl Struck {
 }
 
 const STRING: usize = 768;
-/// Щипок: круг задержки длиной в период, в котором шум сам превращается в струну.
+/// A pluck: a delay loop one period long in which noise turns into a string by itself.
 struct Pluck {
     buf: [f32; STRING],
     len: usize,
@@ -237,7 +241,8 @@ impl Pluck {
         self.ap = (1.0 - d) / (1.0 + d);
         let t60 = 3.4 * 2f32.powf((55.0 - midi as f32) / 18.0);
         self.gain = (-6.908 / (t60 * f)).exp();
-        // Подушечка пальца: шум сильно сглажен и гребёнкой вырезаны узлы в точке щипка.
+        // The pad of a finger: the noise is heavily smoothed, and a comb cuts the nodes at the
+        // point of the pluck.
         let k = 1.0 - (-std::f32::consts::TAU * (420.0 + 1500.0 * vel + f) / SR).exp();
         let (mut a, mut b, mut mean) = (0.0, 0.0, 0.0);
         for i in 0..self.len + 200 {
@@ -279,7 +284,7 @@ impl Pluck {
     }
 }
 
-/// Электропиано: две синусоиды модулируют друг друга, «язычок» даёт стеклянный край.
+/// The electric piano: two sines modulate each other, and the "tine" gives a glassy edge.
 #[derive(Clone, Copy)]
 struct Keys {
     p: f32,
@@ -301,7 +306,7 @@ struct PadVoice {
     env: f32,
     held: bool,
 }
-/// Пила со сглаженным скачком: без зеркальных частот.
+/// A saw with a smoothed jump: no aliasing.
 #[inline(always)]
 fn saw(ph: &mut f32, inc: f32) -> f32 {
     *ph += inc;
@@ -320,7 +325,7 @@ fn saw(ph: &mut f32, inc: f32) -> f32 {
     y
 }
 
-/// Бочка и томы: мембрана с быстрым провалом высоты и колотушка в войлоке.
+/// Kick and toms: a membrane with a fast drop in pitch and a felt beater.
 #[derive(Clone, Copy, Default)]
 struct Drum {
     ph: f32,
@@ -336,19 +341,19 @@ struct Drum {
     send: f32,
 }
 
-/// Малый и хэты: короткий шум с мягкой атакой. Фильтры у всех ударов одного вида общие.
+/// Snare and hats: short noise with a soft attack. All hits of one kind share their filters.
 #[derive(Clone, Copy, Default)]
 struct Snap {
     env: f32,
     fall: f32,
     att: f32,
-    /// Тон пластика под шумом малого.
+    /// The tone of the drumhead under the noise of the snare.
     ph: f32,
     tone: f32,
     pan: (f32, f32),
 }
 
-/// Громкости слоёв аранжировки.
+/// Volumes of the arrangement's layers.
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Mix {
     pub pad: f32,
@@ -380,7 +385,7 @@ pub struct Band {
     hats: [Snap; 8],
     snare_f: [Svf; 2],
     hat_f: [Svf; 2],
-    /// Лёгкий провал аккордов под бочку.
+    /// A slight dip of the chords under the kick.
     pump: f32,
     drums: [Drum; 10],
     skin: Lp1,
@@ -413,7 +418,7 @@ impl Band {
             pump: 0.0,
             drums: [Drum::default(); 10],
             skin: Lp1::hz(420.0),
-            // Барабаны открываются сразу: первый удар погони не должен всплывать.
+            // The drums open at once: the first hit of a chase must not fade in.
             g: std::array::from_fn(|i| if i == 6 { Glide::new(0.0, 0.04, 0.05) } else { g() }),
             cut: Glide::new(500.0, 1.5, 1.5),
         }
@@ -424,7 +429,7 @@ impl Band {
         match inst {
             Inst::Piano | Inst::Kalimba | Inst::Box | Inst::Bass | Inst::Rim | Inst::Block | Inst::Jingle => {
                 for v in self.struck.iter_mut().filter(|v| v.on && v.left < f32::MAX) {
-                    // Та же клавиша или новый бас: прежний звук мягко глушится.
+                    // The same key or a new bass note: the previous sound is softly damped.
                     if v.who == (inst, midi) || (inst == Inst::Bass && v.who.0 == Inst::Bass) {
                         v.release(0.12);
                     }
@@ -448,7 +453,7 @@ impl Band {
                 let snare = inst == Inst::Snare;
                 let pool: &mut [Snap] = if snare { &mut self.snares } else { &mut self.hats };
                 if !snare {
-                    // Педаль: новый удар закрывает открытый хэт.
+                    // The pedal: a new hit closes the open hat.
                     pool.iter_mut().for_each(|h| h.fall = h.fall.min((-6.908 / (0.05 * SR)).exp()));
                 }
                 if let Some(h) = pool.iter_mut().find(|h| h.env < 1e-4) {
@@ -477,7 +482,8 @@ impl Band {
         }
     }
 
-    /// Оборвать всё разом, но без щелчка: струны глушатся ладонью, зал ещё звучит.
+    /// Cuts everything off at once but without a click: strings are damped with the palm, and the
+    /// hall still sounds.
     pub fn damp(&mut self) {
         self.struck.iter_mut().filter(|v| v.on).for_each(|v| v.release(0.22));
         self.pluck.iter_mut().filter(|v| v.on).for_each(|v| (v.gain, v.left) = (v.gain * 0.80, 0.0));
@@ -485,7 +491,7 @@ impl Band {
         self.pad.iter_mut().for_each(|v| v.held = false);
     }
 
-    /// Новый аккорд пэда: общие звуки тянутся, остальные голоса переливаются.
+    /// A new pad chord: shared notes are held, the other voices flow over.
     pub fn chord(&mut self, notes: &[u8]) {
         for v in &mut self.pad {
             v.held &= notes.contains(&v.midi);
@@ -494,7 +500,8 @@ impl Band {
             if self.pad.iter().any(|v| v.held && v.midi == *n) {
                 continue;
             }
-            // Затухающий голос той же высоты подхватывается, новый берётся только из смолкших.
+            // A fading voice of the same pitch is picked up; a new one is taken only from those
+            // that have gone silent.
             let free = self.pad.iter().position(|v| v.midi == *n && v.env > 0.0).or_else(|| self.pad.iter().position(|v| !v.held && v.env < 1e-4));
             if let Some(i) = free {
                 let v = &mut self.pad[i];
@@ -504,18 +511,18 @@ impl Band {
         }
     }
 
-    /// `drum` барабаны отдельной шиной, `ping` то, что уходит в ленточное эхо.
+    /// `drum` is a separate bus for the drums, `ping` is what goes to the tape echo.
     pub fn run(&mut self, m: &Mix, out: [&mut Buf; 2], drum: [&mut Buf; 2], send: [&mut Buf; 2], ping: &mut Buf) {
         let [l, r] = out;
         let [dl, dr] = drum;
         let [sl, sr] = send;
         let to = [m.pad, m.piano, m.pluck, m.kalimba, m.keys, m.bass, m.drum];
         let [g_pad, g_piano, g_pluck, g_kal, g_keys, g_bass, g_drum] = std::array::from_fn(|i| self.g[i].to(to[i]));
-        // Аккорды чуть приседают под бочку и плавно встают обратно.
+        // The chords dip slightly under the kick and rise back smoothly.
         let was = self.pump;
         self.pump *= 1.0 - pole(0.10, DT);
         let dip = Ramp::line(1.0 - 0.34 * was * was, 1.0 - 0.34 * self.pump * self.pump);
-        // Модальные голоса.
+        // Modal voices.
         let mut felt: Buf = [0.0; BLOCK];
         let mut wood: Buf = [0.0; BLOCK];
         let mut tmp: Buf = [0.0; BLOCK];
@@ -547,7 +554,7 @@ impl Band {
                 ping[i] += x * far;
             }
         }
-        // Щипок с корпусом.
+        // The pluck with its body.
         tmp = [0.0; BLOCK];
         let mut pl: Buf = [0.0; BLOCK];
         let mut any = false;
@@ -564,7 +571,7 @@ impl Band {
                 tmp[i] += x * v.pan.0;
                 pl[i] += x * v.pan.1;
             }
-            // Тишина должна продержаться дольше периода струны.
+            // Silence has to last longer than the period of the string.
             v.quiet = if peak < 2e-5 { v.quiet + DT } else { 0.0 };
             v.on = v.quiet < 0.02;
         }
@@ -581,7 +588,7 @@ impl Band {
                 ping[i] += (a + c) * 0.35;
             }
         }
-        // Электропиано.
+        // The electric piano.
         self.trem = (self.trem + 4.3 * DT).fract();
         let t0 = sin_turn(self.trem);
         for k in self.keys.iter_mut().filter(|k| k.on) {
@@ -593,7 +600,7 @@ impl Band {
             for i in 0..BLOCK {
                 k.p = (k.p + k.d).fract();
                 k.env *= k.fall;
-                // «Лай» в начале ноты и мягкий хвост.
+                // The "bark" at the start of a note and a soft tail.
                 k.idx += (0.12 - k.idx) * 0.000_12;
                 k.tine *= 0.999_6;
                 k.att = (k.att + 1.0 / 190.0).min(1.0);
@@ -603,7 +610,7 @@ impl Band {
             }
             k.on = k.env > 1e-5;
         }
-        // Пэд.
+        // The pad.
         let d = [self.pad_drift[0].next(), self.pad_drift[1].next(), self.pad_drift[2].next()];
         let cut = self.cut.to(m.pad_cut).end() * (0.28 * d[0] + 0.12 * d[2]).exp();
         for (n, f) in self.pad_lp.iter_mut().enumerate() {
@@ -649,11 +656,13 @@ impl Band {
             for i in 0..BLOCK {
                 d.att = (d.att + 1.0 / 110.0).min(1.0);
                 d.bend *= d.bend_fall;
-                // Без сброса фазы: обертон не кратен основному и на сбросе щёлкнул бы.
+                // No phase reset: the overtone is not a multiple of the fundamental and would click
+                // on a reset.
                 d.ph += d.hz * (1.0 + d.bend) / SR;
                 d.env *= d.fall;
                 d.felt *= 0.9982;
-                // Второй тон мембраны неточный: 1.59 от основного, как у круглой кожи.
+                // The second tone of the membrane is off: 1.59 of the fundamental, as with a round
+                // skin.
                 let body = (sin_turn(d.ph) + d.over * sin_turn(d.ph * 1.59) * d.bend.min(1.0)) * d.env;
                 let x = (body + self.skin.lp(self.rng.white()) * d.felt * d.env * 4.0) * d.att * g_drum.at(i);
                 pour(dl, dr, sl, sr, i, x * d.pan.0, x * d.pan.1, d.send);
@@ -662,7 +671,7 @@ impl Band {
                 d.env = 0.0;
             }
         }
-        // Шумовые барабаны: малый в тряпке и хэты с пыльной пластинки.
+        // Noise drums: a snare under a cloth and hats off a dusty record.
         let live = self.snares.iter().chain(&self.hats).any(|h| h.env > 1e-4);
         if live {
             for i in 0..BLOCK {
@@ -701,7 +710,7 @@ impl Band {
                 }
             }
         }
-        // Войлок и дека.
+        // Felt and soundboard.
         for i in 0..BLOCK {
             let w = self.rng.white();
             let f = self.felt[0].lp(w);

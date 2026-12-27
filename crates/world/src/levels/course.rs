@@ -1,7 +1,9 @@
-//! Набор для уровней со своей горой: ось и профиль по ключам, трамплины, перила, ворота, костры, огоньки и сборка мира.
+//! A kit for levels with their own mountain: axis and profile by keys, jumps, rails, gates, fires, lights and assembly
+//! of the world.
 //!
-//! Уровень описывает трассу эскизом (`Sketch`), а форму горы, снег и украшения чертой `Mountain`. Всё остальное одинаково.
-//! Места заданы как (метры от старта, смещение от оси; + это −экранное право), как и в истории.
+//! A level describes its course with a `Sketch`, and the shape of the mountain, the snow and the decoration with the
+//! `Mountain` trait. Everything else is the same. Places are given as (metres from the start, offset from the axis; +
+//! is screen −right), as in the story.
 use crate::curve::{Table, smooth};
 use crate::dims::*;
 use crate::layout::{House, Kicker, Layout, Street, Trail};
@@ -17,39 +19,43 @@ use core3d::scene::*;
 use glam::{Vec2, Vec3, vec2, vec3};
 use rayon::prelude::*;
 
-/// Дальние горы стоят так же, как вокруг вершины истории: это соседнее плечо того же хребта.
+/// The distant mountains stand as they do around the story's summit: this is a neighbouring
+/// shoulder of the same ridge.
 const FAR_ORIGIN: Vec2 = vec2(-16000.0, -10496.0);
-/// Окно ближней сетки вокруг трассы: тот же размер, что у участков истории, поэтому и памяти столько же.
+/// The window of the near grid around the course: the same size as the story sections, so it takes the
+/// same memory.
 const BEHIND: f32 = 160.0;
 const AHEAD: f32 = 384.0;
 const SIDE: f32 = 448.0;
 
-/// Трасса на бумаге.
+/// The course on paper.
 pub struct Sketch<'a> {
     pub id: LevelId,
-    /// Z старта, кратно 16 от начала дальней сетки.
+    /// Z of the start, a multiple of 16 from the origin of the far grid.
     pub z0: f32,
     pub len: f32,
-    /// Высота финиша.
+    /// Height of the finish.
     pub foot: f32,
     pub route: &'a [(f32, f32)],
-    /// Уклон вдоль пути. Крайние ключи задают и форму горы за окном.
+    /// Slope along the path. The outermost keys also set the shape of the mountain beyond the
+    /// window.
     pub slope: &'a [(f32, f32)],
-    /// Размах волн профиля там, где нет ни трамплинов, ни перил, и отрезок, где они есть.
+    /// Amplitude of the profile waves where there are no jumps or rails, and the stretch that has
+    /// them.
     pub wave: (f32, f32, f32),
-    /// Отрезки, где уклон обязан быть ровно таким, как в ключах.
+    /// Stretches where the slope must be exactly as in the keys.
     pub still: &'a [(f32, f32)],
     pub bumps: Vec<Bump>,
     pub rails: Vec<RailSpec>,
     pub items: Vec<Item>,
     pub houses: Vec<House>,
     pub checkpoints: &'a [f32],
-    /// Отступ костра контрольной точки от середины трассы, м.
+    /// Offset of a checkpoint fire from the middle of the course, m.
     pub fire: f32,
-    /// Огоньки на смелых линиях: метры, смещение, высота.
+    /// Lights on daring lines: metres, offset, height.
     pub lights: &'a [(f32, f32, f32)],
     pub hints: &'static [(f32, Phrase)],
-    /// Места: метры, радиус, номер в `NAMES`.
+    /// Places: metres, radius, index in `NAMES`.
     pub places: &'a [(f32, f32, usize)],
 }
 
@@ -68,7 +74,7 @@ pub struct Course {
     places: Vec<(f32, f32, usize)>,
 }
 
-/// Трамплин высотой `h` с разгоном `run`.
+/// A jump of height `h` with a run-up of `run`.
 pub fn kick(z: f32, off: f32, h: f32, half: f32, run: f32) -> Bump {
     Bump { z, off, h, half, fade: 5.0, shape: Shape::Kick { run, face: 4.2 + 2.0 * h } }
 }
@@ -83,7 +89,7 @@ impl Course {
 
         let mut bumps: Vec<Bump> = s.bumps.iter().map(|b| Bump { z: z0 + b.z, ..*b }).collect();
         let rails: Vec<RailSpec> = s.rails.iter().map(|r| RailSpec { z: z0 + r.z, ..*r }).collect();
-        // Снежный заезд вровень с верхом перил.
+        // A snow ramp level with the top of the rail.
         bumps.extend(rails.iter().map(|r| Bump { z: r.z - 0.3, off: r.off, h: r.top[0] - 0.04, half: 1.2 + 0.5 * r.width, fade: 1.6, shape: Shape::Kick { run: 7.0, face: 1.5 } }));
         let mut items: Vec<Item> = s.items.iter().map(|i| Item { z: z0 + i.z, ..*i }).collect();
         let lip = |b: &&Bump| matches!(b.shape, Shape::Kick { .. }) && b.h > 0.9 && b.half > 3.0;
@@ -92,7 +98,8 @@ impl Course {
             items.push(Item { kind: StageProp::Gate, z: z0 + d, off: 0.0, turn: 0.0, scale: 1.0 });
         }
 
-        // Профиль: интеграл уклона вдоль пути. Волны молчат там, где важна точная форма.
+        // The profile: the integral of the slope along the path. The waves fall silent where the
+        // exact shape matters.
         let slope = Table::ease(&far(s.slope));
         let mut quiet: Vec<(f32, f32)> = bumps.iter().filter(|b| b.half > 3.0).map(|b| (b.z + b.calm().0, b.z + b.calm().1)).collect();
         quiet.extend(rails.iter().map(|r| (r.z - 14.0, r.z + r.len + 10.0)));
@@ -126,7 +133,7 @@ impl Course {
             bridge_z: 9.0e5,
             street: Street { lamps: (z0, z0), step: 14.0, side: 4.0, yard: (z0, z0), finish: z0 + len, on_at: (ALWAYS, ALWAYS) },
         };
-        // Дома в эскизе стоят в тех же мерах, что и предметы.
+        // Houses in the sketch are given in the same measures as the props.
         for h in &mut l.houses {
             let (z, off) = (z0 + h.pos.y, h.pos.x);
             (h.pos, h.yaw) = (point(&l.route, z, off), h.yaw + l.route.x.slope(z).atan());
@@ -136,21 +143,21 @@ impl Course {
             checkpoints: s.checkpoints.to_vec(), fire: s.fire, lights: s.lights.to_vec(), hints: s.hints, places: s.places.to_vec(),
         }
     }
-    /// Точка со смещением от оси; `d` метры от старта.
+    /// A point offset from the axis; `d` is metres from the start.
     pub fn at(&self, d: f32, off: f32) -> Vec2 {
         point(&self.l.route, self.z0 + d, off)
     }
     pub fn yaw(&self, z: f32) -> f32 {
         self.l.route.x.slope(z).atan()
     }
-    /// Сумма бугров в точке, заданной в мерах оси.
+    /// The sum of the bumps at a point given in axis measures.
     pub fn bump(&self, z: f32, (d, zc, l2): (f32, f32, f32)) -> f32 {
         self.bumps.iter().filter(|b| (z - b.z).abs() < 90.0).map(|b| b.at(d, (zc - b.z) * l2)).sum()
     }
     pub fn window(&self) -> (Vec2, Vec2) {
         (vec2(-SIDE, self.z0 - BEHIND), vec2(SIDE, self.z0 + self.len + AHEAD))
     }
-    /// Место свободно от предметов уровня.
+    /// The place is free of the level's props.
     pub fn clear(&self, p: Vec2, r: f32) -> bool {
         let far = |z: f32, off: f32, own: f32| (z - p.y).abs() > 40.0 || point(&self.l.route, z, off).distance(p) > own + r;
         self.items.iter().all(|i| far(i.z, i.off, footprint(i.kind) * i.scale.max(1.0))) && self.rails.iter().all(|t| far(t.z + 0.5 * t.len, t.off, 0.5 * t.len + 4.0))
@@ -170,26 +177,26 @@ fn point(t: &Trail, z: f32, off: f32) -> Vec2 {
     vec2(t.x.at(z), z) + vec2(1.0, -s) * (off / (1.0 + s * s).sqrt())
 }
 
-/// Чем одна гора отличается от другой.
+/// What makes one mountain different from another.
 pub trait Mountain: Sync {
     fn course(&self) -> &Course;
-    /// Крупная форма внутри окна.
+    /// The broad shape inside the window.
     fn shape(&self, p: Vec2) -> f32;
-    /// Гора за окном сетки.
+    /// The mountain beyond the grid window.
     fn body(&self, p: Vec2) -> f32;
-    /// Крупная форма со всеми мелочами: ровно то, по чему едут.
+    /// The broad shape with all its detail: exactly what you ride on.
     fn height(&self, p: Vec2) -> f32;
-    /// Снег, скала и лёд. `sky` уже посчитана по рельефу.
+    /// Snow, rock and ice. `sky` is already computed from the terrain.
     fn surface(&self, near: &Grid<f32>, p: Vec2, sky: f32) -> Surface;
-    /// Камни, деревья и всё, что стоит в мире без уровня.
+    /// Rocks, trees and everything that stands in the world without the level.
     fn dress(&self, b: &mut Build);
-    /// Поправка запечённого света там, где его загораживают предметы, а не рельеф: (горизонт солнца, доля неба).
+    /// A correction to the baked light where props rather than terrain block it: (sun horizon, share of sky).
     fn shade(&self, _p: Vec2, sun: f32, sky: f32) -> (f32, f32) {
         (sun, sky)
     }
 }
 
-/// Построить уровень целиком.
+/// Builds the whole level.
 pub fn build(m: &dyn Mountain) -> Level {
     let c = m.course();
     let l = &c.l;
@@ -215,7 +222,8 @@ pub fn build(m: &dyn Mountain) -> Level {
     let (w, origin, cell) = (sky.w, sky.origin, sky.cell);
     sky.data.par_iter_mut().enumerate().for_each(|(k, v)| *v = m.shade(origin + vec2((k % w) as f32, (k / w) as f32) * cell, 0.0, *v).1);
 
-    // Предметы уровня получают свет ламп вместе с обычными: на время запекания подставляем их в общий список.
+    // The level's props get lamp light together with the ordinary ones: they join the shared list while it is
+    // baked.
     let props = things.props.len();
     things.props.extend(data.stage.iter().map(|i| PropInstance { kind: PropKind::Stump, pos: i.pos, yaw: i.yaw, scale: i.scale, lamp_dir: Vec3::Y, lamp: 0.0 }));
     let lamp_map = bake::lamps(&near, &l.houses, &mut things);
@@ -240,12 +248,12 @@ pub fn build(m: &dyn Mountain) -> Level {
     Level { world, data }
 }
 
-/// Предметы и события по готовому миру.
+/// Props and events from a finished world.
 pub fn data(c: &Course, w: &World) -> LevelData {
     stage(c, &w.near, &w.route).data
 }
 
-/// Под домами ровная площадка.
+/// A level pad under the houses.
 fn pad(l: &Layout, p: Vec2, m: &dyn Mountain) -> f32 {
     l.houses.iter().fold(m.height(p), |h, house| {
         let d = house.distance(p);
@@ -274,7 +282,7 @@ fn stage(c: &Course, near: &Grid<f32>, route: &[Vec3]) -> Built {
         colliders.extend(posts);
     }
 
-    // Костры контрольных точек стоят у края трассы, через один с разных сторон.
+    // Checkpoint fires stand at the edge of the course, on alternating sides.
     let mut items = c.items.clone();
     for (i, &d) in c.checkpoints.iter().enumerate() {
         let pos = ground(near, c.at(d, 0.0));
@@ -316,7 +324,7 @@ fn stage(c: &Course, near: &Grid<f32>, route: &[Vec3]) -> Built {
 
     data.events = c.hints.iter().map(|(d, phrase)| Event { at: progress(*d), kind: EventKind::Hint(*phrase) }).collect();
 
-    // Над трамплинами огонёк лежит на дуге полёта при 16 м/с, на высоте груди.
+    // Above jumps a light lies on the flight arc at 16 m/s, at chest height.
     let mut lights: Vec<Vec3> = vec![];
     for b in c.bumps.iter().filter(|b| b.half > 3.0 && b.h > 0.9) {
         let Shape::Kick { run, .. } = b.shape else { continue };

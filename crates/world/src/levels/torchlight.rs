@@ -1,6 +1,8 @@
-//! Спуск с факелами: ночная просека полого петляет через лес, выходит на белую поляну и кончается площадью с костром.
+//! Torchlight: a night clearing winds gently through the forest, comes out onto a white meadow and ends in a square
+//! with a fire.
 //!
-//! Уклон вдвое меньше обычного: цепочка едет спокойно, и игроку незачем её обгонять. Ни прыжков, ни перил здесь нет.
+//! The slope is half the usual: the line rides calmly, and the player has no reason to overtake it. There are no
+//! jumps and no rails here.
 use super::course::{self, Course, Mountain, Sketch};
 use crate::Jump;
 use crate::curve::{mix, smax, smooth};
@@ -17,12 +19,13 @@ use glam::{Vec2, vec2};
 use std::sync::OnceLock;
 
 const LEN: f32 = 1700.0;
-/// То же плечо хребта, что у ледника: над лесом стоят те же пики.
+/// The same shoulder of the ridge as the glacier: the same peaks stand above the forest.
 const Z0: f32 = -6400.0;
 const FOOT: f32 = 2300.0;
-/// Белая поляна: лес расступается, и вся цепочка видна сверху вместе с огнями деревни.
+/// The white meadow: the forest parts, and the whole line is visible from above together with the
+/// lights of the village.
 const MEADOW: (f32, f32) = (640.0, 940.0);
-/// Откуда начинается деревня.
+/// Where the village begins.
 const VILLAGE: f32 = 1480.0;
 
 pub struct Torchlight {
@@ -63,7 +66,7 @@ impl Torchlight {
             z0: Z0,
             len: LEN,
             foot: FOOT,
-            // Широкие петли: на каждой видно, как огни уходят за поворот.
+            // Wide loops: on each one you see the torches disappear around the bend.
             route: &[
                 (0.0, 0.0), (120.0, 4.0), (290.0, -26.0), (470.0, 22.0), (640.0, -14.0), (800.0, 26.0), (960.0, 18.0), (1120.0, -24.0), (1290.0, 14.0), (1440.0, 0.0), (1560.0, 0.0), (LEN, 0.0), (2100.0, 0.0),
             ],
@@ -103,7 +106,7 @@ impl Torchlight {
     fn trail(&self, p: Vec2) -> (f32, f32, f32) {
         self.c.l.route.project(p.x, p.y)
     }
-    /// Полуширина открытого снега от оси.
+    /// Half width of the open snow from the axis.
     fn open(&self, p: Vec2) -> f32 {
         let d = p.y - Z0;
         let side = if p.x > self.c.l.route.x.at(p.y) { 1.0 } else { -1.0 };
@@ -114,7 +117,8 @@ impl Torchlight {
         let wall = mix(wall, 24.0, start);
         mix(wall, 21.0, smooth(VILLAGE - 60.0, VILLAGE + 40.0, d))
     }
-    /// Поперёк трассы: просека лежит в мягкой ложбине, слева лес поднимается к хребту, справа уходит вниз.
+    /// Across the course: the clearing lies in a soft hollow, the forest rises to the ridge on the left
+    /// and falls away on the right.
     fn cross(&self, u: f32, p: Vec2) -> f32 {
         let a = u.abs();
         let d = p.y - Z0;
@@ -123,7 +127,8 @@ impl Torchlight {
         let bank = (1.1 + 1.6 * n) * smooth(9.0, 34.0, a) * mix(0.35, 1.0, flat);
         let left = 92.0 * smooth(90.0, 420.0, a + 60.0 * (n - 0.5)) + 14.0 * vn(p, 70.0, 712) * smooth(50.0, 160.0, a);
         let right = 9.0 * vn(p, 80.0, 713) * smooth(40.0, 140.0, a) - 0.24 * smax(a - 170.0, 0.0, 90.0);
-        // За площадью склон открыт: деревня стоит на краю и смотрит в долину.
+        // Past the square the slope is open: the village stands on the edge and looks into the
+        // valley.
         let end = 1.0 - 0.9 * smooth(LEN + 60.0, LEN + 200.0, d) * (1.0 - smooth(80.0, 300.0, a));
         end * (bank + mix(right, left, smooth(-60.0, 60.0, u)))
     }
@@ -158,7 +163,8 @@ impl Mountain for Torchlight {
     fn surface(&self, _near: &Grid<f32>, p: Vec2, sky: f32) -> Surface {
         let (dx, zc, _) = self.trail(p);
         let (a, d) = (dx.abs(), zc - Z0);
-        // Вельвет укатали под вечер: по нему и едут. На площади он шире.
+        // The corduroy was groomed towards evening, and that is what you ride on. It is wider in
+        // the square.
         let wide = mix(8.0, 15.0, smooth(VILLAGE + 60.0, LEN - 20.0, d) * (1.0 - smooth(LEN + 24.0, LEN + 44.0, d)));
         let groomed = (1.0 - smooth(wide, wide + 2.6, a + 1.2 * (vn(p, 7.0, 731) - 0.5))) * smooth(-40.0, -20.0, d) * (1.0 - smooth(LEN + 30.0, LEN + 44.0, d));
         let deep = (0.55 + 0.35 * (vn(p, 27.0, 303) - 0.5)).clamp(0.1, 1.0);
@@ -180,7 +186,8 @@ impl Woods for Torchlight {
         let d = p.y - Z0;
         let grove = 0.62 * vn(p, 34.0, 221) + 0.38 * vn(p, 92.0, 222);
         let clump = 0.62 * vn(p, 17.0, 224) + 0.38 * vn(p, 44.0, 225);
-        // Стена у просеки, за ней реже: в темноте глубины леса всё равно не видно.
+        // A wall by the clearing, sparser behind it: the depth of the forest cannot be seen in the
+        // dark anyway.
         let wall = 0.92 * mix(0.14, 1.0, smooth(0.30, 0.40, clump));
         let deep = mix(0.08, 0.36, smooth(0.40, 0.54, grove)) * mix(1.0, 0.45, smooth(55.0, 150.0, c));
         let forest = mix(wall, deep, smooth(15.0, 34.0, c));

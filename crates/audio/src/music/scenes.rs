@@ -1,33 +1,34 @@
-//! Музыка истории: погоня, лавина, спасение, финиш.
+//! The music of the story: chase, avalanche, escape, finish.
 //!
-//! Погоня вступает и отпускает на границе такта, но отвечает сразу: первый удар и подъём томов слышны в ту же долю.
+//! A chase enters and lets go at a bar line but answers at once: the first hit and the rise of the toms are heard
+//! within the same beat.
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Scene {
-    /// Обычная езда.
+    /// Ordinary riding.
     Calm,
-    /// Медведь: минор, пульс баса, удвоенный хэт.
+    /// The bear: minor, a pulsing bass, a doubled hat.
     Hunt,
-    /// Лавина: шире, ниже, малый на третьей доле.
+    /// The avalanche: wider, lower, the snare on the third beat.
     Slide,
-    /// Ушли от медведя: один долгий такт на выдохе.
+    /// Away from the bear: one long bar on a breath out.
     Exhale,
-    /// Срыв в тишину, секунды.
+    /// A break into silence, seconds.
     Hush(f32),
-    /// Финиш, номер такта каденции.
+    /// The finish, the bar number of the cadence.
     Coda(u8),
 }
 
 impl Music {
-    /// Секунд до ближайшей доли; `div` дробит её: 0.5 это восьмые.
+    /// Seconds until the nearest beat; `div` splits it: 0.5 is eighths.
     pub fn grid(&self, div: f32) -> f32 {
         let step = (self.beat * div).max(0.05);
         let t = step - (self.len - self.left).rem_euclid(step);
         if t < 0.015 { t + step } else { t }
     }
 
-    /// Снять всё, что должно прозвучать позже `t`, и начать там новую сцену.
+    /// Removes everything due after `t` and starts a new scene there.
     fn turn(&mut self, to: Scene, t: f32) {
         let mut i = 0;
         while i < self.count {
@@ -42,7 +43,8 @@ impl Music {
         self.next = Some(to);
     }
 
-    /// Погоня: сцена сменится с тактом, а пока глухой удар сразу и томы к сильной доле.
+    /// A chase: the scene will change with the bar; until then a dull hit at once and toms towards
+    /// the downbeat.
     fn alarm(&mut self, to: Scene) {
         let t = if self.left < 0.10 { self.grid(1.0) } else { self.left };
         self.turn(to, t);
@@ -68,7 +70,8 @@ impl Music {
         }
     }
 
-    /// Доска легла на перила: на лесопилке музыка мягко отвечает в ближайшую восьмую, каждый раз ступенью выше.
+    /// The board landed on a rail: at the sawmill the music answers softly on the nearest eighth, a step higher
+    /// each time.
     pub fn touch(&mut self, on: bool) {
         if self.stage.info().theme != Theme::Mill || self.scene != Scene::Calm || self.riff.1 < 0.30 {
             return;
@@ -88,11 +91,11 @@ impl Music {
         self.due(t, Inst::Kalimba, top, 0.50, self.beat);
     }
 
-    /// Следит за игрой и решает, когда менять сцену.
+    /// Watches the game and decides when to change the scene.
     pub(super) fn watch(&mut self, c: &Controls) {
         self.riff.1 += DT;
         self.show = c.show;
-        // Порог с запасом: угроза дрожит около нуля, музыка не должна.
+        // A threshold with a margin: the danger flickers around zero, and the music must not.
         let edge = if self.chaser.is_some() { 0.06 } else { 0.13 };
         let who = if c.slide_threat > edge { Some(Scene::Slide) } else if c.bear && c.bear_threat > edge { Some(Scene::Hunt) } else { None };
         self.calm_for = if who.is_some() { 0.0 } else { self.calm_for + DT };
@@ -105,7 +108,7 @@ impl Music {
         let heat = if self.chaser.is_some() { (0.08 + 0.72 * threat + 0.24 * step(7.0, 21.0, c.speed)).min(1.0) } else { 0.0 };
         self.heat += (heat - self.heat) * pole(0.7, DT);
         if c.level != self.stage {
-            // Новый уровень: прежняя музыка договаривает долю и уступает.
+            // A new level: the previous music finishes its beat and gives way.
             self.stage = c.level;
             (self.theme, self.chaser) = (usize::MAX, None);
             self.turn(Scene::Calm, self.grid(1.0).min(self.left.max(0.0)));
@@ -119,7 +122,8 @@ impl Music {
             (Scene::Hunt, Some(Scene::Slide)) => self.alarm(Scene::Slide),
             (Scene::Hunt, None) => self.turn(Scene::Exhale, self.left.max(0.0)),
             (Scene::Slide, None) => {
-                // Лавина осталась позади: музыка обрывается на полуслове, слышно только зал.
+                // The avalanche is left behind: the music breaks off mid-word, and only the hall is
+                // heard.
                 self.band.damp();
                 self.turn(Scene::Hush(2.2), 0.0);
             }
@@ -127,10 +131,10 @@ impl Music {
         }
     }
 
-    /// Такт истории. `false`: играть обычный такт темы.
+    /// A story bar. `false`: play an ordinary bar of the theme.
     pub(super) fn staged(&mut self) -> bool {
         if let Some(s) = self.next.take() {
-            // Пока стояла тишина, погоня могла начаться заново.
+            // A chase may have started again during the silence.
             self.scene = match (s, self.chaser) {
                 (Scene::Calm, Some(chase)) => chase,
                 _ => s,
@@ -139,7 +143,7 @@ impl Music {
                 Scene::Hunt => Some(HUNT),
                 Scene::Slide => Some(SLIDE),
                 Scene::Calm => {
-                    // Своя тема уровня: возврат всегда через вступление без барабанов.
+                    // The level's own theme: always back through an intro without drums.
                     self.theme = usize::MAX;
                     Some(self.wanted(self.tod))
                 }
@@ -188,7 +192,8 @@ impl Music {
         true
     }
 
-    /// Каденция: три аккорда, над ними конец мотива приходит домой. В деревне перед ней мотив раскрывается целиком.
+    /// The cadence: three chords, with the end of the motif coming home over them. In the village the motif opens
+    /// up in full before it.
     fn coda(&mut self, k: u8) {
         let grand = self.stage.info().theme == Theme::Lanterns;
         if grand && k < 8 {
@@ -205,7 +210,7 @@ impl Music {
         let k = if grand { 2 } else { (k as usize).min(2) };
         let evening = matches!(self.theme, DUSK | MILL | SLIDE);
         let (ch, notes) = if evening { EVENING } else { HOME }[k];
-        // К последнему аккорду время растягивается.
+        // Time stretches towards the last chord.
         let beat = [0.78, 0.86, 1.0][k];
         let len = beat * [2.0, 2.0, 7.0][k];
         (self.beat, self.len, self.now, self.bar) = (beat, len, ch, 0);
@@ -230,7 +235,7 @@ impl Music {
         }
     }
 
-    /// Темы разной плотности уравнены по громкости: погоня берёт ритмом, а не уровнем.
+    /// Themes of different density are levelled in loudness: a chase wins by rhythm, not by level.
     pub(super) fn trim(&self) -> f32 {
         match self.scene {
             Scene::Hunt | Scene::Slide => 0.64,

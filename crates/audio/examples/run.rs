@@ -1,7 +1,8 @@
-//! Звук настоящего спуска: мир из кеша, физика и автопилот, рендер в `shots/audio`.
+//! The sound of a real run: the world from the cache, physics and the autopilot, rendered to
+//! `shots/audio`.
 //!
-//! `run [цифры] [всё] [лихо]`: без слов пишет полный микс, `цифры` только считает, `всё` пишет ещё и слои,
-//! `лихо` вместо чистого спуска берёт езду со столкновениями и падениями.
+//! `run [figures] [all] [wild]`: with no words it writes the full mix, `figures` only measures, `all` also
+//! writes the layers, `wild` takes a ride with collisions and falls instead of a clean run.
 #[path = "support/analysis.rs"]
 mod analysis;
 
@@ -32,7 +33,7 @@ fn ride(w: &World, rest: f32) -> Vec<FrameState> {
     out
 }
 
-/// Лихач: в лесу и на улице временами бросает объезжать препятствия.
+/// A daredevil: in the forest and on the street, now and then stops steering around obstacles.
 fn reckless(w: &World) -> Vec<FrameState> {
     let (mut s, mut p) = (Sim::new(w), Autopilot::new(w));
     let dt = 1.0 / FPS as f32;
@@ -54,7 +55,7 @@ fn reckless(w: &World) -> Vec<FrameState> {
 fn zone(tod: f32) -> usize {
     [0.22, 0.47, 0.64].iter().filter(|e| tod >= **e).count()
 }
-const ZONES: [&str; 4] = ["хребет", "лес", "сумерки", "деревня"];
+const ZONES: [&str; 4] = ["ridge", "forest", "dusk", "village"];
 
 fn spread(name: &str, v: impl Iterator<Item = f32>) {
     let mut v: Vec<f32> = v.collect();
@@ -63,21 +64,21 @@ fn spread(name: &str, v: impl Iterator<Item = f32>) {
         return;
     }
     let q = |p: f32| v[((v.len() - 1) as f32 * p) as usize];
-    println!("  {name:<9} 5%:{:6.2} 25%:{:6.2} 50%:{:6.2} 75%:{:6.2} 95%:{:6.2} 99.5%:{:6.2} макс:{:6.2}", q(0.05), q(0.25), q(0.5), q(0.75), q(0.95), q(0.995), q(1.0));
+    println!("  {name:<9} 5%:{:6.2} 25%:{:6.2} 50%:{:6.2} 75%:{:6.2} 95%:{:6.2} 99.5%:{:6.2} max:{:6.2}", q(0.05), q(0.25), q(0.5), q(0.75), q(0.95), q(0.995), q(1.0));
 }
 
 fn numbers(w: &World, run: &[FrameState]) {
     for (z, name) in ZONES.iter().enumerate() {
         let of = || run.iter().filter(move |f| zone(f.tod) == z);
-        println!("{name}: {:.0} с", of().count() as f32 / FPS as f32);
+        println!("{name}: {:.0} s", of().count() as f32 / FPS as f32);
         let snow = || of().filter(|f| f.contact.grounded);
-        spread("скорость", of().map(|f| f.contact.speed));
-        spread("|кант|", snow().map(|f| f.contact.edge.abs()));
-        spread("|скид|", snow().map(|f| f.contact.skid.abs()));
-        spread("глубина", snow().map(|f| f.contact.depth));
-        spread("нагрузка", snow().map(|f| f.contact.load));
-        spread("вельвет", snow().map(|f| f.contact.groomed));
-        spread("рыхлость", snow().map(|f| f.contact.powder));
+        spread("speed", of().map(|f| f.contact.speed));
+        spread("|edge|", snow().map(|f| f.contact.edge.abs()));
+        spread("|skid|", snow().map(|f| f.contact.skid.abs()));
+        spread("depth", snow().map(|f| f.contact.depth));
+        spread("load", snow().map(|f| f.contact.load));
+        spread("corduroy", snow().map(|f| f.contact.groomed));
+        spread("looseness", snow().map(|f| f.contact.powder));
         let at = |f: &FrameState| f.pose.pos(Bone::Board);
         let near: Vec<(f32, f32)> = of().step_by(12).map(|f| {
             let p = at(f);
@@ -89,13 +90,13 @@ fn numbers(w: &World, run: &[FrameState]) {
             }
             (n as f32 / 1963.0 * 1000.0, d)
         }).collect();
-        spread("дер/1000м²", near.iter().map(|v| v.0));
-        spread("до дерева", near.iter().map(|v| v.1));
-        // Низ фонарика относительно рюкзака, в его собственных осях.
+        spread("trees/1000m²", near.iter().map(|v| v.0));
+        spread("to a tree", near.iter().map(|v| v.1));
+        // The bottom of the lantern relative to the backpack, in its own axes.
         let hang = |f: &FrameState| f.pose.bones[Bone::Pack as usize].inverse().transform_point3(f.pose.bones[Bone::Lantern as usize].transform_point3(core3d::glam::Vec3::NEG_Y * 0.25));
         let v: Vec<_> = run.windows(2).map(|w| (hang(&w[1]) - hang(&w[0])) * FPS as f32).collect();
-        spread("фонарик", v.windows(7).zip(run).filter(|(_, f)| zone(f.tod) == z).map(|(w, _)| (w[6] - w[0]).length()));
-        spread("удар", of().filter(|f| f.contact.impact > 0.0).map(|f| f.contact.impact));
+        spread("lantern", v.windows(7).zip(run).filter(|(_, f)| zone(f.tod) == z).map(|(w, _)| (w[6] - w[0]).length()));
+        spread("impact", of().filter(|f| f.contact.impact > 0.0).map(|f| f.contact.impact));
     }
 }
 
@@ -105,8 +106,8 @@ fn main() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let w = world::load(&root.join("cache"));
     let dir = root.join("shots/audio");
-    std::fs::create_dir_all(&dir).expect("нет папки для звука");
-    let run = if has("лихо") { reckless(&w) } else { ride(&w, 25.0) };
+    std::fs::create_dir_all(&dir).expect("no folder for the sound");
+    let run = if has("wild") { reckless(&w) } else { ride(&w, 25.0) };
     numbers(&w, &run);
     let mark = |z: usize| run.iter().position(|f| zone(f.tod) >= z).unwrap_or(run.len());
     let cuts = [0, mark(1), mark(2), mark(3), run.len()];
@@ -130,37 +131,37 @@ fn main() {
         }
         let cost = clock.elapsed().as_secs_f64() / (run.len() as f64 / FPS as f64) * 100.0;
         let l: Vec<f64> = cuts.windows(2).map(|c| lufs(&x[c[0] * hop..c[1] * hop])).collect();
-        println!("{name:<10} ядро {cost:.2}%  LUFS всего {:.1}; {}", lufs(&x), ZONES.iter().zip(&l).map(|(z, l)| format!("{z} {l:.1}")).collect::<Vec<_>>().join(", "));
+        println!("{name:<10} core {cost:.2}%  LUFS overall {:.1}; {}", lufs(&x), ZONES.iter().zip(&l).map(|(z, l)| format!("{z} {l:.1}")).collect::<Vec<_>>().join(", "));
         if layers == layer::SNOW {
             let (g, b) = crunch(&x);
-            println!("   {}\n   хруст 1–4 кГц: эксцесс {g:.1} (ровный шум 3), качание 4–30 Гц {b:.2}\n   дышит на {:.1} дБ (хребет)", report(&x), swing(&x[..cuts[1] * hop]));
+            println!("   {}\n   crunch 1–4 kHz: kurtosis {g:.1} (3 for steady noise), sway 4–30 Hz {b:.2}\n   breathes by {:.1} dB (ridge)", report(&x), swing(&x[..cuts[1] * hop]));
         }
-        println!("   каждые 5 с: {}", profile(&x, 5).iter().map(|v| format!("{v:.0}")).collect::<Vec<_>>().join(" "));
+        println!("   every 5 s: {}", profile(&x, 5).iter().map(|v| format!("{v:.0}")).collect::<Vec<_>>().join(" "));
         if layers == layer::ALL {
-            println!("   {}\n   лимитер до {:.1} дБ", report(&x), 20.0 * a.limiter_floor().log10());
+            println!("   {}\n   limiter down to {:.1} dB", report(&x), 20.0 * a.limiter_floor().log10());
             for (t, e) in a.events.iter().flatten() {
                 let k = run.iter().position(|f| f.time >= *t).unwrap_or(0);
                 let p = run[k].pose.pos(Bone::Board);
-                println!("   {t:6.1} с z{:5.0} v{:4.1} {e}", p.z, run[k].contact.speed);
+                println!("   {t:6.1} s z{:5.0} v{:4.1} {e}", p.z, run[k].contact.speed);
             }
             let mut theme = 9;
             for n in a.notes() {
                 if n.theme != theme {
                     theme = n.theme;
-                    println!("   тема {theme} с {:.1} с", n.time);
+                    println!("   theme {theme} from {:.1} s", n.time);
                 }
             }
-            if has("цифры") {
+            if has("figures") {
                 for (i, t) in trace {
-                    println!("   {:4} с {t}", i / FPS);
+                    println!("   {:4} s {t}", i / FPS);
                 }
             }
         }
-        if has("цифры") {
+        if has("figures") {
             break;
         }
-        if name == "run" || has("всё") {
-            let name = if has("лихо") { format!("reckless-{name}") } else { name.into() };
+        if name == "run" || has("all") {
+            let name = if has("wild") { format!("reckless-{name}") } else { name.into() };
             picture(&dir.join(format!("{name}.png")), &x);
             wav(&dir.join(format!("{name}.wav")), &x);
         }
@@ -168,7 +169,7 @@ fn main() {
     }
     if levels.len() > 2 {
         for (z, name) in ZONES.iter().enumerate() {
-            println!("{name}: музыка громче эффектов на {:+.1} дБ", levels[1][z] - levels[2][z]);
+            println!("{name}: music is louder than effects by {:+.1} dB", levels[1][z] - levels[2][z]);
         }
     }
 }

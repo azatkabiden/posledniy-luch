@@ -1,6 +1,6 @@
-//! Видит ли игрок, куда едет: доля последних полутора секунд, когда в кадре видны перила, место приземления и выход
-//! из крутого поворота. Рядом рывки камеры. Едет автопилот по всем уровням обоими героями.
-//! `sight [spikes [n]]`: со словом `spikes` ещё и самые резкие места по многим скоростям.
+//! Whether players see where they are going: the share of the last second and a half when rails, the landing spot
+//! and the exit of a sharp turn are in the frame. Camera jerks are shown alongside. The autopilot rides all the
+//! levels with both heroes. `sight [spikes [n]]`: with the word `spikes` also the sharpest places over many speeds.
 use core3d::frame::{Camera, FrameState};
 use core3d::glam::{Vec2, Vec3};
 use core3d::level::{Character, LEVELS, Level, Rail};
@@ -10,7 +10,8 @@ use sim::{Autopilot, Input, Sim};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 const DT: f32 = 1.0 / 60.0;
-/// За сколько секунд смотрим и сколько последних мгновений не в счёт: там уже поздно решать.
+/// How many seconds ahead we look and how many of the last moments do not count: by then it is too
+/// late to decide.
 const EARLY: f32 = 1.5;
 const LATE: f32 = 0.2;
 const WIDE: f32 = 16.0 / 9.0;
@@ -82,12 +83,12 @@ struct Tally {
     rider: f32,
     ground: f32,
     outside: f32,
-    /// Ровно за полторы секунды.
+    /// Exactly a second and a half before.
     events: f32,
     early: f32,
 }
 impl Tally {
-    /// Кадры перед событием `t` и точки, которые надо видеть.
+    /// The frames before event `t` and the points that have to be seen.
     fn look(&mut self, w: &World, run: &[Shot], t: usize, points: &[Vec3]) {
         let first = t.saturating_sub((EARLY / DT) as usize);
         for i in first..t.saturating_sub((LATE / DT) as usize) {
@@ -118,7 +119,7 @@ impl Tally {
             return format!("{:>31}", "-");
         }
         let p = |v: f32| 100.0 * v / self.n;
-        format!("{:3.0}% г{:2.0} с{:2.0} к{:2.0} | {:3.0}% из {:<3}", p(self.clear), p(self.rider), p(self.ground), p(self.outside), 100.0 * self.early / self.events.max(1.0), self.events)
+        format!("{:3.0}% h{:2.0} s{:2.0} f{:2.0} | {:3.0}% of {:<3}", p(self.clear), p(self.rider), p(self.ground), p(self.outside), 100.0 * self.early / self.events.max(1.0), self.events)
     }
 }
 #[derive(Default)]
@@ -127,10 +128,10 @@ struct Out {
     ride: Tally,
     land: Tally,
     turn: Tally,
-    /// Поворот взгляда, рад/с, и его рывки, рад/с².
+    /// The turning of the view, rad/s, and its jerks, rad/s².
     rate: Vec<f32>,
     jerk: Vec<(f32, f32)>,
-    /// Скорость самой камеры относительно героя, м/с.
+    /// The speed of the camera itself relative to the hero, m/s.
     slide: Vec<f32>,
 }
 impl Out {
@@ -166,7 +167,7 @@ fn descend(l: &Level, who: Character, cruise: f32) -> Vec<Shot> {
     }
     run
 }
-/// Заезд на перила издалека по их оси, как едет человек, который их выбрал.
+/// Entering a rail from afar along its axis, as a person who chose it would ride.
 fn board(l: &Level, r: &Rail, who: Character, speed: f32) -> Vec<Shot> {
     let w = &l.world;
     let t = r.points[1] - r.points[0];
@@ -214,7 +215,7 @@ fn job(l: &Level, who: Character) -> Out {
     let mut o = Out::default();
     let run = descend(l, who, 15.5);
     o.motion(&run);
-    // Приземления после настоящих полётов.
+    // Landings after real flights.
     for i in 1..run.len() {
         if run[i].air == 0.0 && run[i - 1].air > 0.4 && !run[i].grind && !run[i].tumbling {
             let p = run[i].pos;
@@ -223,7 +224,8 @@ fn job(l: &Level, who: Character) -> Out {
             o.land.look(w, &run, i, &[on(p), on(p + d * 2.0), on(p + d * 4.0)]);
         }
     }
-    // Крутой поворот: за полторы секунды ход уйдёт больше чем на 20°. Видно ли место, где герой тогда окажется.
+    // A sharp turn: within a second and a half the heading will change by more than 20°. Is the place where the
+    // hero will then be in view?
     let ahead = (EARLY / DT) as usize;
     for i in (10..run.len().saturating_sub(ahead + 10)).step_by(3) {
         let way = |k: usize| Vec2::new(run[k + 6].pos.x - run[k - 6].pos.x, run[k + 6].pos.z - run[k - 6].pos.z);
@@ -244,7 +246,7 @@ fn job(l: &Level, who: Character) -> Out {
             let Some(t) = run.iter().position(|s| s.grind) else { continue };
             let points: Vec<Vec3> = (0..6).map(|k| length(r, all.min(8.0) * k as f32 / 5.0)).collect();
             o.rail.look(w, &run, t, &points);
-            // На самих перилах: видно ли полторы секунды пути впереди.
+            // On the rail itself: is a second and a half of the way ahead in view?
             for i in t..run.len() {
                 let on = r.points[0].distance(run[i].pos);
                 let ahead: Vec<Vec3> = (1..=6).map(|k| on + speed * 0.25 * k as f32).filter(|d| *d < all).map(|d| length(r, d)).collect();
@@ -260,7 +262,7 @@ fn job(l: &Level, who: Character) -> Out {
     o
 }
 
-/// Разложить работу по четырём потокам.
+/// Spreads the work over four threads.
 fn spread<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
     let next = AtomicUsize::new(0);
     let mut out: Vec<(usize, T)> = std::thread::scope(|s| {
@@ -292,7 +294,7 @@ fn main() {
         v[((v.len() - 1) as f32 * k) as usize]
     };
     if std::env::args().any(|a| a == "spikes") {
-        // `spikes 4`: меньше скоростей, для быстрой прикидки.
+        // `spikes 4`: fewer speeds, for a quick estimate.
         let each: usize = std::env::args().filter_map(|a| a.parse().ok()).next().unwrap_or(14);
         let runs = spread(levels.len() * each * 2, |i| {
             let (l, who) = (&levels[i / (each * 2)], Character::ALL[i % 2]);
@@ -307,25 +309,25 @@ fn main() {
         let mut worst: Vec<_> = runs.iter().flat_map(|(i, c, _, o)| o.jerk.iter().take(3).map(move |j| (j.0, j.1, *c, i / (each * 2), i % 2))).collect();
         worst.sort_by(|a, b| b.0.total_cmp(&a.0));
         for (j, z, c, l, h) in worst.iter().take(24) {
-            println!("рывок {j:5.1} на z {z:6.0}, круиз {c:.2}, {} {:?}", LEVELS[*l].key, Character::ALL[*h]);
+            println!("jerk {j:5.1} at z {z:6.0}, cruise {c:.2}, {} {:?}", LEVELS[*l].key, Character::ALL[*h]);
         }
         for l in 0..levels.len() {
             let mut v: Vec<f32> = runs.iter().filter(|r| r.0 / (each * 2) == l).map(|r| r.3.jerk[0].0).collect();
-            println!("{:<14} рывок спуска: медиана {:.1}, худший {:.1}, выше 45: {} из {}", LEVELS[l].key, q(&mut v, 0.5), q(&mut v, 1.0), v.iter().filter(|j| **j >= 45.0).count(), v.len());
+            println!("{:<14} jerk of a run: median {:.1}, worst {:.1}, above 45: {} of {}", LEVELS[l].key, q(&mut v, 0.5), q(&mut v, 1.0), v.iter().filter(|j| **j >= 45.0).count(), v.len());
         }
-        println!("камера в стволе: {} кадров", runs.iter().map(|r| r.2).sum::<usize>());
+        println!("camera inside a trunk: {} frames", runs.iter().map(|r| r.2).sum::<usize>());
         return;
     }
-    println!("видно за 1,5..0,2 с (г герой закрыл, с склон, к за кадром) | видно ровно за 1,5 с\n{:<27}{:^32}{:^18}{:^32}{:^32} рывок макс/99,9%  поворот макс  сдвиг 99%", "", "перила впереди", "на перилах", "приземление", "поворот");
+    println!("seen 1.5..0.2 s before (h hidden by the hero, s by the slope, f out of frame) | seen exactly 1.5 s before\n{:<27}{:^32}{:^18}{:^32}{:^32} jerk max/99.9%  turn max  shift 99%", "", "rail ahead", "on a rail", "landing", "turn");
     let outs = spread(levels.len() * 2, |i| job(&levels[i / 2], Character::ALL[i % 2]));
     let mut sum = Out::default();
     let line = |name: String, o: &mut Out| {
         let mut j: Vec<f32> = o.jerk.iter().map(|j| j.0).collect();
-        let on = if o.ride.n > 0.0 { format!("{:3.0}% г{:2.0} к{:2.0}", 100.0 * o.ride.clear / o.ride.n, 100.0 * o.ride.rider / o.ride.n, 100.0 * o.ride.outside / o.ride.n) } else { "-".into() };
+        let on = if o.ride.n > 0.0 { format!("{:3.0}% h{:2.0} f{:2.0}", 100.0 * o.ride.clear / o.ride.n, 100.0 * o.ride.rider / o.ride.n, 100.0 * o.ride.outside / o.ride.n) } else { "-".into() };
         println!("{name:<27}{} {on:>16}  {} {}  {:5.1} / {:4.1}  {:.2}  {:.2}", o.rail.show(), o.land.show(), o.turn.show(), q(&mut j, 1.0), q(&mut j, 0.999), q(&mut o.rate, 1.0), q(&mut o.slide, 0.99));
     };
     for (i, mut o) in outs.into_iter().enumerate() {
-        line(format!("{} {}", LEVELS[i / 2].key, if i % 2 == 0 { "доска" } else { "лыжи" }), &mut o);
+        line(format!("{} {}", LEVELS[i / 2].key, if i % 2 == 0 { "board" } else { "skis" }), &mut o);
         for (a, b) in [(&mut sum.rail, &o.rail), (&mut sum.ride, &o.ride), (&mut sum.land, &o.land), (&mut sum.turn, &o.turn)] {
             a.add(b);
         }
@@ -333,5 +335,5 @@ fn main() {
         sum.jerk.append(&mut o.jerk);
         sum.slide.append(&mut o.slide);
     }
-    line("всё вместе".into(), &mut sum);
+    line("all together".into(), &mut sum);
 }

@@ -1,4 +1,4 @@
-//! Подъезд к перилам по шагам: `rail уровень номер скорость сдвиг [прыжок м]`.
+//! The approach to a rail step by step: `rail level number speed offset [jump m]`.
 use core3d::glam::Vec3;
 use core3d::level::STORY;
 use core3d::rig::Bone;
@@ -11,12 +11,12 @@ fn main() {
     let w = &l.world;
     let t = r.points[1] - r.points[0];
     let flat = Vec3::new(t.x, 0.0, t.z).normalize();
-    println!("{:?}, уклон {:.2}", r.kind, t.y / Vec3::new(t.x, 0.0, t.z).length());
+    println!("{:?}, grade {:.2}", r.kind, t.y / Vec3::new(t.x, 0.0, t.z).length());
     let mut last = 0.0;
     for q in r.points.windows(2) {
         let d = q[1] - q[0];
         let a = (d.y / Vec3::new(d.x, 0.0, d.z).length()).atan();
-        print!("{:.2}м {:.3} ({:+.3}) ", d.length(), a, a - last);
+        print!("{:.2}m {:.3} ({:+.3}) ", d.length(), a, a - last);
         last = a;
     }
     println!();
@@ -35,7 +35,7 @@ fn main() {
         f = s.update(w, &Input { jump: a.get(4).is_some_and(|j| left < 8.0 && left > *j), ..Default::default() }, 1.0 / 120.0);
         if i % 6 == 0 {
             let g = s.grind();
-            println!("{:.2} с: вдоль {:.2}, вбок {:.2}, над началом {:.2}, над снегом {:.2}, скорость {:.1} (вверх {:.1}), полёт {:.2}, перила {:?}", i as f32 / 120.0, -left, p.dot(flat.cross(Vec3::Y)), p.y, f.pose.pos(Bone::Board).y - w.height(f.pose.pos(Bone::Board).x, f.pose.pos(Bone::Board).z), f.velocity.length(), f.velocity.y, s.air_time(), g.map(|g| (g.at, g.lean, g.side)));
+            println!("{:.2} s: along {:.2}, aside {:.2}, above the start {:.2}, above the snow {:.2}, speed {:.1} (up {:.1}), flight {:.2}, rail {:?}", i as f32 / 120.0, -left, p.dot(flat.cross(Vec3::Y)), p.y, f.pose.pos(Bone::Board).y - w.height(f.pose.pos(Bone::Board).x, f.pose.pos(Bone::Board).z), f.velocity.length(), f.velocity.y, s.air_time(), g.map(|g| (g.at, g.lean, g.side)));
         }
     }
 }

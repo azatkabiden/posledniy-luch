@@ -1,7 +1,8 @@
-//! Движения факельщиков: тот же герой и та же физика, снятые на ровном склоне.
+//! The movements of the torchbearers: the same hero and the same physics, recorded on an even
+//! slope.
 //!
-//! Герой едет змейкой по местам, а не по времени, поэтому каждый её изгиб одинаков. Два подряд ложатся в круг поз,
-//! передняя рука поднята с факелом. Занимает десятки миллисекунд, зовётся при загрузке уровня.
+//! The hero snakes along by place rather than by time, so every bend is the same. Two in a row go into the circle
+//! of poses, with the front hand raised holding a torch. Takes tens of milliseconds, called while a level loads.
 use crate::{Input, Sim};
 use core3d::crew::{Clip, FRAMES, Frame, IDLE, Moves, WAVE};
 use core3d::glam::{Mat3, Quat, Vec2, Vec3};
@@ -12,12 +13,12 @@ use core3d::scene::{Surface, World};
 use std::f32::consts::TAU;
 
 const DT: f32 = 1.0 / 120.0;
-/// Уклон склона, на котором снимаем: такой же, как у спуска с факелами.
+/// The grade of the slope we record on: the same as on the torchlight run.
 const SLOPE: f32 = 0.10;
 const LENGTH: f32 = 640.0;
-/// Насколько сильно каждый герой жмёт в дугу, чтобы размах вышел как в `SWING`.
+/// How hard each hero presses into the arc for the swing to come out as in `SWING`.
 const STEER: [f32; 2] = [0.45, 0.45];
-/// Столько змеек герой входит в ровный ход.
+/// This many bends to settle into an even pace.
 const WARM: usize = 8;
 
 fn slope(k: f32) -> World {
@@ -53,7 +54,7 @@ fn slope(k: f32) -> World {
     }
 }
 
-/// Поза относительно точки на снегу: `ahead` куда едет, `up` нормаль.
+/// A pose relative to a point on the snow: `ahead` is the heading, `up` the normal.
 fn local(p: &RiderPose, ahead: Vec3, up: Vec3) -> Frame {
     let side = up.cross(ahead).normalize_or(Vec3::X);
     let back = Quat::from_mat3(&Mat3::from_cols(side, up, side.cross(up))).inverse();
@@ -64,7 +65,7 @@ fn local(p: &RiderPose, ahead: Vec3, up: Vec3) -> Frame {
     })
 }
 
-/// Поднять переднюю руку с факелом: кисть чуть впереди плеча, на высоте глаз.
+/// Raises the front hand with the torch: the hand slightly ahead of the shoulder, at eye height.
 fn raise(f: &mut Frame) {
     use Bone::*;
     let bone = |a: Bone, b: Bone| (BIND[b as usize] - BIND[a as usize]).length();
@@ -75,7 +76,7 @@ fn raise(f: &mut Frame) {
     let s = f[UpperArmF as usize].1;
     let to = (ahead * 0.27 + out * 0.17 + up * 0.10).clamp_length_max(0.97 * (upper + fore));
     let d = to.length();
-    // Локоть смотрит вниз и наружу.
+    // The elbow points down and out.
     let along = (upper * upper - fore * fore + d * d) / (2.0 * d);
     let bend = (out * 0.5 - up).reject_from_normalized(to / d).normalize();
     let elbow = s + to / d * along + bend * (upper * upper - along * along).max(0.0).sqrt();
@@ -92,14 +93,14 @@ fn raise(f: &mut Frame) {
     f[HandF as usize] = (q2 * f[HandF as usize].0, hand);
 }
 
-/// Две змейки подряд: кадры по местам и размах, который вышел.
+/// Two weaves in a row: frames by place and the swing that came out.
 fn weave(who: Character) -> ([Vec<Frame>; 2], f32, f32) {
     let w = slope(SLOPE);
     let mut s = Sim::with(&w, who);
     s.teleport(&w, 0.03, 9.0);
     let mut f = s.update(&w, &Input::default(), DT);
     let up = Vec3::new(0.0, 1.0, SLOPE).normalize();
-    // Дуга отстаёт от нажатия: опережение подобрано так, чтобы размах вышел как в `SWING`.
+    // The arc lags behind the key: the lead is chosen so that the swing comes out as in `SWING`.
     let gain = STEER[who as usize];
     let steer = |z: f32| Input { steer: (gain * (z / WAVE * TAU + 0.9).sin()).clamp(-1.0, 1.0), ..Input::default() };
     let mut seen: Vec<(f32, Vec2, Frame)> = vec![];
@@ -117,7 +118,8 @@ fn weave(who: Character) -> ([Vec<Frame>; 2], f32, f32) {
         }
     }
     let near = |z: f32| &seen[seen.partition_point(|x| x.0 < z).min(seen.len() - 1)];
-    // Где в этой записи змейка идёт через середину слева направо: оттуда начинается круг.
+    // Where in this recording the weave crosses the middle from left to right: the circle starts
+    // there.
     let n = 256;
     let wave = |i: usize| (i as f32 / n as f32 * TAU, near((WARM as f32 + i as f32 / n as f32) * WAVE).1.x);
     let mid = (0..n).map(|i| wave(i).1).sum::<f32>() / n as f32;
@@ -146,7 +148,8 @@ fn stand(who: Character) -> [Vec<Frame>; 2] {
         (0..FRAMES)
             .map(|_| {
                 (0..step).for_each(|_| f = s.update(&w, &Input::default(), DT));
-                // Стоя он смотрит туда, куда смотрит грудь: сноубордист тормозит боком и так и стоит.
+                // Standing, the hero looks where the chest faces: a snowboarder brakes sideways and
+                // stays that way.
                 let chest = f.pose.bones[Bone::Pelvis as usize].transform_vector3(-Vec3::X);
                 let mut p = local(&f.pose, Vec3::new(chest.x, 0.0, chest.z).normalize_or(Vec3::Z), Vec3::Y);
                 raise(&mut p);
@@ -156,12 +159,12 @@ fn stand(who: Character) -> [Vec<Frame>; 2] {
     })
 }
 
-/// Снять движения обоих героев.
+/// Records the movements of both heroes.
 pub fn moves() -> Moves {
     let clip = |t: [Vec<Frame>; 2]| Clip::new(&t[0], &t[1]);
     std::thread::scope(|s| {
         let all = Character::ALL.map(|who| (s.spawn(move || clip(weave(who).0)), s.spawn(move || clip(stand(who)))));
-        let [(a, b), (c, d)] = all.map(|(x, y)| (x.join().expect("змейка"), y.join().expect("стойка")));
+        let [(a, b), (c, d)] = all.map(|(x, y)| (x.join().expect("weave"), y.join().expect("stance")));
         Moves { ride: [a, c], idle: [b, d] }
     })
 }
@@ -172,13 +175,14 @@ mod tests {
     use core3d::crew::{Mate, SWING, flame, torch};
     use core3d::rig::BONES;
 
-    /// Записанная змейка того же размаха, что и линия, по которой едут: иначе наклон не сходился бы с дугой.
+    /// The recorded weave has the same swing as the line it is ridden along: otherwise the lean would not
+    /// match the arc.
     #[test]
     fn recorded_wave_fits_the_line() {
         let mut bad = false;
         for who in Character::ALL {
             let (_, swing, pace) = weave(who);
-            println!("{who:?}: размах {swing:.2} м, ход {pace:.1} м/с");
+            println!("{who:?}: swing {swing:.2} m, pace {pace:.1} m/s");
             bad |= (swing / SWING - 1.0).abs() > 0.25 || !(7.0..14.0).contains(&pace);
         }
         assert!(!bad);
@@ -188,7 +192,7 @@ mod tests {
     fn torch_is_held_high_and_moves_smoothly() {
         let t = std::time::Instant::now();
         let m = moves();
-        println!("запись {:.0} мс", t.elapsed().as_secs_f32() * 1e3);
+        println!("recording {:.0} ms", t.elapsed().as_secs_f32() * 1e3);
         for who in Character::ALL {
             let at = |beat: f32, rest: f32| Mate { who, outfit: 0, pos: Vec3::ZERO, up: Vec3::Y, yaw: 0.0, beat, rest, idle: beat };
             for rest in [0.0, 0.5, 1.0] {
@@ -197,11 +201,12 @@ mod tests {
                     let mate = at(i as f32 / 400.0, rest);
                     let p = m.pose(&mate);
                     let fire = flame(&torch(&mate, &p));
-                    assert!(fire.y > p.pos(Bone::Head).y + 0.1 && fire.distance(p.pos(Bone::Head)) > 0.3, "{who:?} {rest}: огонь {fire}, голова {}", p.pos(Bone::Head));
+                    assert!(fire.y > p.pos(Bone::Head).y + 0.1 && fire.distance(p.pos(Bone::Head)) > 0.3, "{who:?} {rest}: flame {fire}, head {}", p.pos(Bone::Head));
                     if let Some(w) = was {
-                        // Четырёхсотая доля змейки это 8 см пути, поза за неё меняется на сантиметры.
+                        // A four-hundredth of a weave is 8 cm of the way, and the pose changes by
+                        // centimetres in it.
                         let d = (0..BONES).map(|b| (p.bones[b].w_axis - w.bones[b].w_axis).length()).fold(0.0, f32::max);
-                        assert!(d < 0.07, "{who:?} {rest}: рывок {d:.3} м на {i}");
+                        assert!(d < 0.07, "{who:?} {rest}: jump of {d:.3} m at {i}");
                     }
                     was = Some(p);
                 }

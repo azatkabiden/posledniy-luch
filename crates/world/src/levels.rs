@@ -1,8 +1,10 @@
-//! Уровни со своим генератором, каждый в своём модуле. Участки одной горы строит `story`, вольную гору `generate`.
+//! Levels with their own generator, each in its own module. Sections of the shared mountain are built by `story`,
+//! the open mountain by `generate`.
 //!
-//! Новый уровень: строка в таблице `core3d::level::LEVELS`, модуль здесь (`mod night;`, файл `levels/night.rs`) и строка
-//! в `OWN`. Общая часть таких гор (ось, профиль, трамплины, ворота, свет, сборка) в `levels/course.rs`, образец `levels/glacier.rs`. У такого уровня свой файл кеша и свой отпечаток, поэтому миры остальных он не сбрасывает: ни этот список,
-//! ни модули уровней в общий отпечаток не входят.
+//! A new level is a row in the `core3d::level::LEVELS` table, a module here (`mod night;`, file `levels/night.rs`) and
+//! a row in `OWN`. What such mountains share (axis, profile, jumps, gates, light, assembly) is in `levels/course.rs`;
+//! for an example see `levels/glacier.rs`. Such a level has its own cache file and its own fingerprint, so it does not
+//! invalidate the other worlds: neither this list nor the level modules are part of the shared fingerprint.
 mod course;
 mod glacier;
 mod park;
@@ -16,14 +18,17 @@ use std::path::{Path, PathBuf};
 
 pub struct Own {
     pub id: LevelId,
-    /// Исходники, от которых зависит этот мир: `&[include_str!("levels/night.rs")]`. Общие части генератора уже учтены.
+    /// The sources this world depends on: `&[include_str!("levels/night.rs")]`. The shared parts of the generator are
+    /// already counted.
     pub sources: &'static [&'static str],
-    /// Построить целиком: мир с запечённым светом и предметы. Дальние горы уже опущены под ближний рельеф (`sink`).
+    /// Builds everything: the world with baked light and the props. The distant mountains are already lowered under
+    /// the near terrain (`sink`).
     pub build: fn() -> Level,
-    /// Предметы и события заново по готовому миру: в кеше их нет, поэтому тексты и события правят, не пересобирая гору.
-    /// Свет ламп на подвижных предметах и соснах подставится сам, если их столько же и в том же порядке.
+    /// Props and events made again from a finished world: they are not in the cache, so texts and events can be edited
+    /// without rebuilding the mountain. Lamp light on moving props and pines is filled in automatically if their number
+    /// and order are the same.
     pub data: fn(&World) -> LevelData,
-    /// Трамплины по готовому миру.
+    /// Jumps from a finished world.
     pub jumps: fn(&World) -> Vec<Jump>,
 }
 
@@ -71,7 +76,7 @@ impl Own {
         }
         let level = (self.build)();
         if let Err(e) = cache::save_far(&level.world.far, &level.world.far_sun_horizon, &wide, stamp) {
-            eprintln!("world: кеш не записан ({}): {e}", wide.display());
+            eprintln!("world: cache not written ({}): {e}", wide.display());
         }
         story::keep(level, &own, stamp)
     }
@@ -88,13 +93,14 @@ mod tests {
     };
     use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
-    /// Иначе новая строка таблицы молча открыла бы чужую гору.
+    /// Otherwise a new row in the table would silently open someone else's mountain.
     #[test]
     fn every_level_has_a_generator() {
-        // Долгий спуск сложен из чужих участков, своего мира у него нет.
+        // The Long Way Down is put together from other levels' sections and has no world of its
+        // own.
         for l in LEVELS.iter().filter(|l| !l.id.is_trip()) {
             let ways = [l.id == LevelId::Free, story::on_mountain(l.id), find(l.id).is_some()];
-            assert_eq!(ways.iter().filter(|w| **w).count(), 1, "{:?}: генераторов {ways:?}", l.id);
+            assert_eq!(ways.iter().filter(|w| **w).count(), 1, "{:?}: generators {ways:?}", l.id);
         }
     }
 
@@ -120,16 +126,16 @@ mod tests {
     fn own_level_keeps_its_own_cache() {
         let dir = std::env::temp_dir().join("luch-test-own");
         let _ = std::fs::remove_dir_all(&dir);
-        let own = Own { id: LevelId::Free, sources: &["первая версия"], build, data, jumps: |_| vec![] };
+        let own = Own { id: LevelId::Free, sources: &["first version"], build, data, jumps: |_| vec![] };
         assert!(!own.cached(&dir));
         for turn in 0..2 {
             let l = own.load(&dir);
-            assert_eq!((BUILT.load(Relaxed), l.world.far.data[0], l.world.far_sun_horizon.data[0]), (1, 4.0, 0.1), "проход {turn}");
-            assert_eq!((l.data.stage[0].lamp_dir, l.data.stage[0].lamp), (Vec3::X, 0.75), "свет ламп пережил кеш");
+            assert_eq!((BUILT.load(Relaxed), l.world.far.data[0], l.world.far_sun_horizon.data[0]), (1, 4.0, 0.1), "pass {turn}");
+            assert_eq!((l.data.stage[0].lamp_dir, l.data.stage[0].lamp), (Vec3::X, 0.75), "lamp light survived the cache");
         }
         assert!(own.cached(&dir) && dir.join("free.bin").exists());
-        // Правка модуля сбрасывает только этот уровень.
-        let next = Own { sources: &["вторая версия"], ..own };
+        // Editing the module invalidates only this level.
+        let next = Own { sources: &["second version"], ..own };
         assert!(!next.cached(&dir));
         next.load(&dir);
         assert_eq!(BUILT.load(Relaxed), 2);

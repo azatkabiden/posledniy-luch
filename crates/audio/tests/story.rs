@@ -1,4 +1,4 @@
-//! Уровни истории: погоня, спасение, перила, лыжи, полёт.
+//! Story levels: chase, escape, rails, skis, flight.
 #[path = "../examples/support/analysis.rs"]
 mod analysis;
 #[path = "../examples/support/stage.rs"]
@@ -65,7 +65,8 @@ fn chased(id: LevelId, t: f32, from: f32, to: f32) -> Actors {
     a
 }
 
-/// Каждый уровень с разными зёрнами: ни одной ноты вне лада, даже на поворотах и в каденции.
+/// Every level with different seeds: not a single note out of scale, even at the turns and in the
+/// cadence.
 #[test]
 fn every_level_stays_in_scale() {
     for id in STORY {
@@ -76,35 +77,36 @@ fn every_level_stays_in_scale() {
                 grind: (id == LevelId::Sawmill && t % 5.0 > 3.5).then_some(Grind { kind: RailKind::Steel, speed: 9.0, length: 14.0, at: 0.4, side: 0.0 }),
                 ..Default::default()
             });
-            assert!(n.len() > 100, "{id:?}: музыка молчит");
+            assert!(n.len() > 100, "{id:?}: the music is silent");
             for p in n.iter().filter(|p| p.inst.pitched()) {
-                assert!(p.chord.scale >> (p.midi % 12) & 1 == 1, "{id:?}, зерно {seed}: {p:?}");
+                assert!(p.chord.scale >> (p.midi % 12) & 1 == 1, "{id:?}, seed {seed}: {p:?}");
             }
         }
     }
 }
 
-/// Погоня отвечает ударом сразу, тема меняется с тактом, держит 80–88 ударов в минуту и уходит вместе с угрозой.
+/// A chase answers with a hit at once, the theme changes with the bar, keeps to 80–88 beats per minute and
+/// leaves together with the danger.
 #[test]
 fn hunt_starts_on_time_and_lets_go() {
     const HUNT: u8 = 5;
     for seed in 0..8 {
         let (_, n) = play(LevelId::BearForest, seed, layer::MUSIC, 60.0, |t| Beat { a: chased(LevelId::BearForest, t, 15.0, 40.0), ..Default::default() });
         let hit = n.iter().find(|p| p.time > 15.0 && p.inst == Inst::Tom).map_or(99.0, |p| p.time);
-        assert!(hit < 15.8, "зерно {seed}: на медведя музыка ответила только в {hit:.2}");
+        assert!(hit < 15.8, "seed {seed}: the music only answered the bear at {hit:.2}");
         let mine: Vec<&Played> = n.iter().filter(|p| p.theme == HUNT).collect();
         let (first, last) = (mine[0].time, mine[mine.len() - 1].time);
-        assert!((15.0..18.8).contains(&first) && last < 43.6, "зерно {seed}: тема погони с {first:.2} по {last:.2}");
-        // Малый на второй и четвёртой долях.
+        assert!((15.0..18.8).contains(&first) && last < 43.6, "seed {seed}: chase theme from {first:.2} to {last:.2}");
+        // The snare on the second and fourth beats.
         let snare: Vec<f64> = mine.iter().filter(|p| p.inst == Inst::Snare && p.vel > 0.55).map(|p| p.time).collect();
         let mut gaps: Vec<f64> = snare.windows(2).map(|w| w[1] - w[0]).filter(|g| *g > 1.0).collect();
         gaps.sort_by(f64::total_cmp);
         let bpm = 120.0 / gaps[gaps.len() / 2];
-        assert!((80.0..88.0).contains(&bpm), "зерно {seed}: {bpm:.0} ударов в минуту");
+        assert!((80.0..88.0).contains(&bpm), "seed {seed}: {bpm:.0} beats per minute");
     }
 }
 
-/// Три минуты езды: темп ленивый, барабаны уходят и возвращаются, одинаковых тактов подряд нет.
+/// Three minutes of riding: a lazy tempo, drums that leave and return, no equal bars in a row.
 #[test]
 fn lofi_breathes_for_three_minutes() {
     for id in [LevelId::Summit, LevelId::Sawmill, LevelId::Village] {
@@ -114,20 +116,21 @@ fn lofi_breathes_for_three_minutes() {
         let rest = gaps.iter().filter(|g| **g > 5.0).count();
         gaps.sort_by(f64::total_cmp);
         let bpm = 120.0 / gaps[gaps.len() / 2];
-        println!("{id:?}: {bpm:.0} уд/мин, пауз барабанов {rest}");
-        assert!((68.0..=84.5).contains(&bpm) && rest >= 1, "{id:?}: {bpm:.1} уд/мин, пауз {rest}");
-        // Мелодия и ритм двухтактов: сколько из них повторяют соседний.
+        println!("{id:?}: {bpm:.0} bpm, drum rests {rest}");
+        assert!((68.0..=84.5).contains(&bpm) && rest >= 1, "{id:?}: {bpm:.1} bpm, rests {rest}");
+        // The melody and rhythm of bar pairs: how many of them repeat their neighbour.
         let len = 480.0 / bpm;
         let mut cells: Vec<Vec<(i32, u8)>> = vec![vec![]; (185.0 / len) as usize + 1];
         for p in &n {
             cells[(p.time / len) as usize].push((((p.time % len) * 8.0) as i32, p.midi));
         }
         let same = cells.windows(2).filter(|w| w[0].len() > 8 && w[0] == w[1]).count();
-        assert_eq!(same, 0, "{id:?}: такт повторился дословно");
+        assert_eq!(same, 0, "{id:?}: a bar was repeated word for word");
     }
 }
 
-/// Рёв низкий и глухой: почти вся энергия ниже 500 Гц, выше 2 кГц тише на 28 дБ, острых пиков нет.
+/// The roar is low and dull: almost all the energy is below 500 Hz, above 2 kHz it is 28 dB
+/// quieter, with no sharp peaks.
 #[test]
 fn roar_is_deep() {
     for seed in 0..3 {
@@ -142,31 +145,32 @@ fn roar_is_deep() {
             let p = power(&mono(&x[from..from + 2 * 131_072]));
             let sum = |a: f64, b: f64| p.iter().enumerate().filter(|(i, _)| (a..b).contains(&(*i as f64 * SR / 131_072.0))).map(|(_, v)| v).sum::<f64>();
             let (low, warm, top) = (sum(20.0, 500.0), sum(150.0, 500.0), sum(2000.0, 20_000.0));
-            println!("зерно {seed}, рёв {r}: ниже 500 Гц {:.0}%, 150–500 {:.0}%, выше 2 кГц {:.0} дБ", 100.0 * low / sum(20.0, 20_000.0), 100.0 * warm / sum(20.0, 20_000.0), db(top / low));
+            println!("seed {seed}, roar {r}: below 500 Hz {:.0}%, 150–500 {:.0}%, above 2 kHz {:.0} dB", 100.0 * low / sum(20.0, 20_000.0), 100.0 * warm / sum(20.0, 20_000.0), db(top / low));
             assert!(low / sum(20.0, 20_000.0) > 0.70 && warm / sum(20.0, 20_000.0) > 0.22 && db(top / low) < -28.0);
         }
     }
 }
 
-/// Лавина позади: музыка обрывается, зал дозвучивает, затем возвращается тихая тема.
+/// The avalanche is behind: the music breaks off, the hall rings out, then a quiet theme returns.
 #[test]
 fn rescue_falls_into_silence() {
     let (x, _) = play(LevelId::Avalanche, 3, layer::MUSIC, 50.0, |t| Beat { a: chased(LevelId::Avalanche, t, 8.0, 30.0), ..Default::default() });
     let (chase, hush, later) = (level_db(&x, 24.0, 30.0), level_db(&x, 31.6, 32.4), level_db(&x, 40.0, 50.0));
-    println!("погоня {chase:.1}, срыв {hush:.1}, после {later:.1} дБ");
+    println!("chase {chase:.1}, break {hush:.1}, after {later:.1} dB");
     assert!(hush < chase - 12.0 && later > hush + 5.0 && later < chase);
 }
 
-/// Накрыло: мир смолкает и возвращается.
+/// Buried: the world falls silent and returns.
 #[test]
 fn caught_goes_quiet() {
     let (x, _) = play(LevelId::Avalanche, 3, layer::ALL & !layer::HITS, 20.0, |t| Beat { a: chased(LevelId::Avalanche, t, 1.0, 20.0), cue: if once(t, 10.0) { Some(Cue::Caught) } else { None }, ..Default::default() });
     let (before, during, after) = (level_db(&x, 8.0, 10.0), level_db(&x, 11.5, 12.5), level_db(&x, 16.0, 20.0));
-    println!("до {before:.1}, под снегом {during:.1}, после {after:.1} дБ");
+    println!("before {before:.1}, under the snow {during:.1}, after {after:.1} dB");
     assert!(during < before - 20.0 && after > during + 15.0);
 }
 
-/// Короткий прыжок музыку не меняет. В долгом она уходит вглубь, а после касания мягко, без скачка, возвращается.
+/// A short jump does not change the music. In a long one it sinks, and after touchdown it returns softly, without
+/// a jump.
 #[test]
 fn music_holds_its_breath() {
     let hold = |long: f32| play(LevelId::BearForest, 5, layer::MUSIC, 24.0, move |t| Beat {
@@ -175,8 +179,8 @@ fn music_holds_its_breath() {
         ..Default::default()
     }).0;
     let (long, hop, plain) = (hold(2.2), hold(0.8), hold(0.0));
-    assert!(hop == plain, "короткий прыжок тронул музыку");
-    // Пара первых разностей оставляет верх спектра.
+    assert!(hop == plain, "a short jump touched the music");
+    // A pair of first differences leaves the top of the spectrum.
     let top = |x: &[f32], a: f32, b: f32| {
         let y: Vec<f32> = x.windows(5).map(|w| w[4] - 2.0 * w[2] + w[0]).collect();
         level_db(&y, a, b)
@@ -184,15 +188,16 @@ fn music_holds_its_breath() {
     let all = |a: f32, b: f32| level_db(&long, a, b) - level_db(&plain, a, b);
     let drop = top(&long, 19.6, 20.2) - top(&plain, 19.6, 20.2);
     let (deep, soft, back) = (all(19.6, 20.2), all(20.2, 20.45), all(21.4, 23.0));
-    println!("в полёте верх {drop:.1} дБ, вся {deep:.1} дБ; сразу после касания {soft:.1}, через секунду {back:.1} дБ");
+    println!("in flight the top {drop:.1} dB, everything {deep:.1} dB; right after touchdown {soft:.1}, a second later {back:.1} dB");
     assert!(drop < -18.0 && deep < -6.0 && soft < -1.0 && back > -1.0);
 }
 
-/// На открытой вершине музыка отступает на пару децибел, у деревни снова играет полно.
+/// On the open summit the music steps back by a couple of decibels, and by the village it plays in
+/// full again.
 #[test]
 fn music_steps_back_on_the_open_summit() {
     let w = world();
-    // Первые 1000 м мира открыты, деревня начинается за 2600 м.
+    // The first 1000 m of the world are open, the village starts after 2600 m.
     let take = |z: f32| {
         let mut a = Offline::new(&w, 5);
         a.set_level(&w, &level(LevelId::Summit, &[]));
@@ -205,11 +210,11 @@ fn music_steps_back_on_the_open_summit() {
         level_db(&out, 12.0, 30.0)
     };
     let (open, village) = (take(500.0), take(3200.0));
-    println!("вершина {open:.1} дБ, деревня {village:.1} дБ");
+    println!("summit {open:.1} dB, village {village:.1} dB");
     assert!((-4.0..-1.5).contains(&(open - village)));
 }
 
-/// Медведь слышен с той стороны, где он есть, и тем громче, чем ближе.
+/// The bear is heard from the side it is on, and the louder the closer it is.
 #[test]
 fn bear_has_a_place() {
     let hear = |x: f32, gap: f32| {
@@ -223,14 +228,15 @@ fn bear_has_a_place() {
         let ch = |k: usize| db(s.iter().skip(k + 48_000).step_by(2).map(|v| (*v as f64).powi(2)).sum::<f64>() / s.len() as f64);
         (ch(0), ch(1))
     };
-    // Экранное «вправо» это -X.
+    // "Right" on screen is -X.
     let (l, r) = hear(-7.0, 9.0);
     let (_, far) = hear(-7.0, 60.0);
-    println!("справа: левый {l:.1}, правый {r:.1}; далеко {far:.1}");
+    println!("on the right: left {l:.1}, right {r:.1}; far away {far:.1}");
     assert!(r > l + 3.0 && r > far + 8.0);
 }
 
-/// Перила мягкие: ничего яркого, тише ветра на той же скорости, сталь светлее бокса, длинная труба гудит ниже короткой.
+/// Rails are soft: nothing bright, quieter than the wind at the same speed, steel brighter than a box, a long pipe hums
+/// lower than a short one.
 #[test]
 fn rails_are_soft() {
     let speed = 12.0;
@@ -250,17 +256,17 @@ fn rails_are_soft() {
     for kind in [RailKind::Steel, RailKind::Box, RailKind::Log] {
         let x = ride(kind, 12.0);
         let (loud, (warm, sharp, _)) = (lufs(&x[2 * 48_000..2 * 160_000]), part(&x));
-        println!("{kind:?}: {loud:.1} LUFS (ветер {wind:.1}), ниже 500 Гц {:.0}%, выше 2.5 кГц {:.3}%", 100.0 * warm, 100.0 * sharp);
+        println!("{kind:?}: {loud:.1} LUFS (wind {wind:.1}), below 500 Hz {:.0}%, above 2.5 kHz {:.3}%", 100.0 * warm, 100.0 * sharp);
         assert!(level_db(&x, 0.0, 0.49) < -100.0 && loud < wind && warm > 0.75 && sharp < 0.005);
         low.push(warm);
     }
     assert!(low[0] < low[1]);
     let (short, long) = (part(&ride(RailKind::Steel, 6.0)).2, part(&ride(RailKind::Steel, 30.0)).2);
-    println!("гул трубы: 6 м {short:.0} Гц, 30 м {long:.0} Гц");
+    println!("pipe hum: 6 m {short:.0} Hz, 30 m {long:.0} Hz");
     assert!(long < short * 0.9);
 }
 
-/// Упавшая далеко сосна доходит позже: звук идёт 340 м/с.
+/// A pine that fell far away is heard later: sound travels at 340 m/s.
 #[test]
 fn far_pine_is_late() {
     let fall = |d: f32| {
@@ -276,11 +282,12 @@ fn far_pine_is_late() {
         i as f32 / 48_000.0 - 1.0
     };
     let (near, far) = (fall(15.0), fall(200.0));
-    println!("рядом через {:.0} мс, в двухстах метрах через {:.0} мс", near * 1e3, far * 1e3);
+    println!("nearby after {:.0} ms, two hundred metres away after {:.0} ms", near * 1e3, far * 1e3);
     assert!(near < 0.08 && (0.55..0.70).contains(&far));
 }
 
-/// Уровень убран, новый ещё собирается: ни шороха снега, ни ветра, ни погони прежнего спуска, только обычный тихий фон.
+/// The level is gone and the new one is still being assembled: no rustle of snow, no wind and no chase from the
+/// previous run, only the usual quiet background.
 #[test]
 fn leaving_a_level_is_quiet() {
     let w = world();
@@ -301,5 +308,5 @@ fn leaving_a_level_is_quiet() {
         level_db(&out, 6.0, 7.0)
     };
     let (rode, stood, riding) = (after(3.0), after(0.0), after(9.0));
-    assert!((rode - stood).abs() < 3.0 && rode < riding - 10.0, "после езды {rode:.0} дБ, без неё {stood:.0} дБ, на ходу {riding:.0} дБ");
+    assert!((rode - stood).abs() < 3.0 && rode < riding - 10.0, "after riding {rode:.0} dB, without it {stood:.0} dB, on the move {riding:.0} dB");
 }

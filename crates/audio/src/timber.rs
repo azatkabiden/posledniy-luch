@@ -1,9 +1,9 @@
-//! Дерево в движении: падающие сосны и катящиеся брёвна.
+//! Wood in motion: falling pines and rolling logs.
 use crate::dsp::*;
 use crate::link::{Controls, LOGS, PINE_A};
 use crate::spot::Spot;
 
-/// Одна падающая сосна: стон ствола, треск волокон, свист кроны.
+/// One falling pine: the groan of the trunk, the crackle of fibres, the whistle of the crown.
 struct Pine {
     rng: Rng,
     spot: Spot,
@@ -68,7 +68,8 @@ impl Timber {
                 continue;
             }
             let w = p.wander.next();
-            // Сначала ствол стонет, потом волокна рвутся всё чаще, под конец всё перекрывает крона.
+            // First the trunk groans, then the fibres tear more and more often, and in the end the
+            // crown drowns out everything.
             let groan = lean * step(0.0, 0.5, tip) * (1.0 - step(5.0, 13.0, tip));
             let hz = 26.0 + 46.0 * step(0.1, 5.0, tip) + 9.0 * w;
             let rate = lean * (4.0 + 85.0 * step(0.3, 7.0, tip)) * (1.0 - step(9.0, 16.0, tip)) * DT;
@@ -107,7 +108,7 @@ impl Timber {
             }
             p.spot.mix(&x, s, 0.85, 0.45, [&mut *ol, &mut *or], [&mut *sl, &mut *sr]);
         }
-        // Брёвна: каждый оборот бьёт сучками о склон, вместе это деревянный рокот.
+        // Logs: every turn beats the knots against the slope, and together it is a wooden rumble.
         let s = &c.src[LOGS];
         let crowd = c.logs.min(12.0).sqrt() * (c.log_speed / 9.0).min(1.5);
         let g = self.g.to(crowd);

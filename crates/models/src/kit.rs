@@ -1,4 +1,4 @@
-//! Общие детали домов и предметов: материалы, брёвна, окна, снежные подушки, сосульки.
+//! Shared parts of houses and props: materials, logs, windows, snow pillows, icicles.
 use crate::{
     geo::{Geo, Paint, bake_ao, finish, hash1},
     sdf::*,
@@ -12,19 +12,19 @@ pub const ICE: Material = Material { albedo: v(0.60, 0.72, 0.82), roughness: 0.2
 pub const IRON: Material = Material::new(0.045, 0.042, 0.044, 0.42);
 pub const BRASS: Material = Material::new(0.42, 0.24, 0.085, 0.34);
 pub const DARK: Material = Material::new(0.014, 0.011, 0.010, 0.9);
-/// Кора и сруб: волокна вдоль X или вдоль Z.
+/// Bark and log walls: grain along X or along Z.
 pub const LOG: Paint = Paint::new(Material::new(0.115, 0.054, 0.027, 0.80), Material::new(0.285, 0.150, 0.074, 0.80), v(3.0, 19.0, 19.0));
 pub const BEAM: Paint = Paint::new(Material::new(0.085, 0.042, 0.023, 0.78), Material::new(0.170, 0.088, 0.045, 0.78), v(9.0, 9.0, 9.0));
 pub const PLANK: Paint = Paint::new(Material::new(0.150, 0.080, 0.042, 0.80), Material::new(0.300, 0.175, 0.095, 0.80), v(7.0, 7.0, 7.0));
-/// Старое дерево на улице: серо-коричневое.
+/// Old weathered wood: grey-brown.
 pub const GREY: Paint = Paint::new(Material::new(0.120, 0.088, 0.066, 0.85), Material::new(0.250, 0.190, 0.145, 0.85), v(8.0, 14.0, 8.0));
-/// Свежий спил с кольцами.
+/// A fresh cut with rings.
 pub const CUT: Paint = Paint::new(Material::new(0.400, 0.235, 0.115, 0.80), Material::new(0.580, 0.370, 0.195, 0.80), v(12.0, 12.0, 12.0));
 pub const STONE: Paint = Paint::new(Material::new(0.110, 0.095, 0.088, 0.88), Material::new(0.265, 0.225, 0.200, 0.88), v(6.0, 6.0, 6.0));
-/// Крашеное дерево: дверь, ставни.
+/// Painted wood: doors, shutters.
 pub const RED: Paint = Paint::new(Material::new(0.270, 0.050, 0.026, 0.62), Material::new(0.360, 0.078, 0.038, 0.62), v(8.0, 3.0, 8.0));
 pub const TEAL: Paint = Paint::new(Material::new(0.032, 0.120, 0.115, 0.62), Material::new(0.052, 0.165, 0.150, 0.62), v(8.0, 3.0, 8.0));
-/// Белёные наличники и переплёты.
+/// Whitewashed casings and glazing bars.
 pub const TRIM: Paint = Paint::new(Material::new(0.46, 0.39, 0.31, 0.7), Material::new(0.62, 0.55, 0.45, 0.7), v(5.0, 5.0, 5.0));
 
 pub fn turn(at: Vec3, yaw: f32) -> Affine3A {
@@ -37,18 +37,18 @@ pub fn glow(m: Material, e: f32) -> Material {
     Material { emissive: e, ..m }
 }
 
-/// Поперечные оси бревна с направлением `d`.
+/// The cross axes of a log with direction `d`.
 fn frame(d: Vec3) -> (Vec3, Vec3) {
     let t = Vec3::Y.cross(d).normalize_or(Vec3::X);
     (t, d.cross(t))
 }
 
-/// Модель в работе вместе с уровнем детализации.
+/// A model in progress together with its level of detail.
 pub struct Kit {
     pub g: Geo,
     pub lod: u8,
 }
-/// Проём в стене: центр и полуширина вдоль стены, низ и верх.
+/// An opening in a wall: centre and half width along the wall, bottom and top.
 #[derive(Clone, Copy)]
 pub struct Open {
     pub c: f32,
@@ -66,7 +66,8 @@ impl Kit {
     pub fn new(lod: u8) -> Self {
         Self { g: Geo::default(), lod }
     }
-    /// Всё, что добавит `f`, видно с обеих сторон: тонкие листы, накладки и трубы без торцов.
+    /// Everything `f` adds is visible from both sides: thin sheets, overlays and pipes without
+    /// ends.
     pub fn both(&mut self, f: impl FnOnce(&mut Self)) {
         let from = self.g.m.vertices.len();
         f(self);
@@ -78,16 +79,16 @@ impl Kit {
     pub fn pick<T>(&self, near: T, far: T) -> T {
         if self.lod == 0 { near } else { far }
     }
-    /// Доска или брус; вдали без фаски.
+    /// A board or beam; from afar without a bevel.
     pub fn board(&mut self, c: Vec3, half: Vec3, paint: impl Into<Paint>) {
         let b = if self.near() { (half.min_element() * 0.45).min(0.018) } else { 0.0 };
         self.g.block(c, half, b, paint);
     }
-    /// Мелкая деталь без фаски.
+    /// A small part without a bevel.
     pub fn slat(&mut self, c: Vec3, half: Vec3, paint: impl Into<Paint>) {
         self.g.block(c, half, 0.0, paint);
     }
-    /// Накладка на плоскости: лицо в −Z и боковые грани, задней нет.
+    /// An overlay on a plane: a front towards −Z and side faces, no back.
     pub fn face(&mut self, c: Vec3, half: Vec3, paint: impl Into<Paint>) {
         let paint = paint.into();
         self.both(|k| {
@@ -103,7 +104,7 @@ impl Kit {
             }
         });
     }
-    /// Четыре боковые грани стойки без торцов.
+    /// The four side faces of a post, without the ends.
     pub fn post(&mut self, c: Vec3, half: Vec3, paint: impl Into<Paint>) {
         let paint = paint.into();
         let q = [(1., -1.), (-1., -1.), (-1., 1.), (1., 1.)].map(|(x, z)| (x * half.x, z * half.z));
@@ -113,11 +114,11 @@ impl Kit {
             self.g.poly(&[c + v(a.0, -h, a.1), c + v(b.0, -h, b.1), c + v(b.0, h, b.1), c + v(a.0, h, a.1)], paint);
         }
     }
-    /// Брус между двумя точками, `up` задаёт поворот сечения.
+    /// A beam between two points; `up` sets the rotation of the section.
     pub fn beam(&mut self, a: Vec3, b: Vec3, half: Vec2, up: Vec3, paint: impl Into<Paint>) {
         self.bar(a, b, half, up, paint, true);
     }
-    /// То же без фаски.
+    /// The same without a bevel.
     pub fn stick(&mut self, a: Vec3, b: Vec3, half: Vec2, up: Vec3, paint: impl Into<Paint>) {
         self.bar(a, b, half, up, paint, false);
     }
@@ -134,7 +135,7 @@ impl Kit {
     pub fn rod(&mut self, a: Vec3, b: Vec3, r: f32, sides: usize, paint: impl Into<Paint>) {
         self.g.tube(&[a, b], &[r], self.pick(sides, (sides / 2).max(3)), paint);
     }
-    /// Наружная половина бревна в стене.
+    /// The outer half of a log in a wall.
     pub fn half_log(&mut self, a: Vec3, b: Vec3, r: f32, paint: Paint) {
         let out = Vec3::NEG_Z;
         let up = out.cross((b - a).normalize());
@@ -152,7 +153,8 @@ impl Kit {
             |_, _, p| paint.at(p),
         );
     }
-    /// Торец бревна, выпущенный за угол сруба: `d` вдоль бревна наружу. `fine` рисует кольца спила.
+    /// The end of a log extended past the corner of the walls: `d` points outwards along the log.
+    /// `fine` draws the rings of the cut.
     pub fn stub(&mut self, a: Vec3, d: Vec3, r: f32, paint: Paint, fine: bool) {
         if !self.near() {
             return;
@@ -161,7 +163,7 @@ impl Kit {
         self.drum(a, a + d, r, n, paint);
         if fine { self.rings(a + d, d.normalize(), r, n, paint.seed) } else { self.fan(a + d, d.normalize(), r, n, paint.seed) }
     }
-    /// Боковая поверхность бревна с тем же обходом граней, что у спилов `rings` и `fan`.
+    /// The side surface of a log with the same winding as the cuts `rings` and `fan`.
     pub fn drum(&mut self, a: Vec3, b: Vec3, r: f32, n: usize, paint: Paint) {
         let d = (b - a).normalize();
         let (t, s) = frame(d);
@@ -176,10 +178,10 @@ impl Kit {
         for e in ids.windows(2) {
             self.g.m.indices.extend([e[0][0], e[1][0], e[1][1], e[0][0], e[1][1], e[0][1]]);
         }
-        // Концы открыты: в щелях поленницы видна и внутренняя сторона.
+        // The ends are open: the gaps in a woodpile show the inner side too.
         self.g.m.vertices[from..].iter_mut().for_each(|q| q.wind[3] |= FLAG_TWO_SIDED);
     }
-    /// Спил: светлая сердцевина, тёмное кольцо, кромка коры.
+    /// A cut: light heartwood, a dark ring, an edge of bark.
     pub fn rings(&mut self, c: Vec3, d: Vec3, r: f32, n: usize, seed: f32) {
         let (t, b) = frame(d);
         let tone = 0.62 + 0.45 * hash1(seed + 7.7);
@@ -207,7 +209,7 @@ impl Kit {
             prev = ring;
         }
     }
-    /// Простой торец мелкого полена: светлая середина, тёмный край.
+    /// The plain end of a small log: light middle, dark edge.
     pub fn fan(&mut self, c: Vec3, d: Vec3, r: f32, n: usize, seed: f32) {
         let (t, b) = frame(d);
         let mut m = CUT.seed(seed).at(c * 3.0);
@@ -219,7 +221,7 @@ impl Kit {
             self.g.m.indices.extend([mid, ids[i], ids[(i + 1) % n]]);
         }
     }
-    /// Ряд брёвен стены с проёмами. Ось стены y = z = 0 локально, наружу −Z.
+    /// A course of wall logs with openings. The wall axis is y = z = 0 locally, outside is −Z.
     #[allow(clippy::too_many_arguments)]
     pub fn course(&mut self, y: f32, half: f32, r: f32, opens: &[Open], seed: f32, ends: f32, fine: bool) {
         let mut at = -half;
@@ -239,7 +241,7 @@ impl Kit {
             }
         }
     }
-    /// Наметённый холмик овальной формы, кромка уходит под уровень снега.
+    /// An oval mound of blown snow whose edge goes below the snow level.
     pub fn mound(&mut self, c: Vec3, hx: f32, hz: f32, h: f32) {
         let (rings, n) = self.pick((5, 22), (2, 9));
         let seed = c.x * 3.1 + c.z * 5.3;
@@ -250,14 +252,15 @@ impl Kit {
                 let a = if a >= 1.0 { 0.0 } else { a } * TAU;
                 let (x, z) = (a.cos(), a.sin());
                 let r = 1.0 - t;
-                // Между овалом и прямоугольником со скруглёнными углами.
+                // Between an oval and a rectangle with rounded corners.
                 let q = r / (x.abs().powi(3) + z.abs().powi(3)).powf(1.0 / 3.0) * (0.92 + 0.22 * noise3(v(x * 1.4 + seed, r, z * 1.4)));
                 c + v(x * q * hx, h * (1.0 - r * r) * (0.7 + 0.6 * noise3(v(x * q * hx * 2.4 + seed, 3.0, z * q * hz * 2.4))) - 0.05 * r.powi(3), z * q * hz)
             },
             |_, _, _| SNOW,
         ));
     }
-    /// Снежная подушка на прямоугольнике: `c` центр опоры, `hx`, `hz` полуразмеры, `h` толщина.
+    /// A snow pillow on a rectangle: `c` is the centre of the support, `hx` and `hz` half sizes,
+    /// `h` the thickness.
     pub fn pillow(&mut self, c: Vec3, hx: f32, hz: f32, h: f32, nx: usize, nz: usize) {
         let (nx, nz) = self.pick((nx, nz), ((nx / 2).max(2), (nz / 2).max(2)));
         let seed = c.x * 3.1 + c.z * 5.3 + c.y;
@@ -265,9 +268,9 @@ impl Kit {
             nz * 2,
             nx * 2,
             |a, b| {
-                // Узлы гуще у края: там перегиб.
+                // Nodes are denser near the edge, where it curves over.
                 let warp = |t: f32| { let t = t * 2.0 - 1.0; (t * FRAC_PI_2).sin() };
-                // Крайний ряд подвёрнут под кромку: снизу подушка не пустая.
+                // The outermost row is tucked under the edge: the pillow is not hollow from below.
                 let tuck = nx >= 3 && nz >= 3;
                 let fold = |t: f32, n: usize| { let e = if tuck { 0.5 / n as f32 } else { 0.0 }; let q = (t - e) / (1.0 - 2.0 * e); (warp(q.clamp(0.0, 1.0)), if tuck && !(-1e-4..=1.0001).contains(&q) { 0.70 } else { 1.0 }) };
                 let ((z, tz), (x, tx)): ((f32, f32), (f32, f32)) = (fold(a, nz), fold(b, nx));
@@ -280,7 +283,7 @@ impl Kit {
             |_, _, _| SNOW,
         ));
     }
-    /// Круглая шапка снега на столбе, снизу закрыта.
+    /// A round cap of snow on a post, closed from below.
     pub fn hat(&mut self, c: Vec3, r: f32, h: f32) {
         let prof = self.pick(vec![(0.60, -0.02), (0.98, 0.0), (1.06, 0.22), (0.98, 0.52), (0.74, 0.82), (0.38, 0.97), (0.0, 1.0)], vec![(0.60, 0.0), (1.04, 0.1), (0.85, 0.7), (0.0, 1.0)]);
         let (n, m) = (self.pick(12, 6), prof.len() - 1);
@@ -297,7 +300,7 @@ impl Kit {
             |_, _, _| SNOW,
         );
     }
-    /// Полоса снега вдоль жерди или бревна.
+    /// A strip of snow along a pole or a log.
     pub fn cornice(&mut self, a: Vec3, b: Vec3, w: f32, h: f32, n: usize) {
         let n = self.pick(n, (n / 3).max(1));
         let d = (b - a).normalize();
@@ -315,7 +318,8 @@ impl Kit {
             |_, _, _| SNOW,
         ));
     }
-    /// Сугроб вдоль стены: от `a` до `b`, снег ложится справа по ходу (наружу при обходе против часовой стрелки сверху), высота `h`, ширина `w`.
+    /// A drift along a wall: from `a` to `b`, the snow lies to the right of the path (outwards when going
+    /// counter-clockwise as seen from above), height `h`, width `w`.
     pub fn drift(&mut self, path: &[Vec3], h: impl Fn(f32) -> f32, w: f32) {
         let n = path.len() - 1;
         self.both(|k| k.g.grid(
@@ -323,7 +327,7 @@ impl Kit {
             k.pick(4, 2),
             |u, t| {
                 let i = (u * n as f32).round() as usize;
-                // У замкнутого обхода касательная на стыке общая, иначе виден разрыв.
+                // A closed path shares its tangent at the joint, otherwise a gap shows.
                 let ring = path[0].distance(path[n]) < 1e-3;
                 let (next, prev) = if ring { ((i + 1) % n, (i + n - 1) % n) } else { ((i + 1).min(n), i.saturating_sub(1)) };
                 let d = (path[next] - path[prev]).normalize();
@@ -332,19 +336,19 @@ impl Kit {
                 let k = noise3(path[i] * 1.3 + 5.0);
                 let hh = h(u) * (0.5 + 1.0 * k);
                 let ww = w * (0.6 + 0.8 * noise3(path[i] * 0.9 + 11.0));
-                // Горб сразу у стены, дальше пологий хвост под уровень снега.
+                // A hump right by the wall, then a gentle tail going below the snow level.
                 path[i] + out * (ww * t - 0.03) + Vec3::Y * (hh * (1.0 - t).powf(1.4) * (1.0 + 0.6 * t) - 0.06 * t * t * t)
             },
             |_, _, _| SNOW,
         ));
     }
-    /// Сосульки вдоль кромки.
+    /// Icicles along an edge.
     pub fn icicles(&mut self, a: Vec3, b: Vec3, n: usize, long: f32) {
         let n = self.pick(n, 0);
         for i in 0..n {
             let k = hash1(a.x * 5.1 + a.z * 3.3 + i as f32 * 1.7);
             let u = (i as f32 + 0.2 + 0.6 * k) / n as f32;
-            // Сосульки растут пучками: между ними пустая кромка.
+            // Icicles grow in bunches, with a bare edge between them.
             let g = noise3(v(u * a.distance(b) * 0.9, a.x, a.z + 3.0));
             if g < 0.38 {
                 continue;
@@ -353,11 +357,12 @@ impl Kit {
             self.g.icicle(a.lerp(b, u) + Vec3::Y * 0.02, len, 0.010 + 0.045 * len, 3, ICE);
         }
     }
-    /// Окно с наличником, переплётом и комнатой за стеклом. Центр в начале координат, наружу −Z.
+    /// A window with casing, glazing bars and a room behind the glass. Its centre is at the origin,
+    /// outside is −Z.
     pub fn window(&mut self, w: f32, h: f32, seed: f32, shutters: Shutters, snowy: bool) {
         let near = self.near();
         let face = -0.215;
-        // Комната: тёплая стена, ярче у лампы.
+        // The room: a warm wall, brighter near the lamp.
         let lamp = Vec2::new((hash1(seed + 0.3) - 0.5) * w, h * (0.15 + 0.4 * hash1(seed + 0.7)));
         let (nx, ny) = self.pick((3, 4), (1, 1));
         self.g.grid(
@@ -371,7 +376,7 @@ impl Kit {
             },
         );
         if near {
-            // Полка с посудой или цветок на подоконнике, силуэтом против света.
+            // A shelf of crockery or a flower on the sill, in silhouette against the light.
             let sil = |k: f32| glow(Material::new(0.11 * k, 0.040 * k, 0.012 * k, 0.8), 6.0);
             if hash1(seed + 1.1) < 0.6 {
                 let y = -h * 0.02 + h * 0.4 * hash1(seed + 2.0);
@@ -391,7 +396,7 @@ impl Kit {
                     self.g.tube(&[v(x, -h + 0.12, 0.06), tip], &[0.030, 0.0], 3, glow(Material::new(0.045, 0.055, 0.016, 0.8), 5.0));
                 }
             }
-            // Занавески, присобранные к краям.
+            // Curtains gathered towards the edges.
             for s in [-1.0f32, 1.0] {
                 let hue = if hash1(seed + 5.0) < 0.5 { v(0.40, 0.115, 0.045) } else { v(0.42, 0.205, 0.085) };
                 self.g.grid(
@@ -411,7 +416,7 @@ impl Kit {
                 );
             }
         }
-        // Рама: откосы закрывают торцы брёвен, снаружи наличник.
+        // The frame: reveals cover the log ends, with casing on the outside.
         let f = 0.055;
         let sill = v(0.0, -h - f * 0.4, -0.07);
         let rail = TRIM.seed(seed + 5.0);
@@ -432,7 +437,7 @@ impl Kit {
             }
             self.slat(v(0.0, h + f * 0.5, -0.04), v(w + 2.0 * f, f * 0.8, 0.205), TRIM.seed(seed + 3.0));
             self.slat(sill, v(w + 2.4 * f, f * 0.55, 0.215), TRIM.seed(seed + 4.0));
-            // Переплёт.
+            // The glazing bars.
             let m = 0.017;
             self.face(v(0.0, 0.0, -0.045), v(m, h, 0.016), rail);
             self.face(v(0.0, h * 0.12, -0.045), v(w, m, 0.013), rail);
@@ -459,7 +464,8 @@ impl Kit {
             }
         }
     }
-    /// Дверь с филёнками, петлями и окошком. Низ полотна в начале координат, наружу −Z.
+    /// A door with panels, hinges and a small window. The bottom of the leaf is at the origin,
+    /// outside is −Z.
     pub fn door(&mut self, w: f32, h: f32, paint: Paint) {
         let f = 0.06;
         for s in [-1.0, 1.0] {
@@ -475,7 +481,7 @@ impl Kit {
             self.face(v(-w + k * (2 * i + 1) as f32, h * 0.5, 0.0), v(k * 0.94, h * 0.5, 0.03), paint.seed(i as f32 * 1.3));
         }
         self.slat(v(0.0, h * 0.5, 0.02), v(w, h * 0.5, 0.03), DARK);
-        // Окошко в двери и рамка вокруг него.
+        // The small window in the door and the frame around it.
         let (c, r) = (v(0.0, h * 0.74, -0.034), 0.15);
         self.face(c, v(r, r, 0.004), glow(Material::new(0.33, 0.165, 0.055, 0.5), 14.0));
         for s in [-1.0, 1.0] {
@@ -490,7 +496,7 @@ impl Kit {
         self.face(v(w * 0.76, h * 0.47, -0.036), v(0.028, 0.10, 0.006), IRON);
         self.g.tube(&[v(w * 0.76, h * 0.50, -0.04), v(w * 0.76, h * 0.50, -0.085), v(w * 0.76 - 0.10, h * 0.49, -0.085)], &[0.011], 5, BRASS);
     }
-    /// Венок: хвоя, ягоды, бант.
+    /// A wreath: needles, berries, a bow.
     pub fn wreath(&mut self, c: Vec3, r: f32) {
         if !self.near() {
             return;
@@ -532,7 +538,7 @@ impl Kit {
             |_, _, p| paint.at(p),
         );
     }
-    /// Настенный фонарик: крюк, стекло, шляпка. Стена в z = 0, наружу −Z.
+    /// A wall lantern: hook, glass, cap. The wall is at z = 0, outside is −Z.
     pub fn sconce(&mut self, c: Vec3) {
         let g = c + v(0.0, 0.0, -0.17);
         if self.near() {
@@ -546,7 +552,7 @@ impl Kit {
         }
         self.slat(g, v(0.038, 0.078, 0.038), glow(Material::new(0.34, 0.17, 0.056, 0.4), 16.0));
     }
-    /// Затенение, слияние вершин и порядок индексов.
+    /// Shading, merging of vertices and index order.
     pub fn done(mut self, reach: f32, ground: bool) -> MeshData {
         let rays = self.pick(28, 14);
         bake_ao(&mut self.g.m, reach, ground, rays, 0.22);

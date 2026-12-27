@@ -1,10 +1,10 @@
-//! Быстрый поиск препятствий рядом с точкой: равномерная сетка поверх списка коллайдеров.
+//! Fast search for obstacles near a point: a uniform grid over the list of colliders.
 use crate::math::*;
 use core3d::glam::{Vec2, Vec3};
 use core3d::scene::{Collider, World};
 
 const CELL: f32 = 6.0;
-/// Запас вокруг препятствия, чтобы хватало запроса одной ячейки.
+/// A margin around an obstacle so that querying one cell is enough.
 const MARGIN: f32 = 2.6;
 
 pub struct Obstacles {
@@ -60,7 +60,7 @@ impl Obstacles {
         out
     }
 
-    /// То, что мешает камере: коллайдеры мира и кроны деревьев.
+    /// What gets in the camera's way: the colliders of the world and the crowns of trees.
     pub fn for_camera(world: &World) -> Self {
         let mut v = world.colliders.clone();
         v.extend(world.trees.iter().map(|t| Collider::Cylinder {
@@ -84,10 +84,11 @@ impl Obstacles {
     }
 }
 
-/// Доля высоты ели, на которую поднят цилиндр кроны в `for_camera`.
+/// The share of a fir's height that the crown cylinder is raised by in `for_camera`.
 const CROWN: f32 = 0.85;
 
-/// Насколько точка в густой хвое, м: настоящая крона сужается кверху, цилиндр годится лишь для поиска.
+/// How far a point is inside thick needles, m: a real crown narrows upwards, and the cylinder is only
+/// good for searching.
 pub fn foliage(c: &Collider, p: Vec3) -> f32 {
     match *c {
         Collider::Cylinder { base, radius, height } if radius >= 0.4 => {
@@ -99,7 +100,7 @@ pub fn foliage(c: &Collider, p: Vec3) -> f32 {
     }
 }
 
-/// Неподвижные препятствия вместе с живыми: падающими соснами, брёвнами, техникой, медведем.
+/// Fixed obstacles together with the live ones: falling pines, logs, machines, the bear.
 pub struct Hazards<'a> {
     pub fixed: &'a Obstacles,
     pub live: &'a [(Collider, Vec3)],
@@ -108,7 +109,7 @@ impl Hazards<'_> {
     pub fn near(&self, p: Vec3) -> impl Iterator<Item = &Collider> {
         self.around(p).map(|c| c.0)
     }
-    /// Препятствие и его скорость.
+    /// An obstacle and its velocity.
     pub fn around(&self, p: Vec3) -> impl Iterator<Item = (&Collider, Vec3)> {
         let close = move |c: &Collider| {
             let (q, r) = bounds(c);
@@ -118,7 +119,7 @@ impl Hazards<'_> {
     }
 }
 
-/// Нормаль наружу и глубина проникновения шара (p, r) в препятствие.
+/// The outward normal and the penetration depth of the sphere (p, r) in an obstacle.
 pub fn contact(c: &Collider, p: Vec3, r: f32) -> Option<(Vec3, f32)> {
     match *c {
         Collider::Sphere { center, radius } => {
@@ -137,7 +138,7 @@ pub fn contact(c: &Collider, p: Vec3, r: f32) -> Option<(Vec3, f32)> {
             if above <= 0.0 {
                 return Some((out, radius + r - l));
             }
-            // Верхний торец: скругляем ребро, чтобы нормаль менялась плавно.
+            // The upper cap: the edge is rounded so that the normal changes smoothly.
             let e = out * (l - radius).max(0.0) + Vec3::Y * above;
             let q = e.length();
             (q < r).then(|| (norm_or(e, Vec3::Y), r - q))
@@ -154,7 +155,7 @@ pub fn contact(c: &Collider, p: Vec3, r: f32) -> Option<(Vec3, f32)> {
                 }
                 (e / l, r - l)
             } else {
-                // Внутри коробки: выталкиваем через ближайшую боковую или верхнюю грань.
+                // Inside a box: push out through the nearest side or top face.
                 let g = half - q.abs();
                 if g.x < g.z && g.x < g.y {
                     (Vec3::X * q.x.signum(), g.x + r)

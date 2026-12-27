@@ -1,5 +1,6 @@
-//! Всё, что видит игрок, написано на двух языках. Первый тест читает исходники и находит строку без пары,
-//! второй раскладывает все экраны на обоих языках и ищет русские буквы и тесноту в английском.
+//! Everything the player sees is written in two languages. The first test reads the sources and finds a
+//! string without its pair, the second lays out all the screens in both languages and looks for Russian
+//! letters and cramped places in the English.
 use core3d::{
     daily::{Daily, Day, SKIES},
     glam::vec2,
@@ -22,7 +23,7 @@ fn russian(s: &str) -> bool {
     s.chars().any(|c| ('а'..='я').contains(&c) || ('А'..='Я').contains(&c) || matches!(c, 'ё' | 'Ё'))
 }
 
-/// Кусок исходника: строка или всё остальное. Комментарии выброшены.
+/// A piece of source: a string or everything else. Comments are thrown out.
 #[derive(Debug)]
 enum Token {
     Word(String),
@@ -47,7 +48,7 @@ fn tokens(src: &str) -> Vec<Token> {
                 }
                 i += 2;
             }
-            // Символ в одинарных кавычках; время жизни закрывающей кавычки не имеет.
+            // A character in single quotes; a lifetime has no closing quote.
             '\'' if c.get(i + 1) == Some(&'\\') => i += 3 + c[i + 3..].iter().position(|x| *x == '\'').unwrap_or(0),
             '\'' if c.get(i + 2) == Some(&'\'') => i += 3,
             '"' => {
@@ -65,7 +66,7 @@ fn tokens(src: &str) -> Vec<Token> {
                 i += 1;
                 out.push(Token::Str(s, at));
             }
-            // r"..." и r#"..."#.
+            // r"..." and r#"..."#.
             'r' if matches!(c.get(i + 1), Some('"' | '#')) && !c.get(i.wrapping_sub(1)).is_some_and(|p| p.is_alphanumeric() || *p == '_') => {
                 let hashes = c[i + 1..].iter().take_while(|x| **x == '#').count();
                 if c.get(i + 1 + hashes) != Some(&'"') {
@@ -95,7 +96,7 @@ fn tokens(src: &str) -> Vec<Token> {
     out
 }
 
-/// Чьи скобки окружают место `i`.
+/// Whose parentheses surround the place `i`.
 fn around(t: &[Token], i: usize) -> &str {
     let mut depth = 0;
     for j in (0..i).rev() {
@@ -115,9 +116,9 @@ fn around(t: &[Token], i: usize) -> &str {
     ""
 }
 
-/// Русские строки, у которых нет английской половины: (номер строки файла, текст).
+/// Russian strings that have no English half: (line number in the file, text).
 fn unpaired(src: &str) -> Vec<(usize, String)> {
-    // Тесты лежат в конце файла и говорят только с разработчиком.
+    // Tests are at the end of a file and speak only to the developer.
     let src = src.split("#[cfg(test)]\nmod tests").next().unwrap().split("#[cfg(test)]\npub mod tests").next().unwrap();
     let t = tokens(src);
     let word = |i: usize| match t.get(i) {
@@ -132,19 +133,21 @@ fn unpaired(src: &str) -> Vec<(usize, String)> {
         if !russian(s) || i < 2 {
             continue;
         }
-        // Вызов, в скобках которого стоит строка: `t(`, `tr(`, `expect(`, `panic!(`.
+        // The call whose parentheses hold the string: `t(`, `tr(`, `expect(`, `panic!(`.
         let bang = mark(i - 2, '!');
         let call = if mark(i - 1, '(') { word(if bang { i.wrapping_sub(3) } else { i - 2 }) } else { "" };
         let paired = matches!(call, "t" | "tr") && mark(i + 1, ',') && english(i + 2);
         // both!(format!, "ru", "en")
         let formatted = mark(i - 1, ',') && mark(i - 2, '!') && mark(i.wrapping_sub(4), '(') && word(i.wrapping_sub(6)) == "both" && mark(i + 1, ',') && english(i + 2);
-        // Формы русского слова при числе: их пара идёт следом. `count(n, ["огонёк", ..], ["light", ..])`
+        // Forms of a Russian word after a number: their pair comes next. `count(n, ["огонёк", ..],
+        // ["light", ..])`
         let forms = {
             let open = (0..i).rev().find(|&j| !matches!(t[j], Token::Str(..) | Token::Mark(',')));
             let close = (i..t.len()).find(|&j| mark(j, ']'));
             open.is_some_and(|j| mark(j, '[') && mark(j - 1, ',')) && close.is_some_and(|j| mark(j + 1, ',') && mark(j + 2, '[') && english(j + 3))
         };
-        // Имя, одинаковое на обоих языках, и то, что игрок не увидит: сбой в программе, имя потока, метка для отладчика.
+        // A name that is the same in both languages, and what the player will not see: a failure in the program, a
+        // thread name, a debugger label.
         let label = call == "Some" && word(i.wrapping_sub(4)) == "label";
         let inner = label || matches!(call, "same" | "spawn" | "name" | "bad" | "lap") || matches!(around(&t, i), "expect" | "panic" | "unreachable" | "assert" | "assert_eq" | "debug_assert");
         if !(paired || formatted || forms || inner) {
@@ -166,7 +169,7 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
 
 #[test]
 fn every_russian_line_has_its_english() {
-    // Сначала сам сыщик: он должен отличать пару от одиночки.
+    // First the detective itself: it must tell a pair from a single one.
     for good in [r#"t("Да", "Yes")"#, r#"both!(format!, "{n} м", "{n} m", n)"#, r#"f(n, ["год", "года"], ["year", "years"])"#, r#"x.expect("поток")"#, r#"// "просто слова""#, r#"same("Русский")"#] {
         assert!(unpaired(&format!("fn f() {{ {good} }}")).is_empty(), "{good}");
     }
@@ -175,27 +178,27 @@ fn every_russian_line_has_its_english() {
     }
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let mut files = vec![];
-    // В остальных крейтах надписей для игрока нет.
+    // The other crates have no text for the player.
     ["core", "world", "quest", "ui", "app", "gpu"].iter().for_each(|c| sources(&crates.join(c).join("src"), &mut files));
     let mut lost = vec![];
     for f in &files {
-        // Git на Windows меняет переводы строк.
+        // Git on Windows changes line endings.
         let src = std::fs::read_to_string(f).unwrap().replace("\r\n", "\n");
         lost.extend(unpaired(&src).into_iter().filter(|(_, s)| !tolerated(s)).map(|(l, s)| format!("{}:{l}: «{s}»", f.strip_prefix(crates).unwrap().display())));
     }
-    assert!(files.len() > 60, "исходники не нашлись");
-    assert!(lost.is_empty(), "нет английской половины:\n{}", lost.join("\n"));
+    assert!(files.len() > 60, "the sources were not found");
+    assert!(lost.is_empty(), "no English half:\n{}", lost.join("\n"));
 }
-/// Служебное: поиск неисправностей при сборке мира и запись кеша на диск.
+/// Service output: tracing faults while a world is built and the cache is written to disk.
 fn tolerated(s: &str) -> bool {
-    // Алфавит, по которому заранее рисуются буквы.
+    // The alphabet whose letters are drawn in advance.
     if "абвгдеёжзийклмнопрстуфхцчшщъыьэюяАБВГДЕЖЗИКЛМНОПРСТУФХЦЧШЩЭЮЯ01234567".contains(s) {
         return true;
     }
     ["{what}: {:.2} с", "world: кеш не записан", "ВАРИАНТ"].iter().any(|k| s.starts_with(k))
 }
 
-/// Ширина с запасом: настоящие буквы интерфейса в среднем уже.
+/// The width with a margin: the real letters of the interface are narrower on average.
 fn width(t: &str, st: Style) -> f32 {
     t.chars().count() as f32 * st.px * 0.53
 }
@@ -208,12 +211,12 @@ fn menu(id: LevelId) -> Menu {
     let r = quest::Report { level: id, character: Character::Skier, mode: Default::default(), time: 754.0, lights: 24, lights_total: 24, goals, today: None, falls: 1, returns: 0, air: 2.4, rail: 88.0, combo: 7, best_time: Some(599.0), pace: Some(-12.4), fresh: Default::default() };
     (m.begun, m.playing, m.report, m.ride) = (true, id, Some((r, false)), Some(r));
     ENTRIES.iter().filter(|e| e.level() != Some(LevelId::Avalanche)).for_each(|e| _ = m.story.find(e.key));
-    // Самые длинные имена: им тоже должно хватить места.
+    // The longest names: they must have enough room too.
     ENTRIES.iter().filter(|e| e.name.ru.chars().count() > 17).for_each(|e| m.finds.push(e));
     m
 }
 
-/// Все пояснения ко времени и погоде: ночь закрыта и открыта.
+/// All the explanations of the time and weather: the night locked and open.
 fn about(m: &ui::Menu) -> Vec<&'static str> {
     let mut out = vec![];
     for done in [false, true] {
@@ -238,7 +241,8 @@ fn about(m: &ui::Menu) -> Vec<&'static str> {
     out
 }
 
-// Язык общий на процесс, поэтому все проверки с его переключением идут подряд в одном тесте.
+// The language is shared by the process, so all checks that switch it run one after another in a
+// single test.
 #[test]
 fn both_languages_fit_every_screen() {
     for l in Lang::ALL {
@@ -258,22 +262,22 @@ fn both_languages_fit_every_screen() {
                     lay.build(&m, s, vec2(w, h), k, &mut width);
                     let st = Styles { u: lay.u };
                     let at = format!("{l:?} {s:?} {w}×{h}");
-                    assert!(lay.column.right() <= w && lay.column.y >= 0.0 && lay.column.bottom() <= h, "{at}: не помещается, {:?}", lay.column);
-                    assert!(lay.heading.x + width(layout::heading(&m, s), if s == Screen::Title { st.title() } else { st.heading() }) <= w, "{at}: заголовок");
+                    assert!(lay.column.right() <= w && lay.column.y >= 0.0 && lay.column.bottom() <= h, "{at}: does not fit, {:?}", lay.column);
+                    assert!(lay.heading.x + width(layout::heading(&m, s), if s == Screen::Title { st.title() } else { st.heading() }) <= w, "{at}: heading");
                     for r in &lay.rows {
                         assert!(r.label.x + width(r.item.label(), st.row()) < if r.control.w > 0.0 && r.item != Item::Who { r.control.x } else { w }, "{at}: {}", r.item.label());
                     }
-                    let detail = |t: &str, room: f32| assert!(width(t, st.note()) * 0.92 <= room, "{at}: «{t}» шире {room:.0}");
+                    let detail = |t: &str, room: f32| assert!(width(t, st.note()) * 0.92 <= room, "{at}: \"{t}\" is wider than {room:.0}");
                     match s {
                         Screen::Title => {
-                            let r = lay.rows.iter().find(|r| r.item == ui::Item::Today).expect("спуск дня");
+                            let r = lay.rows.iter().find(|r| r.item == ui::Item::Today).expect("the Daily Run");
                             m.today = Day::parse("2026-12-24").unwrap();
                             let old = Day::parse("2025-09-24").unwrap();
                             for d in [m.today, Day(m.today.0 - 1), Day(m.today.0 - 2), Day(m.today.0 - 3), old] {
                                 let name = story::day(d, m.today);
                                 for sky in SKIES {
                                     let run = story::run(&Daily::of(d, id, sky));
-                                    // Самое тесное окно вмещает и прошлогоднюю дату.
+                                    // The tightest window also holds last year's date.
                                     detail(&run, w - r.label.x - (width(&name, st.item()) * 0.92 + 16.0 * lay.u));
                                     seen.push(format!("{name} {run}"));
                                 }
@@ -309,7 +313,7 @@ fn both_languages_fit_every_screen() {
                             m.turn_to(Page::Places);
                         }
                         Screen::Hero => {
-                            let r = lay.rows.iter().find(|r| r.item == ui::Item::Outfit).expect("строка нарядов");
+                            let r = lay.rows.iter().find(|r| r.item == ui::Item::Outfit).expect("the outfit row");
                             let room = w - r.control.right() - 12.0 * lay.u;
                             for o in &OUTFITS {
                                 detail(o.name.get(), room);
@@ -332,7 +336,7 @@ fn both_languages_fit_every_screen() {
                             }
                         }
                         Screen::Controls => {
-                            // Три колонки те же, что в `draw::controls`.
+                            // The same three columns as in `draw::controls`.
                             let (x, right) = (lay.heading.x, lay.column.right());
                             let (keys, pad) = (x + (right - x) * 0.33, x + (right - x) * 0.72);
                             for (what, caps, stick) in &layout::CONTROLS {
@@ -341,7 +345,7 @@ fn both_languages_fit_every_screen() {
                                     Cap::Word(t) => width(t.get(), st.note()) * 0.92 + 10.0 * lay.u,
                                     Cap::Key(t) => (width(t.get(), st.key()) + 18.0 * lay.u).max(28.0 * lay.u) + 6.0 * lay.u,
                                 }).sum();
-                                assert!(keys + wide < pad + 1.0, "{at}: клавиши «{what}»");
+                                assert!(keys + wide < pad + 1.0, "{at}: keys \"{what}\"");
                                 assert!(pad + width(stick.get(), st.note()) * 0.92 <= w, "{at}: {stick}");
                             }
                         }
@@ -353,7 +357,7 @@ fn both_languages_fit_every_screen() {
                 seen.extend(m.items_of(s).iter().map(|i| i.label().to_string()));
             }
         }
-        // Строка в пути: одна, не шире маленького окна даже крупной.
+        // The line on the way: a single one, no wider than a small window even when large.
         for (w, h, k) in SIZES {
             for large in [false, true] {
                 let st = RideStyles { v: layout::ride_unit(vec2(w, h), k, large) };
@@ -362,7 +366,7 @@ fn both_languages_fit_every_screen() {
                         Seg::Key(t) | Seg::Stick(t) => (width(t.get(), st.key()) * 0.96 + 12.0 * st.v).max(23.0 * st.v),
                         Seg::Text(t) => width(t.get(), st.line()) * 0.96,
                     } + 7.0 * st.v).sum();
-                    assert!(wide <= w, "{l:?} {w}×{h} {large}: строка шире окна, {wide:.0}: {parts:?}");
+                    assert!(wide <= w, "{l:?} {w}×{h} {large}: the line is wider than the window, {wide:.0}: {parts:?}");
                     seen.extend(parts.iter().map(|s| match s { Seg::Key(t) | Seg::Stick(t) | Seg::Text(t) => t.get().to_string() }));
                 };
                 for pad in [false, true] {
@@ -383,9 +387,9 @@ fn both_languages_fit_every_screen() {
                 }
             }
         }
-        assert!(l == Lang::Ru || seen.iter().all(|s| !russian(s)), "русское осталось: {:?}", seen.iter().filter(|s| russian(s)).collect::<Vec<_>>());
+        assert!(l == Lang::Ru || seen.iter().all(|s| !russian(s)), "Russian is left: {:?}", seen.iter().filter(|s| russian(s)).collect::<Vec<_>>());
         assert!(l == Lang::En || seen.iter().filter(|s| russian(s)).count() > 100);
-        assert!(seen.iter().all(|s| !s.contains('—')), "длинного тире в игре нет");
+        assert!(seen.iter().all(|s| !s.contains('—')), "there are no em dashes in the game");
     }
     lang::set(Lang::Ru);
 }

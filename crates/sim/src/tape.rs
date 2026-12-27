@@ -1,15 +1,16 @@
-//! Снимок физики для перемотки: всё, от чего зависит следующий шаг. Мир, препятствия и перила в него не входят,
-//! живые препятствия игра передаёт заново перед каждым шагом.
+//! A snapshot of the physics for rewinding: everything the next step depends on. The world, the obstacles and
+//! the rails are not part of it, and the game passes the live obstacles anew before every step.
 use crate::*;
 
-/// Ткань, камера и поза хранятся как есть, поэтому после возврата райдер продолжает тем же движением.
+/// The cloth, camera and pose are kept as they are, so after going back the rider continues with the
+/// same movement.
 #[derive(Clone)]
 pub struct Moment {
     body: Body,
     mode: Phase,
 }
 
-/// То же, что `Mode`, но без указателей: снимок лежит одним куском.
+/// The same as `Mode` but without pointers: the snapshot lies in one piece.
 #[derive(Clone)]
 #[allow(clippy::large_enum_variant)]
 enum Phase {
@@ -51,7 +52,7 @@ core3d::moment! {
 }
 
 impl Sim {
-    /// Новый снимок. Дальше его обновляет `save`, без выделений памяти.
+    /// A new snapshot. After that `save` updates it without allocating memory.
     pub fn moment(&self) -> Moment {
         Moment { body: self.copy_of(), mode: Phase::of(&self.mode) }
     }
@@ -59,7 +60,8 @@ impl Sim {
         self.copy_to(&mut m.body);
         m.mode = Phase::of(&self.mode);
     }
-    /// Вернуться в снимок. Кувырок и подъём берут память, отложенную под них с загрузки.
+    /// Goes back to a snapshot. The tumble and getting up take the memory set aside for them at
+    /// load time.
     pub fn load(&mut self, m: &Moment) {
         self.copy_from(&m.body);
         self.live.clear();
@@ -83,12 +85,13 @@ impl Sim {
         };
     }
 
-    /// За финишем этого мира спуск продолжается: райдер проезжает ворота на ходу.
+    /// The run goes on beyond the finish of this world: the rider passes the gate at speed.
     pub fn set_through(&mut self, on: bool) {
         self.through = on;
     }
-    /// Продолжить спуск, начатый в соседнем мире с теми же координатами: ход, поза, ткань и камера переходят как есть,
-    /// меняются только снег под доской и маршрут. Ни кувырок, ни перила через границу не переносятся: на них ждут.
+    /// Continues a run begun in a neighbouring world with the same coordinates: speed, pose, cloth and camera pass
+    /// over as they are, only the snow under the board and the route change. Neither a tumble nor a rail is carried
+    /// across the border: the switch waits for them to end.
     pub fn carry_on(&mut self, world: &World, from: &Sim) {
         let calm = from.tod;
         self.load(&from.moment());

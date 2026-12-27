@@ -1,4 +1,4 @@
-//! Деталь персонажа: сетка, цветовые границы, материал и веса костей.
+//! A part of a character: mesh, colour borders, material and bone weights.
 use crate::mesher::{Raw, cut, gradient, polygonize, refine, simplify, simplify_regions};
 use core3d::{
     mesh::{Dye, Material, MeshData, SkinWeights, Vertex},
@@ -7,7 +7,7 @@ use core3d::{
 use glam::Vec3;
 use std::collections::HashMap;
 
-/// Веса до упаковки: по одному числу на кость.
+/// Weights before packing: one number per bone.
 #[derive(Clone, Copy)]
 pub struct W(pub [f32; BONES]);
 impl W {
@@ -23,7 +23,7 @@ impl W {
         self.0.iter_mut().zip(o.0).for_each(|(a, b)| *a += (b - *a) * t);
         self
     }
-    /// Четыре самых сильных кости, сумма ровно 255.
+    /// The four strongest bones, summing to exactly 255.
     pub fn pack(&self) -> SkinWeights {
         let mut top: Vec<(usize, f32)> = self.0.iter().copied().enumerate().filter(|x| x.1 > 0.004).collect();
         top.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
@@ -41,14 +41,15 @@ impl W {
 }
 
 pub enum Normal {
-    /// Градиент поля с шагом.
+    /// The gradient of a field with the given step.
     Field(f32),
-    /// По граням; рёбра круче угла (косинус) остаются острыми.
+    /// By faces; edges steeper than the angle (cosine) stay sharp.
     Crease(f32),
 }
 
 type Fun<'a, T> = Box<dyn Fn(Vec3) -> T + Sync + 'a>;
-/// Описание одной детали. `region` даёт номер цветовой области, границы областей проведены по `cuts`.
+/// The description of one part. `region` gives the number of a colour region, and the borders of
+/// regions are drawn along `cuts`.
 pub struct Piece<'a> {
     pub raw: Raw,
     pub field: Option<Fun<'a, f32>>,
@@ -57,13 +58,14 @@ pub struct Piece<'a> {
     pub region: Fun<'a, u32>,
     pub mat: Box<dyn Fn(u32, Vec3, Vec3) -> Material + Sync + 'a>,
     pub skin: Fun<'a, W>,
-    /// Краска каждой цветовой области.
+    /// The dye of each colour region.
     pub dye: Box<dyn Fn(u32) -> Dye + Sync + 'a>,
-    /// Сколько треугольников оставить после цветовых разрезов (0 = не упрощать).
+    /// How many triangles to keep after the colour cuts (0 = do not simplify).
     pub target: usize,
 }
 impl<'a> Piece<'a> {
-    /// Деталь из поля. `lod1` даёт грубую сетку без цветовых разрезов: она идёт только в тени и вдаль.
+    /// A part from a field. `lod1` gives a coarse mesh without colour cuts: it is used only for
+    /// shadows and at a distance.
     pub fn sdf(field: impl Fn(Vec3) -> f32 + Sync + 'a, lo: Vec3, hi: Vec3, cell: f32, target: usize, sharp: bool, lod1: bool) -> Self {
         let raw = if lod1 { simplify(&polygonize(&field, lo, hi, cell * 1.5, sharp), target / 6) } else { simplify(&polygonize(&field, lo, hi, cell, sharp), target * 2) };
         Self::raw(raw, Normal::Field(cell * 0.7)).with_field(field).target(if lod1 { 0 } else { target })
@@ -83,11 +85,11 @@ impl<'a> Piece<'a> {
         self.cuts.push(Box::new(f));
         self
     }
-    /// Полоса |f| < w: две отдельные границы, чтобы узкая полоса не пропала внутри грани.
+    /// A band |f| < w: two separate borders, so that a narrow band is not lost inside a face.
     pub fn band(self, f: impl Fn(Vec3) -> f32 + Sync + Copy + 'a, w: f32) -> Self {
         self.cut(move |p| f(p) - w).cut(move |p| f(p) + w)
     }
-    /// Измельчить сетку там, где рисунок мельче граней.
+    /// Refines the mesh where the pattern is finer than the faces.
     pub fn fine(mut self, max: impl Fn(Vec3) -> f32) -> Self {
         refine(&mut self.raw, max);
         self
@@ -153,7 +155,7 @@ impl<'a> Piece<'a> {
     }
 }
 
-/// Замкнутая сетка из функции: u по кругу, v вдоль. `poles` сомкнуть торцы веером.
+/// A closed mesh from a function: u goes around, v along. `poles` closes the ends with a fan.
 pub fn sleeve(nu: usize, nv: usize, f: impl Fn(f32, f32) -> Vec3) -> Raw {
     let mut r = Raw::default();
     for j in 0..=nv {
@@ -182,7 +184,7 @@ pub fn sleeve(nu: usize, nv: usize, f: impl Fn(f32, f32) -> Vec3) -> Raw {
     }
     weld(r)
 }
-/// Слить совпадающие точки и убрать вырожденные треугольники.
+/// Merges coinciding points and removes degenerate triangles.
 pub fn weld(r: Raw) -> Raw {
     let mut at: HashMap<[i32; 3], u32> = HashMap::new();
     let mut o = Raw::default();
@@ -200,7 +202,8 @@ pub fn weld(r: Raw) -> Raw {
     o
 }
 
-/// Лист с толщиной: лицевая сторона du × dv, изнанка сдвинута на `th` внутрь, край закрыт.
+/// A sheet with thickness: the front side is du × dv, the back is shifted inwards by `th`, the edge
+/// is closed.
 pub fn sheet(nu: usize, nv: usize, th: impl Fn(f32, f32) -> f32, f: impl Fn(f32, f32) -> Vec3) -> Raw {
     let w = nu + 1;
     let uv = |k: usize| ((k % w) as f32 / nu as f32, (k / w) as f32 / nv as f32);
@@ -229,8 +232,8 @@ pub fn sheet(nu: usize, nv: usize, th: impl Fn(f32, f32) -> f32, f: impl Fn(f32,
     weld(r)
 }
 
-/// Лента по направляющей, прижатая к поверхности поля `f` на высоте `off`.
-/// `width(t)` полуширина, `th` толщина. Возвращает сетку с выпуклой лицевой стороной.
+/// A ribbon along a guide, pressed to the surface of the field `f` at height `off`. `width(t)` is
+/// half the width, `th` the thickness. Returns a mesh with a convex front.
 pub fn ribbon(f: &dyn Fn(Vec3) -> f32, guide: &[Vec3], n: usize, off: f32, width: &dyn Fn(f32) -> f32, th: f32) -> Raw {
     let press = |mut p: Vec3| {
         for _ in 0..12 {

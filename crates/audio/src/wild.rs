@@ -1,4 +1,5 @@
-//! Всё живое и опасное вокруг райдера: медведь, сосны, лавина, брёвна, техника, фейерверк.
+//! Everything alive and dangerous around the rider: the bear, pines, the avalanche, logs, machines,
+//! fireworks.
 use crate::beast::Beast;
 use crate::dsp::*;
 use crate::kit::{Kit, P, Place};
@@ -26,7 +27,8 @@ impl Wild {
             Event::Step { paw, s, at } => {
                 k.at = Place::of(&at);
                 let j = k.vary(0.09);
-                // Передние лапы тяжелее: на них приходится вес в галопе. Снег под ними проседает и скрипит.
+                // The front paws are heavier: they take the weight in a gallop. The snow under them settles
+                // and squeaks.
                 let s = 0.28 * s * if paw < 2 { 1.0 } else { 0.78 };
                 let side = if paw & 1 == 0 { -0.25 } else { 0.25 };
                 k.thump(0.0, 88.0 * j, 37.0 * j, 0.62 * s, 0.24);
@@ -44,7 +46,8 @@ impl Wild {
             Event::Snarl { s } => self.beast.snarl(s),
             Event::Crack { at } => {
                 k.at = Place::of(&at).late(at.dist);
-                // Комель лопается: первый удар, за ним волокна рвутся всё чаще и громче.
+                // The butt of the trunk bursts: the first hit, and then the fibres tear more and
+                // more often and louder.
                 let mut t = 0.0;
                 let mut gap = 0.26;
                 for n in 0..8 {
@@ -68,14 +71,14 @@ impl Wild {
                 k.puff(P { wait: 0.0, hz: 125.0, slide: 0.6, q: 0.7, amp: 1.7 * s, rise: 0.006, fall: 0.42, grit: 0.0, pan: 0.0 });
                 k.puff(P { wait: 0.01, hz: 340.0, slide: 0.55, q: 0.6, amp: 1.0 * s, rise: 0.010, fall: 0.70, grit: 0.15, pan: 0.0 });
                 k.knock(0.0, [(92.0, 0.24, 1.0), (171.0, 0.19, 0.8), (286.0, 0.13, 0.5), (455.0, 0.08, 0.25)], 0.42 * s, 0.0, 0.5, false);
-                // Ветки ломаются под стволом.
+                // Branches break under the trunk.
                 for _ in 0..6 {
                     let (t, j, side) = (k.rng.range(0.02, 0.34), k.vary(0.35), 0.7 * k.rng.white());
                     let a = s * k.rng.range(0.25, 0.8);
                     k.knock(t, [(530.0 * j, 0.045, 1.0), (890.0 * j, 0.035, 0.5), (1320.0 * j, 0.02, 0.15), (310.0 * j, 0.05, 0.5)], 0.14 * a, side, 0.4, false);
                     k.puff(P { wait: t, hz: 720.0 * j, slide: 0.6, q: 0.8, amp: 0.38 * a, rise: 0.004, fall: 0.05, grit: 0.0, pan: side });
                 }
-                // Снежное облако оседает ещё пару секунд.
+                // The snow cloud takes another couple of seconds to settle.
                 for (t, hz, a, f, p) in [(0.05, 760.0, 0.66, 1.5, -0.6), (0.08, 900.0, 0.62, 1.7, 0.6), (0.45, 520.0, 0.42, 1.3, -0.3), (0.85, 460.0, 0.32, 1.2, 0.35), (1.35, 420.0, 0.20, 1.0, 0.0), (0.12, 1500.0, 0.09, 1.9, 0.0)] {
                     k.puff(P { wait: t, hz, slide: 0.6, q: 0.6, amp: a * s, rise: 0.10, fall: f, grit: 0.45, pan: p });
                 }
@@ -83,7 +86,7 @@ impl Wild {
             }
             Event::Slab { at } => {
                 k.at = Place::of(&at).late(at.dist);
-                // Сухой хлопок трещины, за ним весь склон садится.
+                // The dry clap of a crack, and then the whole slope settles.
                 k.knock(0.0, [(148.0, 0.20, 1.0), (263.0, 0.15, 0.7), (452.0, 0.09, 0.45), (790.0, 0.05, 0.2)], 0.95, 0.0, 1.2, false);
                 k.puff(P { wait: 0.0, hz: 620.0, slide: 0.3, q: 0.6, amp: 2.2, rise: 0.003, fall: 0.35, grit: 0.0, pan: 0.0 });
                 k.thump(0.03, 74.0, 27.0, 1.5, 1.4);
@@ -110,12 +113,13 @@ impl Wild {
                     return;
                 }
                 let big: f32 = if kind == 2 { 1.15 } else { 0.62 };
-                // Разрыв далеко в небе: мягкий «бум» без щелчка, потом его повторяют горы.
+                // A burst far up in the sky: a soft "boom" without a click, then the mountains
+                // repeat it.
                 k.thump(0.0, 98.0 * j / big.max(0.8), 38.0 * j, 0.85 * big, 0.55 * big);
                 k.puff(P { wait: 0.0, hz: 210.0 * j / big.max(0.8), slide: 0.5, q: 0.6, amp: 1.7 * big, rise: 0.003, fall: 0.38, grit: 0.0, pan: 0.0 });
                 k.puff(P { wait: 0.004, hz: 720.0 * j, slide: 0.4, q: 0.6, amp: 0.55 * big, rise: 0.004, fall: 0.30, grit: 0.0, pan: 0.0 });
                 if kind == 1 {
-                    // Золотой дождь потрескивает, пока гаснет.
+                    // Golden rain crackles as it dies out.
                     for _ in 0..7 {
                         let (t, u) = (0.35 + 1.4 * k.rng.unit().powf(0.8), k.vary(0.35));
                         let side = 0.8 * k.rng.white();

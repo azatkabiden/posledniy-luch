@@ -1,5 +1,5 @@
-//! Настройки игрока. Хранятся простым текстом «ключ = значение». Испорченное молча пропускается, незнакомые ключи
-//! переживают запись (`Settings::rest`).
+//! The player's settings. Kept as plain "key = value" text. Anything corrupted is skipped silently, unknown keys
+//! survive saving (`Settings::rest`).
 use core3d::{
     lang::{Lang, tr},
     level::LevelId,
@@ -13,7 +13,7 @@ pub enum Quality {
     Balanced,
     Beautiful,
 }
-/// Частота кадров. `Auto`: до 120 от сети и до 60 от батареи.
+/// The frame rate. `Auto`: up to 120 on mains power and up to 60 on battery.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Rate {
     Auto,
@@ -21,14 +21,14 @@ pub enum Rate {
     Fps120,
 }
 
-/// Как далеко едет камера.
+/// How far away the camera rides.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Reach {
     Near,
     Usual,
     Far,
 }
-/// Угол обзора.
+/// The field of view.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum View {
     Narrow,
@@ -36,11 +36,11 @@ pub enum View {
     Wide,
 }
 
-/// Надписи во время езды.
+/// Captions during a ride.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Captions {
     All,
-    /// Опасность, уроки управления, выполненные цели, падение и перемотка.
+    /// Danger, lessons in the controls, completed goals, a fall and rewinding.
     Important,
     None,
 }
@@ -51,32 +51,32 @@ pub struct Settings {
     pub quality: Quality,
     pub rate: Rate,
     pub fullscreen: bool,
-    /// Громкости 0..=10.
+    /// Volumes 0..=10.
     pub master: u8,
     pub music: u8,
     pub effects: u8,
     pub invert: bool,
     pub reach: Reach,
     pub view: View,
-    /// Размытие на скорости 0..=10 и тряска камеры. Пока игрок их не трогал, решает система:
-    /// при «уменьшить движение» выключены.
+    /// Speed blur 0..=10 and camera shake. Until the player touches them the system decides: with
+    /// "reduce motion" they are off.
     pub blur: Option<u8>,
     pub shake: Option<bool>,
-    /// «Уменьшить движение»: пусто, пока решает система.
+    /// "Reduce motion": empty while the system decides.
     pub still: Option<bool>,
     pub captions: Captions,
-    /// Надписи в пути крупнее на треть.
+    /// Captions on the way are a third larger.
     pub large: bool,
-    /// Как едем: выбирают на карте горы.
+    /// How we ride: chosen on the mountain map.
     pub mode: Mode,
-    /// Ночной спуск и погода: выбирают там же. Ночь действует, только когда она открыта.
+    /// Night run and weather: chosen there too. The night applies only when it is open.
     pub night: bool,
     pub weather: Weather,
-    /// В прошлый раз катались на уровне вне истории: «Продолжить» ведёт туда.
+    /// The last ride was on a level outside the story: Continue leads there.
     pub aside: Option<LevelId>,
-    /// Рядом едет лучший спуск.
+    /// The best run rides alongside.
     pub ghost: bool,
-    /// Уже показанные подсказки, по биту на каждую (`hud::Hint`).
+    /// Hints already shown, a bit for each (`hud::Hint`).
     pub seen: u16,
 }
 impl Default for Settings {
@@ -103,12 +103,13 @@ impl Settings {
         text.lines().for_each(|l| _ = s.take(l));
         s
     }
-    /// Строки с ключами, которых эта сборка не знает: их дописывают при сохранении, чтобы не стереть чужое.
+    /// Lines with keys this build does not know: they are appended when saving so as not to erase someone
+    /// else's.
     pub fn rest(text: &str) -> String {
         let mut s = Self::default();
         text.lines().filter(|l| !s.take(l)).flat_map(|l| [l.trim_end(), "\n"]).collect()
     }
-    /// Прочитать строку; false, если ключ незнаком.
+    /// Reads a line; false if the key is unknown.
     fn take(&mut self, line: &str) -> bool {
         let s = self;
         let Some((k, v)) = line.split('#').next().and_then(|l| l.split_once('=')) else { return true };
@@ -140,7 +141,7 @@ impl Settings {
             "weather" => s.weather = Weather::from_key(v).unwrap_or(s.weather),
             "ghost" => s.ghost = flag(s.ghost),
             "last_ride" => s.aside = LevelId::from_key(v).filter(|l| !l.info().story),
-            // Так это писалось, пока уровень вне истории был один.
+            // This is how it was written while there was only one level outside the story.
             "free_ride" => s.aside = flag(false).then_some(LevelId::Free),
             "hints_seen" => s.seen = v.parse().unwrap_or(s.seen),
             _ => return false,
@@ -209,7 +210,7 @@ mod tests {
         let s = Settings { lang: Lang::En, quality: Quality::Beautiful, rate: Rate::Fps60, fullscreen: false, master: 3, music: 0, effects: 10, invert: true, reach: Reach::Far, view: View::Narrow, blur: Some(4), shake: Some(false), still: Some(true), captions: Captions::Important, large: true, mode: Mode::Zen, night: true, weather: Weather::Fog, aside: Some(LevelId::Free), ghost: true, seen: 517 };
         assert_eq!(Settings::parse(&s.to_text()), s);
         assert_eq!(Settings::parse(""), Settings::default());
-        // Нетронутое зависит от системы, выбранное игроком уже нет.
+        // What is untouched depends on the system, what the player chose no longer does.
         let d = Settings::parse(&Settings::default().to_text());
         assert_eq!((d.blur(true), d.shake(true), d.blur(false) > 0, d.shake(false)), (0, false, true, true));
         assert_eq!((s.blur(true), s.shake(false)), (4, false));

@@ -1,6 +1,8 @@
-//! Уровни истории офлайн: погони, сосны, лавина, перила, лыжи и музыка каждого уровня на синтетических актёрах.
+//! The story levels offline: chases, pines, the avalanche, rails, skis and the music of each level with
+//! synthetic actors.
 //!
-//! `cargo run --release -p audio --example story [часть имени...]`, слово `слои` добавляет отдельно музыку и отдельно мир.
+//! `cargo run --release -p audio --example story [part of a name...]`; the word `layers` adds the music and the world
+//! as separate files.
 #[path = "support/analysis.rs"]
 mod analysis;
 #[path = "support/stage.rs"]
@@ -25,7 +27,7 @@ struct Take {
     only: Vec<String>,
     split: bool,
 }
-/// Что происходит в кадре.
+/// What happens in a frame.
 struct Shot {
     m: Moment,
     z: f32,
@@ -69,8 +71,8 @@ impl Take {
                     (worst, window) = (worst.max(window), 0.0);
                 }
             }
-            println!("\n{name}{suffix}: ядро {:.2}% (худшая секунда {:.2}%)  лимитер до {:.1} дБ\n   {}", 100.0 * spent / secs as f64, 100.0 * worst, 20.0 * a.limiter_floor().log10(), report(&out));
-            println!("   по 2 с: {}", profile(&out, 2).iter().map(|v| format!("{v:.0}")).collect::<Vec<_>>().join(" "));
+            println!("\n{name}{suffix}: core {:.2}% (worst second {:.2}%)  limiter down to {:.1} dB\n   {}", 100.0 * spent / secs as f64, 100.0 * worst, 20.0 * a.limiter_floor().log10(), report(&out));
+            println!("   per 2 s: {}", profile(&out, 2).iter().map(|v| format!("{v:.0}")).collect::<Vec<_>>().join(" "));
             if l & layer::MUSIC != 0 {
                 harmony(&a);
             }
@@ -79,7 +81,7 @@ impl Take {
                 for (_, e) in a.events.iter().flatten() {
                     *seen.entry(e.split([' ', '(']).next().unwrap_or("").to_string()).or_insert(0) += 1;
                 }
-                println!("   события {seen:?}");
+                println!("   events {seen:?}");
             }
             wav(&self.dir.join(format!("{name}{suffix}.wav")), &out);
             picture(&self.dir.join(format!("{name}{suffix}.png")), &out);
@@ -95,7 +97,7 @@ fn harmony(a: &Offline) {
     for p in a.notes() {
         *count.entry(format!("{:?}", p.inst)).or_insert(0) += 1;
     }
-    println!("   нот {}, вне лада {bad}; {count:?}", n.len());
+    println!("   notes {}, out of scale {bad}; {count:?}", n.len());
 }
 fn at(t: f32, x: f32) -> bool {
     t - DT * 0.5 < x && x <= t + DT * 0.5
@@ -103,12 +105,12 @@ fn at(t: f32, x: f32) -> bool {
 fn ramp(a: f32, b: f32, x: f32) -> f32 {
     ((x - a) / (b - a)).clamp(0.0, 1.0)
 }
-/// Езда дугами с обычной скоростью.
+/// Riding in arcs at the usual speed.
 fn cruise(t: f32, speed: f32) -> Moment {
     let turn = (t * 1.05).sin();
     Moment { speed: speed * (t / 4.0).min(1.0), edge: 0.6 * turn, skid: 0.8 * turn, load: 1.0 + 0.5 * turn * turn, depth: 0.07, ..Default::default() }
 }
-/// Прыжок в `t0` длиной `len`.
+/// A jump at `t0` lasting `len`.
 fn jump(m: &mut Moment, t: f32, t0: f32, len: f32) {
     if (t0..t0 + len).contains(&t) {
         let k = (t - t0) / len;
@@ -121,15 +123,15 @@ fn jump(m: &mut Moment, t: f32, t0: f32, len: f32) {
 fn main() {
     let world = world();
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../shots/audio");
-    std::fs::create_dir_all(&dir).expect("нет папки для звука");
+    std::fs::create_dir_all(&dir).expect("no folder for the sound");
     let mut only: Vec<String> = std::env::args().skip(1).collect();
-    let split = only.iter().any(|a| a == "слои");
-    only.retain(|a| a != "слои");
+    let split = only.iter().any(|a| a == "layers");
+    only.retain(|a| a != "layers");
     let t = Take { world, dir, only, split };
     let shot = |m: Moment, z: f32, tod: f32| Shot { m, z, tod, actors: nobody(), grind: None, cue: None };
     let board = Character::Snowboarder;
 
-    // --- Уровни ---
+    // --- Levels ---
     t.roll("s1-summit", 60.0, &level(LevelId::Summit, &[(StageProp::Beacon, 4.0, 700.0)]), board, layer::ALL, |s| {
         let mut m = cruise(s, 6.0 + 11.0 * ramp(4.0, 30.0, s));
         jump(&mut m, s, 22.0, 1.4);
@@ -142,7 +144,7 @@ fn main() {
         jump(&mut m, s, 36.0, 1.5);
         let mut a = nobody();
         if (14.0..58.0).contains(&s) {
-            // Выскочил, приотстал, дышит в спину, отстал.
+            // Bursts out, drops back a little, breathes down your neck, falls behind.
             let threat = if s < 52.0 { 0.30 + 0.65 * ramp(20.0, 30.0, s) * (1.0 - 0.5 * ramp(33.0, 38.0, s)) + 0.30 * ramp(42.0, 48.0, s) } else { 0.75 * (1.0 - ramp(52.0, 54.0, s)) };
             let gap = 26.0 - 21.0 * threat + 60.0 * ramp(52.0, 58.0, s);
             a.bear = Some(bear(s, DT, 0.0, z, gap, threat, 16.0, [14.3, 29.0, 44.0].iter().any(|r| at(s, *r))));
@@ -177,7 +179,7 @@ fn main() {
             (m.speed, m.tumbling) = (0.5, true);
         }
         if s > 34.0 {
-            // Возврат: лавина снова сзади, но с форой.
+            // The return: the avalanche is behind again, but with a head start.
             a.avalanche = Some(avalanche(z, 45.0 - 1.5 * (s - 34.0), 12.0, 16.0, 0.3 + 0.05 * (s - 34.0)));
         }
         Shot { actors: a, cue: if at(s, 32.0) { Some(Cue::Caught) } else { None }, ..shot(m, z, 0.5) }
@@ -198,7 +200,7 @@ fn main() {
             for k in 0..9 {
                 let u = s - 50.0;
                 let v = (4.0 * u).min(11.0) * (1.0 - ramp(58.0, 60.0, s));
-                // Каждый отскок ломает скорость.
+                // Every bounce breaks the speed.
                 let kick = if (u * 0.6 + k as f32 * 0.31).fract() < 0.5 { 1.6 } else { -1.6 };
                 a.moving.push(moving(StageProp::RollingLog, on(-18.0 + 3.0 * u + k as f32 * 1.2, z + 14.0 - 2.0 * u + k as f32), Vec3::new(3.0, kick, v)));
             }
@@ -225,7 +227,7 @@ fn main() {
         Shot { actors: a, cue: if at(s, 62.0) { Some(Cue::Finish) } else { None }, ..shot(m, z, 0.80 + 0.2 * ramp(0.0, 62.0, s)) }
     });
 
-    // --- Звуки по одному ---
+    // --- Sounds one by one ---
     let wild = layer::WILD | layer::ROOM;
     let one = |id: LevelId| level(id, &[]);
     let still = Moment { speed: 0.0, ..Default::default() };

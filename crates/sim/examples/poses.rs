@@ -1,5 +1,5 @@
-//! Раскадровка движений: капсульный райдер сзади и сбоку, PNG в shots/sim/.
-//! Запуск: `poses [имя]` из корня проекта.
+//! A storyboard of the movements: a capsule rider from behind and from the side, PNG into
+//! shots/sim/. Run: `poses [name]` from the project root.
 #[path = "../tests/common/mod.rs"]
 mod common;
 use core3d::frame::FrameState;
@@ -17,7 +17,7 @@ struct Canvas {
     rgb: Vec<u8>,
     z: Vec<f32>,
 }
-/// Вид: начало, вправо, вверх, к зрителю; смещение плитки.
+/// A view: origin, right, up, towards the viewer; the offset of the tile.
 struct Eye {
     o: Vec3,
     r: Vec3,
@@ -80,7 +80,6 @@ fn draw(c: &mut Canvas, e: &Eye, w: &World, p: &RiderPose) {
     let o = Vec3::new(0.95, 0.42, 0.12);
     let (pants, front, back) = (Vec3::new(0.22, 0.24, 0.34), Vec3::new(1.0, 0.62, 0.2), Vec3::new(0.80, 0.28, 0.10));
     let dark = Vec3::splat(0.13);
-    // Доска
     for (a, b, s, t) in [(Board, Board, -0.42, 0.42), (BoardNose, BoardNose, 0.42, 0.78), (BoardTail, BoardTail, -0.42, -0.78)] {
         for x in [-0.12, -0.06, 0.0, 0.06, 0.12f32] {
             let up = |z: f32| 0.35 * (z.abs() - 0.60).max(0.0);
@@ -120,7 +119,7 @@ fn draw(c: &mut Canvas, e: &Eye, w: &World, p: &RiderPose) {
     for (a, b) in [(Scarf0, Scarf1), (Scarf1, Scarf2), (Scarf2, Scarf3), (Scarf3, Scarf4), (Scarf4, Scarf5), (Scarf5, Scarf6)] {
         c.rod(e, j(a), j(b), 0.03, 0.03, red);
     }
-    // Снег: редкие точки по поверхности.
+    // Snow: sparse points over the surface.
     for a in -14..=14 {
         for b in -14..=14 {
             let q = Vec2::new((e.o.x / 0.15).round() * 0.15 + a as f32 * 0.15, (e.o.z / 0.15).round() * 0.15 + b as f32 * 0.15);
@@ -129,7 +128,8 @@ fn draw(c: &mut Canvas, e: &Eye, w: &World, p: &RiderPose) {
     }
 }
 
-/// Прогон сценария: кадры в моменты `times`, строки: сзади, сбоку (спереди), три четверти.
+/// Runs a scenario: frames at the moments `times`, rows: from behind, from the side (front), three
+/// quarters.
 fn strip(name: &str, w: &World, start: f32, speed: f32, times: &[f32], mut drive: impl FnMut(f32, &FrameState) -> Input) {
     let mut s = Sim::new(w);
     if speed > 0.0 {
@@ -212,11 +212,11 @@ fn main() {
     if go("crash") {
         let mut wood = common::plane(900.0, 0.25);
         common::tree(&mut wood, 0.0, 110.0, 0.35);
-        // Удар о дерево, потом срыв на скорости после кривого приземления.
+        // A hit against a tree, then a wipeout at speed after a crooked landing.
         strip("crash", &wood, 0.1, 13.0, &[1.3, 1.45, 1.6, 1.8, 2.1, 2.5, 3.0, 3.3, 3.6, 4.0, 4.4, 5.0], |_, _| none);
     }
     if go("wipeout") {
-        // Срезанный угол дерева на полном ходу: длинный кувырок вниз по склону.
+        // A clipped corner of a tree at full speed: a long tumble down the slope.
         let mut wood = common::plane(900.0, 0.30);
         common::tree(&mut wood, 0.22, 110.0, 0.30);
         strip("wipeout", &wood, 0.1, 21.0, &[0.85, 1.0, 1.1, 1.2, 1.35, 1.5, 1.7, 1.9, 2.1, 2.4, 2.7, 3.0, 3.3, 3.6], |_, _| none);

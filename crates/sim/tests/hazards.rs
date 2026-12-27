@@ -1,4 +1,4 @@
-//! Живые препятствия: лежащие и падающие стволы, катящиеся брёвна, медведь, перила сбоку.
+//! Live obstacles: lying and falling trunks, rolling logs, the bear, a rail at the side.
 mod common;
 use common::{levels, plane, rail};
 use core3d::actors::{Actors, Bear, BEAR_BONES, MovingProp};
@@ -11,7 +11,7 @@ use sim::Input;
 
 const DT: f32 = 1.0 / 60.0;
 
-/// Лежащий поперёк склона ствол: ряд коробок, как его отдаёт уровень.
+/// A trunk lying across the slope: a row of boxes, as the level hands it over.
 fn trunk(w: &World, z: f32, from: f32, to: f32, r: f32) -> Actors {
     let mut a = Actors::default();
     let mut x = from;
@@ -21,7 +21,7 @@ fn trunk(w: &World, z: f32, from: f32, to: f32, r: f32) -> Actors {
     }
     a
 }
-/// Насколько точка сидит внутри препятствия.
+/// How far a point sits inside an obstacle.
 fn inside(a: &Actors, p: Vec3) -> f32 {
     a.colliders.iter().fold(0.0f32, |m, c| {
         m.max(match *c {
@@ -53,7 +53,7 @@ fn glancing_hits_push_and_head_on_hits_throw() {
             deep = deep.max(inside(&a, p));
             moved = board(&f).x;
         }
-        println!("сдвиг {side}: упал {fell}, удар {hit:.1} м/с, ушёл вбок на {moved:.2} м, внутри {deep:.2} м");
+        println!("offset {side}: fell {fell}, hit {hit:.1} m/s, moved aside by {moved:.2} m, inside {deep:.2} m");
         assert!(fell == fall && hit > 0.8 && deep < 0.12);
         assert!(fall || moved * side < 0.0);
     }
@@ -77,11 +77,11 @@ fn rider_gets_away_from_a_lying_trunk() {
             under = under.max(inside(&a, board(&f) + Vec3::Y * 0.3));
         }
     }
-    println!("лежащий ствол: падений {falls}, стоял {stuck:.1} с, внутри ствола до {under:.2} м, уехал на z {:.0}", board(&f).z);
+    println!("lying trunk: falls {falls}, stood for {stuck:.1} s, inside the trunk up to {under:.2} m, rode away to z {:.0}", board(&f).z);
     assert!(falls >= 1 && stuck < 3.0 && under < 0.12 && board(&f).z > 75.0);
 }
 
-/// Прыжок через то же бревно: перелетает, не задев.
+/// A jump over the same log: flies over without touching it.
 #[test]
 fn a_jump_clears_the_trunk() {
     let w = plane(400.0, 0.25);
@@ -95,16 +95,16 @@ fn a_jump_clears_the_trunk() {
         let z = board(&f).z;
         f = s.update(&w, &Input { jump: z > 46.0 && z < 53.5, ..Default::default() }, DT);
         hit = hit.max(f.contact.crash);
-        assert!(!f.tumbling, "упал на z {z:.1}, воздух {:.2}", s.air_time());
+        assert!(!f.tumbling, "fell at z {z:.1}, air {:.2}", s.air_time());
     }
-    println!("прыжок через ствол: касание {hit:.1} м/с");
+    println!("jump over a trunk: touch {hit:.1} m/s");
     assert!(hit < 3.0 && board(&f).z > 75.0);
 }
 
 #[test]
 fn a_rolling_log_and_a_falling_tree_do_not_bury_the_rider() {
     let w = plane(400.0, 0.25);
-    // Бревно догоняет стоящего сбоку.
+    // A log catches up with a standing rider from the side.
     let mut s = common::hero(&w);
     s.place_at(&w, Vec3::new(0.0, 0.0, 40.0), Vec3::Z, 9.0);
     let (mut fell, mut deep) = (false, 0.0f32);
@@ -122,10 +122,10 @@ fn a_rolling_log_and_a_falling_tree_do_not_bury_the_rider() {
         deep = deep.max(inside(&a, f.pose.pos(Bone::Pelvis)));
         assert!(f.pose.bones.iter().all(|b| b.is_finite()));
     }
-    println!("катящееся бревно: упал {fell}, внутри {deep:.2} м");
+    println!("rolling log: fell {fell}, inside {deep:.2} m");
     assert!(deep < 0.15);
 
-    // Сосна ложится прямо на едущего.
+    // A pine comes down right on the moving rider.
     let mut s = common::hero(&w);
     s.place_at(&w, Vec3::new(0.0, 0.0, 40.0), Vec3::Z, 8.0);
     let mut f = s.update(&w, &Input::default(), DT);
@@ -146,7 +146,7 @@ fn a_rolling_log_and_a_falling_tree_do_not_bury_the_rider() {
         low = low.min(p.y - w.height(p.x, p.z));
         free = if s.down() { 0.0 } else { free + DT };
     }
-    println!("сосна сверху: таз не ниже {low:.2} м над снегом, едет свободно {free:.1} с, z {:.0}", board(&f).z);
+    println!("pine on top: pelvis no lower than {low:.2} m above the snow, riding free {free:.1} s, z {:.0}", board(&f).z);
     assert!(low > 0.0 && free > 2.0 && board(&f).z > at + 5.0);
 }
 
@@ -164,11 +164,11 @@ fn the_bear_is_solid() {
         let f = s.update(&w, &Input::default(), DT);
         near = near.min(f.pose.pos(Bone::Pelvis).distance(pos + Vec3::Y * 0.75));
     }
-    println!("медведь: таз не ближе {near:.2} м к середине туши");
+    println!("bear: pelvis no closer than {near:.2} m to the middle of its body");
     assert!(near > 0.45);
 }
 
-/// Наехать на перила сбоку: труба отводит, а не пропускает сквозь себя.
+/// Running into a rail from the side: the pipe deflects instead of letting the rider through.
 #[test]
 fn rails_are_solid_from_the_side() {
     let l = levels().find(|l| l.data.rails.iter().any(|r| common::mine(&l.world, r))).unwrap();
@@ -181,11 +181,11 @@ fn rails_are_solid_from_the_side() {
     let across = t.cross(Vec3::Y);
     let mut s = common::hero(&l.world);
     s.set_level(&l.data);
-    // Почти вдоль, но наискосок к перилам.
+    // Almost along the rail, but at a slant to it.
     s.place_at(&l.world, a - t * 7.0 + across * 2.2, (t * 7.0 - across * 2.2).normalize(), 11.0);
     for _ in 0..180 {
         let f = s.update(&l.world, &Input::default(), DT);
         assert!(f.pose.bones.iter().all(|b| b.is_finite()));
     }
-    println!("наискосок к перилам: {}", if s.grind().is_some() { "заехал" } else { "отвело" });
+    println!("at a slant to the rail: {}", if s.grind().is_some() { "got on" } else { "deflected" });
 }

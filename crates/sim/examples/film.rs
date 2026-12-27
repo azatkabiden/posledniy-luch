@@ -1,5 +1,6 @@
-//! Раскадровка движений в настоящем рендере: райдер, свет и снег как в игре.
-//! `film сцена [камера] [с] [по] [кадров]`, камера: игра, бок, лев, перед, зад, верх; с плюсом крупно одежда, с минусом подол. Пишет shots/sim/film-*.png.
+//! A storyboard of the movements in the real render: rider, light and snow as in the game. `film scene [camera] [from]
+//! [to] [frames]`, camera: game, side, left, front, back, top; with a plus the clothes close up, with a minus the hem.
+//! Writes shots/sim/film-*.png.
 use core3d::frame::{Camera, FrameState};
 use core3d::glam::{Vec2, Vec3};
 use core3d::rig::Bone;
@@ -28,32 +29,32 @@ fn assets() -> gfx::Assets {
     .with(gfx::StoryAssets { bear: m.bear, bear_shadow: m.bear_shadow, skier: m.skier, skier_shadow: m.skier_shadow, stage: m.stage, light_orb: m.light_orb, rail: Some(models::rail), ..Default::default() })
 }
 
-/// Трюк на главном трамплине вершины: руль, наклон, бочка, грэб, держать ли до конца.
+/// A trick on the main jump of the summit: steering, pitch, roll, grab, whether to hold to the end.
 fn stunt(name: &str) -> Option<(f32, f32, f32, bool, bool)> {
     Some(match name {
-        "назад" => (0.0, -1.0, 0.0, false, false),
-        "вперёд" => (0.0, 1.0, 0.0, false, false),
-        "бочка" => (0.0, 0.0, 1.0, false, false),
-        "корк" => (1.0, -1.0, 1.0, false, false),
-        "двойное" => (0.0, -1.0, 0.0, false, true),
-        "назад+грэб" => (0.0, -1.0, 0.0, true, false),
+        "back" => (0.0, -1.0, 0.0, false, false),
+        "front" => (0.0, 1.0, 0.0, false, false),
+        "roll" => (0.0, 0.0, 1.0, false, false),
+        "cork" => (1.0, -1.0, 1.0, false, false),
+        "double" => (0.0, -1.0, 0.0, false, true),
+        "back+grab" => (0.0, -1.0, 0.0, true, false),
         _ => return None,
     })
 }
-/// Перила: `труба`, `бокс`, `бревно`, `крыша`, `мост`; с хвостом `х` поперёк.
+/// Rails: `pipe`, `box`, `log`, `roof`, `bridge`; with a `-` at the end, sideways.
 fn beam(name: &str, l: &Level) -> Option<usize> {
-    let kind = match name.trim_end_matches('х') {
-        "труба" => RailKind::Steel,
-        "бокс" => RailKind::Box,
-        "бревно" => RailKind::Log,
-        "крыша" | "мост" => RailKind::Edge,
+    let kind = match name.trim_end_matches('-') {
+        "pipe" => RailKind::Steel,
+        "box" => RailKind::Box,
+        "log" => RailKind::Log,
+        "roof" | "bridge" => RailKind::Edge,
         _ => return None,
     };
-    l.data.rails.iter().position(|r| r.kind == kind && (kind != RailKind::Edge || (r.width > 1.0) == name.starts_with("мост")))
+    l.data.rails.iter().position(|r| r.kind == kind && (kind != RailKind::Edge || (r.width > 1.0) == name.starts_with("bridge")))
 }
 
 type Drive = Box<dyn FnMut(f32, &FrameState, &World) -> Input>;
-/// Откуда ехать: точка, направление и скорость, и что нажимать.
+/// Where to ride from: point, direction and speed, and what to press.
 struct Scene {
     start: f32,
     speed: f32,
@@ -65,8 +66,8 @@ fn scene(name: &str, l: &Level) -> Scene {
     let w = &l.world;
     let none = Input::default();
     let at = |p: f32, speed: f32, span: (f32, f32), drive: Drive| Scene { start: p, speed, span, drive };
-    // Самый высокий трамплин на маршруте и разгон перед ним.
-    let kick = world::level_jumps(l.data.id, w).into_iter().filter(|j| j.on_route).max_by(|a, b| if l.data.id == LevelId::Free { a.height.total_cmp(&b.height) } else { a.lip.z.total_cmp(&b.lip.z) }).expect("трамплин");
+    // The highest jump on the route and the run-up before it.
+    let kick = world::level_jumps(l.data.id, w).into_iter().filter(|j| j.on_route).max_by(|a, b| if l.data.id == LevelId::Free { a.height.total_cmp(&b.height) } else { a.lip.z.total_cmp(&b.lip.z) }).expect("a jump");
     let run = w.progress(kick.lip) - 26.0 / 8.0 / w.route.len() as f32;
     let left = move |f: &FrameState| (kick.lip - f.pose.pos(Bone::Board)).dot(Vec3::new(kick.dir.x, 0.0, kick.dir.y));
     let jump = move |f: &FrameState| left(f) > 0.0 && left(f) < 11.0 && left(f) > f.contact.speed * 0.10;
@@ -87,7 +88,7 @@ fn scene(name: &str, l: &Level) -> Scene {
         }));
     }
     if beam(name, l).is_some() {
-        let across = name.ends_with('х');
+        let across = name.ends_with('-');
         let mut on = 0.0;
         return at(-2.0, 12.0, (1.0, 3.2), Box::new(move |_, f, _| {
             on = if !f.contact.grounded && (f.contact.load == 0.0) { on + DT } else { 0.0 };
@@ -95,45 +96,46 @@ fn scene(name: &str, l: &Level) -> Scene {
         }));
     }
     match name {
-        "дуги" => at(0.62, 14.0, (0.2, 3.4), Box::new(move |t, _, _| Input { steer: if (t * 0.62).fract() < 0.5 { 1.0 } else { -1.0 }, ..none })),
-        "целина" => at(0.12, 12.0, (0.2, 3.4), Box::new(move |t, _, _| Input { steer: if (t * 0.62).fract() < 0.5 { 1.0 } else { -1.0 }, ..none })),
-        "ровно" => at(0.62, 12.0, (0.5, 5.0), Box::new(move |_, _, _| none)),
-        "разгон" => at(0.62, 14.0, (0.2, 4.0), Box::new(move |t, _, _| Input { pitch: if t < 2.0 { 1.0 } else { -1.0 }, ..none })),
-        "олли" => at(run, 12.0, (1.0, 3.6), trick(0.0, 0.0, false)),
-        "инди" => at(run, 14.0, (1.4, 3.6), trick(0.0, 0.0, true)),
-        "мелон" => at(run, 14.0, (1.4, 3.6), trick(0.0, 0.01, true)),
-        "нос" => at(run, 14.0, (1.4, 3.6), Box::new(move |_, f, _| Input { jump: jump(f), grab: left(f) < 0.5, pitch: if left(f) < 0.5 { 0.6 } else { 0.0 }, ..none })),
-        "хвост" => at(run, 14.0, (1.4, 3.6), Box::new(move |_, f, _| Input { jump: jump(f), grab: left(f) < 0.5, pitch: if left(f) < 0.5 { -0.6 } else { 0.0 }, ..none })),
-        "спин" => at(run, 14.0, (1.2, 3.8), trick(1.0, 0.0, false)),
-        "сальто" => at(run, 15.0, (1.2, 3.8), trick(0.0, -1.0, false)),
-        "падение" => {
-            // Прямо в дерево.
+        "arcs" => at(0.62, 14.0, (0.2, 3.4), Box::new(move |t, _, _| Input { steer: if (t * 0.62).fract() < 0.5 { 1.0 } else { -1.0 }, ..none })),
+        "powder" => at(0.12, 12.0, (0.2, 3.4), Box::new(move |t, _, _| Input { steer: if (t * 0.62).fract() < 0.5 { 1.0 } else { -1.0 }, ..none })),
+        "straight" => at(0.62, 12.0, (0.5, 5.0), Box::new(move |_, _, _| none)),
+        "tuck" => at(0.62, 14.0, (0.2, 4.0), Box::new(move |t, _, _| Input { pitch: if t < 2.0 { 1.0 } else { -1.0 }, ..none })),
+        "ollie" => at(run, 12.0, (1.0, 3.6), trick(0.0, 0.0, false)),
+        "indy" => at(run, 14.0, (1.4, 3.6), trick(0.0, 0.0, true)),
+        "melon" => at(run, 14.0, (1.4, 3.6), trick(0.0, 0.01, true)),
+        "nose" => at(run, 14.0, (1.4, 3.6), Box::new(move |_, f, _| Input { jump: jump(f), grab: left(f) < 0.5, pitch: if left(f) < 0.5 { 0.6 } else { 0.0 }, ..none })),
+        "tail" => at(run, 14.0, (1.4, 3.6), Box::new(move |_, f, _| Input { jump: jump(f), grab: left(f) < 0.5, pitch: if left(f) < 0.5 { -0.6 } else { 0.0 }, ..none })),
+        "spin" => at(run, 14.0, (1.2, 3.8), trick(1.0, 0.0, false)),
+        "flip" => at(run, 15.0, (1.2, 3.8), trick(0.0, -1.0, false)),
+        "fall" => {
+            // Straight into a tree.
             at(0.45, 13.0, (0.2, 5.2), Box::new(move |_, _, _| none))
         }
-        "финиш" => at(0.985, 9.0, (0.5, 12.0), {
+        "finish" => at(0.985, 9.0, (0.5, 12.0), {
             let mut auto = Autopilot::new(w);
             Box::new(move |_, f, w| auto.input(w, f))
         }),
-        "старт" => at(-1.0, 0.0, (0.2, 4.0), Box::new(move |t, _, _| Input { pitch: if t > 1.0 && t < 2.5 { 1.0 } else { 0.0 }, ..none })),
+        "start" => at(-1.0, 0.0, (0.2, 4.0), Box::new(move |t, _, _| Input { pitch: if t > 1.0 && t < 2.5 { 1.0 } else { 0.0 }, ..none })),
         n => {
-            let p = n.parse().expect("сцена или доля маршрута");
+            let p = n.parse().expect("a scene or a share of the route");
             let mut auto = Autopilot::new(w);
             at(p, 14.0, (0.5, 5.0), Box::new(move |_, f, w| auto.input(w, f)))
         }
     }
 }
 
-/// Близкая камера вокруг райдера: направление взгляда относительно движения.
+/// A close camera around the rider: the view direction relative to the motion.
 fn close(f: &FrameState, cam: &str, dir: Vec3) -> Camera {
-    // Плюс в конце имени: крупный план одежды, минус: крупно подол и колени.
+    // A plus at the end of the name: a close-up of the clothes; a minus: a close-up of the hem and
+    // knees.
     let big = cam.ends_with(['+', '-']);
     let c = attention(f, cam);
     let r = dir.cross(Vec3::Y);
     let from = match cam.trim_end_matches(['+', '-']) {
-        "бок" => r * 0.95 + dir * 0.3 + Vec3::Y * 0.12,
-        "лев" => r * -0.95 + dir * 0.3 + Vec3::Y * 0.12,
-        "перед" => dir + r * 0.25 + Vec3::Y * 0.15,
-        "верх" => Vec3::Y - dir * 0.5,
+        "side" => r * 0.95 + dir * 0.3 + Vec3::Y * 0.12,
+        "left" => r * -0.95 + dir * 0.3 + Vec3::Y * 0.12,
+        "front" => dir + r * 0.25 + Vec3::Y * 0.15,
+        "top" => Vec3::Y - dir * 0.5,
         _ => -dir + r * 0.15 + Vec3::Y * 0.22,
     }
     .normalize();
@@ -150,9 +152,9 @@ fn attention(f: &FrameState, cam: &str) -> Vec3 {
 
 fn main() {
     let arg = |i: usize| std::env::args().nth(i);
-    let name = arg(1).unwrap_or("дуги".into());
-    let cams = arg(2).unwrap_or("игра".into());
-    let story = stunt(&name).is_some() || ["труба", "бокс", "бревно", "крыша", "мост"].iter().any(|n| name.starts_with(n));
+    let name = arg(1).unwrap_or("arcs".into());
+    let cams = arg(2).unwrap_or("game".into());
+    let story = stunt(&name).is_some() || ["pipe", "box", "log", "roof", "bridge"].iter().any(|n| name.starts_with(n));
     let id = match std::env::var("LEVEL").ok().and_then(|v| v.parse::<usize>().ok()) {
         Some(i) => STORY.get(i).copied().unwrap_or_default(),
         None if !story => LevelId::Free,
@@ -161,11 +163,11 @@ fn main() {
     };
     let mut level = world::load_level(&cache(), id);
     let world = &mut level.world;
-    if name == "кадр" {
+    if name == "frame" {
         return framing(world);
     }
-    if name == "падение" {
-        // Ствол на пути: точка, где райдер будет через секунду с небольшим.
+    if name == "fall" {
+        // A trunk in the way: the point where the rider will be in a little over a second.
         let mut s = Sim::new(world);
         s.teleport(world, 0.45, 13.0);
         let mut f = s.update(world, &Input::default(), DT);
@@ -193,11 +195,11 @@ fn main() {
     let mut renderer = Renderer::with_level(&gpu, world, &level.data, &[], assets(), RenderConfig { scale: 1.0, ..RenderConfig::default() });
     let mut fx = Fx::new(&gpu, world);
     fx.level(&level.data);
-    // `RIDER=ski` снимает лыжника.
+    // `RIDER=ski` films the skier.
     let who = if std::env::var("RIDER").is_ok_and(|v| v == "ski") { Character::Skier } else { Character::Snowboarder };
     renderer.set_rider(who);
     for cam in cams.split(',') {
-        let game = cam == "игра";
+        let game = cam == "game";
         let (tw, th) = if game { (640, 360) } else { (440, 440) };
         renderer.resize(tw, th);
         fx.reset();
@@ -205,7 +207,7 @@ fn main() {
         let mut sc = scene(&name, &level);
         let mut s = Sim::with(world, who);
         s.set_level(&level.data);
-        // Первый грэб без наклона это инди, второй мелон.
+        // The first grab without pitch is an indy, the second a melon.
         if sc.start >= 0.0 {
             s.teleport(world, sc.start, sc.speed);
         }
@@ -215,7 +217,7 @@ fn main() {
             let t = Vec3::new(t.x, 0.0, t.z).normalize();
             s.place_at(world, p[0] - t * 14.0, t, sc.speed);
         }
-        if name == "мелон" {
+        if name == "melon" {
             s.next_grab();
         }
         let mut f = s.update(world, &Input::default(), DT);
@@ -260,7 +262,7 @@ fn main() {
                     sheet[o..o + tw * 4].copy_from_slice(&px[y * tw * 4..(y + 1) * tw * 4]);
                 }
                 k += 1;
-                println!("{name}/{cam} {t:.2} с: {}", info(&s, &f));
+                println!("{name}/{cam} {t:.2} s: {}", info(&s, &f));
             }
         }
         std::fs::create_dir_all("shots/sim").and(std::fs::create_dir_all("shots/ski")).unwrap();
@@ -280,7 +282,7 @@ struct Look {
     sky: f32,
     x: f32,
 }
-/// Композиция по всему спуску: средние по корзинам скорости.
+/// Composition over the whole run: averages by speed bucket.
 fn framing(w: &World) {
     let (mut s, mut a) = (Sim::new(w), Autopilot::new(w));
     let mut f = s.update(w, &Input::default(), DT);
@@ -301,7 +303,7 @@ fn framing(w: &World) {
     for (i, b) in bins.iter().enumerate().filter(|b| b.1[0] > 0.0) {
         let m = b.map(|v| v / b[0]);
         println!(
-            "{:>2}+ м/с, {:.0} с: рост {:.1}±{:.1}%, голова {:.0}%, горизонт {:.0}%, от центра {:.1}%, камера над снегом {:.2} м",
+            "{:>2}+ m/s, {:.0} s: height {:.1}±{:.1}%, head {:.0}%, horizon {:.0}%, off centre {:.1}%, camera above the snow {:.2} m",
             i * 4,
             b[0] * DT,
             m[1] * 100.0,
@@ -314,7 +316,8 @@ fn framing(w: &World) {
     }
 }
 
-/// Композиция кадра: рост райдера, где голова, горизонт и сам он по ширине.
+/// Composition of a frame: the height of the rider, where the head, the horizon and the rider are
+/// across the width.
 fn look(f: &FrameState) -> Look {
     let c = &f.camera;
     let r = c.dir.cross(c.up).normalize();
@@ -336,7 +339,7 @@ fn look(f: &FrameState) -> Look {
 fn info(s: &Sim, f: &FrameState) -> String {
     let l = look(f);
     format!(
-        "{:.1} м/с, кант {:.0}°, рост {:.0}%, голова {:.0}%, горизонт {:.0}%, x {:.0}%, полёт {:.2}, трюк {:.0}/{:.0}/{:.0}, хват {:.2}{}{}",
+        "{:.1} m/s, edge {:.0}°, height {:.0}%, head {:.0}%, horizon {:.0}%, x {:.0}%, flight {:.2}, trick {:.0}/{:.0}/{:.0}, grab {:.2}{}{}",
         f.contact.speed,
         f.contact.edge.to_degrees(),
         l.size * 100.0,
@@ -348,7 +351,7 @@ fn info(s: &Sim, f: &FrameState) -> String {
         s.trick().1.to_degrees(),
         s.turns().2.to_degrees(),
         s.grab(),
-        s.grind().map_or(String::new(), |g| format!(", перила {:.0}% наклон {:.2} поперёк {:.1}", g.at * 100.0, g.lean, g.side)),
-        if f.tumbling { ", кувырок" } else { "" }
+        s.grind().map_or(String::new(), |g| format!(", rail {:.0}% tilt {:.2} across {:.1}", g.at * 100.0, g.lean, g.side)),
+        if f.tumbling { ", tumble" } else { "" }
     )
 }

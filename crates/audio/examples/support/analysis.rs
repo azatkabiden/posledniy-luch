@@ -1,11 +1,11 @@
-//! Измерения вместо ушей: громкость, спектр, щелчки, картинки.
+//! Measurements instead of ears: loudness, spectrum, clicks, pictures.
 #![allow(dead_code)]
 use std::f64::consts::TAU;
 use std::path::Path;
 
 pub const SR: f64 = 48_000.0;
 
-/// Комплексное БПФ на месте, длина степень двойки.
+/// An in-place complex FFT, the length is a power of two.
 pub fn fft(re: &mut [f64], im: &mut [f64]) {
     let n = re.len();
     let mut j = 0;
@@ -36,7 +36,7 @@ pub fn fft(re: &mut [f64], im: &mut [f64]) {
         len *= 2;
     }
 }
-/// Мощность по частотам, окно Ханна, нормировка: синус амплитуды 1 даёт 1.
+/// Power by frequency, Hann window, normalised so that a sine of amplitude 1 gives 1.
 pub fn power(x: &[f64]) -> Vec<f64> {
     let n = x.len();
     let mut re: Vec<f64> = x.iter().enumerate().map(|(i, v)| v * (0.5 - 0.5 * (TAU * i as f64 / n as f64).cos())).collect();
@@ -44,7 +44,7 @@ pub fn power(x: &[f64]) -> Vec<f64> {
     fft(&mut re, &mut im);
     (0..n / 2).map(|i| (re[i] * re[i] + im[i] * im[i]) * 16.0 / (n * n) as f64).collect()
 }
-/// Процессорное время этого потока, с: соседние сборки на машине его не портят.
+/// CPU time of this thread, s: other builds on the machine do not spoil it.
 #[cfg(unix)]
 pub fn cpu() -> f64 {
     #[repr(C)]
@@ -54,7 +54,7 @@ pub fn cpu() -> f64 {
     }
     let mut t = Spec(0, 0);
     let id = if cfg!(target_os = "macos") { 16 } else { 3 };
-    // SAFETY: это CLOCK_THREAD_CPUTIME_ID, структура совпадает с системной.
+    // SAFETY: this is CLOCK_THREAD_CPUTIME_ID, and the structure matches the system one.
     unsafe { clock_gettime(id, &mut t) };
     t.0 as f64 + t.1 as f64 * 1e-9
 }
@@ -78,7 +78,7 @@ fn biquad(x: &mut [f64], b: [f64; 3], a: [f64; 2]) {
         *v = y;
     }
 }
-/// Мощность после K-фильтра кусками по 0.1 с.
+/// Power after the K-filter in chunks of 0.1 s.
 fn weighted(x: &[f32]) -> Vec<f64> {
     let hop = 4800;
     let mut blocks = vec![0.0; x.len() / 2 / hop];
@@ -92,17 +92,18 @@ fn weighted(x: &[f32]) -> Vec<f64> {
     }
     blocks
 }
-/// Громкость кусками по `sec` секунд.
+/// Loudness in chunks of `sec` seconds.
 pub fn profile(x: &[f32], sec: usize) -> Vec<f64> {
     weighted(x).chunks(sec * 10).map(|c| -0.691 + 10.0 * (c.iter().sum::<f64>() / c.len() as f64).max(1e-14).log10()).collect()
 }
-/// Насколько дышит громкость: разница между 90-м и 10-м процентилем уровня за 0.5 с.
+/// How much the loudness breathes: the difference between the 90th and the 10th percentile of the
+/// level over 0.5 s.
 pub fn swing(x: &[f32]) -> f64 {
     let mut v: Vec<f64> = weighted(x).chunks_exact(5).map(|c| db(c.iter().sum::<f64>() / 5.0)).filter(|v| *v > -60.0).collect();
     v.sort_by(f64::total_cmp);
     if v.is_empty() { 0.0 } else { v[v.len() * 9 / 10] - v[v.len() / 10] }
 }
-/// Эксцесс в окнах 60 мс: у ровного шума 3, у россыпи зёрен больше.
+/// Kurtosis in 60 ms windows: 3 for steady noise, more for a scatter of grains.
 pub fn grit(x: &[f32]) -> f64 {
     let m = mono(x);
     let v = m.chunks_exact(2880).filter_map(|c| {
@@ -112,10 +113,11 @@ pub fn grit(x: &[f32]) -> f64 {
     let v: Vec<f64> = v.collect();
     v.iter().sum::<f64>() / v.len().max(1) as f64
 }
-/// Зернистость полосы 1–4 кГц и доля её огибающей, которая качается в 4–30 Гц (ритм изломов).
+/// Graininess of the 1–4 kHz band and the share of its envelope that sways at 4–30 Hz (the rhythm
+/// of breaking snow).
 pub fn crunch(x: &[f32]) -> (f64, f64) {
     let mut m = mono(x);
-    // Полоса из двух биквадов RBJ: ФВЧ 1 кГц и ФНЧ 4 кГц.
+    // A band from two RBJ biquads: a 1 kHz high-pass and a 4 kHz low-pass.
     for (f, high) in [(1000.0, true), (4000.0, false)] {
         let (s, c) = (TAU * f / SR).sin_cos();
         let a = s / 1.414;
@@ -123,7 +125,7 @@ pub fn crunch(x: &[f32]) -> (f64, f64) {
         biquad(&mut m, k.map(|v| v / (1.0 + a)), [-2.0 * c / (1.0 + a), (1.0 - a) / (1.0 + a)]);
     }
     let two: Vec<f32> = m.iter().flat_map(|v| [*v as f32; 2]).collect();
-    // Огибающая 480 Гц, затем спектр её кусков.
+    // A 480 Hz envelope, then the spectrum of its chunks.
     let env: Vec<f64> = m.chunks_exact(100).map(|c| (c.iter().map(|v| v * v).sum::<f64>() / 100.0).sqrt()).collect();
     let (mut beat, mut n) = (0.0f64, 0.0f64);
     for c in env.chunks_exact(512) {
@@ -137,7 +139,7 @@ pub fn crunch(x: &[f32]) -> (f64, f64) {
     }
     (grit(&two), (beat / n.max(1.0)).sqrt())
 }
-/// Интегральная громкость по BS.1770-4.
+/// Integrated loudness by BS.1770-4.
 pub fn lufs(x: &[f32]) -> f64 {
     let blocks = weighted(x);
     let win: Vec<f64> = blocks.windows(4).map(|w| w.iter().sum::<f64>() / 4.0).collect();
@@ -155,7 +157,7 @@ pub struct Report {
     pub rms: f64,
     pub lufs: f64,
     pub dc: f64,
-    /// Самый резкий излом относительно окрестности и время, с.
+    /// The sharpest kink relative to its surroundings and its time, s.
     pub click: (f64, f64),
     pub bands: Vec<(f64, f64)>,
     pub corr: f64,
@@ -166,7 +168,8 @@ pub fn report(x: &[f32]) -> Report {
     let peak = x.iter().fold(0.0f32, |a, b| a.max(b.abs())) as f64;
     let rms = (x.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / x.len() as f64).sqrt();
     let dc = m.iter().sum::<f64>() / m.len() as f64;
-    // Щелчок: вторая разность в один отсчёт, далеко выпавшая из своих соседей за 10 мс.
+    // A click: a second difference of a single sample that stands far out from its neighbours
+    // within 10 ms.
     let d: Vec<f64> = m.windows(3).map(|w| (w[2] - 2.0 * w[1] + w[0]).abs()).collect();
     let mut click = (0.0, 0.0);
     let w = 240;
@@ -203,7 +206,7 @@ pub fn report(x: &[f32]) -> Report {
 }
 impl std::fmt::Display for Report {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        write!(f, "пик {:6.2} дБ  rms {:6.2}  LUFS {:6.2}  DC {:+.5}  щелчок {:5.1}@{:5.2}с  корр {:+.2}\n   полосы", 2.0 * db(self.peak), 2.0 * db(self.rms), self.lufs, self.dc, self.click.0, self.click.1, self.corr)?;
+        write!(f, "peak {:6.2} dB  rms {:6.2}  LUFS {:6.2}  DC {:+.5}  click {:5.1}@{:5.2}s  corr {:+.2}\n   bands", 2.0 * db(self.peak), 2.0 * db(self.rms), self.lufs, self.dc, self.click.0, self.click.1, self.corr)?;
         for (hz, v) in &self.bands {
             write!(f, " {hz:.0}:{v:.0}")?;
         }
@@ -227,7 +230,7 @@ pub fn wav(path: &Path, x: &[f32]) {
     for v in x {
         o.extend(((v.clamp(-1.0, 1.0) * 32767.0).round() as i16).to_le_bytes());
     }
-    std::fs::write(path, o).expect("не записать WAV");
+    std::fs::write(path, o).expect("cannot write the WAV");
 }
 
 const DIGITS: [u16; 12] = [0b111_101_101_101_111, 0b010_110_010_010_111, 0b111_001_111_100_111, 0b111_001_111_001_111, 0b101_101_111_001_001, 0b111_100_111_001_111, 0b111_100_111_101_111, 0b111_001_010_010_010, 0b111_101_111_101_111, 0b111_101_111_001_111, 0b101_110_100_110_101, 0b000_000_000_000_000];
@@ -259,7 +262,7 @@ impl Img {
         }
     }
 }
-/// Спектрограмма (30 Гц..16 кГц, логарифм) над огибающей.
+/// A spectrogram (30 Hz..16 kHz, logarithmic) above the envelope.
 pub fn picture(path: &Path, x: &[f32]) {
     let m = mono(x);
     let (w, sh, eh, left) = (1400usize, 520usize, 150usize, 40usize);
@@ -307,7 +310,7 @@ pub fn picture(path: &Path, x: &[f32]) {
         }
         t += every;
     }
-    let file = std::fs::File::create(path).expect("не создать PNG");
+    let file = std::fs::File::create(path).expect("cannot create the PNG");
     let mut e = png::Encoder::new(std::io::BufWriter::new(file), im.w as u32, im.h as u32);
     e.set_color(png::ColorType::Rgb);
     e.set_depth(png::BitDepth::Eight);

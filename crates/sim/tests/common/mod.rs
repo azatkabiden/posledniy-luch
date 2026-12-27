@@ -1,4 +1,4 @@
-//! Синтетические миры для проверки физики и картинок.
+//! Synthetic worlds for checking physics and pictures.
 #![allow(dead_code)]
 use core3d::glam::{Vec2, Vec3};
 use core3d::frame::FrameState;
@@ -8,13 +8,14 @@ use core3d::rig::Bone;
 use core3d::scene::*;
 use sim::{Input, Sim};
 
-/// Одни и те же проверки собираются дважды: отдельными файлами для сноубордиста и вместе в `ski.rs` для лыжника.
+/// The same checks are built twice: as separate files for the snowboarder and together in `ski.rs` for the
+/// skier.
 pub const SKI: bool = matches!(env!("CARGO_CRATE_NAME").as_bytes(), b"ski");
 pub fn hero(w: &World) -> Sim {
     Sim::with(w, if SKI { Character::Skier } else { Character::Snowboarder })
 }
 
-/// Мир по функции высоты: коридор 400 м шириной, длина `len` вдоль +Z.
+/// A world from a height function: a corridor 400 m wide, of length `len` along +Z.
 pub fn world(len: f32, groomed: f32, powder: f32, h: impl Fn(f32, f32) -> f32) -> World {
     let (w, d) = (401usize, len as usize + 81);
     let origin = Vec2::new(-200.0, -40.0);
@@ -53,7 +54,7 @@ pub fn world(len: f32, groomed: f32, powder: f32, h: impl Fn(f32, f32) -> f32) -
 pub fn plane(len: f32, slope: f32) -> World {
     world(len, 1.0, 0.0, move |_, z| -z * slope)
 }
-/// Склон с трамплином: разгон, вылет вверх у z = at, приземление на склон круче.
+/// A slope with a jump: a run-up, a take-off upwards at z = at, a landing on a steeper slope.
 pub fn kicker(at: f32, height: f32) -> World {
     world(700.0, 0.8, 0.1, move |_, z| {
         let base = -z * 0.27;
@@ -69,12 +70,12 @@ pub fn tree(world: &mut World, x: f32, z: f32, r: f32) {
     let base = Vec3::new(x, world.height(x, z), z);
     world.colliders.push(Collider::Cylinder { base, radius: r, height: 8.0 });
 }
-/// Кеш миров: `LUCH_ROOT` уводит проверки в сторону от папки, из которой играют.
+/// The world cache: `LUCH_ROOT` leads the checks away from the folder the game is played from.
 pub fn cache() -> std::path::PathBuf {
     std::env::var_os("LUCH_ROOT").map_or("../..".into(), std::path::PathBuf::from).join("cache")
 }
 
-/// Шаг, которым проигрываются трюки.
+/// The step tricks are played with.
 pub const DT: f32 = 1.0 / 120.0;
 
 pub fn levels() -> impl Iterator<Item = Level> {
@@ -87,7 +88,7 @@ pub struct Trick {
     pub steer: f32,
     pub pitch: f32,
     pub roll: f32,
-    /// Держать клавиши до конца полёта: просит второй оборот.
+    /// Hold the keys to the end of the flight: asks for a second rotation.
     pub hold: bool,
     pub grab: bool,
 }
@@ -95,18 +96,18 @@ const fn trick(name: &'static str, steer: f32, pitch: f32, roll: f32, hold: bool
     Trick { name, steer, pitch, roll, hold, grab: false }
 }
 pub const TRICKS: [Trick; 9] = [
-    trick("сальто назад", 0.0, -1.0, 0.0, false),
-    trick("сальто вперёд", 0.0, 1.0, 0.0, false),
-    trick("бочка вправо", 0.0, 0.0, 1.0, false),
-    trick("бочка влево", 0.0, 0.0, -1.0, false),
-    trick("корк", 0.0, -1.0, 1.0, false),
-    trick("родео с вращением", 1.0, -1.0, -1.0, false),
-    trick("сальто назад + 360", -1.0, -1.0, 0.0, false),
-    trick("двойное назад", 0.0, -1.0, 0.0, true),
-    trick("двойная бочка", 0.0, 0.0, 1.0, true),
+    trick("back flip", 0.0, -1.0, 0.0, false),
+    trick("front flip", 0.0, 1.0, 0.0, false),
+    trick("roll right", 0.0, 0.0, 1.0, false),
+    trick("roll left", 0.0, 0.0, -1.0, false),
+    trick("cork", 0.0, -1.0, 1.0, false),
+    trick("rodeo with a spin", 1.0, -1.0, -1.0, false),
+    trick("back flip + 360", -1.0, -1.0, 0.0, false),
+    trick("double back flip", 0.0, -1.0, 0.0, true),
+    trick("double roll", 0.0, 0.0, 1.0, true),
 ];
 
-/// Разогнаться на трамплин уровня, сделать трюк и приземлиться. `each` видит каждый кадр.
+/// Takes a run-up to a jump of the level, does a trick and lands. `each` sees every frame.
 pub fn stunt(l: &Level, j: &world::Jump, t: Trick, mut each: impl FnMut(&Sim, &FrameState)) {
     let w = &l.world;
     let dir = Vec3::new(j.dir.x, 0.0, j.dir.y);
@@ -131,7 +132,7 @@ pub fn stunt(l: &Level, j: &world::Jump, t: Trick, mut each: impl FnMut(&Sim, &F
         f = s.update(w, &i, DT);
         each(&s, &f);
         air = air.max(s.air_time());
-        // Посадку смотрим до конца приседа.
+        // The landing is watched to the end of the crouch.
         after += if air > 0.6 && s.air_time() == 0.0 { DT } else { 0.0 };
         if s.down() || after > 0.5 {
             break;
@@ -139,11 +140,11 @@ pub fn stunt(l: &Level, j: &world::Jump, t: Trick, mut each: impl FnMut(&Sim, &F
     }
 }
 
-/// Перила на трассе: у самого старта и финиша разогнаться негде.
+/// A rail on the course: right by the start and finish there is no room for a run-up.
 pub fn mine(w: &World, r: &Rail) -> bool {
     (0.02..0.985).contains(&w.progress(r.points[0]))
 }
-/// Заехать на перила со сдвигом и скоростью и проехать. `balance`: ловить равновесие рулём.
+/// Enters a rail with an offset and speed and rides it. `balance`: catch the balance by steering.
 pub fn rail(l: &Level, r: &Rail, (side, speed): (f32, f32), balance: bool, mut each: impl FnMut(&Sim, &FrameState)) {
     let w = &l.world;
     let t = r.points[1] - r.points[0];

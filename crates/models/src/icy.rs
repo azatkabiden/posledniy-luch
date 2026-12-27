@@ -1,4 +1,4 @@
-//! Лёд уровня «Ледник»: башни сераков, звено грота и рыбацкая лунка с фонарём.
+//! Ice of the Glacier level: serac towers, a grotto section and a fishing hole with a lantern.
 use crate::{
     geo::{hash1, lerp},
     kit::*,
@@ -11,7 +11,7 @@ use core3d::{mesh::*, noise::noise3};
 use glam::{Quat, Vec2, Vec3};
 use std::f32::consts::TAU;
 
-/// Лёд толщи: чем глубже `deep`, тем синее, прожилки белёсые.
+/// Ice in the mass: the greater `deep`, the bluer it is, with whitish veins.
 fn blue(p: Vec3, deep: f32, scale: f32) -> Material {
     let mut c = v(0.30, 0.60, 0.80).lerp(v(0.030, 0.200, 0.390), deep.clamp(0.0, 1.0));
     let crack = 1.0 - ((noise3(p * v(2.6, 1.5, 2.6) * scale + 17.0) - 0.5).abs() * 22.0).min(1.0);
@@ -19,11 +19,11 @@ fn blue(p: Vec3, deep: f32, scale: f32) -> Material {
     Material { albedo: c, roughness: 0.15, snow: 0.0, emissive: 0.0, sheen: 0.0, sss: 0.95 }
 }
 
-/// Серак: столб, отколовшийся от ледника. Слои наклонены, сверху шапка снега.
+/// A serac: a column broken off the glacier. Its layers are tilted, with a cap of snow on top.
 pub fn serac(mut k: Kit) -> MeshData {
     let near = k.near();
     let lay = v(0.22, 1.0, 0.10).normalize();
-    // Столб стоит на обломках помельче и чуть клонится.
+    // The column stands on smaller fragments and leans slightly.
     let crags = [
         Crag::new(v(0.10, 0.0, 0.05), 1.02, 5.3, lay, 6.0), Crag::new(v(-0.62, 0.0, 0.34), 0.74, 3.7, lay, 21.0), Crag::new(v(0.62, 0.0, -0.48), 0.70, 2.7, lay, 37.0),
         Crag::new(v(0.40, 0.0, 0.85), 0.58, 1.6, lay, 52.0), Crag::new(v(-0.70, 0.0, -0.75), 0.60, 1.2, lay, 71.0),
@@ -31,7 +31,8 @@ pub fn serac(mut k: Kit) -> MeshData {
     let lean = |p: Vec3| p - v(0.055, 0.0, -0.035) * p.y.max(0.0);
     let body = |p: Vec3, round: f32| { let q = lean(p); crags.iter().fold(9.0, |d: f32, c| smin(d, c.dist(q, round), 0.03 + round * 0.6)) };
     let shape = |p: Vec3| {
-        // Годовые слои: мелкие борозды поперёк столба, между ними раковистые сколы с острыми рёбрами.
+        // Annual layers: fine grooves across the column, with conchoidal chips and sharp edges
+        // between them.
         let layer = (lean(p).dot(lay) * 7.5 + 2.6 * noise3(p * 0.8)).sin();
         let dent = 1.0 - (2.0 * noise3(p * v(1.25, 0.6, 1.25) + 2.0) - 1.0).abs();
         (body(p, 0.0) + 0.30 * (dent - 0.7) + 0.030 * layer.max(0.0).powi(3) - 0.09 * (noise3(p * 0.9) - 0.5)) * 0.62
@@ -61,16 +62,18 @@ pub fn serac(mut k: Kit) -> MeshData {
     k.done(1.4, true)
 }
 
-/// Длина звена вдоль Z и уклон, под который оно скошено: те же числа стоят у трассы (`world::dims`).
+/// Length of a section along Z and the slope it is sheared to: the course has the same numbers
+/// (`world::dims`).
 const LEN: f32 = 12.0;
 const TILT: f32 = 0.24;
-/// Шум, одинаковый на обоих концах звена: соседи сходятся без шва.
+/// Noise that is the same at both ends of a section: neighbours meet without a seam.
 fn ring_noise(p: Vec3, f: Vec3, seed: f32) -> f32 {
     let t = smoothstep(-0.5 * LEN, 0.5 * LEN, p.z);
     mix(noise3(p * f + seed), noise3((p - Vec3::Z * LEN) * f + seed), t)
 }
 
-/// Звено ледяного грота. Пол открыт: по нему идёт сама трасса. Справа по ходу в своде окна, через них ложится солнце.
+/// A section of the ice grotto. The floor is open: the course itself runs along it. On the right as you ride there
+/// are windows in the vault, and the sun falls through them.
 pub fn arch(mut k: Kit) -> MeshData {
     let near = k.near();
     let level = |p: Vec3| v(p.x, p.y + TILT * p.z, p.z);
@@ -78,14 +81,15 @@ pub fn arch(mut k: Kit) -> MeshData {
     let shape = |p: Vec3| {
         let q = level(p);
         let big = ring_noise(q, v(0.34, 0.34, 0.30), 3.0) - 0.5;
-        // Талая вода выела лёд изнутри чашами: мягкие впадины, между ними острые рёбра.
+        // Meltwater has hollowed the ice out in cups: soft hollows with sharp edges between them.
         let cup = 1.0 - (2.0 * ring_noise(q, v(0.62, 0.62, 0.62), 11.0) - 1.0).abs();
         let hole = oval(q.x, q.y, 6.45, 6.75, 2.5) * 6.5 - 0.55 * big + 0.55 * (cup - 0.75);
         let out = oval(q.x, q.y, 8.9, 8.3, 2.3) * 8.4 + 1.5 * big + 0.5 * (ring_noise(q, v(0.9, 0.9, 0.9), 23.0) - 0.5);
-        // Концы звена скруглены и заходят в соседей: стык читается ребром свода.
+        // The ends of a section are rounded and reach into the neighbours: the joint reads as a rib
+        // of the vault.
         let ends = q.z.abs() - (0.5 * LEN + 0.45) + 0.9 * (noise3(v(q.x * 0.8, q.y * 0.8, q.z.signum() * 4.0)) - 0.5);
         let mut d = smax(smax(out, -hole, 0.30), ends, 0.55).max(-q.y - 2.6);
-        // Окна: две косые промоины на солнечной стороне (−X).
+        // The windows: two slanted holes washed out on the sunny side (−X).
         for (z, r, tilt) in [(-2.6f32, 1.05f32, 0.55f32), (2.9, 0.80, 0.80)] {
             let ax = v(-tilt.cos(), tilt.sin(), 0.30).normalize();
             let c = q - v(0.0, 2.6, z);
@@ -101,11 +105,11 @@ pub fn arch(mut k: Kit) -> MeshData {
     let raw = simplify(&polygonize(&shape, lo, hi, cell, true), a);
     k.g.facets(&raw, 0.35, |p, n| {
         let q = level(p);
-        // Свод тоньше, в нём лёд светлее. Книзу толща темнеет.
+        // The vault is thinner, so its ice is lighter. Lower down the mass darkens.
         let m = blue(q, 0.92 - 0.10 * q.y + 0.6 * (ring_noise(q, v(0.5, 0.5, 0.5), 8.0) - 0.5), 0.35);
         lerp(&m, &SNOW, smoothstep(0.70, 0.95, n.y) * smoothstep(4.5, 6.5, q.y) * 0.8)
     });
-    // Снег сверху: одеялом, с карнизом над окнами.
+    // Snow on top: a blanket with a cornice above the windows.
     let snow = |p: Vec3| {
         let q = level(p);
         let lift = 0.30 + 0.35 * ring_noise(q, v(0.5, 0.3, 0.5), 40.0);
@@ -113,7 +117,7 @@ pub fn arch(mut k: Kit) -> MeshData {
     };
     k.g.solid(&snow, v(-9.5, 3.0, -6.9), v(9.5, 11.8, 6.9), cell * 1.15, b, false, |_, _| SNOW);
     if near {
-        // Сосульки под сводом у стен: над линией езды их нет.
+        // Icicles under the vault by the walls: there are none above the riding line.
         for i in 0..9 {
             let h = hash1(i as f32 * 3.3 + 0.4);
             let (z, side) = (-5.4 + 10.8 * (i as f32 + h) / 9.0, if i % 2 == 0 { 1.0 } else { -1.0 });
@@ -126,10 +130,11 @@ pub fn arch(mut k: Kit) -> MeshData {
     k.done(3.0, false)
 }
 
-/// Рыбацкая лунка: чёрная вода, ледяная крошка, короткая удочка, ящик вместо стула и фонарь на рогатине.
+/// A fishing hole: black water, ice crumbs, a short rod, a crate for a seat and a lantern on a forked
+/// pole.
 pub fn hole(mut k: Kit) -> MeshData {
     let n = k.pick(26, 10);
-    // Бурт из крошки, внутри гладкий срез льда и вода вровень с ним.
+    // A rim of crumbs, with a smooth cut of ice inside and water level with it.
     let ring = |t: f32, a: f32| {
         let a = if a >= 1.0 { 0.0 } else { -a } * TAU;
         let (c, s) = (a.cos(), a.sin());
@@ -143,7 +148,7 @@ pub fn hole(mut k: Kit) -> MeshData {
     k.both(|k| k.g.lathe(&[Vec2::new(0.29, 0.075), Vec2::new(0.25, 0.05), Vec2::new(0.245, 0.012)], n, ice));
     k.g.lathe(&[Vec2::new(0.25, 0.022), Vec2::new(0.0, 0.022)], n, Material::new(0.010, 0.022, 0.030, 0.06));
 
-    // Удочка на рогульке смотрит в лунку.
+    // The rod on a forked stick points into the hole.
     let (heel, tip) = (v(-0.70, 0.12, -0.10), v(-0.10, 0.62, 0.0));
     k.rod(heel, tip, 0.012, k.pick(7, 4), LOG);
     k.rod(v(-0.45, -0.1, -0.06), heel.lerp(tip, 0.42), 0.014, k.pick(6, 3), LOG.seed(2.0));
@@ -151,7 +156,7 @@ pub fn hole(mut k: Kit) -> MeshData {
         k.rod(tip, v(-0.02, 0.03, 0.0), 0.0025, 4, IRON);
         k.rod(heel.lerp(tip, 0.10) + v(0.0, 0.035, -0.02), heel.lerp(tip, 0.10) + v(0.0, 0.035, 0.03), 0.045, 10, RED);
     }
-    // Ящик, на нём сидели недавно: снег только с краю.
+    // The crate, sat on not long ago: snow only along the edge.
     k.g.at(turn(v(0.10, 0.0, -0.98), 0.35));
     for y in k.pick(vec![0.07, 0.19, 0.31], vec![0.19]) {
         let h = k.pick(0.052, 0.17);
@@ -163,12 +168,12 @@ pub fn hole(mut k: Kit) -> MeshData {
     k.board(v(0.0, 0.375, 0.0), v(0.32, 0.014, 0.21), CUT.seed(3.0));
     k.pillow(v(-0.17, 0.388, 0.0), 0.13, 0.19, 0.06, 4, 4);
     k.g.home();
-    // Ведёрко с уловом.
+    // A bucket with the catch.
     k.g.at(turn(v(-0.52, 0.0, -0.62), 0.0));
     k.g.lathe(&[Vec2::new(0.0, 0.0), Vec2::new(0.115, 0.0), Vec2::new(0.145, 0.27), Vec2::new(0.130, 0.27), Vec2::new(0.110, 0.06), Vec2::new(0.0, 0.06)], k.pick(16, 7), IRON);
     k.g.home();
 
-    // Фонарь висит на крюке над тропинкой: по нему лунку видно через всё озеро.
+    // The lantern hangs on a hook above the path: it shows the hole from right across the lake.
     let (foot, top) = (v(1.12, -0.35, 0.36), v(1.10, 1.62, 0.34));
     k.rod(foot, top, 0.030, k.pick(8, 4), LOG.seed(4.0));
     k.rod(top - Vec3::Y * 0.05, v(0.93, 1.60, 0.295), 0.018, k.pick(7, 4), LOG.seed(5.0));
