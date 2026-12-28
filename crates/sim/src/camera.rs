@@ -63,7 +63,7 @@ impl View {
 /// Limits of looking around by hand: ±110° sideways, down almost to the snow, up short of the
 /// zenith.
 const YAW: f32 = 1.92;
-const TILT: (f32, f32) = (-0.22, 0.80);
+const TILT: (f32, f32) = (-0.44, 0.58);
 /// The greatest speed (rad/s) and acceleration with which the hand turns the camera.
 const SPIN: Vec2 = Vec2::new(3.0, 1.6);
 const SPIN_UP: f32 = 45.0;
@@ -71,11 +71,13 @@ const SPIN_UP: f32 = 45.0;
 /// worked out for a square window, so any wider one meets it with a margin.
 const SIDE: (f32, f32) = (0.045, 0.073);
 const HIGH: (f32, f32) = (-0.085, -0.046);
-const LOW: (f32, f32) = (-0.125, -0.152);
+const LOW: (f32, f32) = (-0.140, -0.156);
 
 /// How far the camera moves aside and up by itself so that the hero does not cover the way, rad.
 const ASIDE: f32 = 0.25;
-const RISE: f32 = 0.18;
+const RISE: f32 = 0.06;
+/// How much higher than right behind the back the camera rides, rad: the way shows over the hero's head.
+const ABOVE: f32 = 0.22;
 
 /// The hand on the mouse: damps shaking, lets a calm turn through as it is.
 #[derive(Clone, Copy)]
@@ -205,7 +207,7 @@ impl Chase {
             way: 0.0,
             ahead: Ahead::default(),
             aside: S1::default(),
-            rise: S1::default(),
+            rise: S1::at(ABOVE * (1.0 - s.calm.min(1.0))),
             side: 0.0,
             hand: Hand { net: Vec2::ZERO, gross: 0.0, want: Vec2::ZERO, idle: 10.0, yaw: S1::default(), tilt: S1::default() },
             prev_v: s.vel,
@@ -278,7 +280,7 @@ impl Chase {
         }
         let gentle = if taste.still { 0.5 } else { 1.0 };
         let aside = self.aside.step(self.side.signum() * self.ahead.aside * (self.side != 0.0) as u32 as f32 * ASIDE * gentle * free, 2.1, 1.0, dt);
-        let rise = self.rise.step(self.ahead.rise * RISE * free, 2.1, 1.0, dt);
+        let rise = self.rise.step(self.ahead.rise * RISE * free + ABOVE * (1.0 - calm), 2.1, 1.0, dt);
         let (yaw, tilt) = (yaw + aside, tilt + rise);
 
         // Between the fall line and the trajectory: arcs read well and the horizon does not dart
@@ -308,7 +310,7 @@ impl Chase {
         let far = 4.05 * taste.distance + s.long + 0.085 * speed.min(26.0);
         let dist = self.dist.step(lerp(far, 5.0, calm) - 0.9 * (s.calm - 1.0).max(0.0) + if s.fallen { 1.1 } else if s.airborne { 0.8 } else { 0.0 }, 1.6, 1.0, dt);
         let height = self.height.step(lerp((0.86 + 0.006 * speed) * taste.distance, 0.72, calm), 1.6, 1.0, dt);
-        let out = free * self.drift.step(-1.3 * (s.lean * 1.5).tanh() * smooth(speed / 8.0) * (1.0 - calm) * if taste.still { 0.4 } else { 1.0 }, 2.4, 1.0, dt);
+        let out = free * self.drift.step(-0.8 * (s.lean * 1.5).tanh() * smooth(speed / 8.0) * (1.0 - calm) * if taste.still { 0.4 } else { 1.0 }, 1.7, 1.0, dt);
         pivot += dir.cross(Vec3::Y) * out;
         // An arm of constant length: looking around moves the camera over a sphere about the chest.
         let arm = Vec2::new(dist, height).length();
@@ -421,14 +423,14 @@ impl Chase {
         let flat = Vec3::new(d.x, 0.0, d.z).normalize_or(back);
         let up = soft_cap((d.y / l).clamp(-1.0, 1.0).asin(), 0.90, 1.08);
         eye = s.at + (flat * up.cos() + Vec3::Y * up.sin()) * soft_cap(l, room, room - 0.4);
-        // The last line of defence: gentle at first, certain right at the bark.
+        // The last line of defence: early and gentle at first, certain right at the bark.
         let mut shove = Vec3::ZERO;
         for o in solid.near(eye) {
-            if let Some((n, d)) = contact(o, eye, 0.60) {
+            if let Some((n, d)) = contact(o, eye, 0.90) {
                 shove += n * d;
             }
         }
-        eye += self.shove.step(shove, 16.0, 1.0, dt);
+        eye += self.shove.step(shove, 12.0, 1.0, dt);
         for o in solid.near(eye) {
             if let Some((n, d)) = contact(o, eye, 0.15) {
                 eye += n * d;
@@ -450,7 +452,12 @@ impl Chase {
         let low = body + (0.24 * half).atan();
         let k = 0.05;
         let aim = low - k * (1.0 + ((low - sky) / k).clamp(-20.0, 20.0).exp()).ln();
-        let drop = lerp(-0.20 * half, (body - aim).clamp(-0.6, 0.6).tan(), free).clamp(-0.32 * half, -0.08 * half);
+        // If the camera looks steeply down, the board sticks out towards it: the rider stands higher so that
+        // its edge is not cropped.
+        let steep = 1.0 - 0.25 * smooth((-body.sin() - 0.34) / 0.24);
+        // The rest position is inside the limits below: pressed against them, the view would repeat every crouch
+        // of the rider in a turn.
+        let drop = lerp(-0.20 * half, (body - aim).clamp(-0.6, 0.6).tan(), free).clamp(-0.26 * steep * half, -0.08 * half);
         let drop = self.drop.step(drop, 5.0, 1.0, dt);
         let lead = dir * ((0.6 + 0.05 * speed) * free);
         let to = Vec3::new(pivot.x + lead.x - eye.x, 0.0, pivot.z + lead.z - eye.z).normalize_or(dir) * body.cos() + Vec3::Y * body.sin();
@@ -462,9 +469,6 @@ impl Chase {
         let (x, y) = seen(c, look);
         let full = 2.0 * half;
         let x = soft_cap(x.abs(), SIDE.0 * full, SIDE.1 * full).copysign(x);
-        // If the camera looks steeply down, the board sticks out towards it: the rider stands higher so that
-        // its edge is not cropped.
-        let steep = 1.0 - 0.25 * smooth((-norm_or(c, dir).y - 0.34) / 0.16);
         let y = soft_cap(soft_cap(y, HIGH.0 * full, HIGH.1 * full), LOW.0 * steep * full, LOW.1 * steep * full);
         let look = gaze(c, x, y);
         // The roll is barely noticeable: anything more makes one seasick.
