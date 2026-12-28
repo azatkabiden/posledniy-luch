@@ -72,6 +72,13 @@ const SPIN_UP: f32 = 45.0;
 const SIDE: (f32, f32) = (0.045, 0.073);
 const HIGH: (f32, f32) = (-0.085, -0.046);
 const LOW: (f32, f32) = (-0.140, -0.156);
+/// How sharply the view may change its rate of turn, rad/s². Riding and the hand stay below this; it is for the
+/// moment the rider or the camera itself meets a trunk.
+const JOLT: f32 = 55.0;
+/// While the jolt is being absorbed the rider may come closer to the edge of the frame, but only this far.
+const SLACK: (f32, f32) = (0.073, 0.078);
+const SLACK_HIGH: (f32, f32) = (-0.046, -0.0425);
+const SLACK_LOW: (f32, f32) = (-0.156, -0.159);
 
 /// How far the camera moves aside and up by itself so that the hero does not cover the way, rad.
 const ASIDE: f32 = 0.25;
@@ -145,6 +152,32 @@ fn seen(to: Vec3, dir: Vec3) -> (f32, f32) {
     (to.dot(r) / z, to.dot(r.cross(dir)) / z)
 }
 
+/// The view without jolts: it repeats the wanted one exactly until that turns too sharply, then catches up softly.
+#[derive(Clone, Copy)]
+struct Gimbal {
+    dir: Vec3,
+    /// The wanted view a step ago.
+    want: Vec3,
+    /// The rate of turn, rad/s.
+    spin: Vec3,
+}
+impl Gimbal {
+    fn step(&mut self, want: Vec3, dt: f32) -> Vec3 {
+        let turn = |a: Vec3, b: Vec3| {
+            let n = a.cross(b);
+            n.normalize_or_zero() * n.length().atan2(a.dot(b))
+        };
+        let late = turn(self.dir, self.want);
+        let angle = late.length();
+        // It catches up no faster than it can brake.
+        let rate = turn(self.want, want) / dt + late.normalize_or_zero() * (angle / dt).min((JOLT * angle).sqrt());
+        self.spin += (rate - self.spin).clamp_length_max(JOLT * dt);
+        self.want = want;
+        self.dir = (Quat::from_scaled_axis(self.spin * dt) * self.dir).normalize_or(want);
+        self.dir
+    }
+}
+
 /// The whole state of the camera. A plain copy: rewinding saves and restores it whole.
 #[derive(Clone, Copy)]
 pub struct Chase {
@@ -185,6 +218,7 @@ pub struct Chase {
     /// Where the camera was and how fast it moves: it goes around trunks in advance.
     eye: Option<Vec3>,
     eye_v: Vec3,
+    view: Option<Gimbal>,
 }
 
 impl Chase {
@@ -213,6 +247,7 @@ impl Chase {
             prev_v: s.vel,
             eye: None,
             eye_v: s.vel,
+            view: None,
         }
     }
 
@@ -471,6 +506,14 @@ impl Chase {
         let x = soft_cap(x.abs(), SIDE.0 * full, SIDE.1 * full).copysign(x);
         let y = soft_cap(soft_cap(y, HIGH.0 * full, HIGH.1 * full), LOW.0 * steep * full, LOW.1 * steep * full);
         let look = gaze(c, x, y);
+        let look = self.view.get_or_insert(Gimbal { dir: look, want: look, spin: Vec3::ZERO }).step(look, dt);
+        let (x, y) = seen(c, look);
+        let x = soft_cap(x.abs(), SLACK.0 * full, SLACK.1 * full).copysign(x);
+        let y = soft_cap(soft_cap(y, SLACK_HIGH.0 * full, SLACK_HIGH.1 * full), SLACK_LOW.0 * full, SLACK_LOW.1 * full);
+        let look = gaze(c, x, y);
+        if let Some(v) = &mut self.view {
+            v.dir = look;
+        }
         // The roll is barely noticeable: anything more makes one seasick.
         let roll = self.roll.step(if taste.still { 0.0 } else { (s.lean * 0.05 * free).clamp(-0.045, 0.045) }, 2.5, 1.0, dt);
         let up = Quat::from_axis_angle(look, roll) * Vec3::Y;

@@ -2,7 +2,7 @@ A small update to the riding camera.
 
 - The camera rides higher, so the rider no longer covers the way ahead.
 - Turns look smoother: the view no longer bobs with every crouch and swings aside more gently.
-- The camera moves away from tree trunks earlier and more softly.
+- The camera moves away from tree trunks earlier and no longer jerks when the rider hits a tree.
 
 Your progress and settings stay.
 
