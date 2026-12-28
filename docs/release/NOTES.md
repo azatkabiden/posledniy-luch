@@ -1,31 +1,12 @@
-The mountain has grown from five levels to a story of eight, with three more places to ride outside it. The game now speaks English as well as Russian.
+A small update to the riding camera.
 
-**New places**
-- The Glacier: crevasses, an ice grotto and a frozen lake.
-- The Pass: from lantern to lantern through a snowstorm.
-- Torchlight: a night ride to the village fire with ten others.
-- The Evening Park: jumps, rails and an easy line. Open from the start.
-- The Long Way Down: summit to village in about ten minutes, without a stop.
+- The camera rides higher, so the rider no longer covers the way ahead.
+- Turns look smoother: the view no longer bobs with every crouch and swings aside more gently.
+- The camera moves away from tree trunks earlier and more softly.
 
-**New ways to ride**
-- Hold Tab, or B on a gamepad, to rewind up to nine and a half seconds.
-- Zen: no chase, no goals, no words.
-- Snow, clouds, fog and storms. Night opens once you reach the village, sometimes with northern lights.
-- Today: a level, a sky and a small goal for every date.
-- Ghost: your best run rides beside you. Turn it on in "How we ride".
+Your progress and settings stay.
 
-**Things to find**
-- A journal of places, tricks and encounters.
-- Six outfits for each rider.
-- Best times, lights, flights and slides for each rider.
-
-**Also better**
-- Captions are smaller and rarer, and you can turn them off.
-- The camera looks ahead to rails and landings.
-- Starting over is almost instant.
-- The game uses less memory.
-
-Your progress from 0.1.0 stays.
+New to the game? See [what came with 0.2.0](https://github.com/azatkabiden/posledniy-luch/releases/tag/v0.2.0).
 
 | System | File |
 | --- | --- |
